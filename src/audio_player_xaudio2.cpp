@@ -40,7 +40,9 @@
 #include <libaegisub/make_unique.h>
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
+#include <process.h>
 
 #ifndef XAUDIO2_REDIST
 #include <xaudio2.h>
@@ -79,6 +81,8 @@ public:
 	/// @param start First audio frame to play
 	/// @param count Number of audio frames to play
 	void Play(int64_t start, int64_t count);
+	void PlayWithCancellation(int64_t start, int64_t count, std::stop_token const& stop) override;
+	void CheckPlaybackError() override;
 
 	/// @brief Stop audio playback
 	/// @param timerToo Whether to also stop the playback update timer
@@ -272,7 +276,8 @@ public:
 	/// @brief Start audio playback
 	/// @param start Audio frame to start playback at
 	/// @param count Number of audio frames to play
-	void Play(int64_t start, int64_t count);
+	void Play(int64_t start, int64_t count, std::stop_token const& stop = {});
+	void CheckPlaybackError() { CheckError(); }
 
 	/// @brief Stop audio playback
 	void Stop();
@@ -510,6 +515,10 @@ void XAudio2Thread::Run() {
 			goto do_fill_buffer;
 
 		case WAIT_OBJECT_0 + EventStopPlayback:
+			// A new start can overtake an older auto-reset stop event. Only
+			// cancel the generation for which that stop was requested.
+			if (cancelled_playback_generation.load(std::memory_order_acquire) < playback_generation)
+				break;
 		stop_playback:
 			// Stop playing and invalidate any pending start before flushing.
 			ResetEvent(is_playing);
@@ -694,16 +703,23 @@ XAudio2Thread::XAudio2Thread(agi::AudioProvider* provider, int WantedLatency, in
 
 	HANDLE running_or_error[] = { thread_running, error_happened };
 	switch (WaitForMultipleObjects(2, running_or_error, FALSE, INFINITE)) {
-	case WAIT_OBJECT_0:
-		// running, all good
-		return;
+		case WAIT_OBJECT_0:
+			// running, all good
+			return;
 
-	case WAIT_OBJECT_0 + 1:
-		// error happened, we fail
-		throw AudioPlayerOpenError(error_message ? error_message : "Failed wait for thread start or thread error in XAudio2Player. This is bad.");
+		case WAIT_OBJECT_0 + 1:
+			// error happened, we fail
+			// The error event can be signalled before Run/ThreadProc finish their
+			// cleanup. Construction failure must not destroy callback/event storage
+			// until that worker has stopped accessing this object.
+			SetEvent(event_kill_self);
+			WaitForSingleObject(thread_handle, INFINITE);
+			throw AudioPlayerOpenError(error_message ? error_message : "Failed wait for thread start or thread error in XAudio2Player. This is bad.");
 
-	default:
-		throw AudioPlayerOpenError("Failed wait for thread start or thread error in XAudio2Player. This is bad.");
+		default:
+			SetEvent(event_kill_self);
+			WaitForSingleObject(thread_handle, INFINITE);
+			throw AudioPlayerOpenError("Failed wait for thread start or thread error in XAudio2Player. This is bad.");
 	}
 }
 
@@ -712,14 +728,25 @@ XAudio2Thread::~XAudio2Thread() {
 	WaitForSingleObject(thread_handle, INFINITE);
 }
 
-void XAudio2Thread::Play(int64_t start, int64_t count)
+void XAudio2Thread::Play(int64_t start, int64_t count, std::stop_token const& stop)
 {
 	CheckError();
+	if (stop.stop_requested())
+		return;
 
 	start_frame.store(start, std::memory_order_release);
 	end_frame.store(start + count, std::memory_order_release);
 	uint64_t const generation = playback_request_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
 	ResetEvent(playback_request_done);
+	// The callback is destroyed before Play returns, so its atomic/event-only
+	// access cannot race destruction of the player owned by the calling worker.
+	std::stop_callback cancellation(stop, [this, generation] {
+		cancelled_playback_generation.store(generation, std::memory_order_release);
+		SetEvent(event_stop_playback);
+		SetEvent(playback_request_done);
+	});
+	if (stop.stop_requested())
+		return;
 	SetEvent(event_start_playback);
 
 	// Bound the synchronous hand-off so a provider or callback failure cannot
@@ -732,6 +759,8 @@ void XAudio2Thread::Play(int64_t start, int64_t count)
 		DWORD const remaining = now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
 		switch (WaitForMultipleObjects(3, events_to_wait, FALSE, remaining)) {
 		case WAIT_OBJECT_0 + 0:
+			if (stop.stop_requested())
+				return;
 			if (completed_playback_generation.load(std::memory_order_acquire) < generation)
 				continue;
 			LOG_D("audio/player/xaudio2") << "Playback request handled";
@@ -754,6 +783,7 @@ void XAudio2Thread::Play(int64_t start, int64_t count)
 void XAudio2Thread::Stop() {
 	CheckError();
 
+	cancelled_playback_generation.store(playback_request_generation.load(std::memory_order_acquire), std::memory_order_release);
 	SetEvent(event_stop_playback);
 }
 
@@ -847,6 +877,32 @@ void XAudio2Player::Play(int64_t start, int64_t count) {
 	}
 	catch (const char* msg) {
 		LOG_E("audio/player/xaudio2") << msg;
+	}
+}
+
+void XAudio2Player::PlayWithCancellation(int64_t start, int64_t count, std::stop_token const& stop) {
+	if (stop.stop_requested())
+		return;
+	try {
+		if (!IsThreadAlive())
+			throw AudioPlayerOpenError("The XAudio2 playback thread is unavailable");
+		thread->Play(start, count, stop);
+	}
+	catch (const char *message) {
+		throw AudioPlayerOpenError(message);
+	}
+}
+
+void XAudio2Player::CheckPlaybackError() {
+	try {
+		if (!thread)
+			throw AudioPlayerOpenError("The XAudio2 playback thread is unavailable");
+		thread->CheckPlaybackError();
+		if (thread->IsDead())
+			throw AudioPlayerOpenError("The XAudio2 playback thread has exited");
+	}
+	catch (const char *message) {
+		throw AudioPlayerOpenError(message);
 	}
 }
 

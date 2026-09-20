@@ -38,6 +38,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -52,12 +53,21 @@ public:
 	virtual ~AudioPlayer() = default;
 
 	virtual void Play(int64_t start,int64_t count)=0;	// Play sample range
+	// Called on a host worker. Cancellation must prevent a pending audible
+	// start; its stop callback must not access GUI state or require that worker.
+	// Backends opt in explicitly rather than pretending ordinary Play is safe.
+	virtual void PlayWithCancellation(int64_t, int64_t, std::stop_token const&) {
+		throw agi::InternalError("This audio backend does not support cancellable playback starts");
+	}
+	// Strict hosts call this around state queries. Legacy backends can keep
+	// their existing query behavior; cancellable backends report terminal errors.
+	virtual void CheckPlaybackError() {}
 	virtual void Stop()=0;			// Stop playing
 	virtual bool IsPlaying()=0;
 
-	virtual void SetVolume(double volume)=0;
+	virtual void SetVolume(double volume) = 0;
 
-	virtual int64_t GetEndPosition()=0;
+	virtual int64_t GetEndPosition() = 0;
 	virtual int64_t GetCurrentPosition()=0;
 	virtual void SetEndPosition(int64_t pos)=0;
 };

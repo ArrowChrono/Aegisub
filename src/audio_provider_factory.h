@@ -49,6 +49,12 @@ std::unique_ptr<agi::AudioProvider> GetAudioProvider(agi::fs::path const& filena
                                                      agi::BackgroundRunner *br,
                                                      agi::NotificationSink& notification_sink,
                                                      std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink);
+std::unique_ptr<agi::AudioProvider> GetAudioProvider(agi::fs::path const& filename,
+													 std::string const& preferred_provider,
+													 agi::Path const& path_helper,
+													 agi::BackgroundRunner *br,
+													 agi::NotificationSink& notification_sink,
+													 std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink);
 std::unique_ptr<agi::AudioProvider> GetAudioProviderWithPreferred(agi::fs::path const& filename,
                                                                   std::string const& preferred_provider,
                                                                   agi::BackgroundRunner *br,

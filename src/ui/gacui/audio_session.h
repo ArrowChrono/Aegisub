@@ -1,0 +1,91 @@
+#pragma once
+
+#include "media_open_contract.h"
+#include "ui_services.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+class AudioPlayer;
+namespace agi {
+class AudioProvider;
+}
+
+namespace aegisub::gacui {
+
+struct AudioOpenProgress {
+	std::string title;
+	std::string message;
+	std::optional<double> fraction;
+};
+
+struct AudioSessionSnapshot {
+	bool loaded = false;
+	bool opening = false;
+	bool starting = false;
+	bool stopping = false;
+	bool playing = false;
+	bool completed = false;
+	agi::fs::path path;
+	agi::fs::path opening_path;
+	std::string selected_provider;
+	std::string storage_kind;
+	int sample_rate = 0;
+	std::int64_t total_samples = 0;
+	std::int64_t decoded_samples = 0;
+	std::int64_t current_sample = 0;
+	std::int64_t range_start_sample = 0;
+	std::int64_t range_end_sample = 0;
+	double volume = 1.0;
+	media_open::MediaOpenResult last_open{.kind = media_open::MediaKind::Audio};
+	AudioOpenProgress progress;
+	std::string error;
+};
+
+struct AudioSessionCallbacks {
+	std::function<void(AudioSessionSnapshot const&)> on_state_changed;
+	std::function<void(std::string const&)> on_error;
+	std::function<void(agi::SingleChoiceInteractionRequest const&,
+					   std::function<void(std::optional<int>)>)>
+		on_choice;
+};
+
+using AudioSessionSourceFactory = std::function<std::unique_ptr<agi::AudioProvider>(
+	media_open::MediaOpenRequest const&, agi::BackgroundRunner *, agi::NotificationSink&,
+	std::shared_ptr<agi::SingleChoiceInteractionSink>)>;
+using AudioSessionPlayerFactory = std::function<std::unique_ptr<AudioPlayer>(agi::AudioProvider *)>;
+
+// Public operations and callbacks are UI-thread-only. All provider/player
+// ownership and playback operations live on an owned worker. Injected players
+// must implement AudioPlayer::PlayWithCancellation, including cancellation
+// before their audible start. Keep runtime dispatch alive through Shutdown.
+class AudioSession {
+	struct Impl;
+	std::shared_ptr<Impl> impl;
+
+	public:
+	explicit AudioSession(AudioSessionCallbacks callbacks = {},
+						  AudioSessionSourceFactory source_factory = {}, AudioSessionPlayerFactory player_factory = {});
+	~AudioSession();
+	AudioSession(AudioSession const&) = delete;
+	AudioSession& operator=(AudioSession const&) = delete;
+
+	void Open(agi::fs::path path, std::string preferred_provider = {});
+	void CancelOpen();
+	// Millisecond half-open range; like AudioController, sample start and
+	// duration are rounded up separately. A range beyond the decoded cache
+	// frontier is rejected rather than played as uncached silence.
+	void PlayRange(std::int64_t start_ms, std::int64_t end_ms);
+	void Stop();
+	void SetVolume(double volume);
+	void Close();
+	// Terminal, idempotent join. Native driver/decoder calls which cannot be
+	// interrupted may delay shutdown, but never wait on a UI callback.
+	void Shutdown();
+	[[nodiscard]] AudioSessionSnapshot const& Snapshot() const;
+};
+
+}

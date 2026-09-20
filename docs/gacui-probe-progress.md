@@ -5,11 +5,13 @@
 This is an evidence tracker, not a declaration that the host probe or migration
 is complete. Historical baseline: `476a425ea` (`gacui: Connect asynchronous video
 sessions`). Workspace integration landed in `dafd23966`, following the shared GL
-edge correction in `ca65b657e`. The current timing increment, validated on
-2026-09-21, adds selected-row timing and frame snaps; its six-check dedicated
-smoke passed together with the existing GacUI/core suites. Historical workspace
-results and current validation are recorded separately below. Later changes need
-their own validation before updating a gate.
+edge correction in `ca65b657e`. The timing increment, validated on 2026-09-21,
+added selected-row timing and frame snaps. The current audio increment adds
+worker-owned audio opening and applied-line audition, with seven session/control
+checks and four opt-in real-XAudio2 silent-PCM checks. Its final GacUI/core CTests
+and full C++ regression run passed; the precise scope and remaining media gates
+are recorded below and in `gacui-audio-session.md`. Historical results are not
+substitutes for validation of later changes.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -52,7 +54,7 @@ including platform and release obligations, remain unchecked.
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, bounded runtime smoke. | Positive native-dialog interactions, shared cancellable background-runner service, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with live libass overlays, shared-history updates and active-line seek; shared CFR/VFR snaps and timing-boundary pixels tested. | Two reported seek defects and physical-present caveat, audio/playback, active font-initialization and attachment-font replacement proofs, video input/tools/detachment, platform compatibility and recovery. |
+| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with live libass overlays, shared-history updates and active-line seek; shared CFR/VFR snaps, timing-boundary pixels, and audio-only applied-line audition with worker ownership and cancellation tested. | Two reported seek defects and physical-present caveat, waveform/timing-surface editing, synchronized audio/video playback and audible-content acceptance, active font-initialization and attachment-font replacement proofs, video input/tools/detachment, platform compatibility and recovery. |
 | 6. Tools and Automation | Existing core facilities and reusable CDB launcher; host snapshot hooks. | Ordinary dialogs, styles, export, script UI, commands/hotkeys, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
@@ -84,9 +86,12 @@ including platform and release obligations, remain unchecked.
   existing GacUI/core tests (13/13).
 - [ ] Keep clean-dependency/wx-free configuration audits and affected tests current
   when their inputs change; an ordinary static link is not a dependency audit.
-- [ ] Finish shared background progress/cancellation facilities. Video opening
-  currently has a dedicated runner and asynchronous track choice; that is not a
-  general `BackgroundRunnerFactory` implementation for all tools.
+  Preserve `VCPKG_MANIFEST_INSTALL=OFF` when reconfiguring an existing build that
+  shares an installed dependency tree; use a separate install tree for changes
+  to manifest features/triplets rather than modifying another build's packages.
+- [ ] Finish shared background progress/cancellation facilities. Video and audio
+  opening currently have dedicated runners and asynchronous track choice; these
+  are not a general `BackgroundRunnerFactory` implementation for all tools.
 - [ ] Validate affirmative/cancel/save-overwrite/directory native-dialog flows
   and locale selection. Invalid-lifetime tests and fake dialogs do not cover
   those native interactions.
@@ -162,9 +167,17 @@ including platform and release obligations, remain unchecked.
 - [ ] Establish shutdown while font initialization is deliberately still active,
   plus attachment/transient-font replacement coverage. The queued-load shutdown
   check and ordinary video reopen do not prove either case.
-- [ ] Add audio opening, playback/stop, waveform or relevant timing controls,
-  shared time mapping and a real timing-and-preview sequence. Frame stepping is
-  not audio/video playback or subtitle timing completion.
+- [x] Establish the narrow audio-only applied-line audition path: per-open
+  provider selection with existing cache policy, staged worker-owned source and
+  player acceptance, progress/choice cancellation, applied subtitle timing,
+  playback/stop/volume and strict output-error handling. Evidence: seven
+  `gacui_audio_smoke` checks, four strengthened real-XAudio2 silent-PCM checks,
+  final 14/14 GacUI/core CTests and full C++ regression results below. This is not
+  an audio/video playback or audible-content acceptance gate.
+- [ ] Implement waveform/timing-surface editing and synchronized audio/video
+  playback, including clock ownership, drift/seek behavior, real-media content
+  and audible-output acceptance. The audition controls use the active line's
+  applied timing, not uncommitted drafts, and do not drive the video session.
 - [ ] Validate video pointer input, capture/release, coordinate transforms among
   window/video/ASS spaces, visual handles/guides, separated windows, and their
   resource lifetimes. Do not assume ordinary UI overlays can bypass compositor
@@ -357,6 +370,80 @@ deadline. It runs on an isolated desktop through owned controls/framework APIs,
 without global mouse/keyboard input, focus theft or desktop switching. These
 results close only the narrow timing gate, not either user-reported video defect,
 audio/playback, other platforms or the complete host-migration goal.
+
+### Established audio-only audition increment
+
+See `gacui-audio-session.md` for ownership, cancellation, cache, timing and device
+verification boundaries. `AudioSession` keeps providers and players on one owned
+worker, stages replacement opens until UI acceptance, and rejects cancelled or
+superseded callbacks. `WorkspaceWindow` exposes open/provider/track choice,
+applied-line audition, Stop, volume and close controls. Provider preference is
+per request; the existing global cache policy is preserved without rewriting
+`Audio/Provider`.
+
+The dedicated `gacui_audio_smoke` passed all seven named checks:
+
+1. `AudioSessionSelectsPcmAndPreservesConfiguredCachePolicy`
+2. `AudioSessionPreservesAcceptedSourceAcrossOpenFailureCancellationAndSupersession`
+3. `AudioSessionMarshalsTrackChoiceAndCancelsWithoutUiReply`
+4. `AudioSessionClampsRangesRejectsUnreadyCacheAndTracksCompletion`
+5. `AudioSessionCancelsPendingStartsOnStopCloseAndReplacement`
+6. `AudioSessionOwnsPlayerLifetimeAndSuppressesDestroyedCallbacks`
+7. `AudioWindowUsesAppliedSubtitleRangeWithFakePlayerAndVolume`
+
+These use real generated PCM/cache cases and controlled source/player seams for
+error, race, ownership and UI assertions. They do not silently count a fake
+player as native device evidence. The separate `audio-playback-smoke` executable
+uses the actual factory and XAudio2 output with only zero PCM bytes and zero
+volume. Its strengthened final source passed four checks:
+
+1. `RuntimeUsesIsolatedProfile`
+2. `SilentPcmPlaybackStartsAdvancesAndStops`
+3. `CancelledPrefillReturnsBeforeProviderRelease`
+4. `CancelledPrefillNeverStartsAndNextGenerationSurvivesStaleStop`
+
+The cancellation oracle requires two restart attempts but only one real start,
+a stop before that start, zero engine-consumed samples before the replacement
+starts, and positive consumed samples afterward. Required trace counters cannot
+be missing or negative. This is a native output/control-contract check, not proof
+of audible media quality, sample-content correctness or audio/video sync.
+
+Final audio-increment records are under `build-dir/artifacts/gacui-audio`, using
+`RelWithDebInfo`:
+
+- `build-final.log`: `AegisubGac`, `AegisubGacVideoProbe`, all eight GacUI smoke
+  executables and `audio-playback-smoke` built. `build-smoke-verified.log` records
+  the final session-smoke cleanup rebuild.
+- `tests-final.log`: 14/14 CTests passed (nine GacUI, five core), including all
+  seven audio-session checks; the audio CTest took 2.80 seconds.
+- `native-final-5e383a0262574fc5a93f83a29d62f07d`: final four-check native report
+  and trace files, process exit zero, timeout false, no global input, a
+  60-second outer deadline and a 45-second executable watchdog.
+- `full-cpp-final.result.txt` and `full-cpp-final.stdout.log`: `test-aegisub`
+  completed with 2,626 tests total, 2,590 passed, 36 existing skips and zero
+  failures; wx `Aegisub` and `aegisub_core_link_audit` also built. The command
+  exited zero without timeout under a 900-second total deadline.
+- `core-link-audit.result.txt`: the whole-archive audit executable also ran and
+  exited zero without timeout under a separate 30-second deadline.
+- `main-process/result.json`: the actual `AegisubGac` process launched, resized to
+  820 x 760 and closed normally with `WM_CLOSE` on an isolated desktop, exiting
+  zero without global input. This checks native lifecycle, not layout pixels.
+- Changed C++ files completed clang-tidy with exit zero and no newly introduced
+  unsuppressed `modernize-`/`performance-` diagnostics. The cache-source test
+  callback has one documented narrow suppression for the mandatory by-value
+  `AudioProviderCreate` signature; existing diagnostics remain.
+- A `WITH_XAUDIO2=OFF` configure produced no shared XAudio2 target, and the
+  factory compiled without that backend macro. A complete no-audio host build
+  was not performed and is not claimed.
+
+`AEGISUB_ENABLE_AUDIO_DEVICE_SMOKE` defaults to `OFF`; enabling it registers the
+60-second `audio_playback_device_smoke` CTest. The shared
+`aegisub_audio_xaudio2` target and `aegisub_stage_xaudio2_runtime` deploy the
+selected redist DLL beside wx/GacUI/test consumers without adding wx to the
+GacUI dependency path. Missing native output is an explicit failure, not a skip.
+
+Waveform editing, synchronized playback, both reported video defects,
+non-Windows/platform gates and the full host/migration goal remain open.
 
 Before declaring completion:
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "editor_window.h"
+#include "audio_window.h"
 #include "video_window.h"
 
 #include <libaegisub/signal.h>
@@ -18,6 +19,7 @@ class WorkspaceWindow {
 	SubtitleDocument& document;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<VideoWindow> video;
+	std::unique_ptr<AudioWindow> audio;
 	std::unique_ptr<EditorWindow> editor;
 	std::vector<agi::signal::Connection> connections;
 
@@ -29,13 +31,15 @@ class WorkspaceWindow {
 					SubtitleDocument& document, SubtitleLoader& loader,
 					std::shared_ptr<agi::FileDialogService> files,
 					std::shared_ptr<agi::InteractionSink> interactions,
-					std::function<void(std::exception_ptr)> report_error);
+					std::function<void(std::exception_ptr)> report_error,
+					AudioSessionSourceFactory audio_source = {}, AudioSessionPlayerFactory audio_player = {});
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
 
 	[[nodiscard]] EditorWindow& Editor() const { return *editor; }
 	[[nodiscard]] VideoWindow& Video() const { return *video; }
+	[[nodiscard]] AudioWindow& Audio() const { return *audio; }
 };
 
 }

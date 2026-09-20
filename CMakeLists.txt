@@ -1726,21 +1726,8 @@ if(WIN32)
         target_link_libraries(Aegisub LINK_PRIVATE dsound)
         target_sources(Aegisub PRIVATE src/audio_player_dsound.cpp src/audio_player_dsound2.cpp)
     endif()
-    option(WITH_XAUDIO2 "Enable XAudio2 support" ON)
-    if(WITH_XAUDIO2)
-        target_compile_definitions(Aegisub PRIVATE "WITH_XAUDIO2")
-        target_sources(Aegisub PRIVATE src/audio_player_xaudio2.cpp)
-        option(XAUDIO2_REDIST "Use XAudio redistributable")
-        if(XAUDIO2_REDIST)
-            find_package(XAudio2redist REQUIRED)
-            target_compile_definitions(Aegisub PRIVATE "XAUDIO2_REDIST")
-            target_include_directories(Aegisub PRIVATE ${XAudio2redist_INCLUDE_DIRS})
-            target_link_libraries(Aegisub PRIVATE ${XAudio2redist_LIBRARIES})
-        endif()
-    endif()
 else()
     set(WITH_DIRECTSOUND OFF)
-    set(WITH_XAUDIO2 OFF)
 endif()
 
 if(APPLE)
@@ -1754,6 +1741,57 @@ else()
     set(WITH_COREAUDIO OFF)
 endif()
 
+endif()
+
+# XAudio2 has no window-system ownership. Compile the backend once for both
+# hosts; each host keeps its own factory table and any other platform players.
+if(WIN32 AND (AEGISUB_BUILD_WX_HOST OR AEGISUB_BUILD_GACUI_HOST))
+    option(WITH_XAUDIO2 "Enable XAudio2 support" ON)
+    if(WITH_XAUDIO2)
+        add_library(aegisub_audio_xaudio2 STATIC src/audio_player_xaudio2.cpp)
+        target_compile_features(aegisub_audio_xaudio2 PUBLIC cxx_std_20)
+        target_compile_definitions(aegisub_audio_xaudio2 PUBLIC WITH_XAUDIO2 PRIVATE CMAKE_BUILD)
+        target_link_libraries(aegisub_audio_xaudio2 PRIVATE aegisub_app_runtime ole32)
+        option(XAUDIO2_REDIST "Use XAudio redistributable")
+        if(XAUDIO2_REDIST)
+            find_package(XAudio2redist REQUIRED)
+            target_compile_definitions(aegisub_audio_xaudio2 PRIVATE XAUDIO2_REDIST)
+            target_include_directories(aegisub_audio_xaudio2 PRIVATE ${XAudio2redist_INCLUDE_DIRS})
+            target_link_libraries(aegisub_audio_xaudio2 PRIVATE ${XAudio2redist_LIBRARIES})
+            get_filename_component(_aegisub_xaudio2_library_dir "${XAudio2redist_LIBRARIES}" DIRECTORY)
+            find_file(AEGISUB_XAUDIO2_RUNTIME_LIBRARY
+                NAMES xaudio2_9redist.dll
+                HINTS "${_aegisub_xaudio2_library_dir}/../bin" "${_aegisub_xaudio2_library_dir}"
+                DOC "XAudio2 redistributable runtime to deploy beside host executables")
+            unset(_aegisub_xaudio2_library_dir)
+            if(NOT AEGISUB_XAUDIO2_RUNTIME_LIBRARY)
+                message(FATAL_ERROR
+                    "XAUDIO2_REDIST requires xaudio2_9redist.dll for host deployment. "
+                    "Set AEGISUB_XAUDIO2_RUNTIME_LIBRARY to its location.")
+            endif()
+        else()
+            target_link_libraries(aegisub_audio_xaudio2 PRIVATE xaudio2)
+        endif()
+        if(AEGISUB_BUILD_WX_HOST)
+            target_link_libraries(Aegisub PRIVATE aegisub_audio_xaudio2)
+        endif()
+    endif()
+else()
+    set(WITH_XAUDIO2 OFF)
+endif()
+
+function(aegisub_stage_xaudio2_runtime target_name)
+    if(WIN32 AND WITH_XAUDIO2 AND XAUDIO2_REDIST)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${AEGISUB_XAUDIO2_RUNTIME_LIBRARY}"
+                "$<TARGET_FILE_DIR:${target_name}>/xaudio2_9redist.dll"
+            COMMENT "Staging XAudio2 redistributable for ${target_name}"
+            VERBATIM)
+    endif()
+endfunction()
+if(AEGISUB_BUILD_WX_HOST)
+    aegisub_stage_xaudio2_runtime(Aegisub)
 endif()
 
 set(HAVE_FFMS2 OFF)
@@ -1903,12 +1941,12 @@ endif()
 endif()
 
 if(WIN32)
-    if(NOT AEGISUB_BUILD_WX_HOST)
-        set(DEFAULT_PLAYER_AUDIO "NONE")
-    elseif(WITH_XAUDIO2)
+    if(WITH_XAUDIO2)
         set(DEFAULT_PLAYER_AUDIO "XAudio2" CACHE STRING "Default audio player")
-    elseif(WITH_DIRECTSOUND)
+    elseif(AEGISUB_BUILD_WX_HOST AND WITH_DIRECTSOUND)
         set(DEFAULT_PLAYER_AUDIO "DirectSound" CACHE STRING "Default audio player")
+    elseif(NOT AEGISUB_BUILD_WX_HOST)
+        set(DEFAULT_PLAYER_AUDIO "NONE")
     else()
         message(SEND_ERROR
             "No supported audio player interface was enabled.\n"

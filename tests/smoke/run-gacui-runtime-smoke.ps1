@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -181,6 +181,15 @@ try {
         'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
         'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
         'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'audio') { @(
+        'PASS AudioSessionSelectsPcmAndPreservesConfiguredCachePolicy',
+        'PASS AudioSessionPreservesAcceptedSourceAcrossOpenFailureCancellationAndSupersession',
+        'PASS AudioSessionMarshalsTrackChoiceAndCancelsWithoutUiReply',
+        'PASS AudioSessionClampsRangesRejectsUnreadyCacheAndTracksCompletion',
+        'PASS AudioSessionCancelsPendingStartsOnStopCloseAndReplacement',
+        'PASS AudioSessionOwnsPlayerLifetimeAndSuppressesDestroyedCallbacks',
+        'PASS AudioWindowUsesAppliedSubtitleRangeWithFakePlayerAndVolume',
         'STATUS passed'
     ) } elseif ($Suite -eq 'timing') { @(
         'PASS TimingModelAppliesSelectedRowsWithBookmarksHistoryAndSaveProjection',

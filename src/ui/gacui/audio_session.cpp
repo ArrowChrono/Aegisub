@@ -1,0 +1,722 @@
+#include "audio_session.h"
+
+#include "audio_provider_factory.h"
+#include "include/aegisub/audio_player.h"
+#include "options.h"
+#include "project_session_ops.h"
+#include "ui_dispatch.h"
+
+#include <libaegisub/audio/provider.h>
+#include <libaegisub/background_runner.h>
+#include <libaegisub/exception.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+#include <stop_token>
+#include <thread>
+#include <utility>
+
+namespace aegisub::gacui {
+namespace {
+
+class AudioProgressRunner final : public agi::BackgroundRunner, public agi::ProgressSink {
+	std::stop_token stop;
+	AudioOpenProgress progress;
+	std::function<void(AudioOpenProgress)> publish;
+
+	public:
+	AudioProgressRunner(std::stop_token stop, std::function<void(AudioOpenProgress)> publish)
+		: stop(std::move(stop)), publish(std::move(publish)) {}
+	void Run(std::function<void(agi::ProgressSink *)> task) override {
+		if (IsCancelled())
+			throw agi::UserCancelException("Audio opening cancelled");
+		task(this);
+		if (IsCancelled())
+			throw agi::UserCancelException("Audio opening cancelled");
+	}
+	void SetIndeterminate() override {
+		progress.fraction.reset();
+		publish(progress);
+	}
+	void SetTitle(std::string const& title) override {
+		progress.title = title;
+		publish(progress);
+	}
+	void SetMessage(std::string const& message) override {
+		progress.message = message;
+		publish(progress);
+	}
+	void SetProgress(int64_t current, int64_t total) override {
+		progress.fraction = total > 0 ? std::optional(std::clamp(static_cast<double>(current) / static_cast<double>(total), 0.0, 1.0)) : std::nullopt;
+		publish(progress);
+	}
+	void Log(std::string const& message) override { SetMessage(message); }
+	bool IsCancelled() override { return stop.stop_requested(); }
+};
+
+class AudioChoiceSink final : public agi::SingleChoiceInteractionSink {
+	struct Reply {
+		std::mutex mutex;
+		std::condition_variable_any changed;
+		bool answered = false;
+		std::optional<int> choice;
+	};
+	std::stop_token stop;
+	agi::ui::WeakLifetime lifetime;
+	decltype(AudioSessionCallbacks::on_choice) callback;
+
+	public:
+	AudioChoiceSink(std::stop_token stop, agi::ui::WeakLifetime lifetime, decltype(callback) callback)
+		: stop(std::move(stop)), lifetime(std::move(lifetime)), callback(std::move(callback)) {}
+	std::optional<int> RequestSingleChoice(agi::SingleChoiceInteractionRequest const& request) override {
+		if (stop.stop_requested() || !callback)
+			return {};
+		auto reply = std::make_shared<Reply>();
+		agi::ui::MainAsyncIfAlive(lifetime, [reply, request, stop = stop, callback = callback] {
+			if (stop.stop_requested())
+				return;
+			callback(request, [reply, count = request.choices.size()](std::optional<int> choice) {
+				std::scoped_lock lock(reply->mutex);
+				if (reply->answered)
+					return;
+				reply->choice = choice && *choice >= 0 && std::cmp_less(*choice, count) ? choice : std::nullopt;
+				reply->answered = true;
+				reply->changed.notify_all();
+			});
+		});
+		std::unique_lock lock(reply->mutex);
+		if (!reply->changed.wait(lock, stop, [&] { return reply->answered; }))
+			return {};
+		return stop.stop_requested() ? std::nullopt : reply->choice;
+	}
+};
+
+class AudioNotifications final : public agi::NotificationSink {
+	std::function<void(std::string)> publish;
+
+	public:
+	explicit AudioNotifications(std::function<void(std::string)> publish) : publish(std::move(publish)) {}
+	void ShowInfo(std::string const& title, std::string const& message) override { publish(title + ": " + message); }
+	void ShowWarning(std::string const& title, std::string const& message) override { publish(title + ": " + message); }
+	void ShowError(std::string const& title, std::string const& message) override { publish(title + ": " + message); }
+};
+
+std::string CurrentError() {
+	try {
+		throw;
+	}
+	catch (agi::Exception const& error) {
+		return error.GetMessage();
+	}
+	catch (std::exception const& error) {
+		return error.what();
+	}
+	catch (std::string const& error) {
+		return error;
+	}
+	catch (char const *error) {
+		return error ? error : "Unknown audio error";
+	}
+	catch (...) {
+		return "Unknown audio error";
+	}
+}
+
+}
+
+struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
+	struct OpenOperation {
+		media_open::MediaOpenRequest request;
+		std::uint64_t generation = 0;
+		std::stop_source cancellation;
+		std::mutex progress_mutex;
+		AudioOpenProgress progress;
+		bool progress_queued = false;
+	};
+	struct PlayOperation {
+		std::uint64_t generation = 0;
+		std::int64_t start = 0;
+		std::int64_t end = 0;
+		std::stop_source cancellation;
+	};
+	struct Source {
+		std::unique_ptr<agi::AudioProvider> provider;
+		// Reverse destruction order is required: the player borrows provider.
+		std::unique_ptr<AudioPlayer> player;
+		std::uint64_t generation = 0;
+		void ReleasePlayer() noexcept {
+			if (player) {
+				try {
+					player->Stop();
+				}
+				catch (...) { /* Destruction must still retire a failed output. */
+				}
+				player.reset();
+			}
+		}
+		~Source() { ReleasePlayer(); }
+	};
+	struct PlaybackUpdate {
+		std::uint64_t generation = 0;
+		std::uint64_t revision = 0;
+		std::int64_t decoded = 0;
+		std::int64_t current = 0;
+		std::int64_t start = 0;
+		std::int64_t end = 0;
+		bool starting = false;
+		bool stopping = false;
+		bool playing = false;
+		bool completed = false;
+		std::string error;
+		bool operator==(PlaybackUpdate const&) const = default;
+	};
+	struct Work {
+		std::shared_ptr<OpenOperation> open;
+		std::shared_ptr<PlayOperation> play;
+		std::optional<std::uint64_t> accept;
+		bool close = false;
+		bool stop = false;
+		bool set_volume = false;
+	};
+
+	AudioSessionCallbacks callbacks;
+	AudioSessionSourceFactory source_factory;
+	AudioSessionPlayerFactory player_factory;
+	agi::ui::Lifetime lifetime = agi::ui::MakeLifetime();
+	AudioSessionSnapshot snapshot;
+	std::shared_ptr<OpenOperation> current_open;
+	std::shared_ptr<PlayOperation> current_play;
+	std::uint64_t next_generation = 0;
+	std::uint64_t accepted_generation = 0;
+	bool shut_down = false;
+
+	std::mutex mutex;
+	std::condition_variable_any changed;
+	Work pending;
+	std::uint64_t revision = 0;
+	double requested_volume = 1.0;
+	std::optional<PlaybackUpdate> published;
+	bool publication_queued = false;
+	std::jthread worker;
+
+	// These objects are used and destroyed exclusively by the worker.
+	std::unique_ptr<Source> source;
+	std::unique_ptr<Source> candidate;
+	std::shared_ptr<OpenOperation> candidate_open;
+	PlaybackUpdate playback;
+	std::optional<PlaybackUpdate> last_published;
+
+	Impl(AudioSessionCallbacks callbacks, AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory)
+		: callbacks(std::move(callbacks)), source_factory(std::move(source_factory)), player_factory(std::move(player_factory)) {
+		if (!this->source_factory) {
+			this->source_factory = [](media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
+									  agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) {
+				if (!config::path)
+					throw std::logic_error("Audio opening requires an initialized runtime path service");
+				return GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choice));
+			};
+		}
+		if (!this->player_factory)
+			this->player_factory = [](agi::AudioProvider *provider) { return AudioPlayerFactory::GetAudioPlayer(provider); };
+	}
+
+	void Notify() {
+		if (!shut_down && callbacks.on_state_changed)
+			callbacks.on_state_changed(snapshot);
+	}
+
+	void PublishProgress(std::shared_ptr<OpenOperation> const& operation, AudioOpenProgress progress) {
+		{
+			std::scoped_lock lock(operation->progress_mutex);
+			operation->progress = std::move(progress);
+			if (operation->progress_queued)
+				return;
+			operation->progress_queued = true;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation] {
+			AudioOpenProgress progress;
+			{
+				std::scoped_lock lock(operation->progress_mutex);
+				progress = operation->progress;
+				operation->progress_queued = false;
+			}
+			if (auto owner = weak.lock(); owner && owner->current_open == operation && !operation->cancellation.stop_requested()) {
+				owner->snapshot.progress = std::move(progress);
+				owner->Notify();
+			}
+		});
+	}
+
+	void PublishPlayback() {
+		if (last_published == playback)
+			return;
+		last_published = playback;
+		{
+			std::scoped_lock lock(mutex);
+			published = playback;
+			if (publication_queued)
+				return;
+			publication_queued = true;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this()] {
+			auto owner = weak.lock();
+			if (!owner || owner->shut_down)
+				return;
+			PlaybackUpdate update;
+			std::uint64_t revision;
+			{
+				std::scoped_lock lock(owner->mutex);
+				update = std::move(*owner->published);
+				owner->published.reset();
+				owner->publication_queued = false;
+				revision = owner->revision;
+			}
+			if (owner->accepted_generation != update.generation)
+				return;
+			owner->snapshot.decoded_samples = update.decoded;
+			if (revision == update.revision) {
+				owner->snapshot.current_sample = update.current;
+				owner->snapshot.range_start_sample = update.start;
+				owner->snapshot.range_end_sample = update.end;
+				owner->snapshot.starting = update.starting;
+				owner->snapshot.stopping = update.stopping;
+				owner->snapshot.playing = update.playing;
+				owner->snapshot.completed = update.completed;
+				bool const new_error = owner->snapshot.error != update.error && !update.error.empty();
+				owner->snapshot.error = update.error;
+				if (new_error && owner->callbacks.on_error)
+					owner->callbacks.on_error(update.error);
+			}
+			owner->Notify();
+		});
+	}
+
+	void StopPlayer() {
+		playback.starting = false;
+		playback.completed = false;
+		if (!source || !source->player) {
+			playback.stopping = false;
+			return;
+		}
+		source->player->CheckPlaybackError();
+		if (source->player->IsPlaying())
+			playback.current = source->player->GetCurrentPosition();
+		source->player->CheckPlaybackError();
+		source->player->Stop();
+		playback.stopping = true;
+	}
+
+	void PollPlayer() {
+		if (!source)
+			return;
+		playback.decoded = std::clamp(source->provider->GetDecodedSamples(), std::int64_t{0}, source->provider->GetNumSamples());
+		if (!source->player)
+			return;
+		source->player->CheckPlaybackError();
+		bool const playing = source->player->IsPlaying();
+		if (playing)
+			playback.current = std::clamp(source->player->GetCurrentPosition(), std::int64_t{0}, source->provider->GetNumSamples());
+		else {
+			if (playback.playing && !playback.stopping) {
+				playback.completed = true;
+				playback.current = playback.end;
+			}
+			playback.stopping = false;
+		}
+		playback.playing = playing;
+		source->player->CheckPlaybackError();
+	}
+
+	void RunOpen(std::shared_ptr<OpenOperation> const& operation) {
+		playback.error.clear();
+		candidate.reset();
+		candidate_open.reset();
+		auto stop = operation->cancellation.get_token();
+		AudioProgressRunner progress(stop, [this, operation](AudioOpenProgress value) { PublishProgress(operation, std::move(value)); });
+		auto choice = std::make_shared<AudioChoiceSink>(stop, lifetime, callbacks.on_choice);
+		AudioNotifications notifications([this, operation](std::string message) {
+			agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, message = std::move(message)] {
+				if (auto owner = weak.lock(); owner && owner->current_open == operation && !operation->cancellation.stop_requested()) {
+					owner->snapshot.error = message;
+					if (owner->callbacks.on_error)
+						owner->callbacks.on_error(message);
+					owner->Notify();
+				}
+			});
+		});
+		AudioSessionSnapshot info;
+		ClearLastAudioProviderSelectionReport();
+		try {
+			auto opened = project_session_ops::OpenAudioProvider(operation->request, [&] { return source_factory(operation->request, &progress, notifications, choice); }, GetLastAudioProviderSelectionReport);
+			info.last_open = std::move(opened.result);
+			if (opened.provider && !stop.stop_requested()) {
+				auto prepared = std::make_unique<Source>();
+				prepared->provider = std::move(opened.provider);
+				prepared->generation = operation->generation;
+				info.sample_rate = prepared->provider->GetSampleRate();
+				info.total_samples = prepared->provider->GetNumSamples();
+				if (info.sample_rate <= 0 || info.total_samples <= 0)
+					throw agi::AudioProviderError("Audio provider returned an invalid sample rate or empty stream");
+				info.decoded_samples = std::clamp(prepared->provider->GetDecodedSamples(), std::int64_t{0}, info.total_samples);
+				info.storage_kind = prepared->provider->GetMemoryStats().storage_kind;
+				prepared->player = player_factory(prepared->provider.get());
+				if (!prepared->player)
+					throw AudioPlayerOpenError("Audio player factory returned null");
+				if (stop.stop_requested())
+					return;
+				candidate = std::move(prepared);
+				candidate_open = operation;
+			}
+		}
+		catch (...) {
+			info.last_open = media_open::Failed(media_open::MediaKind::Audio, media_open::OpenStatus::Error, CurrentError(), GetLastAudioProviderSelectionReport());
+		}
+		if (stop.stop_requested())
+			return;
+		if (!info.last_open.opened)
+			playback.error = info.last_open.error;
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, info = std::move(info)]() mutable {
+			auto owner = weak.lock();
+			if (!owner || owner->current_open != operation || operation->cancellation.stop_requested())
+				return;
+			owner->current_open.reset();
+			owner->snapshot.opening = false;
+			owner->snapshot.opening_path.clear();
+			owner->snapshot.progress = {};
+			owner->snapshot.last_open = std::move(info.last_open);
+			if (owner->snapshot.last_open.opened) {
+				owner->accepted_generation = operation->generation;
+				owner->snapshot.loaded = true;
+				owner->snapshot.path = operation->request.path;
+				owner->snapshot.selected_provider = owner->snapshot.last_open.selected_provider;
+				owner->snapshot.storage_kind = std::move(info.storage_kind);
+				owner->snapshot.sample_rate = info.sample_rate;
+				owner->snapshot.total_samples = info.total_samples;
+				owner->snapshot.decoded_samples = info.decoded_samples;
+				owner->snapshot.current_sample = 0;
+				owner->snapshot.range_start_sample = 0;
+				owner->snapshot.range_end_sample = 0;
+				owner->snapshot.starting = owner->snapshot.stopping = owner->snapshot.playing = owner->snapshot.completed = false;
+				owner->snapshot.error.clear();
+				{
+					std::scoped_lock lock(owner->mutex);
+					owner->pending.accept = operation->generation;
+				}
+				owner->changed.notify_one();
+			}
+			else {
+				owner->snapshot.error = owner->snapshot.last_open.error;
+				if (!owner->snapshot.error.empty() && owner->callbacks.on_error)
+					owner->callbacks.on_error(owner->snapshot.error);
+			}
+			owner->Notify();
+		});
+	}
+
+	void RunPlay(std::shared_ptr<PlayOperation> const& operation) {
+		if (!source || source->generation != operation->generation || operation->cancellation.stop_requested())
+			return;
+		StopPlayer();
+		playback.start = operation->start;
+		playback.end = operation->end;
+		playback.current = operation->start;
+		playback.error.clear();
+		if (operation->end > source->provider->GetDecodedSamples()) {
+			playback.error = "Audio cache is not ready for the selected range; wait for decoding before playing";
+			return;
+		}
+		if (!source->player) {
+			source->player = player_factory(source->provider.get());
+			if (!source->player)
+				throw AudioPlayerOpenError("Audio player factory returned null");
+			double volume;
+			{
+				std::scoped_lock lock(mutex);
+				volume = requested_volume;
+			}
+			source->player->SetVolume(volume);
+		}
+		playback.starting = true;
+		PublishPlayback();
+		source->player->PlayWithCancellation(operation->start, operation->end - operation->start, operation->cancellation.get_token());
+		playback.starting = false;
+		if (operation->cancellation.stop_requested()) {
+			StopPlayer();
+			return;
+		}
+		playback.stopping = false;
+		source->player->CheckPlaybackError();
+		playback.playing = source->player->IsPlaying();
+		source->player->CheckPlaybackError();
+		// A very short valid range can finish before the start acknowledgement
+		// reaches this worker. The strict error check distinguishes device loss.
+		if (!playback.playing) {
+			playback.completed = true;
+			playback.current = playback.end;
+		}
+	}
+
+	void StartWorker() {
+		worker = std::jthread([this](std::stop_token const& stop) {
+			while (!stop.stop_requested()) {
+				Work work;
+				double volume;
+				{
+					std::unique_lock lock(mutex);
+					auto has_work = [&] { return pending.open || pending.play || pending.accept || pending.close || pending.stop || pending.set_volume; };
+					if (source || candidate)
+						changed.wait_for(lock, stop, std::chrono::milliseconds(25), has_work);
+					else
+						changed.wait(lock, stop, has_work);
+					work = std::move(pending);
+					pending = {};
+					playback.revision = revision;
+					volume = requested_volume;
+				}
+				if (stop.stop_requested())
+					break;
+				// Retirement must not depend on an ordinary Stop call succeeding.
+				if (work.close) {
+					candidate.reset();
+					candidate_open.reset();
+					source.reset();
+					playback = {.revision = playback.revision};
+				}
+				try {
+					if (work.stop)
+						StopPlayer();
+					if (work.accept && candidate && candidate->generation == *work.accept) {
+						source = std::move(candidate);
+						candidate_open.reset();
+						playback = {.generation = source->generation, .revision = playback.revision};
+						source->player->SetVolume(volume);
+					}
+					if (candidate_open && candidate_open->cancellation.stop_requested()) {
+						candidate.reset();
+						candidate_open.reset();
+					}
+					if (work.set_volume && source && source->player)
+						source->player->SetVolume(volume);
+					if (work.play)
+						RunPlay(work.play);
+					PollPlayer();
+				}
+				catch (...) {
+					playback.starting = false;
+					playback.stopping = false;
+					playback.playing = false;
+					playback.completed = false;
+					playback.error = CurrentError();
+					PublishPlayback();
+					if (source)
+						source->ReleasePlayer();
+				}
+				// Output failure must not discard a replacement open extracted in
+				// the same batch and leave the UI waiting for a lost completion.
+				if (work.open && !work.open->cancellation.stop_requested())
+					RunOpen(work.open);
+				PublishPlayback();
+			}
+			candidate.reset();
+			candidate_open.reset();
+			source.reset();
+		});
+	}
+
+	void RequireActive() const {
+		if (shut_down)
+			throw std::logic_error("The audio session has shut down");
+	}
+
+	void CancelPlayback() {
+		if (current_play)
+			current_play->cancellation.request_stop();
+		current_play.reset();
+		snapshot.starting = false;
+		snapshot.stopping = snapshot.loaded;
+		snapshot.completed = false;
+	}
+
+	void Open(agi::fs::path path, std::string preferred) {
+		RequireActive();
+		if (current_open)
+			current_open->cancellation.request_stop();
+		CancelPlayback();
+		auto operation = std::make_shared<OpenOperation>();
+		operation->request.kind = media_open::MediaKind::Audio;
+		operation->request.path = std::move(path);
+		operation->request.preferred_provider = std::move(preferred);
+		operation->generation = ++next_generation;
+		current_open = operation;
+		snapshot.opening = true;
+		snapshot.opening_path = operation->request.path;
+		snapshot.progress = {};
+		snapshot.last_open = {.kind = media_open::MediaKind::Audio};
+		snapshot.error.clear();
+		{
+			std::scoped_lock lock(mutex);
+			++revision;
+			pending.open = operation;
+			pending.play.reset();
+			pending.stop = true;
+		}
+		changed.notify_one();
+		Notify();
+	}
+
+	void CancelOpen() {
+		if (!current_open)
+			return;
+		current_open->cancellation.request_stop();
+		current_open.reset();
+		snapshot.opening = false;
+		snapshot.opening_path.clear();
+		snapshot.progress = {};
+		snapshot.last_open = media_open::Failed(media_open::MediaKind::Audio, media_open::OpenStatus::Cancelled, {});
+		changed.notify_one();
+		Notify();
+	}
+
+	void PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
+		RequireActive();
+		if (!snapshot.loaded || snapshot.opening)
+			throw agi::InvalidInputException("Open an audio source before playing a range");
+		if (start_ms < 0 || end_ms <= start_ms || end_ms > std::numeric_limits<int>::max())
+			throw agi::InvalidInputException("Audio playback requires a positive, ordered range of 32-bit milliseconds");
+		auto start = (start_ms * snapshot.sample_rate + 999) / 1000;
+		// Match AudioController: round the start and duration separately, then
+		// clip their sample range to the actual source extent.
+		auto end = std::min(start + ((end_ms - start_ms) * snapshot.sample_rate + 999) / 1000, snapshot.total_samples);
+		if (start >= end)
+			throw agi::InvalidInputException("The selected range is outside the audio source");
+		CancelPlayback();
+		auto operation = std::make_shared<PlayOperation>();
+		operation->generation = accepted_generation;
+		operation->start = start;
+		operation->end = end;
+		current_play = operation;
+		snapshot.starting = true;
+		snapshot.range_start_sample = start;
+		snapshot.range_end_sample = end;
+		snapshot.error.clear();
+		{
+			std::scoped_lock lock(mutex);
+			++revision;
+			pending.play = operation;
+		}
+		changed.notify_one();
+		Notify();
+	}
+
+	void Stop() {
+		if (shut_down)
+			return;
+		CancelPlayback();
+		{
+			std::scoped_lock lock(mutex);
+			++revision;
+			pending.play.reset();
+			pending.stop = true;
+		}
+		changed.notify_one();
+		Notify();
+	}
+
+	void SetVolume(double volume) {
+		RequireActive();
+		if (!std::isfinite(volume) || volume < 0.0 || volume > 1.0)
+			throw agi::InvalidInputException("Audio volume must be between zero and one");
+		snapshot.volume = volume;
+		{
+			std::scoped_lock lock(mutex);
+			requested_volume = volume;
+			pending.set_volume = true;
+		}
+		changed.notify_one();
+		Notify();
+	}
+
+	void Close() {
+		if (current_open)
+			current_open->cancellation.request_stop();
+		current_open.reset();
+		CancelPlayback();
+		accepted_generation = 0;
+		auto const volume = snapshot.volume;
+		snapshot = {.stopping = snapshot.loaded, .volume = volume};
+		{
+			std::scoped_lock lock(mutex);
+			++revision;
+			pending = {.close = true, .stop = true};
+		}
+		changed.notify_one();
+		Notify();
+	}
+
+	void Shutdown() {
+		if (shut_down)
+			return;
+		shut_down = true;
+		Close();
+		worker.request_stop();
+		changed.notify_one();
+		if (worker.joinable())
+			worker.join();
+		lifetime.reset();
+	}
+};
+
+AudioSession::AudioSession(AudioSessionCallbacks callbacks, AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory)
+	: impl(std::make_shared<Impl>(std::move(callbacks), std::move(source_factory), std::move(player_factory))) {
+	agi::ui::VerifyAccess();
+	impl->StartWorker();
+}
+
+AudioSession::~AudioSession() { Shutdown(); }
+
+void AudioSession::Open(agi::fs::path path, std::string preferred_provider) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->Open(std::move(path), std::move(preferred_provider));
+}
+void AudioSession::CancelOpen() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CancelOpen();
+}
+void AudioSession::PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->PlayRange(start_ms, end_ms);
+}
+void AudioSession::Stop() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->Stop();
+}
+void AudioSession::SetVolume(double volume) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->SetVolume(volume);
+}
+void AudioSession::Close() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->Close();
+}
+void AudioSession::Shutdown() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->Shutdown();
+}
+AudioSessionSnapshot const& AudioSession::Snapshot() const {
+	agi::ui::VerifyAccess();
+	return impl->snapshot;
+}
+
+}

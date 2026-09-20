@@ -326,10 +326,20 @@ std::unique_ptr<agi::AudioProvider> GetAudioProvider(fs::path const& filename,
                                                      BackgroundRunner *br,
                                                      NotificationSink& notification_sink,
                                                      std::shared_ptr<SingleChoiceInteractionSink> choice_sink) {
+	return GetAudioProvider(filename, GetConfiguredAudioProvider(), path_helper, br,
+							notification_sink, std::move(choice_sink));
+}
+
+std::unique_ptr<agi::AudioProvider> GetAudioProvider(fs::path const& filename,
+													 std::string const& preferred_provider,
+													 Path const& path_helper,
+													 BackgroundRunner *br,
+													 NotificationSink& notification_sink,
+													 std::shared_ptr<SingleChoiceInteractionSink> choice_sink) {
 	bool needs_cache = false;
 	auto provider = OpenAudioProviderWithPreferred(
 		filename,
-		GetConfiguredAudioProvider(),
+		preferred_provider,
 		br,
 		std::move(choice_sink),
 		needs_cache);

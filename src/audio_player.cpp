@@ -34,9 +34,10 @@
 
 #include "include/aegisub/audio_player.h"
 
-#include "audio_controller.h"
 #include "factory_manager.h"
 #include "options.h"
+
+#include <initializer_list>
 
 #ifdef WITH_ALSA
 std::unique_ptr<AudioPlayer> CreateAlsaPlayer(agi::AudioProvider *providers, AudioPlayerHost const& host);
@@ -71,7 +72,7 @@ namespace {
 		bool hidden;
 	};
 
-	const factory factories[] = {
+	const std::initializer_list<factory> factories = {
 #ifdef WITH_ALSA
 		{"ALSA", CreateAlsaPlayer, false},
 #endif
