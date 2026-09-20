@@ -141,6 +141,8 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
 	++revision;
+	content_changed();
+	active_line_changed();
 }
 
 void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
@@ -164,12 +166,18 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	anchor_row = active_row;
 	++revision;
 	++loaded.revision;
+	content_changed();
+	active_line_changed();
 }
 
 bool SubtitleDocument::IsModified() const { return history && history->IsModified(); }
 bool SubtitleDocument::CanSave() const { return file && agi::fs::HasExtension(filename, "ass"); }
 bool SubtitleDocument::CanUndo() const { return history && history->CanUndo(); }
 bool SubtitleDocument::CanRedo() const { return history && history->CanRedo(); }
+
+AssDialogue const *SubtitleDocument::ActiveLine() const {
+	return active_row < 0 ? nullptr : rows[static_cast<std::size_t>(active_row)];
+}
 
 std::string const& SubtitleDocument::ActiveText() const {
 	static std::string const empty;
@@ -238,6 +246,7 @@ bool SubtitleDocument::ApplyText(std::string const& text, SubtitleTextSelection 
 	AssDialogue const *changed[] = {&line};
 	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = &line, .type = AssFile::COMMIT_DIAG_TEXT, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
 	++revision;
+	content_changed();
 	return true;
 }
 
@@ -290,6 +299,9 @@ bool SubtitleDocument::RestoreHistory(bool redo) {
 		throw;
 	}
 	++revision;
+	content_changed();
+	if (previous.active_line_id != (ActiveLine() ? ActiveLine()->Id : -1))
+		active_line_changed();
 	return true;
 }
 
@@ -376,6 +388,8 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 	if (changed) {
 		UpdateHistoryBookmark();
 		++revision;
+		if (active_changed)
+			active_line_changed();
 	}
 }
 

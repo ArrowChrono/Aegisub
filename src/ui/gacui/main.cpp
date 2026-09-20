@@ -1,4 +1,4 @@
-#include "editor_window.h"
+#include "workspace_window.h"
 #include "runtime_host.h"
 #include "subtitle_document.h"
 #include "subtitle_loader.h"
@@ -50,16 +50,22 @@ void GuiMain() {
 	aegisub::gacui::SubtitleDocument document;
 	auto window = std::make_unique<GuiWindow>(ThemeName::Window);
 	window->SetText(L"AegisubGac | Core " + vl::atow(GetAegisubShortVersionString()));
-	window->SetClientSize(Size(960, 640));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(640, 420));
+	window->SetClientSize(Size(1100, 900));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 760));
 	window->SetSizeBox(true);
 	window->MoveToScreenCenter();
 
 	agi::ui::UiActivationScope activation;
 	auto notifications = aegisub::gacui::CreateNotificationSink(*window, activation.GetLifetime());
 	auto interactions = aegisub::gacui::CreateInteractionSink(*window, activation.GetLifetime());
-	auto report_error = [&](std::exception_ptr const& error) {
-		notifications->ShowError("AegisubGac", DescribeException(error));
+	auto report_error = [notifications, lifetime = activation.GetLifetime()](std::exception_ptr const& error) {
+		auto message = DescribeException(error);
+		// Media rendering may report from inside the parent drawing transaction.
+		vl::presentation::controls::GetApplication()->DelayExecuteInMainThread([notifications, lifetime, message] {
+			if (!lifetime.expired())
+				notifications->ShowError("AegisubGac", message);
+		},
+																			   0);
 	};
 	aegisub::gacui::MainQueue main_queue(report_error);
 	auto timer_host = aegisub::gacui::CreateUiTimerHost(report_error);
@@ -72,13 +78,13 @@ void GuiMain() {
 
 	AppRuntime runtime;
 	aegisub::gacui::SubtitleLoader loader;
-	std::unique_ptr<aegisub::gacui::EditorWindow> editor;
+	std::unique_ptr<aegisub::gacui::WorkspaceWindow> workspace;
 	bool succeeded = false;
 	auto cleanup = agi::make_scope_exit([&] {
 		activation.Deactivate();
 		loader.CancelAndWait();
+		workspace.reset();
 		main_queue.Flush();
-		editor.reset();
 		runtime.Shutdown();
 		main_queue.Close();
 		profile.Complete(succeeded);
@@ -103,11 +109,11 @@ void GuiMain() {
 
 	try {
 		auto files = aegisub::gacui::CreateFileDialogService(*window, activation.GetLifetime());
-		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, document, loader, files, interactions, report_error);
+		workspace = std::make_unique<aegisub::gacui::WorkspaceWindow>(*window, document, loader, files, interactions, report_error);
 		vl::presentation::controls::GetApplication()->Run(window.get());
 		succeeded = true;
 	}
 	catch (...) {
-		report_error(std::current_exception());
+		notifications->ShowError("AegisubGac", DescribeException(std::current_exception()));
 	}
 }

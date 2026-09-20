@@ -146,7 +146,12 @@ class LibassSubtitlesProvider final : public SubtitlesProvider {
 				});
 			};
 
-			agi::ui::MainInvoke(wait_for_ready);
+			// A missing progress host needs no UI dispatch. In particular, a
+			// background session must be able to finish while the UI joins it.
+			if (br)
+				agi::ui::MainInvoke(wait_for_ready);
+			else
+				wait_for_ready();
 		}
 
 		std::lock_guard<std::mutex> lock(shared->mutex);

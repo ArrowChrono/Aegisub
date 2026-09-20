@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -172,6 +172,15 @@ try {
         'PASS EditorCloseSaveDiscardCancelUsesDirtyGuard',
         'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'workspace') { @(
+        'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceRejectsAlreadyQueuedSubtitlePacketAfterNewEdit',
+        'PASS WorkspaceClearsRestoresAndPreservesLatestSubtitlePixelsAcrossVideoReopen',
+        'PASS WorkspaceApplyUndoRedoUpdatesRealOverlayAndClearsOldGlyphs',
+        'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
+        'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
+        'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
         'STATUS passed'
     ) } elseif ($Suite -eq 'video-session') { @(
         'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',

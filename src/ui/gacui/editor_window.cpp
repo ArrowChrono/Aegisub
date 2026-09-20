@@ -30,8 +30,8 @@ std::string ToUtf8(vl::WString const& text) {
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
-						   std::function<void(std::exception_ptr)> report_error)
-	: window(window), document(document), loader(loader), files(std::move(files)),
+						   std::function<void(std::exception_ptr)> report_error, GuiControl *container)
+	: window(window), container(container ? *container : window), document(document), loader(loader), files(std::move(files)),
 	  interactions(std::move(interactions)), report_error(std::move(report_error)) {
 	struct ButtonSpec {
 		EditorAction action;
@@ -53,23 +53,23 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
 		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
 			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 174));
-		window.AddChild(button);
+		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
 	status = new GuiLabel(theme::ThemeName::Label);
 	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 54, 12, -1));
-	window.AddChild(status);
+	this->container.AddChild(status);
 	summary = new GuiLabel(theme::ThemeName::Label);
 	summary->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
-	window.AddChild(summary);
+	this->container.AddChild(summary);
 	editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
 	editor->SetEditMode(GuiDocumentEditMode::Editable);
 	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
-	window.AddChild(editor);
+	this->container.AddChild(editor);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 216));
-	window.AddChild(grid);
+	this->container.AddChild(grid);
 
 	Listen(GetButton(EditorAction::Open)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Open(); }); });
 	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });

@@ -5,6 +5,7 @@
 #include "subtitle_history.h"
 
 #include <libaegisub/fs_fwd.h>
+#include <libaegisub/signal.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -45,6 +46,8 @@ class SubtitleDocument {
 	presentation::Revision revision = 0;
 	int active_row = -1;
 	int anchor_row = -1;
+	agi::signal::Signal<> content_changed;
+	agi::signal::Signal<> active_line_changed;
 
 	static FileFingerprint Fingerprint(agi::fs::path const& path, std::stop_token const& stop = {});
 	void ApplySelection(subtitle_grid_selection_policy::SelectionPlan const& plan);
@@ -84,6 +87,12 @@ class SubtitleDocument {
 	[[nodiscard]] bool CanSave() const;
 	[[nodiscard]] bool CanUndo() const;
 	[[nodiscard]] bool CanRedo() const;
+	// Borrowed until the next document mutation. Media consumers copy into their
+	// existing worker-owned snapshots; they never mutate this document.
+	[[nodiscard]] AssFile const *ReadOnlyFile() const { return file.get(); }
+	[[nodiscard]] AssDialogue const *ActiveLine() const;
+	DEFINE_SIGNAL_ADDERS(content_changed, AddContentChangedListener)
+	DEFINE_SIGNAL_ADDERS(active_line_changed, AddActiveLineChangedListener)
 
 	// Unlike QueryRows, this is the complete editable UTF-8 text. The reference
 	// is borrowed until the next edit, undo/redo, load, or document adoption.

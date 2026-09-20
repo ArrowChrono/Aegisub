@@ -1,5 +1,6 @@
 #include "video_session.h"
 
+#include "ass_file.h"
 #include "async_video_provider.h"
 #include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
@@ -116,6 +117,12 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		int height = 0;
 		int frame_count = 0;
 	};
+	struct RendererOperation {
+		AsyncVideoProvider *provider = nullptr;
+		std::uint64_t generation = 0;
+		std::shared_ptr<AssFile> subtitles;
+		std::stop_source cancellation;
+	};
 
 	VideoSessionCallbacks callbacks;
 	VideoSessionSourceFactory source_factory;
@@ -126,10 +133,16 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t next_generation = 0;
 	std::uint64_t accepted_generation = 0;
 	bool shut_down = false;
+	std::shared_ptr<AssFile> subtitles;
+	bool subtitles_enabled = false;
+	bool renderer_installed = false;
+	std::shared_ptr<const TransientFontSet> renderer_fonts;
+	std::shared_ptr<RendererOperation> current_renderer;
 
 	std::mutex work_mutex;
 	std::condition_variable_any work_changed;
 	std::shared_ptr<OpenOperation> pending_open;
+	std::shared_ptr<RendererOperation> pending_renderer;
 	std::vector<std::unique_ptr<AsyncVideoProvider>> retired_providers;
 	std::jthread worker;
 
@@ -148,13 +161,20 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		worker = std::jthread([this](std::stop_token const& stop) {
 			for (;;) {
 				std::shared_ptr<OpenOperation> operation;
+				std::shared_ptr<RendererOperation> renderer;
 				std::vector<std::unique_ptr<AsyncVideoProvider>> retiring;
 				{
 					std::unique_lock lock(work_mutex);
-					work_changed.wait(lock, stop, [&] { return pending_open || !retired_providers.empty(); });
+					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || !retired_providers.empty(); });
 					retiring.swap(retired_providers);
 					operation = std::move(pending_open);
+					renderer = std::move(pending_renderer);
 				}
+				// The target of a queued renderer operation can also be retiring.
+				// Keep retired providers alive until this worker has skipped or
+				// finished their cancelled renderer work.
+				if (!stop.stop_requested() && renderer && !renderer->cancellation.stop_requested())
+					RunRenderer(renderer);
 				// Draining a decoder may block, so never destroy an accepted
 				// provider on the UI thread during close or replacement.
 				retiring.clear();
@@ -193,18 +213,131 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		});
 	}
 
+	void ApplySubtitles() {
+		if (provider && subtitles)
+			provider->LoadSubtitles(subtitles.get(), {.force_current_frame_render = true});
+	}
+
+	void RunRenderer(std::shared_ptr<RendererOperation> const& operation) {
+		std::string error;
+		bool installed = false;
+		try {
+			// This host deliberately uses the overlay-capable libass path. A
+			// compatibility renderer selected as fallback would change the
+			// preview contract and must not masquerade as a successful setup.
+			auto catalog = SubtitlesProviderFactory::GetCatalog("libass");
+			auto available = std::ranges::find_if(catalog.providers, [](auto const& descriptor) {
+				return descriptor.name == "libass";
+			});
+			if (available == catalog.providers.end() || !available->available)
+				throw std::runtime_error(available == catalog.providers.end() ? "libass is not registered" : available->unavailable_reason);
+			SubtitleRenderEnvironment environment;
+			environment.preferred_provider = "libass";
+			environment.transient_fonts = operation->subtitles->GetTransientFonts();
+			auto renderer = SubtitlesProviderFactory::GetProvider(environment);
+			if (!renderer || renderer->GetDebugName() != "libass" || renderer->GetRenderMode() != SubtitleRenderMode::PremultipliedOverlay)
+				throw std::runtime_error("The libass overlay renderer is unavailable");
+			// Resolve fonts and validate the snapshot here, not during a UI
+			// callback or inside the first video presentation.
+			renderer->LoadSubtitles(operation->subtitles.get());
+			if (operation->cancellation.stop_requested())
+				return;
+			operation->provider->ReplaceSubtitlesProvider(std::move(renderer));
+			installed = true;
+		}
+		catch (agi::Exception const& exception) {
+			error = exception.GetMessage();
+		}
+		catch (std::exception const& exception) {
+			error = exception.what();
+		}
+		catch (std::string const& exception) {
+			error = exception;
+		}
+		catch (...) {
+			error = "Unknown subtitle renderer initialization error";
+		}
+		if (operation->cancellation.stop_requested())
+			return;
+		if (!installed && error.empty())
+			error = "libass failed to initialize";
+		if (!error.empty())
+			operation->provider->ReplaceSubtitlesProvider(nullptr);
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, error = std::move(error)] {
+			auto owner = weak.lock();
+			if (!owner || owner->shut_down || owner->current_renderer != operation || owner->accepted_generation != operation->generation)
+				return;
+			owner->current_renderer.reset();
+			owner->renderer_installed = error.empty();
+			owner->snapshot.subtitles_pending = false;
+			owner->snapshot.subtitles_ready = error.empty();
+			owner->snapshot.subtitles_error = error.empty() ? "" : "Subtitle preview unavailable: " + error;
+			// Edits may have arrived during font discovery. Load only the
+			// newest owned snapshot and supersede any pre-installation packet.
+			owner->ApplySubtitles();
+			if (!error.empty() && owner->callbacks.on_error)
+				owner->callbacks.on_error(owner->snapshot.subtitles_error);
+			if (!owner->shut_down && owner->accepted_generation == operation->generation)
+				owner->Seek(owner->snapshot.requested_frame);
+		});
+	}
+
+	void PrepareRenderer() {
+		if (!provider || !subtitles_enabled)
+			return;
+		auto fonts = subtitles->GetTransientFonts();
+		if (renderer_fonts == fonts && (renderer_installed || current_renderer || !snapshot.subtitles_error.empty()))
+			return;
+		if (current_renderer)
+			current_renderer->cancellation.request_stop();
+		auto operation = std::make_shared<RendererOperation>();
+		operation->provider = provider.get();
+		operation->generation = accepted_generation;
+		operation->subtitles = subtitles;
+		current_renderer = operation;
+		renderer_fonts = std::move(fonts);
+		renderer_installed = false;
+		snapshot.subtitles_pending = true;
+		snapshot.subtitles_ready = false;
+		snapshot.subtitles_error.clear();
+		{
+			std::scoped_lock lock(work_mutex);
+			pending_renderer = std::move(operation);
+		}
+		work_changed.notify_one();
+	}
+
+	void SetSubtitles(AssFile const *document) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		subtitles = document ? std::make_shared<AssFile>(*document) : std::make_shared<AssFile>();
+		subtitles_enabled = document != nullptr;
+		if (!subtitles_enabled) {
+			if (current_renderer)
+				current_renderer->cancellation.request_stop();
+			current_renderer.reset();
+			snapshot.subtitles_pending = false;
+			snapshot.subtitles_error.clear();
+		}
+		PrepareRenderer();
+		// LoadSubtitles increments the existing content version synchronously,
+		// so an old overlay already queued for the UI is rejected immediately.
+		ApplySubtitles();
+		Notify();
+	}
+
 	AsyncVideoProviderEventSink EventSink(std::uint64_t generation) {
 		auto weak = weak_from_this();
 		AsyncVideoProviderEventSink sink;
 		sink.on_frame_ready = [weak, generation](VideoRenderPacket packet, double time) {
 			auto owner = weak.lock();
-			if (!owner || owner->shut_down || owner->accepted_generation != generation || !owner->provider || !owner->provider->IsCurrent(packet, owner->snapshot.requested_frame))
+			if (!owner || owner->shut_down || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || !owner->provider->IsCurrent(packet, owner->snapshot.requested_frame))
 				return;
 			auto frame = packet.frame_number;
 			auto version = packet.delivery_version;
 			if (owner->callbacks.on_frame_ready)
 				owner->callbacks.on_frame_ready(std::move(packet), time);
-			if (owner->shut_down || owner->accepted_generation != generation || !owner->provider || owner->snapshot.requested_frame != frame || !owner->provider->IsCurrent(version))
+			if (owner->shut_down || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || owner->snapshot.requested_frame != frame || !owner->provider->IsCurrent(version))
 				return;
 			owner->snapshot.displayed_frame = frame;
 			owner->Notify();
@@ -266,6 +399,14 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 
 	void RetireProvider() {
 		accepted_generation = 0;
+		if (current_renderer)
+			current_renderer->cancellation.request_stop();
+		current_renderer.reset();
+		renderer_installed = false;
+		renderer_fonts.reset();
+		snapshot.subtitles_pending = false;
+		snapshot.subtitles_ready = false;
+		snapshot.subtitles_error.clear();
 		if (!provider)
 			return;
 		provider->CancelPendingFrameRequests();
@@ -299,6 +440,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.summary = std::move(completed.summary);
 		snapshot.summary.display_aspect_ratio_override = completed.plan.display_aspect_ratio_override;
 		snapshot.displayed_frame = -1;
+		PrepareRenderer();
+		ApplySubtitles();
 		Seek(completed.plan.initial_frame);
 	}
 
@@ -389,6 +532,12 @@ void VideoSession::Seek(int frame) {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->Seek(frame);
+}
+
+void VideoSession::SetSubtitles(AssFile const *subtitles) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->SetSubtitles(subtitles);
 }
 
 void VideoSession::CancelOpen() {

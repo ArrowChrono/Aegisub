@@ -24,8 +24,8 @@ vl::WString ToGac(std::string const& text) {
 }
 
 VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
-						 std::function<void(std::exception_ptr)> report_error)
-	: window(window), files(std::move(files)), report_error(std::move(report_error)) {
+						 std::function<void(std::exception_ptr)> report_error, GuiControl *container)
+	: window(window), container(container ? *container : window), manages_title(!container), files(std::move(files)), report_error(std::move(report_error)) {
 	struct ButtonSpec {
 		VideoAction action;
 		wchar_t const *text;
@@ -42,13 +42,13 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == VideoAction::ChooseTrack ? 52 : 12), Size(spec.width, 32)));
-		window.AddChild(button);
+		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
 	auto *provider_items = new GuiTextList(theme::ThemeName::TextList);
 	providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
 	providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(140, 12), Size(222, 32)));
-	window.AddChild(providers);
+	this->container.AddChild(providers);
 	provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
 	provider_names.emplace_back();
 	for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
@@ -64,30 +64,35 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	track_items = new GuiTextList(theme::ThemeName::TextList);
 	tracks = new GuiComboBoxListControl(theme::ThemeName::ComboBox, track_items);
 	tracks->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 52), Size(644, 32)));
-	window.AddChild(tracks);
+	this->container.AddChild(tracks);
 	activity = new GuiLabel(theme::ThemeName::Label);
 	activity->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 58, 12, -1));
-	window.AddChild(activity);
+	this->container.AddChild(activity);
 	status = new GuiLabel(theme::ThemeName::Label);
 	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
-	window.AddChild(status);
+	this->container.AddChild(status);
 	seek = new GuiScroll(theme::ThemeName::HTracker);
 	seek->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
 	seek->GetBoundsComposition()->SetPreferredMinSize(Size(0, 24));
 	seek->SetPageSize(0);
 	seek->SetSmallMove(1);
-	window.AddChild(seek);
+	this->container.AddChild(seek);
 	auto *pane = new GuiBoundsComposition;
 	pane->SetAlignmentToParent(Margin(12, 92, 12, 76));
-	window.GetContainerComposition()->AddChild(pane);
+	this->container.GetContainerComposition()->AddChild(pane);
 	surface = std::make_unique<CompositedVideoSurface>(window, *pane, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
-		.on_state_changed = [this](auto const& state) { Refresh(state); },
+		.on_state_changed = [this](auto const& state) {
+			auto opened = opening && !state.opening && state.last_open.opened;
+			opening = state.opening;
+			Refresh(state);
+			if (opened && on_opened) on_opened(); },
 		.on_frame_ready = [this](VideoRenderPacket packet, double) {
 			// Packet ownership lasts through the synchronous GL upload. Only this
 			// UI-thread consumer touches graphics; the parent still owns presentation.
 			surface->Present(packet.source_frame, packet.frame_number,
 				packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr);
+			++accepted_frames;
 			video_error.clear(); },
 		.on_error = [this](std::string const& message) {
 			video_error = message;
@@ -167,11 +172,13 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	seek->SetBigMove(std::max(1, state.frame_count / 20));
 	seek->SetPosition(std::max(0, state.requested_frame));
 	if (state.loaded) {
-		window.SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
+		if (manages_title)
+			window.SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
 		status->SetText(L"Frame " + vl::itow(state.displayed_frame + 1) + L" / " + vl::itow(state.frame_count) + L" | " + vl::itow(state.width) + L" x " + vl::itow(state.height) + L" | " + ToGac(state.selected_provider) + L" / " + ToGac(state.decoder_name) + (state.requested_frame == state.displayed_frame ? L"" : L" | Seeking " + vl::itow(state.requested_frame + 1)));
 	}
 	else {
-		window.SetText(L"AegisubGac Video Preview");
+		if (manages_title)
+			window.SetText(L"AegisubGac Video Preview");
 		status->SetText(L"Composited OpenGL | Select a preferred provider, then open a video");
 	}
 	std::string message;
@@ -182,6 +189,10 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 		if (!state.progress.message.empty())
 			message += " | " + state.progress.message;
 	}
+	else if (state.subtitles_pending)
+		message = "Preparing subtitle preview and fonts...";
+	else if (!state.subtitles_error.empty())
+		message = state.subtitles_error;
 	else if (!video_error.empty())
 		message = video_error;
 	else if (!state.last_open.error.empty())
@@ -228,4 +239,16 @@ void VideoWindow::Seek(int frame) {
 
 VideoSessionSnapshot const& VideoWindow::Snapshot() const { return session->Snapshot(); }
 
+void VideoWindow::SeekTime(int milliseconds) {
+	if (Snapshot().loaded)
+		Seek(Snapshot().summary.timecodes.FrameAtTime(milliseconds, agi::vfr::START));
+}
+
+void VideoWindow::SetSubtitles(AssFile const *file) { session->SetSubtitles(file); }
+
+void VideoWindow::SetOpenedCallback(std::function<void()> callback) { on_opened = std::move(callback); }
+
+CompositedVideoSurfaceSnapshot VideoWindow::DebugSurfaceSnapshot() const { return surface->DebugSnapshot(); }
+
+std::vector<unsigned char> VideoWindow::CaptureRgba() { return surface->CaptureRgba(); }
 }

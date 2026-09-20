@@ -52,6 +52,11 @@ The hidden, fixed-size WGL window owns a context only.
 - Diagnostics must distinguish a `DrawBitmap` submission from a successful
   parent presentation. `CaptureRgba()` reads the last completed output; it does
   not render a newer pending frame or prove desktop visibility.
+- When a populated source/tile is smaller than its power-of-two GL allocation,
+  replicate the right/bottom edge texels into the filtering guard area, including
+  its corner. Linear filtering can otherwise sample uninitialized padding even
+  with in-range texture coordinates. Refresh those guards when a dirty overlay
+  update reaches an edge; do not add a full CPU staging image to repair padding.
 
 ## Current compatibility boundary
 
@@ -105,13 +110,14 @@ bridges while keeping the same host-composition boundary.
 
 ## Video-session integration
 
-`AegisubGacVideoProbe` now provides an asynchronous video preview rather than a
-Y4M-only surface harness. Select **Auto provider** or a preferred provider, open
-a video, then use the seek bar or Previous/Next. A preference uses the existing
-factory's fallback policy, not an exclusive decoder requirement; the status line
+`AegisubGac` now hosts the subtitle grid/body editor and video panel together in
+`WorkspaceWindow`. `AegisubGacVideoProbe` remains a standalone asynchronous video
+preview for isolating media/surface behavior, rather than a Y4M-only harness.
+Select **Auto provider** or a preferred provider before opening video. A preference
+uses the existing factory's fallback policy, not an exclusive decoder requirement; the status line
 shows the provider actually selected. Provider availability depends on the build
 features and matching runtime libraries in the executable's `runtimes` directory.
-The preview uses an isolated temporary runtime profile, not the wx user's profile.
+Both entries use isolated temporary runtime profiles, not the wx user's profile.
 
 `VideoSession` is a GacUI host adapter around the existing video-session operations,
 provider factory, and `AsyncVideoProvider`; it does not introduce another decoder
@@ -128,10 +134,25 @@ A provider's uninterruptible native call can still delay shutdown. Source
 replacement, close, and destruction suppress old frame and open completions.
 The surface remains a UI-thread frame consumer and the parent owns presentation.
 
-The current preview deliberately does not bind the subtitle editor document,
-start audio, implement timed playback, or persist a full editor project. Those
-are subsequent media-workflow integrations. Compatibility paths and device/session
-recovery remain separate work and must preserve the presentation invariant above.
+The workspace binds committed document snapshots to the existing libass overlay
+renderer. Apply/Undo/Redo updates the preview, an unapplied draft does not change
+it, and active-line selection seeks through the shared frame/time mapping.
+Renderer/font initialization runs on the session worker; completed frames still
+reach GL only on the UI thread. New document content invalidates queued old
+overlay packets, and video replacement uses the latest owned subtitle snapshot.
+Clearing subtitles is an empty snapshot, not a new independent rendering path.
+
+This is not yet audio playback, time-field editing, full timed video playback or
+project persistence. Shutdown during a deliberately held active font initialization
+and replacement of attachment-font sets still need specific proof; ordinary
+close/reopen and queued-callback tests do not establish those cases.
+Compatibility paths and device/session recovery remain separate work and must
+preserve the presentation invariant above.
+
+The user's reports that a slider click does not seek and that repeated Next
+updates the number without changing the picture remain open. Workspace/overlay
+integration and the NPOT edge fix below do not close those input/presentation
+reports. Their final-cleanup gates are tracked in `gacui-probe-progress.md`.
 
 ### Regression checks
 
@@ -148,6 +169,21 @@ open/decode ordering, cancellation, stale frame rejection, consumer failures,
 teardown, and real preview controls. The runner uses a separate desktop, no global
 input or focus changes, and a finite total process deadline. Existing default and
 compatibility-pipeline surface smokes continue to cover composed pixels and resize.
+
+`gacui_workspace_smoke` adds seven integrated checks for actual libass pixels,
+queued-overlay freshness, clear/restore/video reopen, live Apply/Undo/Redo,
+active-line seek, failed/cancelled document replacement and signal disconnection
+at shutdown. These exercise a real combined workspace rather than infer its
+behavior from the two standalone panels.
+
+The workspace pixel checks exposed a separate shared-GL-renderer defect: a
+320 x 180 source occupied a 512 x 256 texture, and fractional upscaling sampled
+right-edge padding. Replicating edge guards fixes that sampling boundary without
+a CPU staging copy. `CompositedSurfaceReplicatesNpotSourceAndDirtyOverlayEdges`
+checks changing source colors plus dirty right/bottom/corner overlay updates in
+both shader and compatibility pipelines. The workspace and both surface CTests
+each passed five bounded repetitions after the correction (15 process runs),
+not an unbounded retry used to conceal a failure.
 
 ## References
 

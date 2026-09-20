@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 
+class AssFile;
 class VideoProvider;
 namespace agi {
 class BackgroundRunner;
@@ -35,6 +36,9 @@ struct VideoSessionSnapshot {
 	int displayed_frame = -1;
 	std::string selected_provider;
 	std::string decoder_name;
+	bool subtitles_pending = false;
+	bool subtitles_ready = false;
+	std::string subtitles_error;
 	video_session_ops::OpenedVideoSummary summary;
 	media_open::MediaOpenResult last_open;
 	VideoOpenProgress progress;
@@ -75,6 +79,10 @@ class VideoSession {
 	// previously accepted provider and image. An empty preference means Auto.
 	void Open(agi::fs::path path, std::string preferred_provider = {});
 	void Seek(int frame);
+	// Copies the document before returning; nullptr clears the overlay. The
+	// latest snapshot survives video replacement. Font/renderer initialization
+	// runs on the owned worker, while edits use AsyncVideoProvider's content gate.
+	void SetSubtitles(AssFile const *subtitles);
 	void CancelOpen();
 	void Close();
 	// Idempotent terminal shutdown. Joins workers without requiring UI callbacks;

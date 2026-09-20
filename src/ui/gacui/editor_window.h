@@ -35,6 +35,7 @@ enum class EditorAction : std::uint8_t { Open,
 // controller must be destroyed before the window and after loader shutdown.
 class EditorWindow {
 	vl::presentation::controls::GuiWindow& window;
+	vl::presentation::controls::GuiControl& container;
 	SubtitleDocument& document;
 	SubtitleLoader& loader;
 	std::shared_ptr<agi::FileDialogService> files;
@@ -76,7 +77,8 @@ class EditorWindow {
 	EditorWindow(vl::presentation::controls::GuiWindow& window, SubtitleDocument& document,
 				 SubtitleLoader& loader, std::shared_ptr<agi::FileDialogService> files,
 				 std::shared_ptr<agi::InteractionSink> interactions,
-				 std::function<void(std::exception_ptr)> report_error);
+				 std::function<void(std::exception_ptr)> report_error,
+				 vl::presentation::controls::GuiControl *container = nullptr);
 	~EditorWindow();
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;

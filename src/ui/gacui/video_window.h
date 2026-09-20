@@ -13,6 +13,7 @@
 namespace aegisub::gacui {
 
 class CompositedVideoSurface;
+struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
 
 enum class VideoAction { Open,
@@ -26,6 +27,8 @@ enum class VideoAction { Open,
 // Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
 class VideoWindow {
 	vl::presentation::controls::GuiWindow& window;
+	vl::presentation::controls::GuiControl& container;
+	bool manages_title;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
@@ -43,6 +46,9 @@ class VideoWindow {
 	std::function<void(std::optional<int>)> choice_reply;
 	std::string video_error;
 	bool updating_seek = false;
+	bool opening = false;
+	std::function<void()> on_opened;
+	std::uint64_t accepted_frames = 0;
 
 	template <typename Event, typename Callback>
 	void Listen(Event& event, Callback callback) {
@@ -58,7 +64,8 @@ class VideoWindow {
 	public:
 	VideoWindow(vl::presentation::controls::GuiWindow& window,
 				std::shared_ptr<agi::FileDialogService> files,
-				std::function<void(std::exception_ptr)> report_error);
+				std::function<void(std::exception_ptr)> report_error,
+				vl::presentation::controls::GuiControl *container = nullptr);
 	~VideoWindow();
 	VideoWindow(VideoWindow const&) = delete;
 	VideoWindow& operator=(VideoWindow const&) = delete;
@@ -67,6 +74,13 @@ class VideoWindow {
 	void Close();
 	void CancelOpen();
 	void Seek(int frame);
+	void SeekTime(int milliseconds);
+	void SetSubtitles(AssFile const *file);
+	void SetOpenedCallback(std::function<void()> callback);
+	// Diagnostics read the retained surface, without submitting another frame.
+	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
+	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
+	std::vector<unsigned char> CaptureRgba();
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(VideoAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));

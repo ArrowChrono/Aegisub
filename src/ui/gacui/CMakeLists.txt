@@ -15,6 +15,7 @@ add_executable(AegisubGac WIN32 main.cpp)
 target_compile_features(AegisubGac PRIVATE cxx_std_20)
 target_compile_options(AegisubGac PRIVATE /W4 /utf-8)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_host)
+aegisub_stage_libass_runtime(AegisubGac)
 set_target_properties(AegisubGac PROPERTIES
     CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
@@ -26,6 +27,7 @@ find_package(OpenGL REQUIRED)
 add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
     video_window.cpp
+    workspace_window.cpp
     ../../video_renderer_opengl.cpp
     ../../video_renderer_opengl_tile.cpp
 )
@@ -33,6 +35,7 @@ target_compile_features(aegisub_gacui_video_surface PUBLIC cxx_std_20)
 target_compile_definitions(aegisub_gacui_video_surface PRIVATE CMAKE_BUILD)
 target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host OpenGL::GL d3d11 dxgi d2d1)
+target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
 
 add_executable(AegisubGacVideoProbe WIN32 video_probe_main.cpp)
 target_compile_features(AegisubGacVideoProbe PRIVATE cxx_std_20)
