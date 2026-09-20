@@ -1,4 +1,11 @@
 # Unit tests (gtest / automation). Included when WITH_TEST=ON.
+# The current suite contains wx adapters and reuses the wx host's production
+# objects. Do not silently drop those cases in a host-free configuration.
+if(NOT AEGISUB_BUILD_WX_HOST)
+    message(FATAL_ERROR
+        "WITH_TEST currently requires AEGISUB_BUILD_WX_HOST=ON. "
+        "For wx-free core smoke and link-audit tests, use WITH_TEST=OFF and WITH_SMOKE=ON.")
+endif()
 
 if(UNIX)
     add_executable(aegisub-lua EXCLUDE_FROM_ALL
@@ -618,7 +625,7 @@ if(GTEST_FOUND)
         message(STATUS
             "gtest-run reuses ${_aegisub_test_production_source_count} Aegisub production objects")
     endif()
-    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" ${wxWidgets_LIBRARIES})
+    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" aegisub_wx_host_dependencies)
     target_include_directories(gtest-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
     target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/vendor")
     aegisub_enable_highway(gtest-run)

@@ -1,5 +1,6 @@
 # Smoke / process tests. Included when WITH_SMOKE=ON.
 
+if(AEGISUB_BUILD_WX_HOST)
 # Developer entry points for process smokes (moved from root CMakeLists.txt).
 add_custom_target(run-aegisub-gui-test-command-smoke
     COMMAND "${CMAKE_COMMAND}"
@@ -22,18 +23,22 @@ add_custom_target(run-aegisub-cli-help-smoke
     USES_TERMINAL
     VERBATIM
 )
+endif()
+
 if(WIN32)
-    add_custom_target(run-aegisub-fontcollector-smoke
-        COMMAND "${CMAKE_COMMAND}"
-            "-DFONTCOLLECTOR_EXE=$<TARGET_FILE:Aegisub>"
-            "-DFONTCOLLECTOR_SUBCOMMAND=fontcollector"
-            "-DTEST_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/fontcollector-cli-smoke/$<CONFIG>"
-            -P "${PROJECT_SOURCE_DIR}/tests/smoke/fontcollector_cli_smoke.cmake"
-        DEPENDS Aegisub
-        COMMENT "Running the Aegisub fontcollector subcommand smoke"
-        USES_TERMINAL
-        VERBATIM
-    )
+    if(AEGISUB_BUILD_WX_HOST)
+        add_custom_target(run-aegisub-fontcollector-smoke
+            COMMAND "${CMAKE_COMMAND}"
+                "-DFONTCOLLECTOR_EXE=$<TARGET_FILE:Aegisub>"
+                "-DFONTCOLLECTOR_SUBCOMMAND=fontcollector"
+                "-DTEST_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/fontcollector-cli-smoke/$<CONFIG>"
+                -P "${PROJECT_SOURCE_DIR}/tests/smoke/fontcollector_cli_smoke.cmake"
+            DEPENDS Aegisub
+            COMMENT "Running the Aegisub fontcollector subcommand smoke"
+            USES_TERMINAL
+            VERBATIM
+        )
+    endif()
     add_executable(gdi-font-resolver-smoke EXCLUDE_FROM_ALL
         tests/smoke/gdi_font_resolver_smoke.cpp
         tests/fixtures/gdi-fonts/generate.py
@@ -381,21 +386,24 @@ if(WITH_AVISYNTH)
 endif()
 
 if(WIN32)
-    add_executable(gl-text-diagnostics-smoke EXCLUDE_FROM_ALL
-        tests/smoke/gl_text_diagnostics_smoke.cpp
-        src/gl_text.cpp
-    )
-    target_compile_features(gl-text-diagnostics-smoke PRIVATE cxx_std_20)
-    target_compile_definitions(gl-text-diagnostics-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_include_directories(gl-text-diagnostics-smoke PRIVATE src)
-    target_link_libraries(gl-text-diagnostics-smoke PRIVATE libaegisub OpenGL::GL ${wxWidgets_LIBRARIES})
-    if(BUILD_TESTING)
-        add_test(NAME gl_text_diagnostics_enabled
-            COMMAND gl-text-diagnostics-smoke --enabled)
-        add_test(NAME gl_text_diagnostics_disabled
-            COMMAND gl-text-diagnostics-smoke --disabled)
-        set_tests_properties(gl_text_diagnostics_enabled gl_text_diagnostics_disabled
-            PROPERTIES LABELS "smoke;audio;diagnostics" RUN_SERIAL TRUE TIMEOUT 30)
+    find_package(OpenGL REQUIRED)
+    if(AEGISUB_BUILD_WX_HOST)
+        add_executable(gl-text-diagnostics-smoke EXCLUDE_FROM_ALL
+            tests/smoke/gl_text_diagnostics_smoke.cpp
+            src/gl_text.cpp
+        )
+        target_compile_features(gl-text-diagnostics-smoke PRIVATE cxx_std_20)
+        target_compile_definitions(gl-text-diagnostics-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_include_directories(gl-text-diagnostics-smoke PRIVATE src)
+        target_link_libraries(gl-text-diagnostics-smoke PRIVATE libaegisub OpenGL::GL aegisub_wx_host_dependencies)
+        if(BUILD_TESTING)
+            add_test(NAME gl_text_diagnostics_enabled
+                COMMAND gl-text-diagnostics-smoke --enabled)
+            add_test(NAME gl_text_diagnostics_disabled
+                COMMAND gl-text-diagnostics-smoke --disabled)
+            set_tests_properties(gl_text_diagnostics_enabled gl_text_diagnostics_disabled
+                PROPERTIES LABELS "smoke;audio;diagnostics" RUN_SERIAL TRUE TIMEOUT 30)
+        endif()
     endif()
 
     if(WITH_SKIA_VIDEO_TOOLS)
@@ -419,7 +427,7 @@ if(WIN32)
         )
         target_compile_features(skia-video-compositor-smoke PRIVATE cxx_std_20)
         target_include_directories(skia-video-compositor-smoke PRIVATE src)
-        target_link_libraries(skia-video-compositor-smoke PRIVATE unofficial::skia::skia OpenGL::GL ${wxWidgets_LIBRARIES})
+        target_link_libraries(skia-video-compositor-smoke PRIVATE unofficial::skia::skia OpenGL::GL aegisub_wx_host_dependencies)
     endif()
 
     if(WITH_SKIA_AUDIO_DISPLAY)
@@ -480,29 +488,31 @@ if(WIN32)
     target_compile_definitions(scene-cache-subtitle-commit-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(scene-cache-subtitle-commit-smoke PRIVATE libaegisub)
 
-    add_executable(detached-visual-tools-smoke EXCLUDE_FROM_ALL
-        tests/smoke/detached_visual_tools_smoke.cpp
-        tests/smoke/perf_trace_video_stub.cpp
-        src/gl_wrap.cpp
-        src/video_renderer_opengl.cpp
-        src/video_renderer_opengl_tile.cpp
-        src/vector2d.cpp
-        src/visual_feature.cpp
-    )
-    target_compile_definitions(detached-visual-tools-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
-    if(MSVC)
-        set_source_files_properties(src/gl_wrap.cpp PROPERTIES COMPILE_OPTIONS /FIwindows.h)
-    endif()
-    target_link_libraries(detached-visual-tools-smoke PRIVATE aegisub_features libaegisub OpenGL::GL ${wxWidgets_LIBRARIES})
-    if(WITH_LIBPLACEBO)
-        target_sources(detached-visual-tools-smoke PRIVATE
-            libaegisub/common/native_library.cpp
-            src/video_renderer_placebo_gl.cpp
-            src/video_renderer_placebo_runtime.cpp
+    if(AEGISUB_BUILD_WX_HOST)
+        add_executable(detached-visual-tools-smoke EXCLUDE_FROM_ALL
+            tests/smoke/detached_visual_tools_smoke.cpp
+            tests/smoke/perf_trace_video_stub.cpp
+            src/gl_wrap.cpp
+            src/video_renderer_opengl.cpp
+            src/video_renderer_opengl_tile.cpp
+            src/vector2d.cpp
+            src/visual_feature.cpp
         )
+        target_compile_definitions(detached-visual-tools-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
+        if(MSVC)
+            set_source_files_properties(src/gl_wrap.cpp PROPERTIES COMPILE_OPTIONS /FIwindows.h)
+        endif()
+        target_link_libraries(detached-visual-tools-smoke PRIVATE aegisub_features libaegisub OpenGL::GL aegisub_wx_host_dependencies)
+        if(WITH_LIBPLACEBO)
+            target_sources(detached-visual-tools-smoke PRIVATE
+                libaegisub/common/native_library.cpp
+                src/video_renderer_placebo_gl.cpp
+                src/video_renderer_placebo_runtime.cpp
+            )
+        endif()
     endif()
 
-    if(WITH_FFMS2 AND WITH_LIBPLACEBO)
+    if(AEGISUB_BUILD_WX_HOST AND WITH_FFMS2 AND WITH_LIBPLACEBO)
         add_executable(video-geometry-compare EXCLUDE_FROM_ALL
             tests/smoke/video_geometry_compare.cpp
             tests/smoke/perf_trace_video_stub.cpp
@@ -533,7 +543,7 @@ if(WIN32)
             aegisub_features
             libaegisub
             OpenGL::GL
-            ${wxWidgets_LIBRARIES}
+            aegisub_wx_host_dependencies
         )
     endif()
 endif()
@@ -571,7 +581,7 @@ if(WITH_SKIA_SUBTITLE_GRID)
         libaegisub
         luajit
         unofficial::skia::skia
-        ${wxWidgets_LIBRARIES}
+        aegisub_wx_host_dependencies
     )
     if(NOT WIN32)
         target_link_libraries(skia-grid-raster-smoke PRIVATE
@@ -597,16 +607,18 @@ if(WITH_SKIA_SUBTITLE_GRID)
 endif()
 
 if(BUILD_TESTING)
-    add_test(
-        NAME aegisub_cli_help_smoke
-        COMMAND "${CMAKE_COMMAND}"
-            "-DAEGISUB_EXE=$<TARGET_FILE:Aegisub>"
-            -P "${PROJECT_SOURCE_DIR}/tests/smoke/aegisub_cli_help_smoke.cmake"
-    )
-    set_tests_properties(aegisub_cli_help_smoke PROPERTIES
-        LABELS "smoke;cli;process"
-        TIMEOUT 40
-    )
+    if(AEGISUB_BUILD_WX_HOST)
+        add_test(
+            NAME aegisub_cli_help_smoke
+            COMMAND "${CMAKE_COMMAND}"
+                "-DAEGISUB_EXE=$<TARGET_FILE:Aegisub>"
+                -P "${PROJECT_SOURCE_DIR}/tests/smoke/aegisub_cli_help_smoke.cmake"
+        )
+        set_tests_properties(aegisub_cli_help_smoke PROPERTIES
+            LABELS "smoke;cli;process"
+            TIMEOUT 40
+        )
+    endif()
 
     add_executable(fontcollector_api_smoke EXCLUDE_FROM_ALL
         tests/smoke/fontcollector_api_smoke.cpp
@@ -650,7 +662,7 @@ foreach(_aegisub_test_dep IN ITEMS test-core-smoke test-provider-manager-registr
     endif()
 endforeach()
 
-if(BUILD_TESTING AND WIN32)
+if(BUILD_TESTING AND WIN32 AND AEGISUB_BUILD_WX_HOST)
     add_test(
         NAME fontcollector_cli_smoke
         COMMAND "${CMAKE_COMMAND}"

@@ -6,6 +6,15 @@ endif()
 include(CheckIncludeFiles)
 include(CMakePackageConfigHelpers)
 
+# Host selection must precede project(): vcpkg resolves manifest features while
+# the toolchain initializes. Preserve the default wx build, but avoid installing
+# its default manifest feature for a host-free or GacUI-only configuration.
+option(AEGISUB_BUILD_WX_HOST "Build the existing wxWidgets host" ON)
+option(AEGISUB_BUILD_GACUI_HOST "Build the experimental GacUI host" OFF)
+if(NOT AEGISUB_BUILD_WX_HOST AND NOT DEFINED VCPKG_MANIFEST_NO_DEFAULT_FEATURES)
+    set(VCPKG_MANIFEST_NO_DEFAULT_FEATURES ON)
+endif()
+
 project(Aegisub)
 
 # Windows SDK target version (see sdkddkver.h).
@@ -20,6 +29,9 @@ endif()
 option(AEGISUB_LUAJIT_SHARED "Build bundled LuaJIT as a shared library on Windows" OFF)
 option(WITH_PLUGIN_BRIDGE "Build the optional Plugin Bridge and Automation support" OFF)
 option(WITH_DISCORD_PRESENCE "Build Discord Rich Presence support" ON)
+if(WITH_PLUGIN_BRIDGE AND NOT AEGISUB_BUILD_WX_HOST)
+    message(FATAL_ERROR "WITH_PLUGIN_BRIDGE currently requires AEGISUB_BUILD_WX_HOST=ON")
+endif()
 if(AEGISUB_LUAJIT_SHARED AND NOT WIN32)
     message(FATAL_ERROR "AEGISUB_LUAJIT_SHARED is currently only supported on Windows")
 endif()
@@ -454,6 +466,10 @@ option(WITH_SKIA_VIDEO_TOOLS "Build the opt-in Skia video tools overlay" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
 option(WITH_SKIA_SUBTITLE_GRID "Build the opt-in Skia CPU subtitle grid renderer" OFF)
 option(WITH_SKIA_SOFTWARE_VIDEO "Build the Skia software video presenter (not implemented)" OFF)
+if(NOT AEGISUB_BUILD_WX_HOST AND
+    (WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID))
+    message(FATAL_ERROR "The existing GUI Skia features require AEGISUB_BUILD_WX_HOST=ON")
+endif()
 
 foreach(_aegisub_unimplemented_skia_feature IN ITEMS
     WITH_SKIA_SOFTWARE_VIDEO)
@@ -1155,7 +1171,13 @@ function(aegisub_stage_libass_runtime target_name)
     )
 endfunction()
 
-## Aegisub
+set_source_files_properties(libaegisub/common/native_library.cpp PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON
+)
+aegisub_stage_libass_runtime(aegisub_core_c_api)
+
+if(AEGISUB_BUILD_WX_HOST)
+## Existing wxWidgets host
 add_executable(Aegisub WIN32
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.h"
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.h"
@@ -1404,9 +1426,6 @@ if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
         PROPERTIES SKIP_PRECOMPILE_HEADERS ON
     )
 endif()
-set_source_files_properties(libaegisub/common/native_library.cpp PROPERTIES
-    SKIP_PRECOMPILE_HEADERS ON
-)
 # aegisub_core carries the framework-agnostic core (PUBLIC libaegisub + boost/...).
 # libass is runtime-loaded (headers via BUILD_INTERFACE only); see aegisub_stage_libass_runtime.
 target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_core aegisub_features luajit CLI11::CLI11)
@@ -1426,12 +1445,13 @@ if(WITH_DISCORD_PRESENCE)
     target_link_libraries(Aegisub PRIVATE aegisub_discord_presence)
 endif()
 aegisub_stage_libass_runtime(Aegisub)
-aegisub_stage_libass_runtime(aegisub_core_c_api)
 target_compile_definitions(Aegisub PRIVATE CMAKE_BUILD AEGISUB_FONTCOLLECTOR_STATIC)
 target_compile_features(Aegisub PRIVATE cxx_std_20)
 target_include_directories(Aegisub PRIVATE src)
 target_include_directories(Aegisub PRIVATE src/include)
 target_include_directories(Aegisub PRIVATE vendor)
+endif()
+
 option(AEGISUB_MATROSKA_PARSING "Enable MKV subtitle parsing via libebml/libmatroska" ON)
 # MKV subtitle import is a core format capability; the selected backend is kept
 # in aegisub_core so GUI/headless hosts share the same parser.
@@ -1454,12 +1474,15 @@ if(AEGISUB_USE_STRINGZILLA)
     if(STRINGZILLA_INCLUDE_DIRS)
         target_include_directories(libaegisub PRIVATE ${STRINGZILLA_INCLUDE_DIRS})
         target_compile_definitions(libaegisub PRIVATE AEGISUB_USE_STRINGZILLA=1)
-        target_include_directories(Aegisub PRIVATE ${STRINGZILLA_INCLUDE_DIRS})
-        target_compile_definitions(Aegisub PRIVATE AEGISUB_USE_STRINGZILLA=1)
+        if(AEGISUB_BUILD_WX_HOST)
+            target_include_directories(Aegisub PRIVATE ${STRINGZILLA_INCLUDE_DIRS})
+            target_compile_definitions(Aegisub PRIVATE AEGISUB_USE_STRINGZILLA=1)
+        endif()
     else()
         message(WARNING "StringZilla headers not found; continuing without StringZilla.")
     endif()
 endif()
+if(AEGISUB_BUILD_WX_HOST)
 if(LUA_WITH_LUASOCKET)
     target_compile_definitions(Aegisub PRIVATE LUA_WITH_LUASOCKET)
 endif()
@@ -1479,6 +1502,8 @@ else()
     target_precompile_headers(Aegisub PRIVATE "src/agi_pre.h")
 endif()
 
+endif()
+
 if(WIN32)
     add_custom_target(git_version
         COMMAND "${PROJECT_SOURCE_DIR}/build/version.cmd" .
@@ -1486,17 +1511,26 @@ if(WIN32)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         VERBATIM
     )
-    add_dependencies(Aegisub git_version)
-    target_include_directories(Aegisub PRIVATE "build")
+    if(AEGISUB_BUILD_WX_HOST)
+        add_dependencies(Aegisub git_version)
+        target_include_directories(Aegisub PRIVATE "build")
+    endif()
 else()
     add_custom_target(git_version build/version.sh .
         BYPRODUCTS "${PROJECT_SOURCE_DIR}/build/git_version.h"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
-    add_dependencies(Aegisub git_version)
-    target_include_directories(Aegisub PRIVATE "build")
+    if(AEGISUB_BUILD_WX_HOST)
+        add_dependencies(Aegisub git_version)
+        target_include_directories(Aegisub PRIVATE "build")
+    endif()
 endif()
 
+if(MSVC)
+    add_definitions("/DNOMINMAX /DINITGUID")
+endif()
+
+if(AEGISUB_BUILD_WX_HOST)
 option(WITH_BUILD_CREDIT "Whether show build credit in about dialog")
 if(WITH_BUILD_CREDIT)
     set(BUILD_CREDIT "" CACHE STRING "Build credit shown in about dialog")
@@ -1506,7 +1540,6 @@ else()
 endif()
 
 if(MSVC)
-    add_definitions("/DNOMINMAX /DINITGUID")
     target_link_libraries(Aegisub LINK_PRIVATE Usp10 dwrite)
     target_link_libraries(Aegisub PRIVATE Psapi)
     #target_sources(Aegisub PRIVATE src/res/res.rc src/res/strings.rc src/crash_writer_minidump.cpp)
@@ -1517,6 +1550,8 @@ elseif(APPLE)
     target_sources(Aegisub PRIVATE src/crash_writer.cpp src/osx/osx_utils.mm src/osx/retina_helper.mm)
 else()
     target_sources(Aegisub PRIVATE src/crash_writer.cpp)
+endif()
+
 endif()
 
 if(WIN32)
@@ -1558,9 +1593,12 @@ else()
     find_package(Fontconfig REQUIRED)
     target_link_libraries(aegisub_core PRIVATE "Fontconfig::Fontconfig")
     target_sources(aegisub_core PRIVATE src/font_file_lister_fontconfig.cpp)
-    target_link_libraries(Aegisub PRIVATE "Fontconfig::Fontconfig")
+    if(AEGISUB_BUILD_WX_HOST)
+        target_link_libraries(Aegisub PRIVATE "Fontconfig::Fontconfig")
+    endif()
 endif()
 
+if(AEGISUB_BUILD_WX_HOST)
 # Boost / regex / ICU / Highway / Iconv / ZLIB are pulled in transitively via
 # aegisub_core and libaegisub. libass is NOT linked: the core only needs
 # compile-time headers (BUILD_INTERFACE) and loads ass.dll / libass at runtime.
@@ -1576,6 +1614,8 @@ if(HAVE_OPENGL_GL_H)
     target_compile_definitions(Aegisub PRIVATE "HAVE_OPENGL_GL_H")
 endif()
 
+endif()
+
 # Skia: WITH_DRAWING_SKIA adds a Lua drawing backend to libaegisub. GUI Skia
 # features are executable-private and configured independently above.
 if(WITH_DRAWING_SKIA)
@@ -1589,6 +1629,7 @@ if(WITH_DRAWING_SKIA)
     target_link_libraries(libaegisub PRIVATE unofficial::skia::skia)
 endif()
 
+if(AEGISUB_BUILD_WX_HOST)
 find_package(wxWidgets REQUIRED adv base core gl propgrid stc)
 option(WITH_WXSTC "Enable wxStyledTextCtrl support" ON)
 function(aegisub_enable_wx_utf8_guard target_name)
@@ -1602,8 +1643,31 @@ if(WITH_WXSTC)
     target_compile_definitions(Aegisub PRIVATE "WITH_WXSTC")
     target_sources(Aegisub PRIVATE src/subs_edit_ctrl_stc.cpp)
 endif()
-include(${wxWidgets_USE_FILE})
-target_link_libraries(Aegisub LINK_PRIVATE ${wxWidgets_LIBRARIES})
+# Keep wx usage requirements on host consumers, not on the directory: the
+# legacy UsewxWidgets module also changes previously created core targets and
+# later GacUI targets through directory includes, definitions and CXX flags.
+add_library(aegisub_wx_host_dependencies INTERFACE)
+if(wxWidgets_INCLUDE_DIRS_NO_SYSTEM)
+    target_include_directories(aegisub_wx_host_dependencies INTERFACE ${wxWidgets_INCLUDE_DIRS})
+else()
+    target_include_directories(aegisub_wx_host_dependencies SYSTEM INTERFACE ${wxWidgets_INCLUDE_DIRS})
+endif()
+target_compile_definitions(aegisub_wx_host_dependencies INTERFACE
+    ${wxWidgets_DEFINITIONS}
+    "$<$<CONFIG:Debug>:${wxWidgets_DEFINITIONS_DEBUG}>"
+)
+if(wxWidgets_CXX_FLAGS)
+    string(REPLACE ";" " " _aegisub_wx_cxx_flags "${wxWidgets_CXX_FLAGS}")
+    separate_arguments(_aegisub_wx_cxx_flags NATIVE_COMMAND "${_aegisub_wx_cxx_flags}")
+    target_compile_options(aegisub_wx_host_dependencies INTERFACE
+        "$<$<COMPILE_LANGUAGE:CXX>:${_aegisub_wx_cxx_flags}>")
+    unset(_aegisub_wx_cxx_flags)
+endif()
+if(wxWidgets_LIBRARY_DIRS)
+    target_link_directories(aegisub_wx_host_dependencies INTERFACE ${wxWidgets_LIBRARY_DIRS})
+endif()
+target_link_libraries(aegisub_wx_host_dependencies INTERFACE ${wxWidgets_LIBRARIES})
+target_link_libraries(Aegisub PRIVATE aegisub_wx_host_dependencies)
 
 # ZLIB::ZLIB is already available (found in the shared discovery block above);
 # the exe pulls it in transitively via aegisub_core too, but link explicitly
@@ -1669,6 +1733,8 @@ if(APPLE)
     endif()
 else()
     set(WITH_COREAUDIO OFF)
+endif()
+
 endif()
 
 set(HAVE_FFMS2 OFF)
@@ -1742,6 +1808,7 @@ if(WITH_SCENECHANGE)
     )
 endif()
 
+if(AEGISUB_BUILD_WX_HOST)
 find_package(Hunspell)
 option(WITH_HUNSPELL "Enable Hunspell support" ${HUNSPELL_FOUND})
 if(WITH_HUNSPELL)
@@ -1795,6 +1862,8 @@ if(WITH_STARTUPLOG)
     target_compile_definitions(Aegisub PRIVATE "WITH_STARTUPLOG")
 endif()
 
+endif()
+
 find_package(uchardet)
 option(WITH_UCHARDET "Enable uchardet support" ${uchardet_FOUND})
 if(WITH_UCHARDET)
@@ -1803,6 +1872,7 @@ if(WITH_UCHARDET)
     target_link_libraries(libaegisub PRIVATE uchardet::libuchardet)
 endif()
 
+if(AEGISUB_BUILD_WX_HOST)
 option(WITH_UPDATE_CHECKER "Enable update checker")
 if(WITH_UPDATE_CHECKER)
     set(UPDATE_CHECKER_SERVER "\"updates.aegisub.org\"" CACHE STRING "Server for the update checker")
@@ -1811,8 +1881,12 @@ if(WITH_UPDATE_CHECKER)
     target_sources(Aegisub PRIVATE src/dialog_version_check.cpp)
 endif()
 
+endif()
+
 if(WIN32)
-    if(WITH_XAUDIO2)
+    if(NOT AEGISUB_BUILD_WX_HOST)
+        set(DEFAULT_PLAYER_AUDIO "NONE")
+    elseif(WITH_XAUDIO2)
         set(DEFAULT_PLAYER_AUDIO "XAudio2" CACHE STRING "Default audio player")
     elseif(WITH_DIRECTSOUND)
         set(DEFAULT_PLAYER_AUDIO "DirectSound" CACHE STRING "Default audio player")
@@ -1828,7 +1902,9 @@ if(WIN32)
     endif()
     configure_file("src/libresrc/default_config_win.json.in" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config_platform.json" @ONLY)
 else()
-    if(WITH_LIBPULSE)
+    if(NOT AEGISUB_BUILD_WX_HOST)
+        set(DEFAULT_PLAYER_AUDIO "NONE")
+    elseif(WITH_LIBPULSE)
         set(DEFAULT_PLAYER_AUDIO "PulseAudio" CACHE STRING "Default audio player")
     elseif(WITH_ALSA)
         set(DEFAULT_PLAYER_AUDIO "ALSA" CACHE STRING "Default audio player")
@@ -1863,6 +1939,7 @@ configure_file("src/libresrc/default_mru.json" "${CMAKE_CURRENT_BINARY_DIR}/src/
 configure_file("src/libresrc/default_toolbar.json" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_toolbar.json" COPYONLY)
 configure_file("src/libresrc/manifest.respack" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/manifest.respack" COPYONLY)
 
+if(AEGISUB_BUILD_WX_HOST)
 if(NOT WIN32)
     set(AEGISUB_COMMAND "aegisub" CACHE STRING "The executable name of Aegisub")
     set_target_properties(Aegisub PROPERTIES OUTPUT_NAME "${AEGISUB_COMMAND}")
@@ -1877,6 +1954,8 @@ if(NOT WIN32)
     install(FILES "packages/desktop/scalable.svg" DESTINATION "share/icons/hicolor/scalable/apps" RENAME aegisub.svg)
 endif()
 install(TARGETS Aegisub DESTINATION bin)
+
+endif()
 
 # Font collector C API
 #
@@ -1953,7 +2032,9 @@ aegisub_stage_libass_runtime(aegisub_fontcollector)
 
 # Keep the GUI/CLI executable self-contained.  The shared target is an SDK
 # artifact and is not a runtime dependency of Aegisub.
-target_link_libraries(Aegisub PRIVATE aegisub_fontcollector_api)
+if(AEGISUB_BUILD_WX_HOST)
+    target_link_libraries(Aegisub PRIVATE aegisub_fontcollector_api)
+endif()
 
 set(AEGISUB_CORE_API_SHARED_EXPORT_TARGETS
     aegisub_fontcollector
@@ -2103,6 +2184,11 @@ if(WITH_PLUGIN_BRIDGE)
     include(cmake/AegisubPluginBridge.cmake)
 endif()
 
+if(AEGISUB_BUILD_GACUI_HOST)
+    include(cmake/Gacui.cmake)
+    add_subdirectory(src/ui/gacui)
+endif()
+
 set(WITH_TEST OFF CACHE BOOL "Enable unit tests (gtest / automation)")
 set(WITH_SMOKE OFF CACHE BOOL "Enable smoke / process test targets")
 if(WITH_TEST OR WITH_SMOKE)
@@ -2126,6 +2212,10 @@ message(STATUS "\n"
     "  Install prefix:        ${CMAKE_INSTALL_PREFIX}\n"
     "  CFLAGS                 ${CMAKE_C_FLAGS}\n"
     "  CXXFLAGS               ${CMAKE_CXX_FLAGS}\n"
+    "\n"
+    "Hosts\n"
+    "  wxWidgets:             ${AEGISUB_BUILD_WX_HOST}\n"
+    "  GacUI (experimental):  ${AEGISUB_BUILD_GACUI_HOST}\n"
     "\n"
     "Default Settings\n"
     "  Audio Player:          ${DEFAULT_PLAYER_AUDIO}\n"

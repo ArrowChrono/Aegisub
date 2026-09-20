@@ -36,10 +36,18 @@
     "pugixml",
     "stringzilla",
     "uchardet",
-    "wxwidgets",
     "xaudio2redist"
   ],
+  "default-features": [
+    "wx-host"
+  ],
   "features": {
+    "wx-host": {
+      "description": "Install wxWidgets for the existing desktop host.",
+      "dependencies": [
+        "wxwidgets"
+      ]
+    },
     "bench": {
       "description": "Install Google Benchmark for opt-in local microbenchmarks.",
       "dependencies": [

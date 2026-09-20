@@ -1,0 +1,47 @@
+include_guard(GLOBAL)
+
+if(NOT WIN32 OR NOT MSVC)
+    message(FATAL_ERROR "The experimental GacUI host currently requires Windows and an MSVC-compatible toolchain")
+endif()
+
+# The submodule pins Release 1.4.1.2. Wrap only its Lite runtime, rather than
+# importing the upstream INTERFACE source targets and unit-test components.
+set(_gacui_source "${PROJECT_SOURCE_DIR}/vendor/gacui")
+if(NOT EXISTS "${_gacui_source}/Import/GacUI.cpp")
+    message(FATAL_ERROR
+        "The GacUI submodule is not initialized. Run: git submodule update --init vendor/gacui")
+endif()
+
+# Windows/DarkSkin subset of Tutorial/Lib/GacUILite/GacUILite.vcxproj.
+# The upstream WinMain registers the default theme and owns the Direct2D
+# renderer's initialization and shutdown. No generated upstream file is edited.
+set(_gacui_import "${_gacui_source}/Import")
+add_library(aegisub_gacui_runtime STATIC
+    "${_gacui_import}/Vlpp.cpp"
+    "${_gacui_import}/Vlpp.Windows.cpp"
+    "${_gacui_import}/VlppOS.cpp"
+    "${_gacui_import}/VlppOS.Windows.cpp"
+    "${_gacui_import}/VlppRegex.cpp"
+    "${_gacui_import}/VlppReflection.cpp"
+    "${_gacui_import}/VlppGlrParser.cpp"
+    "${_gacui_import}/VlppWorkflowLibrary.cpp"
+    "${_gacui_import}/GacUI.cpp"
+    "${_gacui_import}/GacUI.Windows.cpp"
+    "${_gacui_import}/Skins/DarkSkin/DarkSkin.cpp"
+    "${_gacui_source}/Tutorial/Lib/GacUILite/WinMain.cpp"
+)
+target_compile_features(aegisub_gacui_runtime PUBLIC cxx_std_20)
+target_include_directories(aegisub_gacui_runtime SYSTEM PUBLIC "${_gacui_import}")
+# These usage requirements reach the GacUI host, never aegisub_core.
+target_compile_definitions(aegisub_gacui_runtime PUBLIC
+    VCZH_DEBUG_NO_REFLECTION UNICODE _UNICODE
+)
+target_compile_options(aegisub_gacui_runtime PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_runtime PROPERTIES
+    CXX_CLANG_TIDY ""
+    CXX_EXTENSIONS OFF
+    UNITY_BUILD OFF
+    FOLDER "External/GacUI"
+)
+unset(_gacui_import)
+unset(_gacui_source)

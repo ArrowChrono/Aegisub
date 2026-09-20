@@ -107,11 +107,13 @@ public:
 	/// Resolve a GDI face string for wxSTC/DirectWrite CreateTextFormat.
 	/// `request_weight` is the LOGFONT weight (FW_DONTCARE/FW_NORMAL/...);
 	/// FW_DONTCARE is normalized to FW_NORMAL so both the LOGFONT and
-	/// GetFirstMatchingFont paths agree.
+	/// GetFirstMatchingFont paths agree. The host opts into diagnostic face
+	/// capture; core does not depend on the host's tracing state.
 	TextFormatFace ResolveTextFormatFaceFromGdiFace(
 		std::string_view gdi_face_utf8,
 		int request_weight = FW_DONTCARE,
-		bool italic = false) const;
+		bool italic = false,
+		bool collect_diagnostics = false) const;
 	bool BuildFontCatalog(std::vector<FontMatchCandidate>& faces,
 	                      std::vector<IDWriteFontFace *>& dwrite_faces,
 	                      std::vector<std::string> const& additional_font_files,
