@@ -771,6 +771,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_features(gacui-editor-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-editor-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-editor-smoke PRIVATE aegisub_gacui_host)
+    add_executable(gacui-video-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_video_smoke.cpp
+    )
+    target_compile_features(gacui-video-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-video-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-video-smoke PRIVATE aegisub_gacui_video_surface)
     if(BUILD_TESTING)
         find_program(AEGISUB_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
         add_test(NAME gacui_runtime_smoke
@@ -816,5 +822,26 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 75
         )
+        foreach(video_pipeline IN ITEMS default compatibility)
+            set(video_pipeline_arguments)
+            if(video_pipeline STREQUAL "compatibility")
+                list(APPEND video_pipeline_arguments -CompatibilityPipeline)
+            endif()
+            add_test(NAME gacui_video_${video_pipeline}_smoke
+                COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-video-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite video
+                    ${video_pipeline_arguments}
+                    -TimeoutSeconds 60
+            )
+            set_tests_properties(gacui_video_${video_pipeline}_smoke PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                LABELS "smoke;gacui;video;process;windows"
+                RUN_SERIAL TRUE
+                TIMEOUT 75
+            )
+        endforeach()
     endif()
 endif()

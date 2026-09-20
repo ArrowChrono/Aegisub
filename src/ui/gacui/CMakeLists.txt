@@ -18,3 +18,25 @@ set_target_properties(AegisubGac PROPERTIES
     CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
 )
+
+# Keep graphics devices out of aegisub_core. Reuse the wx renderer in a shared
+# GL/D3D texture, then let GacUI present the video with the rest of the window.
+find_package(OpenGL REQUIRED)
+add_library(aegisub_gacui_video_surface STATIC
+    composited_video_surface.cpp
+    ../../video_renderer_opengl.cpp
+    ../../video_renderer_opengl_tile.cpp
+)
+target_compile_features(aegisub_gacui_video_surface PUBLIC cxx_std_20)
+target_compile_definitions(aegisub_gacui_video_surface PRIVATE CMAKE_BUILD)
+target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host OpenGL::GL d3d11 dxgi d2d1)
+
+add_executable(AegisubGacVideoProbe WIN32 video_probe_main.cpp)
+target_compile_features(AegisubGacVideoProbe PRIVATE cxx_std_20)
+target_compile_options(AegisubGacVideoProbe PRIVATE /W4 /utf-8)
+target_link_libraries(AegisubGacVideoProbe PRIVATE aegisub_gacui_video_surface)
+set_target_properties(AegisubGacVideoProbe PROPERTIES
+    CXX_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+)

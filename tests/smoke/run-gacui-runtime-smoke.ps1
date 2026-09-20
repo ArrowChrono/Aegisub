@@ -3,8 +3,9 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
+    [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
     [string] $RunDirectory
@@ -49,6 +50,9 @@ if (!$Worker) {
     $start.Environment['USERPROFILE'] = Join-Path $RunDirectory 'profile'
     $start.Environment['TEMP'] = Join-Path $RunDirectory 'temp'
     $start.Environment['TMP'] = Join-Path $RunDirectory 'temp'
+    if ($Suite -eq 'video') {
+        $start.Environment['AEGISUB_OPENGL_FORCE_COMPATIBILITY_PIPELINE'] = $(if ($CompatibilityPipeline) { '1' } else { '0' })
+    }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
     $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -85,6 +89,7 @@ if (!$Worker) {
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_desktop = $true
             global_input = $false
+            compatibility_pipeline_forced = $CompatibilityPipeline.IsPresent
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Smoke artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
@@ -147,7 +152,7 @@ try {
         'PASS VirtualGridWheelFramesFillViewport',
         'PASS InputSubtitleFilesRemainByteIdentical',
         'STATUS passed'
-    ) } else { @(
+    ) } elseif ($Suite -eq 'editor') { @(
         'PASS ModelFullTextApplyUndoRedoRestoresBookmarksWithoutImplicitSave',
         'PASS ModelSavePreservesMetadataExtradataAndUnrelatedRows',
         'PASS ModelFailedSaveRetainsPathDirtyHistoryAndSourceBytes',
@@ -167,6 +172,18 @@ try {
         'PASS EditorCloseSaveDiscardCancelUsesDirtyGuard',
         'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
+        'STATUS passed'
+    ) } else { @(
+        'PASS CompositedSurfaceRendersDecodedFramesAndOverlay',
+        'PASS CompositedSurfaceProducesOpaqueD2DPixels',
+        'PASS CompositedSurfaceClearsRetainedPixels',
+        'PASS CompositedSurfaceResizesInsideParentWithoutVisibleChild',
+        'PASS CompositedSurfacePresentsDuringSystemSizingLoop',
+        'PASS CompositedSurfaceUsesCompositionClipAndVisibility',
+        'PASS CompositedSurfaceSizesFractionalDpiFromAbsoluteEdges',
+        'PASS CompositedSurfaceRejectsInvalidFramesWithoutLosingImage',
+        'PASS CompositedSurfaceRestoresForeignContext',
+        'PASS CompositedSurfaceReleasesBothDestructionOrders',
         'STATUS passed'
     ) }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
