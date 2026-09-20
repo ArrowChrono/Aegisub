@@ -34,6 +34,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	};
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(0));
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(1));
+	editor->SetDisplayedVideoCallback([this]() -> std::optional<DisplayedVideoFrame> {
+		auto const& state = video->Snapshot();
+		if (!state.loaded || state.displayed_frame < 0)
+			return std::nullopt;
+		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes};
+	});
+	video->SetStateChangedCallback([this] { editor->RefreshVideoState(); });
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] { SeekActiveLine(); });
@@ -43,6 +50,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 WorkspaceWindow::~WorkspaceWindow() {
 	connections.clear();
 	video->SetOpenedCallback({});
+	video->SetStateChangedCallback({});
 	// Stop media producers before destroying editor callbacks; AppRuntime remains
 	// installed until the owner has joined the subtitle loader and drained jobs.
 	video.reset();

@@ -10,6 +10,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace agi {
@@ -29,7 +30,15 @@ enum class EditorAction : std::uint8_t { Open,
 										 Redo,
 										 Apply,
 										 Discard,
-										 CancelLoad };
+										 CancelLoad,
+										 SnapStart,
+										 SnapEnd };
+
+// Borrowed only for the synchronous snap operation on the UI thread.
+struct DisplayedVideoFrame {
+	int frame;
+	agi::vfr::Framerate const *timecodes;
+};
 
 // A single-window editor adapter. The native window owns its controls; the
 // controller must be destroyed before the window and after loader shutdown.
@@ -43,14 +52,18 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 8> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 10> buttons{};
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *summary = nullptr;
 	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *start_editor = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *end_editor = nullptr;
+	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
 	bool updating_editor = false;
 	bool draft = false;
+	bool timing_draft = false;
 	bool refreshing_rows = false;
 	bool cancel_requested = false;
 	vl::WString activity;
@@ -64,6 +77,7 @@ class EditorWindow {
 	void RunAction(std::function<void()> const& action);
 	void RefreshState();
 	void LoadEditor();
+	void UpdateDraft();
 	void SelectionChanged();
 	void RefreshRows(bool ensure_active_visible);
 	SubtitleTextSelection CaptureTextSelection() const;
@@ -85,7 +99,11 @@ class EditorWindow {
 
 	void Open();
 	bool Save(bool save_as = false);
+	// Apply the active text and selected-row timing drafts as one history step.
 	bool ApplyText();
+	bool SnapTiming(bool set_start);
+	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
+	void RefreshVideoState();
 	void DiscardDraft();
 	void Undo();
 	void Redo();
@@ -94,6 +112,8 @@ class EditorWindow {
 
 	[[nodiscard]] bool HasDraft() const { return draft; }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetStartEditor() const { return start_editor; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEndEditor() const { return end_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));

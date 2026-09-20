@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -181,6 +181,14 @@ try {
         'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
         'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
         'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'timing') { @(
+        'PASS TimingModelAppliesSelectedRowsWithBookmarksHistoryAndSaveProjection',
+        'PASS TimingModelRejectsInvalidAndNoopWithoutMutatingHistory',
+        'PASS TimingModelSnapsCfrVfrBoundariesAndPreservesFrameIdentity',
+        'PASS TimingControlsValidateDraftsAndApplyTextAndTimingAsOneHistoryEntry',
+        'PASS TimingControlsSnapDisplayedFrameInsteadOfQueuedSeekTarget',
+        'PASS TimingControlsRenderFrameBoundariesAndPersistSnappedTiming',
         'STATUS passed'
     ) } elseif ($Suite -eq 'video-session') { @(
         'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',

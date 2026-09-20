@@ -790,8 +790,29 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-workspace-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-workspace-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-workspace-smoke)
+    add_executable(gacui-timing-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_timing_smoke.cpp
+    )
+    target_compile_features(gacui-timing-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-timing-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-timing-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-timing-smoke)
     if(BUILD_TESTING)
         find_program(AEGISUB_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
+        add_test(NAME gacui_timing_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-timing-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite timing
+                -TimeoutSeconds 120
+        )
+        set_tests_properties(gacui_timing_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;timing;workspace;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 135
+        )
         add_test(NAME gacui_workspace_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

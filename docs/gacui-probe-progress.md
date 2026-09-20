@@ -4,9 +4,11 @@
 
 This is an evidence tracker, not a declaration that the host probe or migration
 is complete. Historical baseline: `476a425ea` (`gacui: Connect asynchronous video
-sessions`). The current workspace increment, reviewed on 2026-09-21, integrates
-the subtitle editor and live video preview and has the narrow validation recorded
-below. It is separate from the baseline's historical results; later changes need
+sessions`). Workspace integration landed in `dafd23966`, following the shared GL
+edge correction in `ca65b657e`. The current timing increment, validated on
+2026-09-21, adds selected-row timing and frame snaps; its six-check dedicated
+smoke passed together with the existing GacUI/core suites. Historical workspace
+results and current validation are recorded separately below. Later changes need
 their own validation before updating a gate.
 
 The user-authored migration plan distinguishes three levels:
@@ -49,8 +51,8 @@ including platform and release obligations, remain unchecked.
 | 1. Build and empty host | Independent `AegisubGac`, host switches, pinned Lite runtime, native entry and skin; prior wx-free/core link-audit checks. | Repeat clean-dependency and dual-host audits when the dependency graph changes; actual non-Windows builds remain open. |
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, bounded runtime smoke. | Positive native-dialog interactions, shared cancellable background-runner service, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
-| 4. Editing and history | Shared `SubtitleHistory`; body text, bookmarks, Apply/Undo/Redo/Save, dirty guards and external-write protection. | Full IME acceptance, remaining ASS editing assistance, time/row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with live libass overlays, shared-history updates and active-line seek. | Two reported seek defects, audio/playback/time editing, active font-initialization and attachment-font replacement proofs, video input/tools/detachment, platform compatibility and recovery. |
+| 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
+| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with live libass overlays, shared-history updates and active-line seek; shared CFR/VFR snaps and timing-boundary pixels tested. | Two reported seek defects and physical-present caveat, audio/playback, active font-initialization and attachment-font replacement proofs, video input/tools/detachment, platform compatibility and recovery. |
 | 6. Tools and Automation | Existing core facilities and reusable CDB launcher; host snapshot hooks. | Ordinary dialogs, styles, export, script UI, commands/hotkeys, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
@@ -75,8 +77,12 @@ including platform and release obligations, remain unchecked.
 - [x] Re-run whole-archive core audit and the five core/facade/static C API/shared
   C API/provider-registry CTests for the workspace increment; the audit exited
   zero and all five CTests passed.
-- [ ] Complete final wx/shared-GL target rebuild and any needed post-change
-  regression runs. Keep clean-dependency/wx-free configuration audits current
+- [x] Complete the workspace increment's final wx/shared-GL rebuild and regression
+  checks: wx `Aegisub` built, 12/12 GacUI/core CTests passed, and the full C++ suite
+  passed. The current timing increment also rebuilt `Aegisub` and ran
+  `test-aegisub` successfully, followed by its dedicated timing smoke and the
+  existing GacUI/core tests (13/13).
+- [ ] Keep clean-dependency/wx-free configuration audits and affected tests current
   when their inputs change; an ordinary static link is not a dependency audit.
 - [ ] Finish shared background progress/cancellation facilities. Video opening
   currently has a dedicated runner and asynchronous track choice; that is not a
@@ -108,8 +114,13 @@ including platform and release obligations, remain unchecked.
 - [ ] Exercise equivalent editing sequences through actual wx and GacUI hosts,
   including old-row reference lifetime during commit/history restoration.
   Reusing a class plus unit tests is useful evidence, not complete UI parity.
-- [ ] Connect time fields, row insertion/deletion, sorting and script mutations
-  to the same history/selection/dirty contract.
+- [x] Validate exact Start/End fields, selected-row timing, CFR/VFR snaps and
+  atomic mixed text/timing Apply through shared history. The dedicated timing
+  smoke passed six named checks, including invalid/save/cancel preservation,
+  accepted-versus-queued frame selection, native undo suppression and actual
+  libass timing-boundary pixels. Physical presentation remains a separate caveat.
+- [ ] Connect row insertion/deletion, sorting and script mutations to the same
+  history/selection/dirty contract. Timing work does not complete these operations.
 - [ ] Accept real IME composition: start/update/commit/cancel, candidate placement,
   selection replacement, CJK and non-BMP input, focus transitions and shortcuts.
   Current tests call text/control APIs; correct Unicode text replacement does
@@ -233,7 +244,7 @@ show `RelWithDebInfo` results: six GacUI CTests passed, and `test-aegisub` ran
 video-session rerun contains 12 named process assertions. These are historical
 baseline evidence, not a claim that newer working-tree changes have been tested.
 
-### Current unified-workspace increment
+### Established unified-workspace increment
 
 `gacui_workspace_smoke` passed these seven checks with actual libass output and
 the combined editor/video controls:
@@ -278,6 +289,74 @@ Local records are under `build-dir/artifacts/gacui-workspace`. In the existing
 These results establish the stated workspace/renderer cases, not native slider
 clicks, the reported sustained Next behavior, active-font-initialization shutdown,
 attachment-font replacement, audio/timing, other platforms or full migration.
+
+### Established timing increment
+
+The implemented model/UI path now provides:
+
+- Exact `h:mm:ss.mmm` Start and End fields. `ParseEditorTime` bounds the input
+  before using the existing `AssCompat::ParseTime` and canonical `FormatTime`
+  round-trip; it does not add a separate time parser. The accepted range is
+  `0:00:00.000` through `596:31:23.647`. Abbreviated times, comma decimals, signs
+  and noncanonical component formatting are not accepted by these probe fields.
+- A combined Apply for active-row text and optional selected-row timing.
+  `SubtitleDocument::ApplyEdit` validates both before document mutation and
+  records one history entry. Timing-only operations reuse the same document and
+  selection authority; invalid ranges and unchanged values must not create edits.
+- Exact millisecond display, preserving an unchanged endpoint instead of
+  reparsing a rounded centisecond display. ASS saving still uses the existing
+  `LegacyRounding` output contract: values round to centiseconds, so very short
+  exact intervals can collapse at save. This increment does not silently change
+  saving to `FrameSafeProjection` or impose a ten-hour limit.
+- Start/End snap buttons using the session's accepted frame rather than a newer
+  queued seek target. The model reuses `Framerate::TimeAtFrame(START/END)`,
+  `ProjectAssTimeForStorage`, and `SnapSelectionToVideoRange` for CFR/VFR boundary
+  semantics, opposite-endpoint conflict adjustment and shared history.
+
+Here "displayed frame" currently means the frame accepted by the synchronous
+surface upload, not independently confirmed physical parent presentation.
+This distinction is material while GAC-VIDEO-002 is open; the timing controls do
+not by themselves prove the user is snapping to the picture visibly on screen.
+
+The final build of `gacui-timing-smoke` passed all six named assertions in
+`tests/smoke/gacui_timing_smoke.cpp`:
+
+1. `TimingModelAppliesSelectedRowsWithBookmarksHistoryAndSaveProjection`
+2. `TimingModelRejectsInvalidAndNoopWithoutMutatingHistory`
+3. `TimingModelSnapsCfrVfrBoundariesAndPreservesFrameIdentity`
+4. `TimingControlsValidateDraftsAndApplyTextAndTimingAsOneHistoryEntry`
+5. `TimingControlsSnapDisplayedFrameInsteadOfQueuedSeekTarget`
+6. `TimingControlsRenderFrameBoundariesAndPersistSnappedTiming`
+
+The timing assertions include malformed/overflow/reversed drafts, unchanged
+history, selected-versus-active row behavior, preservation across failed/cancelled
+replacement and close, exact untouched milliseconds, suppression of native time
+control undo stacks, one-step mixed-edit Undo/Redo, and saved/reloaded snapped
+times. Pixel checks require all RGB bytes to be zero outside the subtitle range.
+The queued-seek test withholds UI dispatch until a real decoder completion is
+queued, then confirms the accepted frame is still the snap source.
+
+Final timing-increment records are under `build-dir/artifacts/gacui-timing`, all
+using the existing `RelWithDebInfo` configuration:
+
+- `build-verified.log`: `AegisubGac`, `AegisubGacVideoProbe`, and all seven GacUI
+  smoke executables built successfully.
+- `tests-verified.log`: all eight GacUI CTests and five core CTests passed (13/13),
+  including the strengthened timing smoke source, not an earlier binary.
+- `build-core.log` and `full-cpp.result.txt`: wx `Aegisub` built and the full
+  `test-aegisub` run completed with 2,626 tests total, 2,590 passed, 36 existing
+  skips and no failures. Exit code was zero, timeout false, with a 300-second
+  total deadline.
+- Changed C++ files completed clang-tidy with exit zero and no newly introduced
+  `modernize-` or `performance-` warnings; existing diagnostics remain. Final
+  records include `tidy-editor-final.log`, `tidy-final.log`,
+  `tidy-test-final.log` and the subtitle-model analysis record.
+
+The timing CTest uses a 120-second process-tree deadline and a 135-second CTest
+deadline. It runs on an isolated desktop through owned controls/framework APIs,
+without global mouse/keyboard input, focus theft or desktop switching. These
+results close only the narrow timing gate, not either user-reported video defect,
+audio/playback, other platforms or the complete host-migration goal.
 
 Before declaring completion:
 

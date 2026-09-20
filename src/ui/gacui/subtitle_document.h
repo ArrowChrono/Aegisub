@@ -10,12 +10,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 class AssDialogue;
 class AssFile;
+namespace agi::vfr {
+class Framerate;
+}
 
 namespace aegisub::gacui {
 
@@ -57,6 +62,7 @@ class SubtitleDocument {
 	void RebuildRows();
 	void RestoreBookmark(SubtitleHistoryBookmark const& bookmark);
 	bool RestoreHistory(bool redo);
+	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description);
 
 	public:
 	static constexpr int MaxWindowRows = 512;
@@ -102,6 +108,16 @@ class SubtitleDocument {
 	// Before/after offsets refer to committed, normalized text (physical line
 	// breaks in the draft count as two UTF-16 units after conversion to ASS \N).
 	bool ApplyText(std::string const& text, SubtitleTextSelection const& before = {}, SubtitleTextSelection const& after = {});
+	// One transaction for the active text draft and an optional selected-row
+	// timing draft. Validation of both precedes any document mutation.
+	bool ApplyEdit(std::string const& text, SubtitleTextSelection const& before,
+				   SubtitleTextSelection const& after,
+				   std::optional<std::pair<std::int64_t, std::int64_t>> timing = {});
+	// Timing applies to the selected rows, even when the active row is outside
+	// that selection. Invalid inputs throw before changing history or content;
+	// an empty selection or unchanged timing returns false.
+	bool ApplyTiming(std::int64_t start_ms, std::int64_t end_ms);
+	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

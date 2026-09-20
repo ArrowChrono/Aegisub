@@ -204,6 +204,8 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	else
 		message = "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
 	activity->SetText(ToGac(message));
+	if (on_state_changed)
+		on_state_changed();
 }
 
 void VideoWindow::Open() {
@@ -247,6 +249,7 @@ void VideoWindow::SeekTime(int milliseconds) {
 void VideoWindow::SetSubtitles(AssFile const *file) { session->SetSubtitles(file); }
 
 void VideoWindow::SetOpenedCallback(std::function<void()> callback) { on_opened = std::move(callback); }
+void VideoWindow::SetStateChangedCallback(std::function<void()> callback) { on_state_changed = std::move(callback); }
 
 CompositedVideoSurfaceSnapshot VideoWindow::DebugSurfaceSnapshot() const { return surface->DebugSnapshot(); }
 

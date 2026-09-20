@@ -142,8 +142,15 @@ reach GL only on the UI thread. New document content invalidates queued old
 overlay packets, and video replacement uses the latest owned subtitle snapshot.
 Clearing subtitles is an empty snapshot, not a new independent rendering path.
 
-This is not yet audio playback, time-field editing, full timed video playback or
-project persistence. Shutdown during a deliberately held active font initialization
+The workspace also has exact-millisecond Start/End fields and selected-row frame
+snapping. Text and timing drafts apply as one shared-history edit; snapping uses
+the accepted surface frame and shared CFR/VFR boundary rules, never the pending
+seek target. An accepted upload is not proof of physical parent presentation:
+the sustained-Next report below remains relevant to final visual acceptance.
+Timing input and output-level evidence are tracked in `gacui-probe-progress.md`.
+
+This is not yet audio playback, full timed video playback or project persistence.
+Shutdown during a deliberately held active font initialization
 and replacement of attachment-font sets still need specific proof; ordinary
 close/reopen and queued-callback tests do not establish those cases.
 Compatibility paths and device/session recovery remain separate work and must

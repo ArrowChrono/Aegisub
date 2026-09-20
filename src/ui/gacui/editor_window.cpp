@@ -1,11 +1,15 @@
 #include "editor_window.h"
 
+#include "ass_compat.h"
+#include "ass_dialogue.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
 #include "ui_services.h"
 
 #include <libaegisub/fs.h>
+#include <libaegisub/exception.h>
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/vfr.h>
 
 #include <algorithm>
 #include <utility>
@@ -26,6 +30,16 @@ std::string ToUtf8(vl::WString const& text) {
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
 
+int ParseEditorTime(vl::WString const& value) {
+	auto text = ToUtf8(value);
+	int milliseconds = 0;
+	// Bound the compatibility parser before calling it, then require its exact
+	// millisecond format. This rejects signs, overflow and normalized components.
+	if (text.size() < 11 || text.size() > 13 || text[text.size() - 4] != '.' ||
+		!AssCompat::ParseTime(text, milliseconds) || AssCompat::FormatTime(milliseconds, true) != text)
+		throw agi::InvalidInputException("Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647");
+	return milliseconds;
+}
 }
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
@@ -46,12 +60,15 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 ButtonSpec{.action = EditorAction::Undo, .text = L"Undo", .x = 291, .width = 75},
 			 ButtonSpec{.action = EditorAction::Redo, .text = L"Redo", .x = 374, .width = 75},
 			 ButtonSpec{.action = EditorAction::CancelLoad, .text = L"Cancel load", .x = 457, .width = 115},
-			 ButtonSpec{.action = EditorAction::Apply, .text = L"Apply current text", .x = 12, .width = 160},
-			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard draft", .x = 180, .width = 125}}) {
+			 ButtonSpec{.action = EditorAction::Apply, .text = L"Apply text + timing", .x = 12, .width = 160},
+			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard draft", .x = 180, .width = 125},
+			 ButtonSpec{.action = EditorAction::SnapStart, .text = L"Start = displayed frame", .x = 313, .width = 190},
+			 ButtonSpec{.action = EditorAction::SnapEnd, .text = L"End = displayed frame", .x = 511, .width = 185}}) {
 		auto button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
-		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
+		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard ||
+			spec.action == EditorAction::SnapStart || spec.action == EditorAction::SnapEnd)
 			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 174));
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
@@ -67,8 +84,25 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
 	this->container.AddChild(editor);
+	auto make_time_editor = [&](wchar_t const *label_text, int x) {
+		auto *label = new GuiLabel(theme::ThemeName::Label);
+		label->SetText(label_text);
+		label->GetBoundsComposition()->SetAlignmentToParent(Margin(x, -1, -1, 214));
+		this->container.AddChild(label);
+		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
+		control->GetBoundsComposition()->SetAlignmentToParent(Margin(x + 46, -1, -1, 212));
+		control->GetBoundsComposition()->SetPreferredMinSize(Size(150, 28));
+		this->container.AddChild(control);
+		return control;
+	};
+	start_editor = make_time_editor(L"Start", 12);
+	end_editor = make_time_editor(L"End", 220);
+	auto *timing_label = new GuiLabel(theme::ThemeName::Label);
+	timing_label->SetText(L"h:mm:ss.mmm | Timing applies to selected rows");
+	timing_label->GetBoundsComposition()->SetAlignmentToParent(Margin(430, -1, 12, 214));
+	this->container.AddChild(timing_label);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
-	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 216));
+	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 250));
 	this->container.AddChild(grid);
 
 	Listen(GetButton(EditorAction::Open)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Open(); }); });
@@ -79,13 +113,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(GetButton(EditorAction::Undo)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Undo(); }); });
 	Listen(GetButton(EditorAction::Redo)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Redo(); }); });
 	Listen(GetButton(EditorAction::CancelLoad)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelLoad(); });
-	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-		if (!updating_editor) {
-			draft = ToUtf8(editor->GetText()) != this->document.ActiveText();
-			activity = {};
-			RefreshState();
-		}
-	});
+	Listen(GetButton(EditorAction::SnapStart)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SnapTiming(true); }); });
+	Listen(GetButton(EditorAction::SnapEnd)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SnapTiming(false); }); });
+	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
+	Listen(editor->TextChanged, changed);
+	Listen(start_editor->TextChanged, changed);
+	Listen(end_editor->TextChanged, changed);
 	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (!updating_editor && !draft && !this->loader.IsLoading()) {
 			before_selection = CaptureTextSelection();
@@ -95,6 +128,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// GacUI records a local step after TextChanged. Clear it after PushStep's
 	// notification instead; ClearUndoRedo itself does not raise this event.
 	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { editor->ClearUndoRedo(); });
+	Listen(start_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { start_editor->ClearUndoRedo(); });
+	Listen(end_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { end_editor->ClearUndoRedo(); });
 	Listen(window.GetBoundsComposition()->GetEventReceiver()->previewKey,
 		   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) { RunAction([&] { OnKey(args); }); });
 	Listen(window.WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
@@ -117,7 +152,7 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 		action();
 	}
 	catch (...) {
-		activity = L"Operation failed; unsaved text is retained.";
+		activity = L"Operation failed; unsaved text and timing are retained.";
 		RefreshState();
 		report_error(std::current_exception());
 	}
@@ -136,6 +171,9 @@ void EditorWindow::RefreshState() {
 	GetButton(EditorAction::CancelLoad)->SetEnabled(loading && !cancel_requested);
 	grid->SetEnabled(!loading && !draft);
 	editor->SetEnabled(!loading && document.ActiveRow() >= 0);
+	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
+	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
+	RefreshVideoState();
 	auto name = document.Path().empty() ? vl::WString(L"No document") : vl::WString(document.Path().filename().c_str());
 	window.SetText(L"AegisubGac | " + name + ((draft || document.IsModified()) ? L" *" : L""));
 	if (loading)
@@ -143,7 +181,7 @@ void EditorWindow::RefreshState() {
 	else if (draft)
 		status->SetText(L"Unapplied draft: Apply (Ctrl+Enter) or Discard before navigating or using Undo/Redo.");
 	else
-		status->SetText(activity.Length() ? activity : L"Edit full current text, then Apply (Ctrl+Enter). Undo/Redo use document history.");
+		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply (Ctrl+Enter). Undo/Redo use document history.");
 	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + (document.IsModified() ? L" | Modified" : L" | Saved") + (draft ? L" + draft" : L""));
 }
 
@@ -173,9 +211,49 @@ void EditorWindow::LoadEditor() {
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 	// Grid projection strings are bounded; the editor must never use them.
 	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
+	auto const *line = document.ActiveLine();
+	start_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)) : vl::WString{});
+	end_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)) : vl::WString{});
 	draft = false;
+	timing_draft = false;
 	before_selection = document.TextSelection();
 	RestoreTextSelection(before_selection);
+}
+
+void EditorWindow::UpdateDraft() {
+	if (updating_editor)
+		return;
+	auto const *line = document.ActiveLine();
+	timing_draft = line && (ToUtf8(start_editor->GetText()) != AssCompat::FormatTime(line->Start.GetMillisecond(), true) ||
+							ToUtf8(end_editor->GetText()) != AssCompat::FormatTime(line->End.GetMillisecond(), true));
+	draft = timing_draft || ToUtf8(editor->GetText()) != document.ActiveText();
+	activity = {};
+	RefreshState();
+}
+
+void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback) {
+	displayed_video = std::move(callback);
+	RefreshVideoState();
+}
+
+void EditorWindow::RefreshVideoState() {
+	auto frame = displayed_video ? displayed_video() : std::nullopt;
+	bool enabled = !loader.IsLoading() && !draft && !document.SelectedRows().empty() &&
+				   frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
+	GetButton(EditorAction::SnapStart)->SetEnabled(enabled);
+	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled);
+}
+
+bool EditorWindow::SnapTiming(bool set_start) {
+	if (loader.IsLoading() || draft)
+		return false;
+	auto frame = displayed_video ? displayed_video() : std::nullopt;
+	if (!frame || !frame->timecodes)
+		return false;
+	auto changed = document.SnapTimingToVideo(frame->frame, *frame->timecodes, set_start);
+	if (changed)
+		RefreshRows(false);
+	return changed;
 }
 
 void EditorWindow::SelectionChanged() {
@@ -196,7 +274,10 @@ void EditorWindow::RefreshRows(bool ensure_active_visible) {
 bool EditorWindow::ApplyDraft() {
 	if (!draft)
 		return false;
-	auto changed = document.ApplyText(ToUtf8(editor->GetText()), before_selection, CaptureTextSelection());
+	std::optional<std::pair<std::int64_t, std::int64_t>> timing;
+	if (timing_draft)
+		timing = {ParseEditorTime(start_editor->GetText()), ParseEditorTime(end_editor->GetText())};
+	auto changed = document.ApplyEdit(ToUtf8(editor->GetText()), before_selection, CaptureTextSelection(), timing);
 	RefreshRows(false);
 	return changed;
 }
@@ -257,7 +338,7 @@ bool EditorWindow::ConfirmDiscardChanges(bool allow_save_while_loading) {
 	if (!draft && !document.IsModified())
 		return true;
 	auto answer = interactions->Request({.title = "Unsaved subtitle changes",
-										 .message = "Save your subtitle changes, including any unapplied current-text draft?\nYes: Save. No: Discard. Cancel: Keep editing.",
+										 .message = "Save your subtitle changes, including unapplied text and timing?\nYes: Save. No: Discard. Cancel: Keep editing.",
 										 .buttons = agi::InteractionButtons::YesNoCancel,
 										 .icon = agi::InteractionIcon::Warning});
 	if (answer == agi::InteractionResult::Yes)

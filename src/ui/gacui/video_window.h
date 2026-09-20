@@ -48,6 +48,7 @@ class VideoWindow {
 	bool updating_seek = false;
 	bool opening = false;
 	std::function<void()> on_opened;
+	std::function<void()> on_state_changed;
 	std::uint64_t accepted_frames = 0;
 
 	template <typename Event, typename Callback>
@@ -77,6 +78,7 @@ class VideoWindow {
 	void SeekTime(int milliseconds);
 	void SetSubtitles(AssFile const *file);
 	void SetOpenedCallback(std::function<void()> callback);
+	void SetStateChangedCallback(std::function<void()> callback);
 	// Diagnostics read the retained surface, without submitting another frame.
 	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;

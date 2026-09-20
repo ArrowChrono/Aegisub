@@ -3,7 +3,9 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_io_core.h"
+#include "ass_time_projection.h"
 #include "presentation/subtitle_grid_projection.h"
+#include "subtitle_timing_ops.h"
 
 #include <libaegisub/exception.h>
 #include <libaegisub/file_mapping.h>
@@ -17,6 +19,7 @@
 #include <array>
 #include <filesystem>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -63,6 +66,11 @@ std::string NormalizeDialogueText(std::string_view text) {
 			normalized += character;
 	}
 	return normalized;
+}
+
+void ValidateTimingRange(std::int64_t start_ms, std::int64_t end_ms) {
+	if (start_ms < 0 || end_ms < start_ms || end_ms > std::numeric_limits<int>::max())
+		throw agi::InvalidInputException("Subtitle timing must be a nonnegative, ordered range of 32-bit milliseconds");
 }
 
 struct StagingFile {
@@ -224,29 +232,104 @@ void SubtitleDocument::EnsureHistory() {
 }
 
 bool SubtitleDocument::ApplyText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after) {
+	return ApplyEdit(text, before, after);
+}
+
+bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection const& before,
+								 SubtitleTextSelection const& after, std::optional<std::pair<std::int64_t, std::int64_t>> timing) {
+	if (timing)
+		ValidateTimingRange(timing->first, timing->second);
 	if (active_row < 0)
 		return false;
 	auto normalized = NormalizeDialogueText(text);
-	if (normalized == ActiveText()) {
+	bool const text_changed = normalized != ActiveText();
+	std::set<AssDialogue *> selection;
+	std::vector<AssDialogue const *> changed;
+	if (timing) {
+		for (int row : selected_rows) {
+			auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+			selection.insert(line);
+			if (line->Start.GetMillisecond() != timing->first || line->End.GetMillisecond() != timing->second)
+				changed.push_back(line);
+		}
+	}
+	bool const time_changed = !changed.empty();
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (text_changed && std::ranges::find(changed, active) == changed.end())
+		changed.push_back(active);
+	if (changed.empty()) {
 		SetTextSelection(after);
 		return false;
 	}
+
 	text_selection = before;
 	EnsureHistory();
 	UpdateHistoryBookmark();
-
-	// Projection borrows const pointers, but this row belongs to our mutable
-	// AssFile and this is the only document text mutation entry point.
-	auto& line = const_cast<AssDialogue&>(*rows[static_cast<std::size_t>(active_row)]);
-	line.Text = std::move(normalized);
+	if (text_changed)
+		active->Text = std::move(normalized);
+	if (time_changed)
+		subtitle_timing_ops::ApplyTimeRangeToSelection(selection, static_cast<int>(timing->first), static_cast<int>(timing->second));
 	text_selection = after;
-	std::string const description = "edit subtitle text";
-	file->Commit(description, AssFile::COMMIT_DIAG_TEXT, -1, &line);
+	int const type = (text_changed ? AssFile::COMMIT_DIAG_TEXT : 0) | (time_changed ? AssFile::COMMIT_DIAG_TIME : 0);
+	RecordChange(changed, type, text_changed ? (time_changed ? "edit subtitle text and timing" : "edit subtitle text") : "edit subtitle timing");
+	return true;
+}
+
+void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description) {
+	auto *single = changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr;
+	file->Commit(description, type, -1, single, changed);
 	int commit = -1;
-	AssDialogue const *changed[] = {&line};
-	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = &line, .type = AssFile::COMMIT_DIAG_TEXT, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
+	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
 	++revision;
 	content_changed();
+}
+
+bool SubtitleDocument::ApplyTiming(std::int64_t start_ms, std::int64_t end_ms) {
+	ValidateTimingRange(start_ms, end_ms);
+
+	std::set<AssDialogue *> selection;
+	std::vector<AssDialogue const *> changed;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		selection.insert(line);
+		if (line->Start.GetMillisecond() != start_ms || line->End.GetMillisecond() != end_ms)
+			changed.push_back(line);
+	}
+	if (changed.empty())
+		return false;
+
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	subtitle_timing_ops::ApplyTimeRangeToSelection(selection, static_cast<int>(start_ms), static_cast<int>(end_ms));
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing");
+	return true;
+}
+
+bool SubtitleDocument::SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start) {
+	if (frame < 0 || frame == std::numeric_limits<int>::max() || !fps.IsLoaded())
+		throw agi::InvalidInputException("Snapping subtitle timing requires a valid video frame and timecodes");
+	int const start = ProjectAssTimeForStorage(fps.TimeAtFrame(frame, agi::vfr::START), AssStorageTimeBoundary::Start, &fps);
+	int const end = ProjectAssTimeForStorage(fps.TimeAtFrame(frame, agi::vfr::END), AssStorageTimeBoundary::End, &fps);
+
+	std::set<AssDialogue *> selection;
+	std::vector<AssDialogue const *> changed;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		selection.insert(line);
+		// Match the shared operation's opposite-boundary adjustment when the
+		// chosen frame lies outside the line, but avoid recording a no-op.
+		bool const changes_start = (set_start || line->Start > start) && line->Start.GetMillisecond() != start;
+		bool const changes_end = (!set_start || line->End < end) && line->End.GetMillisecond() != end;
+		if (changes_start || changes_end)
+			changed.push_back(line);
+	}
+	if (changed.empty())
+		return false;
+
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	subtitle_timing_ops::SnapSelectionToVideoRange(selection, start, end, set_start);
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing");
 	return true;
 }
 
