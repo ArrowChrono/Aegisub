@@ -669,7 +669,6 @@ set(AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES
 )
 
 set(AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES
-    src/app_process_config.cpp
     src/app_runtime.cpp
     src/automation_runtime_profile.cpp
     ${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES}
@@ -697,8 +696,6 @@ set(AEGISUB_GUI_BOOTSTRAP_WX_HOST_SOURCES
 )
 
 set(AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES
-    ${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}
-    ${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}
     src/app_launch_plan.cpp
     src/automation_command_executor.cpp
     src/automation_process_supervisor.cpp
@@ -1176,6 +1173,29 @@ set_source_files_properties(libaegisub/common/native_library.cpp PROPERTIES
 )
 aegisub_stage_libass_runtime(aegisub_core_c_api)
 
+add_library(aegisub_app_runtime STATIC
+    ${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}
+    ${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}
+    src/perf_trace.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.cpp"
+)
+add_dependencies(aegisub_app_runtime aegisub_generated_resources)
+target_compile_features(aegisub_app_runtime PUBLIC cxx_std_20)
+target_compile_definitions(aegisub_app_runtime PRIVATE CMAKE_BUILD)
+target_include_directories(aegisub_app_runtime PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor"
+)
+target_link_libraries(aegisub_app_runtime PUBLIC aegisub_core PRIVATE "Boost::locale")
+if(WIN32)
+    target_link_libraries(aegisub_app_runtime PRIVATE Psapi)
+endif()
+if(APPLE)
+    target_compile_options(aegisub_app_runtime PRIVATE -include "${PROJECT_SOURCE_DIR}/libaegisub/lagi_pre.h")
+else()
+    target_precompile_headers(aegisub_app_runtime PRIVATE "libaegisub/lagi_pre.h")
+endif()
+
 if(AEGISUB_BUILD_WX_HOST)
 ## Existing wxWidgets host
 add_executable(Aegisub WIN32
@@ -1204,7 +1224,6 @@ add_executable(Aegisub WIN32
     src/command/video.cpp
     src/command/vis_tool.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.cpp"
-    "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.cpp"
     src/libresrc/libresrc.cpp
     src/dialog_about.cpp
     src/dialog_align.cpp
@@ -1271,7 +1290,6 @@ add_executable(Aegisub WIN32
     src/main.cpp
     src/menu.cpp
     src/pen.cpp
-    src/perf_trace.cpp
     src/persist_location.cpp
     src/preferences.cpp
     src/preferences_base.cpp
@@ -1428,7 +1446,7 @@ if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
 endif()
 # aegisub_core carries the framework-agnostic core (PUBLIC libaegisub + boost/...).
 # libass is runtime-loaded (headers via BUILD_INTERFACE only); see aegisub_stage_libass_runtime.
-target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_core aegisub_features luajit CLI11::CLI11)
+target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_features luajit CLI11::CLI11)
 if(WITH_DISCORD_PRESENCE)
     add_library(aegisub_discord_presence STATIC
         src/discord_presence_model.cpp

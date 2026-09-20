@@ -1102,8 +1102,6 @@ TEST(host_boundary_policy, shared_headless_entry_bootstrap_sources_live_in_named
 		"src/app_entry.cpp",
 	};
 	std::set<std::string> const expected_headless_entry_bootstrap_entries = {
-		"${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}",
-		"${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}",
 		"src/app_launch_plan.cpp",
 		"src/automation_command_executor.cpp",
 		"src/automation_process_supervisor.cpp",
@@ -1134,7 +1132,6 @@ TEST(host_boundary_policy, shared_runtime_common_init_sources_live_in_named_cmak
 
 	std::set<std::string> const expected_sources = {
 		"${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SUPPORT_SOURCES}",
-		"src/app_process_config.cpp",
 		"src/app_runtime.cpp",
 		"src/automation_runtime_profile.cpp",
 	};
@@ -1146,6 +1143,30 @@ TEST(host_boundary_policy, shared_runtime_common_init_sources_live_in_named_cmak
 	EXPECT_EQ(expected_sources, sources);
 	EXPECT_FALSE(support_expansion_hits.empty());
 	EXPECT_FALSE(expansion_hits.empty());
+}
+
+TEST(host_boundary_policy, shared_app_runtime_is_compiled_once_and_linked_by_both_hosts) {
+	auto const root = ProjectRoot();
+	auto const cmake_lists = root / "CMakeLists.txt";
+	auto const gacui_lists = root / "src" / "ui" / "gacui" / "CMakeLists.txt";
+	auto const core_sources = ReadNamedCMakeSetEntries(cmake_lists, "AEGISUB_CORE_SOURCES");
+
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists, "add_library(aegisub_app_runtime STATIC").size());
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}").size());
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists, "${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}").size());
+	EXPECT_NE(core_sources.end(), core_sources.find("src/app_process_config.cpp"));
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists,
+								  "target_link_libraries(aegisub_app_runtime PUBLIC aegisub_core PRIVATE \"Boost::locale\")")
+					  .size());
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists,
+								  "target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_features luajit CLI11::CLI11)")
+					  .size());
+	EXPECT_EQ(1u, FindLiteralHits(gacui_lists,
+								  "target_link_libraries(aegisub_gacui_host PUBLIC aegisub_app_runtime aegisub_gacui_runtime)")
+					  .size());
+	EXPECT_EQ(1u, FindLiteralHits(gacui_lists,
+								  "target_link_libraries(AegisubGac PRIVATE aegisub_gacui_host)")
+					  .size());
 }
 
 TEST(host_boundary_policy, shared_runtime_common_init_support_sources_live_in_named_cmake_pack) {
@@ -2412,10 +2433,12 @@ TEST(host_boundary_policy, gui_runtime_and_bootstrap_host_headers_stay_localized
 	std::set<std::string> const expected_runtime_process_host_includers = {
 		"src/app_runtime.h",
 		"src/gui_wx_runtime_host.h",
+		"src/wx_runtime_facilities.h",
 	};
 	std::set<std::string> const expected_runtime_optional_facility_host_includers = {
 		"src/app_runtime.h",
 		"src/gui_wx_runtime_host.h",
+		"src/wx_runtime_facilities.h",
 	};
 	std::set<std::string> const expected_locale_host_includers = {
 		"src/gui_wx_runtime_entry_host.cpp",
@@ -2479,6 +2502,7 @@ TEST(host_boundary_policy, explicit_wx_surface_inventory_stays_current) {
 		"src/wx_message_box_ui_services.h",
 		"src/wx_audio_controller_power_host.cpp",
 		"src/wx_single_choice_dialog.h",
+		"src/wx_runtime_facilities.h",
 		"src/wx_translation_service.cpp",
 		"src/wx_translation_service.h",
 	};

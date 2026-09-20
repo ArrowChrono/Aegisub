@@ -28,6 +28,7 @@
 #include "options.h"
 #include "threaded_ui_timer.h"
 #include "ui_services.h"
+#include "wx_runtime_facilities.h"
 
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/cajun/writer.h>
@@ -160,6 +161,8 @@ public:
 			options.warm_subtitles_provider_font_cache = false;
 			options.register_export_filters = false;
 			options.install_png_handler = false;
+			options.process_host = BuildWxRuntimeProcessHost();
+			options.optional_facility_host = BuildWxRuntimeOptionalFacilityHost();
 			options.bootstrap_ui_host.notification_sink = &notification_sink;
 			if (!runtime.Initialize(std::move(options), error))
 				return false;

@@ -78,7 +78,6 @@ if(GTEST_FOUND)
         src/headless_service_output.cpp
         src/automation_command_executor.cpp
         src/auto4_lua_assfile.cpp
-        src/automation_runtime_profile.cpp
         src/automation_scenario.cpp
         src/automation_scenario_runner.cpp
         src/automation/automation_breakpoint_store.cpp
@@ -142,7 +141,6 @@ if(GTEST_FOUND)
         src/pgs_sup_packet_stream.cpp
         libaegisub/common/native_library.cpp
         src/numeric_utils.cpp
-        src/perf_trace.cpp
         src/resample_dialog_policy.cpp
         src/resolution_resampler.cpp
         src/single_choice_layout.cpp
@@ -625,7 +623,7 @@ if(GTEST_FOUND)
         message(STATUS
             "gtest-run reuses ${_aegisub_test_production_source_count} Aegisub production objects")
     endif()
-    target_link_libraries(gtest-run PRIVATE aegisub_core aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" aegisub_wx_host_dependencies)
+    target_link_libraries(gtest-run PRIVATE aegisub_app_runtime aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" aegisub_wx_host_dependencies)
     target_include_directories(gtest-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
     target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/vendor")
     aegisub_enable_highway(gtest-run)

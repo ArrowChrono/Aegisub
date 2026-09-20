@@ -208,8 +208,8 @@ bool IsCategoryEnabled(Category category);
 bool ShouldSampleVideoMemory(bool force = false);
 agi::fs::path GetSessionDirectory();
 
-void Initialize(std::string const& build_label = {});
-void InitializeAt(agi::fs::path const& session_dir, std::string const& build_label = {}, std::string const& source_tag = {});
+void Initialize(std::string const& build_label = {}, std::string const& platform_description = {});
+void InitializeAt(agi::fs::path const& session_dir, std::string const& build_label = {}, std::string const& source_tag = {}, std::string const& platform_description = {});
 void Shutdown();
 
 void ResetAudioUiTimerInterval();

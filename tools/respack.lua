@@ -39,7 +39,8 @@ local out_h = try_open(arg[3], 'w')
 
 local path = arg[1]:match'(.*/).*' or ''
 
-out_cpp:write('#include "libresrc.h"\n')
+local header_name = arg[3]:gsub('\\', '/'):match('[^/]+$')
+out_cpp:write('#include "' .. header_name .. '"\n')
 out_h:write('#include <cstddef>\n\n')
 
 for line in manifest:lines() do

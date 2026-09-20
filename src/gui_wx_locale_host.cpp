@@ -18,6 +18,7 @@
 #include "aegisublocale_compat.h"
 #include "compat.h"
 #include "options.h"
+#include "wx_translation_service.h"
 
 #include <libaegisub/path.h>
 
@@ -71,6 +72,9 @@ RuntimeLocaleHost BuildGuiWxRuntimeLocaleHost() {
 			translations->SetLanguage(to_wx(language));
 			translations->AddCatalog(wxString::FromUTF8(AEGISUB_CATALOG));
 			translations->AddStdCatalog();
+			static WxTranslationService translation_service;
+			TranslationContext::SetDefault(&translation_service);
+			TranslationContext::Set(&translation_service);
 		},
 		[](std::string const& language) {
 			if (language == "en_US")

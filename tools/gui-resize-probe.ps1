@@ -122,7 +122,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     static extern int CreateProcessW(string application, [In, Out] char[] commandLine, IntPtr processSecurity, IntPtr threadSecurity,
         int inheritHandles, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInfo process);
-    [DllImport("kernel32.dll", ExactSpelling = true)] static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)] static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)] static extern int GetExitCodeProcess(SafeWaitHandle process, out uint exitCode);
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     static extern int EnumDesktopWindows(DesktopHandle desktop, EnumWindowProc callback, IntPtr argument);
@@ -387,6 +387,16 @@ public sealed class ResizeProbeDesktop : IDisposable {
         if (GetExitCodeProcess(processHandle, out exitCode) == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "GetExitCodeProcess failed");
         if (exitCode != 0) throw new InvalidOperationException("Aegisub exit code: " + exitCode);
+    }
+    public int WaitForExit(int timeoutMilliseconds) {
+        if (timeoutMilliseconds < 0) throw new ArgumentOutOfRangeException(nameof(timeoutMilliseconds));
+        uint wait = WaitForSingleObject(processHandle, (uint)timeoutMilliseconds);
+        if (wait == 258) throw new TimeoutException("The isolated process did not finish before its deadline");
+        if (wait != 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Waiting for the isolated process failed");
+        uint exitCode;
+        if (GetExitCodeProcess(processHandle, out exitCode) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetExitCodeProcess failed");
+        return unchecked((int)exitCode);
     }
     public void Dispose() {
         try {

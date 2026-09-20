@@ -25,6 +25,7 @@ add_custom_target(run-aegisub-cli-help-smoke
 )
 endif()
 
+
 if(WIN32)
     if(AEGISUB_BUILD_WX_HOST)
         add_custom_target(run-aegisub-fontcollector-smoke
@@ -735,4 +736,29 @@ if(BUILD_TESTING)
             aegisub_plugin_bridge_smoke 300 "smoke;bridge;native;process")
     endif()
 
+endif()
+
+if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
+    add_executable(gacui-runtime-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_runtime_smoke.cpp
+    )
+    target_compile_features(gacui-runtime-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-runtime-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-runtime-smoke PRIVATE aegisub_gacui_host)
+    if(BUILD_TESTING)
+        find_program(AEGISUB_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
+        add_test(NAME gacui_runtime_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-runtime-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -TimeoutSeconds 60
+        )
+        set_tests_properties(gacui_runtime_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;runtime;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 75
+        )
+    endif()
 endif()

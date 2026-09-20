@@ -2,53 +2,37 @@
 
 #include "app_runtime.h"
 
-#include "auto4_base.h"
-#include "auto4_lua_factory.h"
-#include "automation/engine/automation_engine_registry.h"
 #include "automation/automation_debug_service.h"
-#ifdef WITH_PLUGIN_BRIDGE
-#include "coreclr/dotnet_automation_engine.h"
-#endif
-#include "export_fixstyle.h"
-#include "export_framerate.h"
 #include "options.h"
 #include "subtitles_provider_libass.h"
 
 #include <libaegisub/exception.h>
-#include <libaegisub/make_unique.h>
-#include <libaegisub/path.h>
-
-#include <utility>
+#include <cstdio>
+#include <exception>
 
 void InitializeRuntimeOptionalFacilities(AppRuntimeInitOptions const& options) {
 	if (options.register_automation_script_factory) {
-		if (!Automation4::AutomationEngineRegistry::FindEngine("Lua"))
-			Automation4::AutomationEngineRegistry::Register(agi::make_unique<Automation4::LuaAutomationEngine>());
-#ifdef WITH_PLUGIN_BRIDGE
-		if (!Automation4::AutomationEngineRegistry::FindEngine("Plugin Bridge"))
-			Automation4::AutomationEngineRegistry::Register(agi::make_unique<Automation4::DotNetAutomationEngine>());
-#endif
+		if (!options.optional_facility_host.register_automation_script_factory)
+			throw agi::InternalError("AppRuntime requested an automation script factory without a host hook.");
+		options.optional_facility_host.register_automation_script_factory();
 	}
 
 	if (options.warm_subtitles_provider_font_cache)
 		libass::CacheFonts();
 
 	if (options.create_global_script_manager) {
-		auto managed_plugin_root = agi::fs::path();
-#ifdef WITH_PLUGIN_BRIDGE
-		managed_plugin_root = config::path->Decode("?user/managed-plugins");
-#endif
-		config::global_scripts = new Automation4::AutoloadScriptManager(
-			OPT_GET("Path/Automation/Autoload")->GetString(),
-			std::move(managed_plugin_root));
+		if (!options.optional_facility_host.create_global_script_manager || !options.optional_facility_host.cleanup_global_script_manager)
+			throw agi::InternalError("AppRuntime requested global scripts without initialization and cleanup host hooks.");
+		options.optional_facility_host.create_global_script_manager();
 	}
 
 	if (options.shell_mode == RuntimeShellMode::Gui && !config::automation_debug_service)
 		config::automation_debug_service = new Automation4::AutomationDebugService();
 
 	if (options.register_export_filters) {
-		AssExportFilterChain::Register(agi::make_unique<AssFixStylesFilter>());
-		AssExportFilterChain::Register(agi::make_unique<AssTransformFramerateFilter>());
+		if (!options.optional_facility_host.register_export_filters || !options.optional_facility_host.clear_export_filters)
+			throw agi::InternalError("AppRuntime requested export filters without registration and cleanup host hooks.");
+		options.optional_facility_host.register_export_filters();
 	}
 
 	if (options.optional_facility_host.register_subtitle_format_extensions)
@@ -61,21 +45,31 @@ void InitializeRuntimeOptionalFacilities(AppRuntimeInitOptions const& options) {
 	}
 }
 
-void CleanupRuntimeOptionalFacilities() {
-	if (config::global_scripts) {
-		delete config::global_scripts;
-		config::global_scripts = nullptr;
+void RunRuntimeHostCleanup(std::function<void()> const& cleanup, char const *facility) noexcept {
+	try {
+		if (cleanup)
+			cleanup();
 	}
+	catch (std::exception const& error) {
+		std::fprintf(stderr, "AppRuntime cleanup failed (%s): %s\n", facility, error.what());
+	}
+	catch (...) {
+		std::fprintf(stderr, "AppRuntime cleanup failed (%s): unknown exception\n", facility);
+	}
+}
+
+void CleanupRuntimeOptionalFacilities(AppRuntimeInitOptions const& options) {
+	if (options.create_global_script_manager)
+		RunRuntimeHostCleanup(options.optional_facility_host.cleanup_global_script_manager, "global scripts");
 
 	if (config::automation_debug_service) {
 		delete config::automation_debug_service;
 		config::automation_debug_service = nullptr;
 	}
-	AssExportFilterChain::Clear();
+	if (options.register_export_filters)
+		RunRuntimeHostCleanup(options.optional_facility_host.clear_export_filters, "export filters");
 }
 
-void ShutdownRuntimeApplicationServices() {
-#ifdef WITH_PLUGIN_BRIDGE
-	Automation4::ShutdownManagedPluginRuntime();
-#endif
+void ShutdownRuntimeApplicationServices(AppRuntimeInitOptions const& options) {
+	RunRuntimeHostCleanup(options.optional_facility_host.shutdown_application_services, "application services");
 }

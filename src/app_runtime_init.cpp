@@ -18,11 +18,10 @@
 #include "app_runtime.h"
 #include "app_runtime_facilities.h"
 
-#include "crash_writer.h"
-#include "libresrc/libresrc.h"
+#include "cache_cleanup.h"
+#include "libresrc/default_config.h"
 #include "options.h"
 #include "perf_trace.h"
-#include "utils.h"
 #include "version.h"
 
 #include <libaegisub/fs.h>
@@ -42,7 +41,8 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 		config::path->SetToken("?user", *options.path_overrides.user_directory);
 	if (options.path_overrides.local_directory)
 		config::path->SetToken("?local", *options.path_overrides.local_directory);
-	crash_writer::Initialize(config::path->Decode("?user"));
+	if (options.process_host.initialize_crash_writer)
+		options.process_host.initialize_crash_writer(config::path->Decode("?user"));
 
 	if (!agi::log::log) {
 		agi::log::log = new agi::log::LogSink;
@@ -51,15 +51,16 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 #endif
 	}
 
-#ifdef __WXMSW__
+#ifdef _WIN32
 	if (options.path_overrides.allow_portable_config) {
 	try {
 		auto conf_local(config::path->Decode("?data/config.json"));
 		std::unique_ptr<std::istream> local_config(agi::io::Open(conf_local));
-		config::opt = new agi::Options(conf_local, libresrc_getconfig(default_config, default_config_size));
+		config::opt = new agi::Options(conf_local, {reinterpret_cast<char const *>(default_config), default_config_size});
 		config::path->SetToken("?user", config::path->Decode("?data"));
 		config::path->SetToken("?local", config::path->Decode("?data"));
-		crash_writer::Initialize(config::path->Decode("?user"));
+		if (options.process_host.initialize_crash_writer)
+			options.process_host.initialize_crash_writer(config::path->Decode("?user"));
 	}
 	catch (agi::fs::FileSystemError const&) {
 	}
@@ -67,7 +68,7 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 #endif
 
 	if (!config::opt)
-		config::opt = new agi::Options(config::path->Decode("?user/config.json"), libresrc_getconfig(default_config, default_config_size));
+		config::opt = new agi::Options(config::path->Decode("?user/config.json"), {reinterpret_cast<char const *>(default_config), default_config_size});
 
 	boost::interprocess::ibufferstream stream((const char *)default_config_platform, default_config_platform_size);
 	config::opt->ConfigNext(stream);
@@ -83,11 +84,12 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 	}
 #endif
 
-	config::mru = new agi::MRUManager(config::path->Decode("?user/mru.json"), libresrc_getconfig(default_mru, default_mru_size), config::opt);
+	config::mru = new agi::MRUManager(config::path->Decode("?user/mru.json"), {reinterpret_cast<char const *>(default_mru), default_mru_size}, config::opt);
 }
 
-void InitializeRuntimeLoggingAndPerfTrace() {
-	perf_trace::Initialize(GetAegisubLongVersionString());
+void InitializeRuntimeLoggingAndPerfTrace(AppRuntimeInitOptions const& options) {
+	perf_trace::Initialize(GetAegisubLongVersionString(),
+						   options.process_host.platform_description ? options.process_host.platform_description() : std::string());
 	auto path_log = config::path->Decode("?user/log/");
 	agi::fs::CreateDirectory(path_log);
 	agi::log::log->Subscribe(agi::make_unique<agi::log::JsonEmitter>(path_log));
@@ -95,7 +97,7 @@ void InitializeRuntimeLoggingAndPerfTrace() {
 	CleanCache(path_log, "*.json", 10, 100, 24 * 60 * 60);
 }
 
-void CleanupRuntimeProcessState() {
+void CleanupRuntimeProcessState(AppRuntimeInitOptions const& options) {
 	if (config::opt) {
 		delete config::opt;
 		config::opt = nullptr;
@@ -105,7 +107,7 @@ void CleanupRuntimeProcessState() {
 		config::mru = nullptr;
 	}
 
-	CleanupRuntimeOptionalFacilities();
+	CleanupRuntimeOptionalFacilities(options);
 
 	perf_trace::Shutdown();
 
@@ -119,5 +121,5 @@ void CleanupRuntimeProcessState() {
 	// Keep the same lifetime for now so late cleanup paths do not dereference
 	// a freed process-global path object.
 
-	crash_writer::Cleanup();
+	RunRuntimeHostCleanup(options.process_host.cleanup_crash_writer, "crash writer");
 }

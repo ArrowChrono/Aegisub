@@ -24,8 +24,6 @@
 #include <libaegisub/path.h>
 #include <libaegisub/util.h>
 
-#include <wx/utils.h>
-
 #include <array>
 #include <algorithm>
 #include <atomic>
@@ -47,13 +45,36 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#include <process.h>
 #undef CreateDirectory
+#else
+#include <sys/utsname.h>
+#include <unistd.h>
 #endif
 
 namespace perf_trace {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+long ProcessId() {
+#ifdef _WIN32
+	return _getpid();
+#else
+	return static_cast<long>(getpid());
+#endif
+}
+
+std::string PlatformDescription() {
+#ifdef _WIN32
+	return "Windows";
+#else
+	utsname info{};
+	if (uname(&info) == 0)
+		return std::string(info.sysname) + " " + info.release + " " + info.machine;
+	return "Unix";
+#endif
+}
 
 constexpr size_t kBufferedEntryLimit = 64;
 constexpr size_t kBufferedByteLimit = 64 * 1024;
@@ -596,6 +617,7 @@ struct Session {
 	Clock::time_point last_flush = Clock::now();
 	std::string session_id;
 	std::string build_label;
+	std::string platform_description;
 	std::string source_tag;
 	std::string selection_tag;
 	std::string started_local;
@@ -711,7 +733,7 @@ bool IsStartupTimingEnabledLocked(StartupTimingSession& session) {
 	if (session.enabled) {
 		session.started_ns = NowNs();
 		session.started_local = agi::util::strftime("%Y-%m-%d-%H-%M-%S");
-		session.session_id = session.started_local + "-" + ToString(static_cast<long long>(wxGetProcessId()));
+		session.session_id = session.started_local + "-" + ToString(static_cast<long long>(ProcessId()));
 	}
 	return session.enabled;
 }
@@ -842,8 +864,8 @@ void WriteManifest(Session const& session) {
 	out << "source=" << session.source_tag << "\n";
 	out << "trace_selection=" << session.selection_tag << "\n";
 	out << "started_local=" << session.started_local << "\n";
-	out << "pid=" << wxGetProcessId() << "\n";
-	out << "platform=" << wxGetOsDescription().ToStdString(wxConvUTF8) << "\n";
+	out << "pid=" << ProcessId() << "\n";
+	out << "platform=" << session.platform_description << "\n";
 	out << "session_dir=.\n";
 	out << "trace_file=trace.ndjson\n";
 	out << "summary_file=summary.txt\n";
@@ -1174,18 +1196,18 @@ agi::fs::path GetSessionDirectory() {
 	return session.directory;
 }
 
-void Initialize(std::string const& build_label) {
+void Initialize(std::string const& build_label, std::string const& platform_description) {
 	auto const env_value = ReadEnvValue("AEGISUB_PERF_TRACE");
 	auto const selection = ParseTraceSelection(env_value);
 	if (!selection.enabled || !config::path)
 		return;
 
 	auto const root = config::path->Decode("?user/perf-sessions");
-	auto const session_name = agi::util::strftime("%Y-%m-%d-%H-%M-%S") + "-" + ToString(static_cast<long long>(wxGetProcessId())) + "-%%%%%%%%";
-	InitializeAt(agi::fs::UniquePath(root / session_name), build_label, selection.source_tag);
+	auto const session_name = agi::util::strftime("%Y-%m-%d-%H-%M-%S") + "-" + ToString(static_cast<long long>(ProcessId())) + "-%%%%%%%%";
+	InitializeAt(agi::fs::UniquePath(root / session_name), build_label, selection.source_tag, platform_description);
 }
 
-void InitializeAt(agi::fs::path const& session_dir, std::string const& build_label, std::string const& source_tag) {
+void InitializeAt(agi::fs::path const& session_dir, std::string const& build_label, std::string const& source_tag, std::string const& platform_description) {
 	Shutdown();
 
 	auto& session = GetSession();
@@ -1222,6 +1244,7 @@ void InitializeAt(agi::fs::path const& session_dir, std::string const& build_lab
 		session.last_video_memory_sample_ns = 0;
 		session.session_id = agi::fs::PathToString(session_dir.filename());
 		session.build_label = build_label;
+		session.platform_description = platform_description.empty() ? PlatformDescription() : platform_description;
 		session.source_tag = selection.source_tag.empty() ? "manual" : selection.source_tag;
 		session.selection_tag = selection.selection_tag.empty() ? "all" : selection.selection_tag;
 		session.categories = selection.categories;

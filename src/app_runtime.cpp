@@ -19,11 +19,9 @@
 #include "font_family_catalog_cache.h"
 #include "ui_timer.h"
 
-#include "command/command.h"
-#include "include/aegisub/hotkey.h"
-
 #include "options.h"
 #include "perf_trace.h"
+#include "translation_service.h"
 #include "version.h"
 
 #include <libaegisub/exception.h>
@@ -41,7 +39,6 @@
 namespace {
 
 RuntimeShellMode current_shell_mode = RuntimeShellMode::Unknown;
-bool runtime_commands_initialized = false;
 
 void InitializeGlobalLocale() {
 	auto locale = boost::locale::generator().generate("");
@@ -65,7 +62,7 @@ void InitializeGlobalLocale() {
 	std::locale::global(locale);
 }
 
-void InitializeCommandsAndLocale(AppRuntimeInitOptions const& options, AegisubLocale& locale) {
+void InitializeCommandsAndLocale(AppRuntimeInitOptions const& options, AegisubLocale& locale, bool& commands_started) {
 	agi::util::SetThreadName("AegiMain");
 	srand(time(nullptr));
 	setlocale(LC_NUMERIC, "C");
@@ -73,9 +70,10 @@ void InitializeCommandsAndLocale(AppRuntimeInitOptions const& options, AegisubLo
 	OPT_SET("Version/Last Version")->SetInt(GetSVNRevision());
 
 	if (options.initialize_commands) {
-		cmd::init_builtin_commands();
-		hotkey::init();
-		runtime_commands_initialized = true;
+		if (!options.optional_facility_host.initialize_commands || !options.optional_facility_host.cleanup_commands)
+			throw agi::InternalError("AppRuntime requested commands without initialization and cleanup host hooks.");
+		commands_started = true;
+		options.optional_facility_host.initialize_commands();
 	}
 
 	if (!options.initialize_ui_locale)
@@ -94,22 +92,22 @@ void InitializeCommandsAndLocale(AppRuntimeInitOptions const& options, AegisubLo
 	locale.Init(lang);
 }
 
-void CleanupRuntime() {
+void CleanupRuntime(AppRuntimeInitOptions const& options, bool& commands_started) {
 	font_family_catalog_cache::Shutdown();
 
-	if (runtime_commands_initialized) {
-		hotkey::clear();
-		cmd::clear();
-		runtime_commands_initialized = false;
+	if (commands_started) {
+		RunRuntimeHostCleanup(options.optional_facility_host.cleanup_commands, "commands");
+		commands_started = false;
 	}
 
-	ShutdownRuntimeApplicationServices();
+	ShutdownRuntimeApplicationServices(options);
 	ResetUiTimerHost();
 	agi::dispatch::Shutdown();
-	CleanupRuntimeProcessState();
+	CleanupRuntimeProcessState(options);
+	TranslationContext::ResetDefault();
+	TranslationContext::Reset();
 	current_shell_mode = RuntimeShellMode::Unknown;
 }
-
 }
 
 class AppRuntime::Impl {
@@ -117,8 +115,14 @@ public:
 	AppRuntimeInitOptions options;
 	AegisubLocale locale;
 	bool initialized = false;
+	bool commands_started = false;
 
 	bool Initialize(AppRuntimeInitOptions init_options, std::string& error) {
+		if (initialized) {
+			error = "AppRuntime is already initialized";
+			return false;
+		}
+		error.clear();
 		options = std::move(init_options);
 		try {
 			auto phase_started = std::chrono::steady_clock::now();
@@ -148,7 +152,7 @@ public:
 
 			InitializeRuntimePathsAndOptions(options);
 			auto const paths_and_options_ms = finish_phase();
-			InitializeRuntimeLoggingAndPerfTrace();
+			InitializeRuntimeLoggingAndPerfTrace(options);
 			auto const logging_and_perf_trace_ms = finish_phase();
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.prime_process_logging", prime_process_logging_ms);
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.global_locale", global_locale_ms);
@@ -167,7 +171,7 @@ public:
 			}
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.config_user", finish_phase());
 			locale.SetHost(options.locale_host);
-			InitializeCommandsAndLocale(options, locale);
+			InitializeCommandsAndLocale(options, locale, commands_started);
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.commands_and_locale", finish_phase());
 			InitializeRuntimeOptionalFacilities(options);
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.optional_facilities", finish_phase());
@@ -185,7 +189,7 @@ public:
 			error = "Unhandled exception during runtime initialization";
 		}
 
-		CleanupRuntime();
+		CleanupRuntime(options, commands_started);
 		initialized = false;
 		return false;
 	}
@@ -193,7 +197,7 @@ public:
 	void Shutdown() {
 		if (!initialized)
 			return;
-		CleanupRuntime();
+		CleanupRuntime(options, commands_started);
 		initialized = false;
 	}
 };
