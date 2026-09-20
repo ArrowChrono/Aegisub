@@ -1,5 +1,19 @@
 # Smoke / process tests. Included when WITH_SMOKE=ON.
 
+if(BUILD_TESTING)
+    add_executable(dispatch-shutdown-smoke EXCLUDE_FROM_ALL
+        tests/smoke/dispatch_shutdown_smoke.cpp
+    )
+    target_compile_features(dispatch-shutdown-smoke PRIVATE cxx_std_20)
+    target_link_libraries(dispatch-shutdown-smoke PRIVATE libaegisub)
+    add_test(NAME dispatch_shutdown_smoke COMMAND "$<TARGET_FILE:dispatch-shutdown-smoke>")
+    set_tests_properties(dispatch_shutdown_smoke PROPERTIES
+        LABELS "smoke;dispatch;process"
+        RUN_SERIAL TRUE
+        TIMEOUT 30
+    )
+endif()
+
 if(AEGISUB_BUILD_WX_HOST)
 # Developer entry points for process smokes (moved from root CMakeLists.txt).
 add_custom_target(run-aegisub-gui-test-command-smoke

@@ -91,11 +91,15 @@ namespace {
 
 		void Shutdown() {
 			std::vector<std::jthread> threads_to_stop;
+			std::deque<agi::dispatch::Thunk> discarded_tasks;
 			{
 				std::lock_guard<std::mutex> lock(mutex);
-				tasks.clear();
+				discarded_tasks.swap(tasks);
 				threads_to_stop.swap(threads);
 			}
+			// Cancelled tasks can release queue state and arbitrary captures.
+			// Never run their destructors while holding the pool mutex.
+			discarded_tasks.clear();
 			cv.notify_all();
 			threads_to_stop.clear();
 		}
@@ -143,22 +147,43 @@ namespace {
 			}
 		};
 
+		struct ScheduledDrain {
+			std::shared_ptr<State> state;
+			bool started = false;
+
+			explicit ScheduledDrain(std::shared_ptr<State> state) : state(std::move(state)) {}
+
+			~ScheduledDrain() {
+				if (!started) {
+					// Shutdown can discard a drain before a worker starts it. A
+					// surviving serial queue must be schedulable on its next post.
+					std::scoped_lock lock(state->mutex);
+					state->drain_scheduled = false;
+				}
+			}
+
+			void Run() {
+				started = true;
+				state->Drain();
+			}
+		};
+
 		std::shared_ptr<State> state = std::make_shared<State>();
 
 	public:
 		void DoPost(agi::dispatch::Thunk thunk) override {
-			bool should_schedule = false;
+			std::shared_ptr<ScheduledDrain> drain;
 			{
 				std::lock_guard<std::mutex> lock(state->mutex);
 				state->tasks.emplace_back(std::move(thunk));
 				if (!state->drain_scheduled) {
+					drain = std::make_shared<ScheduledDrain>(state);
 					state->drain_scheduled = true;
-					should_schedule = true;
 				}
 			}
 
-			if (should_schedule)
-				BackgroundPool().Post([state = state] { state->Drain(); });
+			if (drain)
+				BackgroundPool().Post([drain = std::move(drain)] { drain->Run(); });
 		}
 	};
 }
