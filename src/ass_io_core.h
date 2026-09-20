@@ -19,6 +19,7 @@
 
 #include <libaegisub/fs_fwd.h>
 
+#include <stop_token>
 #include <string>
 
 class AssFile;
@@ -32,8 +33,10 @@ struct AssWriteOptions {
 	bool write_extradata = false;
 };
 
-void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding);
-AssFile ReadAssFileForCore(agi::fs::path const& filename, std::string const& encoding);
+// Cancellation is checked before opening the file and between input lines.
+// The caller owns any partially read target and decides whether to publish it.
+void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding, std::stop_token const& stop = {});
+AssFile ReadAssFileForCore(agi::fs::path const& filename, std::string const& encoding, std::stop_token const& stop = {});
 
 char const* AssStorageLineBreak();
 

@@ -30,6 +30,7 @@
 #include "text_file_writer.h"
 
 #include <libaegisub/ass/uuencode.h>
+#include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/string_utils.h>
 #include <libaegisub/vfr.h>
@@ -176,22 +177,29 @@ struct Writer {
 };
 }
 
-void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding) {
+void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::string const& encoding, std::stop_token const& stop) {
+	if (stop.stop_requested())
+		throw agi::UserCancelException("Subtitle loading cancelled");
 	int version = !agi::fs::HasExtension(filename, "ssa");
 
 	TextFileReader file(filename, encoding);
 	AssParser parser(target, version);
-	while (file.HasMoreLines())
+	while (file.HasMoreLines()) {
+		if (stop.stop_requested())
+			throw agi::UserCancelException("Subtitle loading cancelled");
 		parser.AddLine(file.ReadLineFromFile());
+	}
+	if (stop.stop_requested())
+		throw agi::UserCancelException("Subtitle loading cancelled");
 }
 
-AssFile ReadAssFileForCore(agi::fs::path const& filename, std::string const& encoding) {
+AssFile ReadAssFileForCore(agi::fs::path const& filename, std::string const& encoding, std::stop_token const& stop) {
 	AssFile file;
-	ReadAssFileForCore(&file, filename, encoding);
+	ReadAssFileForCore(&file, filename, encoding, stop);
 	return file;
 }
 
-char const* AssStorageLineBreak() {
+char const *AssStorageLineBreak() {
 	return LINEBREAK;
 }
 

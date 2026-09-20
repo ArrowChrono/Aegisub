@@ -1,0 +1,67 @@
+#pragma once
+
+#include "presentation/presentation_contract.h"
+
+#include <GacUI.h>
+
+#include <functional>
+#include <vector>
+
+namespace aegisub::gacui {
+
+class SubtitleDocument;
+
+struct SubtitleGridSnapshot {
+	presentation::Revision revision = 0;
+	int total_rows = 0;
+	int first_visible_row = -1;
+	int visible_rows = 0;
+	int cached_rows = 0;
+	int realized_rows = 0;
+	int active_row = -1;
+	std::vector<int> visible_line_ids;
+	std::vector<int> visible_row_indices;
+	std::vector<int> visible_selected_rows;
+	std::vector<int> selected_rows;
+};
+
+// GacUI owns only visible row compositions; SubtitleDocument owns selection.
+class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView {
+	class Provider;
+
+	SubtitleDocument& document;
+	Provider *provider;
+	std::function<void()> selection_changed;
+	int line_height = 24;
+
+	SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed);
+	void OnStyleInstalled(vl::vint item_index, ItemStyle *style, bool refresh_properties_only) override;
+	void UpdateView(vl::presentation::Rect bounds) override;
+	void RefreshSelection();
+	void ApplyRowStyle(int row, ItemStyle *style);
+	void OnMouse(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiItemMouseEventArgs& args);
+	void OnKey(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiKeyEventArgs& args);
+
+	// Prevent callers from accidentally creating a second selection model.
+	using GuiVirtualListView::ClearSelection;
+	using GuiVirtualListView::GetMultiSelect;
+	using GuiVirtualListView::GetSelected;
+	using GuiVirtualListView::GetSelectedItemIndex;
+	using GuiVirtualListView::GetSelectedItems;
+	using GuiVirtualListView::GetSelectedItemText;
+	using GuiVirtualListView::SelectionChanged;
+	using GuiVirtualListView::SelectItemsByClick;
+	using GuiVirtualListView::SelectItemsByKey;
+	using GuiVirtualListView::SetMultiSelect;
+	using GuiVirtualListView::SetSelected;
+
+	public:
+	explicit SubtitleGrid(SubtitleDocument& document, std::function<void()> selection_changed = {});
+	~SubtitleGrid() override;
+
+	// Call after atomically replacing the document on the UI thread.
+	void RefreshDocument();
+	SubtitleGridSnapshot DebugSnapshot();
+};
+
+}

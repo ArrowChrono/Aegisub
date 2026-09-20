@@ -3,6 +3,8 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
+    [ValidateSet('runtime', 'grid')] [string] $Suite = 'runtime',
+    [string] $FixtureDirectory,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
     [string] $RunDirectory
@@ -17,10 +19,17 @@ $executablePath = (Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath = [IO.Path]::GetFullPath($ArtifactsRoot, $repo)
 
 if (!$Worker) {
-    $RunDirectory = Join-Path $artifactsPath ('gacui-runtime-' + [Guid]::NewGuid().ToString('N'))
+    $RunDirectory = Join-Path $artifactsPath ('gacui-' + $Suite + '-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $RunDirectory | Out-Null
     foreach ($name in @('profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
         New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
+    }
+    if ($Suite -eq 'grid') {
+        if (!$FixtureDirectory) { throw 'The grid smoke requires its repository fixture directory.' }
+        $fixtures = (Resolve-Path -LiteralPath $FixtureDirectory).Path
+        foreach ($name in @('unicode.ass', 'empty.ass', 'invalid.ass')) {
+            Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $RunDirectory $name)
+        }
     }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path $PSHOME 'pwsh.exe'
@@ -31,6 +40,7 @@ if (!$Worker) {
     $start.RedirectStandardError = $true
     foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $PSCommandPath,
             '-Executable', $executablePath, '-ArtifactsRoot', $artifactsPath,
+            '-Suite', $Suite,
             '-TimeoutSeconds', [string]$TimeoutSeconds, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
@@ -78,9 +88,9 @@ if (!$Worker) {
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Smoke artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
-    if ($timedOut) { throw 'The runtime smoke exceeded its total deadline; its process tree was terminated.' }
-    if ($exitCode -ne 0) { throw 'The runtime smoke failed; inspect stderr.log and runtime-result.txt.' }
-    Get-Content -LiteralPath (Join-Path $RunDirectory 'runtime-result.txt')
+    if ($timedOut) { throw 'The GacUI smoke exceeded its total deadline; its process tree was terminated.' }
+    if ($exitCode -ne 0) { throw ('The GacUI smoke failed; inspect stderr.log and ' + $Suite + '-result.txt.') }
+    Get-Content -LiteralPath (Join-Path $RunDirectory ($Suite + '-result.txt'))
     return
 }
 
@@ -101,8 +111,8 @@ try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     $exitCode = $session.WaitForExit(($TimeoutSeconds - 10) * 1000)
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
-    $lines = @(Get-Content -LiteralPath (Join-Path $outputPath 'runtime-result.txt'))
-    $expected = @(
+    $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
+    $expected = if ($Suite -eq 'runtime') { @(
         'PASS RuntimeRejectsRequestedCapabilitiesWithoutHostHooks',
         'PASS RuntimeFailureRollsBackAndReinitializes',
         'PASS RuntimeUsesIsolatedProfile',
@@ -115,9 +125,31 @@ try {
         'PASS RuntimeShutdownPersistsAndResets',
         'PASS ShutdownOrderDrainsThenClosesQueue',
         'STATUS passed'
-    )
+    ) } else { @(
+        'PASS LoadsUnicodeAssFields',
+        'PASS FailedLoadPreservesDocument',
+        'PASS CancelledLoadPreservesDocument',
+        'PASS EmptyDocumentHasNoRows',
+        'PASS AdoptPreservesTargetRevisionAndResetsSelection',
+        'PASS LargeDocumentQueriesStayBounded',
+        'PASS SelectionUsesCorePolicy',
+        'PASS AsyncLoaderCompletesOnUiThreadAndRejectsConcurrentStart',
+        'PASS AsyncLoaderCancellationWinsBeforeAndAfterWorkerCompletion',
+        'PASS AsyncLoaderFailureReturnsToIdleWithoutPublication',
+        'PASS DestroyedAsyncLoaderSuppressesQueuedCompletion',
+        'PASS VirtualGridRendersOnlyVisibleRows',
+        'PASS VirtualGridMouseUsesCoreSelection',
+        'PASS VirtualGridKeyboardUsesCoreSelection',
+        'PASS VirtualGridResizeRecomputesVisibleWindow',
+        'PASS VirtualGridScrollKeepsBoundedCache',
+        'PASS VirtualGridReplacementClearsStaleRows',
+        'PASS VirtualGridRapidScrollFillsViewport',
+        'PASS VirtualGridWheelFramesFillViewport',
+        'PASS InputSubtitleFilesRemainByteIdentical',
+        'STATUS passed'
+    ) }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
-        throw 'The process did not report every expected runtime assertion exactly once in order.'
+        throw 'The process did not report every expected smoke assertion exactly once in order.'
     }
 } finally {
     if ($null -ne $session) { $session.Dispose() }

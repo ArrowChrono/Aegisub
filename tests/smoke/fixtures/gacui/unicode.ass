@@ -1,0 +1,19 @@
+[Script Info]
+Title: GacUI Unicode grid fixture
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+Style: 注釈,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 2,0:00:01.23,0:00:04.56,注釈,語り手,0011,0022,0033,scroll up,{\u1}你好 🌏\N日本語, café
+Comment: 5,0:00:05.00,0:00:06.50,Default,Reviewer,0000,0000,0000,review,保留コメント
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0000,0000,0000,,Third row
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0000,0000,0000,,Fourth row
+Dialogue: 0,0:00:11.00,0:00:12.00,Default,,0000,0000,0000,,Fifth row
+Dialogue: 0,0:00:13.00,0:00:14.00,Default,,0000,0000,0000,,Sixth row

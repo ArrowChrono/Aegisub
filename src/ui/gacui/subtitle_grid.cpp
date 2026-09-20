@@ -1,0 +1,238 @@
+#include "subtitle_grid.h"
+
+#include "subtitle_document.h"
+#include "grid_core/grid_layout.h"
+
+#include <libaegisub/ass/time.h>
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace aegisub::gacui {
+namespace {
+
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+using vl::vint;
+
+vl::WString ToGac(std::string const& text) {
+	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size())));
+}
+
+}
+
+class SubtitleGrid::Provider final : public list::ItemProviderBase, public list::IListViewItemView, public list::IColumnItemView {
+	SubtitleDocument& document;
+	presentation::SubtitleGridWindow cache;
+	std::array<vint, 7> column_widths{65, 60, 110, 110, 130, 120, 600};
+	vl::collections::List<list::IColumnItemViewCallback *> column_callbacks;
+	int notified_rows;
+	int window_size = 32;
+
+	presentation::SubtitleGridRow const& Row(vint index) {
+		if (cache.revision != document.Revision() || index < cache.first_row || index >= cache.first_row + static_cast<vint>(cache.rows.size()))
+			cache = document.QueryRows(static_cast<int>(index), window_size);
+		return cache.rows.at(static_cast<std::size_t>(index - cache.first_row));
+	}
+
+	public:
+	using list::ItemProviderBase::AttachCallback;
+	using list::ItemProviderBase::DetachCallback;
+
+	explicit Provider(SubtitleDocument& document) : document(document), notified_rows(document.RowCount()) {}
+
+	void SetWindowSize(int rows) { window_size = std::clamp(rows, 1, SubtitleDocument::MaxWindowRows); }
+	int CachedRows() const { return static_cast<int>(cache.rows.size()); }
+	void RefreshDocument() {
+		cache = {};
+		auto previous_rows = notified_rows;
+		notified_rows = document.RowCount();
+		InvokeOnItemModified(0, previous_rows, notified_rows, true);
+	}
+
+	vint Count() override { return document.RowCount(); }
+	vl::WString GetTextValue(vint index) override { return ToGac(Row(index).text); }
+	vl::reflection::description::Value GetBindingValue(vint) override { return {}; }
+	vl::reflection::IDescriptable *RequestView(vl::WString const& name) override {
+		if (name == list::IListViewItemView::Identifier)
+			return static_cast<list::IListViewItemView *>(this);
+		if (name == list::IColumnItemView::Identifier)
+			return static_cast<list::IColumnItemView *>(this);
+		return nullptr;
+	}
+	vl::Ptr<GuiImageData> GetSmallImage(vint) override { return nullptr; }
+	vl::Ptr<GuiImageData> GetLargeImage(vint) override { return nullptr; }
+	vl::WString GetText(vint index) override { return vl::itow(Row(index).row_index + 1); }
+	vl::WString GetSubItem(vint index, vint column) override {
+		auto const& row = Row(index);
+		switch (column) {
+			case 0: return vl::itow(row.layer);
+			case 1: return ToGac(agi::Time(row.start_ms).GetAssFormatted());
+			case 2: return ToGac(agi::Time(row.end_ms).GetAssFormatted());
+			case 3: return ToGac(row.style);
+			case 4: return ToGac(row.actor);
+			case 5: return ToGac(row.text);
+			default: return {};
+		}
+	}
+	vint GetDataColumnCount() override { return 6; }
+	vint GetDataColumn(vint index) override { return index + 1; }
+	vint GetColumnCount() override { return static_cast<vint>(column_widths.size()); }
+	vl::WString GetColumnText(vint index) override {
+		static constexpr std::array<wchar_t const *, 7> titles{L"Line", L"Layer", L"Start", L"End", L"Style", L"Actor", L"Text"};
+		return titles.at(static_cast<std::size_t>(index));
+	}
+	bool AttachCallback(list::IColumnItemViewCallback *value) override {
+		if (column_callbacks.Contains(value))
+			return false;
+		column_callbacks.Add(value);
+		return true;
+	}
+	bool DetachCallback(list::IColumnItemViewCallback *value) override { return column_callbacks.Remove(value); }
+	vint GetColumnSize(vint index) override { return column_widths.at(static_cast<std::size_t>(index)); }
+	void SetColumnSize(vint index, vint value) override {
+		column_widths.at(static_cast<std::size_t>(index)) = std::max<vint>(32, value);
+		for (auto column_callback : column_callbacks)
+			column_callback->OnColumnChanged(false);
+	}
+	GuiMenu *GetDropdownPopup(vint) override { return nullptr; }
+	ColumnSortingState GetSortingState(vint) override { return ColumnSortingState::NotSorted; }
+};
+
+SubtitleGrid::SubtitleGrid(SubtitleDocument& document, std::function<void()> selection_changed)
+	: SubtitleGrid(document, new Provider(document), std::move(selection_changed)) {}
+
+SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed)
+	: GuiVirtualListView(theme::ThemeName::ListView, provider), document(document), provider(provider), selection_changed(std::move(selection_changed)) {
+	// Release 1.4.1.2 installs its nonvirtual selection handlers in these three
+	// public events and no other handlers there. Replace them before clients can
+	// subscribe, preserving their compositions. Native scroll, focus, headers and
+	// virtualization use different events and remain untouched. Do not run and
+	// then reconcile a second, framework-owned selection policy.
+	ItemLeftButtonDown = GuiItemMouseEvent(ItemLeftButtonDown.GetAssociatedComposition());
+	ItemRightButtonDown = GuiItemMouseEvent(ItemRightButtonDown.GetAssociatedComposition());
+	auto& key_down = GetFocusableComposition()->GetEventReceiver()->keyDown;
+	key_down = GuiKeyEvent(key_down.GetAssociatedComposition());
+	ItemLeftButtonDown.AttachMethod(this, &SubtitleGrid::OnMouse);
+	ItemRightButtonDown.AttachMethod(this, &SubtitleGrid::OnMouse);
+	key_down.AttachMethod(this, &SubtitleGrid::OnKey);
+	RefreshSelection();
+}
+
+SubtitleGrid::~SubtitleGrid() = default;
+
+void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
+	auto const& selected = document.SelectedRows();
+	style->SetSelected(std::ranges::binary_search(selected, row));
+	auto display_font = GetDisplayFont();
+	display_font.bold = row == document.ActiveRow();
+	style->SetFont(display_font);
+}
+
+void SubtitleGrid::OnStyleInstalled(vint item_index, ItemStyle *style, bool refresh_properties_only) {
+	GuiVirtualListView::OnStyleInstalled(item_index, style, refresh_properties_only);
+	ApplyRowStyle(static_cast<int>(item_index), style);
+}
+
+void SubtitleGrid::UpdateView(Rect bounds) {
+	for (auto style : visibleStyles.Keys()) {
+		auto height = style->GetCachedBounds().Height();
+		if (height > 0) {
+			line_height = static_cast<int>(height);
+			break;
+		}
+	}
+	auto layout = grid::CalculateGridLayout({.client_width = static_cast<int>(bounds.Width()),
+											 .client_height = static_cast<int>(bounds.Height()),
+											 .line_height = line_height,
+											 .row_count = document.RowCount()});
+	provider->SetWindowSize(layout.rows_per_screen + 4);
+	GuiVirtualListView::UpdateView(bounds);
+	// The native arranger replaces visible styles immediately, but only sets
+	// their expected bounds. GacUI 1.4.1.2 draws cached bounds before its next
+	// layout pass; commit this subtree now so wheel input cannot expose a frame
+	// with removed old rows and not-yet-positioned new rows.
+	GetContainerComposition()->ForceCalculateSizeImmediately();
+}
+
+void SubtitleGrid::RefreshSelection() {
+	for (auto style : visibleStyles.Keys())
+		ApplyRowStyle(static_cast<int>(style->GetIndex()), style);
+}
+
+void SubtitleGrid::RefreshDocument() {
+	provider->RefreshDocument();
+	SetViewPosition(Point(0, 0));
+	RefreshSelection();
+	if (selection_changed)
+		selection_changed();
+}
+
+void SubtitleGrid::OnMouse(GuiGraphicsComposition *, GuiItemMouseEventArgs& args) {
+	if (!GetVisuallyEnabled())
+		return;
+	auto plan = document.SelectMouse(static_cast<int>(args.itemIndex), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
+	if (!plan.handled)
+		return;
+	SetFocused();
+	RefreshSelection();
+	if (plan.make_active_visible)
+		EnsureItemVisible(document.ActiveRow());
+	if (selection_changed)
+		selection_changed();
+	args.handled = true;
+}
+
+void SubtitleGrid::OnKey(GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+	if (!GetVisuallyEnabled() || args.osSuper || document.RowCount() == 0)
+		return;
+	KeyDirection direction;
+	switch (args.code) {
+		case VKEY::KEY_UP: direction = KeyDirection::Up; break;
+		case VKEY::KEY_DOWN: direction = KeyDirection::Down; break;
+		case VKEY::KEY_HOME: direction = KeyDirection::Home; break;
+		case VKEY::KEY_END: direction = KeyDirection::End; break;
+		case VKEY::KEY_PRIOR: direction = KeyDirection::PageUp; break;
+		case VKEY::KEY_NEXT: direction = KeyDirection::PageDown; break;
+		default: return;
+	}
+	auto target = GetArranger()->FindItemByVirtualKeyDirection(document.ActiveRow(), direction);
+	auto plan = document.SelectKeyboard(static_cast<int>(target), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
+	if (!plan.handled)
+		return;
+	RefreshSelection();
+	EnsureItemVisible(document.ActiveRow());
+	if (selection_changed)
+		selection_changed();
+	args.handled = true;
+}
+
+SubtitleGridSnapshot SubtitleGrid::DebugSnapshot() {
+	SubtitleGridSnapshot result;
+	result.revision = document.Revision();
+	result.total_rows = document.RowCount();
+	result.cached_rows = provider->CachedRows();
+	result.realized_rows = static_cast<int>(visibleStyles.Count());
+	result.active_row = document.ActiveRow();
+	result.selected_rows = document.SelectedRows();
+	auto viewport = GetContainerComposition()->GetGlobalBounds();
+	for (auto style : visibleStyles.Keys()) {
+		auto bounds = style->GetGlobalBounds();
+		if (bounds.y1 < viewport.y2 && bounds.y2 > viewport.y1)
+			result.visible_row_indices.push_back(static_cast<int>(style->GetIndex()));
+	}
+	std::ranges::sort(result.visible_row_indices);
+	for (auto index : result.visible_row_indices) {
+		result.visible_line_ids.push_back(document.QueryRows(index, 1).rows.front().line_id);
+		if (GetArranger()->GetVisibleStyle(index)->GetSelected())
+			result.visible_selected_rows.push_back(index);
+	}
+	result.visible_rows = static_cast<int>(result.visible_row_indices.size());
+	if (!result.visible_row_indices.empty())
+		result.first_visible_row = result.visible_row_indices.front();
+	return result;
+}
+
+}
