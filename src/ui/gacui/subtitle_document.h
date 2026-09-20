@@ -2,10 +2,12 @@
 
 #include "presentation/presentation_contract.h"
 #include "subtitle_grid_selection_policy.h"
+#include "subtitle_history.h"
 
 #include <libaegisub/fs_fwd.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -16,32 +18,59 @@ class AssFile;
 
 namespace aegisub::gacui {
 
-// Owns an immutable ASS snapshot and host-local selection, not an editing session.
+// Offsets in the committed editor text, measured in UTF-16 code units (GacUI
+// wchar positions), not UTF-8 bytes. ASS line breaks are the two characters \N.
+struct SubtitleTextSelection {
+	int insertion_point = 0;
+	int selection_start = 0;
+	int selection_end = 0;
+};
+
+// Owns the ASS document and host-local selection. All edits use the same
+// SubtitleHistory implementation as the wx document controller.
 class SubtitleDocument {
-	std::unique_ptr<AssFile const> file;
+	struct FileFingerprint {
+		std::uint64_t size = 0;
+		std::uint64_t hash = 0;
+		bool operator==(FileFingerprint const&) const = default;
+	};
+
+	std::unique_ptr<AssFile> file;
+	std::unique_ptr<SubtitleHistory> history;
 	std::vector<AssDialogue const *> rows;
 	std::vector<int> selected_rows;
+	agi::fs::path filename;
+	FileFingerprint saved_file;
+	SubtitleTextSelection text_selection;
 	presentation::Revision revision = 0;
 	int active_row = -1;
 	int anchor_row = -1;
 
+	static FileFingerprint Fingerprint(agi::fs::path const& path, std::stop_token const& stop = {});
 	void ApplySelection(subtitle_grid_selection_policy::SelectionPlan const& plan);
+	[[nodiscard]] SubtitleHistoryBookmark CaptureBookmark() const;
+	void UpdateHistoryBookmark();
+	void EnsureHistory();
+	void RebuildRows();
+	void RestoreBookmark(SubtitleHistoryBookmark const& bookmark);
+	bool RestoreHistory(bool redo);
 
 	public:
 	static constexpr int MaxWindowRows = 512;
 	static constexpr std::size_t MaxFieldBytes = 4096;
+	static constexpr int MaxHistoryEntries = 100;
 
 	SubtitleDocument();
 	~SubtitleDocument();
 	SubtitleDocument(SubtitleDocument const&) = delete;
 	SubtitleDocument& operator=(SubtitleDocument const&) = delete;
 
-	// Parsing and indexing finish before replacing the current snapshot. Errors
-	// propagate to the host without changing the document or its selection.
-	void Load(agi::fs::path const& filename, std::string const& encoding = "UTF-8", std::stop_token const& stop = {});
+	// Parsing and indexing finish before replacing the current document. Errors
+	// and cancellation leave the current file, history and selection unchanged.
+	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {});
 
-	// Publish a worker-prepared snapshot with fresh selection and a local revision.
-	// The source receives the previous snapshot and remains valid for destruction.
+	// Publish a worker-prepared document with fresh selection and a local revision.
+	// The source receives the previous document and remains valid for destruction.
 	void Adopt(SubtitleDocument&& loaded);
 
 	[[nodiscard]] bool HasDocument() const { return static_cast<bool>(file); }
@@ -50,6 +79,26 @@ class SubtitleDocument {
 	[[nodiscard]] int ActiveRow() const { return active_row; }
 	[[nodiscard]] int AnchorRow() const { return anchor_row; }
 	[[nodiscard]] std::vector<int> const& SelectedRows() const { return selected_rows; }
+	[[nodiscard]] agi::fs::path const& Path() const { return filename; }
+	[[nodiscard]] bool IsModified() const;
+	[[nodiscard]] bool CanSave() const;
+	[[nodiscard]] bool CanUndo() const;
+	[[nodiscard]] bool CanRedo() const;
+
+	// Unlike QueryRows, this is the complete editable UTF-8 text. The reference
+	// is borrowed until the next edit, undo/redo, load, or document adoption.
+	[[nodiscard]] std::string const& ActiveText() const;
+	[[nodiscard]] SubtitleTextSelection TextSelection() const { return text_selection; }
+	void SetTextSelection(SubtitleTextSelection const& selection);
+	// Before/after offsets refer to committed, normalized text (physical line
+	// breaks in the draft count as two UTF-16 units after conversion to ASS \N).
+	bool ApplyText(std::string const& text, SubtitleTextSelection const& before = {}, SubtitleTextSelection const& after = {});
+	bool Undo();
+	bool Redo();
+	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.
+	// An externally changed/deleted current file must be reloaded or saved elsewhere.
+	void Save();
+	void SaveAs(agi::fs::path const& path);
 
 	// Returns at most MaxWindowRows and MaxFieldBytes UTF-8 bytes per string.
 	// Truncation adds an ellipsis; the underlying ASS text is never changed.

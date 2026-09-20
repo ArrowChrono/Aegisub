@@ -1,0 +1,349 @@
+#include "editor_window.h"
+
+#include "subtitle_grid.h"
+#include "subtitle_loader.h"
+#include "ui_services.h"
+
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace aegisub::gacui {
+namespace {
+
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+
+vl::WString ToGac(std::string const& text) {
+	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
+
+std::string ToUtf8(vl::WString const& text) {
+	auto bytes = vl::wtou8(text);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+}
+
+EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
+						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
+						   std::function<void(std::exception_ptr)> report_error)
+	: window(window), document(document), loader(loader), files(std::move(files)),
+	  interactions(std::move(interactions)), report_error(std::move(report_error)) {
+	struct ButtonSpec {
+		EditorAction action;
+		wchar_t const *text;
+		int x;
+		int width;
+	};
+	for (auto const& spec : std::array{
+			 ButtonSpec{.action = EditorAction::Open, .text = L"Open...", .x = 12, .width = 90},
+			 ButtonSpec{.action = EditorAction::Save, .text = L"Save", .x = 110, .width = 70},
+			 ButtonSpec{.action = EditorAction::SaveAs, .text = L"Save As...", .x = 188, .width = 95},
+			 ButtonSpec{.action = EditorAction::Undo, .text = L"Undo", .x = 291, .width = 75},
+			 ButtonSpec{.action = EditorAction::Redo, .text = L"Redo", .x = 374, .width = 75},
+			 ButtonSpec{.action = EditorAction::CancelLoad, .text = L"Cancel load", .x = 457, .width = 115},
+			 ButtonSpec{.action = EditorAction::Apply, .text = L"Apply current text", .x = 12, .width = 160},
+			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard draft", .x = 180, .width = 125}}) {
+		auto button = new GuiButton(theme::ThemeName::Button);
+		button->SetText(spec.text);
+		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
+		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
+			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 174));
+		window.AddChild(button);
+		buttons.at(static_cast<std::size_t>(spec.action)) = button;
+	}
+	status = new GuiLabel(theme::ThemeName::Label);
+	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 54, 12, -1));
+	window.AddChild(status);
+	summary = new GuiLabel(theme::ThemeName::Label);
+	summary->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
+	window.AddChild(summary);
+	editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
+	editor->SetEditMode(GuiDocumentEditMode::Editable);
+	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
+	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
+	window.AddChild(editor);
+	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
+	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 216));
+	window.AddChild(grid);
+
+	Listen(GetButton(EditorAction::Open)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Open(); }); });
+	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });
+	Listen(GetButton(EditorAction::SaveAs)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(true); }); });
+	Listen(GetButton(EditorAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { ApplyText(); }); });
+	Listen(GetButton(EditorAction::Discard)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DiscardDraft(); }); });
+	Listen(GetButton(EditorAction::Undo)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Undo(); }); });
+	Listen(GetButton(EditorAction::Redo)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Redo(); }); });
+	Listen(GetButton(EditorAction::CancelLoad)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelLoad(); });
+	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (!updating_editor) {
+			draft = ToUtf8(editor->GetText()) != this->document.ActiveText();
+			activity = {};
+			RefreshState();
+		}
+	});
+	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (!updating_editor && !draft && !this->loader.IsLoading()) {
+			before_selection = CaptureTextSelection();
+			this->document.SetTextSelection(before_selection);
+		}
+	});
+	// GacUI records a local step after TextChanged. Clear it after PushStep's
+	// notification instead; ClearUndoRedo itself does not raise this event.
+	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { editor->ClearUndoRedo(); });
+	Listen(window.GetBoundsComposition()->GetEventReceiver()->previewKey,
+		   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) { RunAction([&] { OnKey(args); }); });
+	Listen(window.WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
+		args.cancel = true;
+		RunAction([&] { args.cancel = !RequestClose(); });
+	});
+	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
+	LoadEditor();
+	RefreshState();
+}
+
+EditorWindow::~EditorWindow() {
+	activation.Deactivate();
+	for (auto& detach : disconnect)
+		detach();
+}
+
+void EditorWindow::RunAction(std::function<void()> const& action) {
+	try {
+		action();
+	}
+	catch (...) {
+		activity = L"Operation failed; unsaved text is retained.";
+		RefreshState();
+		report_error(std::current_exception());
+	}
+}
+
+void EditorWindow::RefreshState() {
+	bool loading = loader.IsLoading();
+	bool loaded = document.HasDocument();
+	GetButton(EditorAction::Open)->SetEnabled(!loading);
+	GetButton(EditorAction::Save)->SetEnabled(loaded && !loading);
+	GetButton(EditorAction::SaveAs)->SetEnabled(loaded && !loading);
+	GetButton(EditorAction::Apply)->SetEnabled(draft && !loading);
+	GetButton(EditorAction::Discard)->SetEnabled(draft && !loading);
+	GetButton(EditorAction::Undo)->SetEnabled(!loading && !draft && document.CanUndo());
+	GetButton(EditorAction::Redo)->SetEnabled(!loading && !draft && document.CanRedo());
+	GetButton(EditorAction::CancelLoad)->SetEnabled(loading && !cancel_requested);
+	grid->SetEnabled(!loading && !draft);
+	editor->SetEnabled(!loading && document.ActiveRow() >= 0);
+	auto name = document.Path().empty() ? vl::WString(L"No document") : vl::WString(document.Path().filename().c_str());
+	window.SetText(L"AegisubGac | " + name + ((draft || document.IsModified()) ? L" *" : L""));
+	if (loading)
+		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
+	else if (draft)
+		status->SetText(L"Unapplied draft: Apply (Ctrl+Enter) or Discard before navigating or using Undo/Redo.");
+	else
+		status->SetText(activity.Length() ? activity : L"Edit full current text, then Apply (Ctrl+Enter). Undo/Redo use document history.");
+	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + (document.IsModified() ? L" | Modified" : L" | Saved") + (draft ? L" + draft" : L""));
+}
+
+SubtitleTextSelection EditorWindow::CaptureTextSelection() const {
+	auto offset = [&](TextPos position) {
+		vl::vint result = position.column;
+		for (vl::vint row = 0; row < position.row; ++row)
+			result += editor->GetDocument()->paragraphs[row]->ConvertToText(true).Length() + 2; // ASS \\N
+		return static_cast<int>(result);
+	};
+	auto begin = offset(editor->GetCaretBegin());
+	auto end = offset(editor->GetCaretEnd());
+	return {.insertion_point = end, .selection_start = std::min(begin, end), .selection_end = std::max(begin, end)};
+}
+
+void EditorWindow::RestoreTextSelection(SubtitleTextSelection const& selection) {
+	auto length = static_cast<int>(editor->GetText().Length());
+	auto first = std::clamp(selection.selection_start, 0, length);
+	auto last = std::clamp(selection.selection_end, 0, length);
+	auto insertion = std::clamp(selection.insertion_point, first, last);
+	auto anchor = insertion == first ? last : first;
+	editor->SetCaret(TextPos(0, anchor), TextPos(0, insertion));
+}
+
+void EditorWindow::LoadEditor() {
+	updating_editor = true;
+	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+	// Grid projection strings are bounded; the editor must never use them.
+	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
+	draft = false;
+	before_selection = document.TextSelection();
+	RestoreTextSelection(before_selection);
+}
+
+void EditorWindow::SelectionChanged() {
+	if (refreshing_rows)
+		return;
+	LoadEditor();
+	RefreshState();
+}
+
+void EditorWindow::RefreshRows(bool ensure_active_visible) {
+	refreshing_rows = true;
+	auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+	grid->RefreshRows(ensure_active_visible);
+	LoadEditor();
+	RefreshState();
+}
+
+bool EditorWindow::ApplyDraft() {
+	if (!draft)
+		return false;
+	auto changed = document.ApplyText(ToUtf8(editor->GetText()), before_selection, CaptureTextSelection());
+	RefreshRows(false);
+	return changed;
+}
+
+bool EditorWindow::ApplyText() {
+	return !loader.IsLoading() && ApplyDraft();
+}
+
+void EditorWindow::DiscardDraft() {
+	if (loader.IsLoading())
+		return;
+	LoadEditor();
+	RefreshState();
+}
+
+void EditorWindow::Undo() {
+	if (!loader.IsLoading() && !draft && document.Undo())
+		RefreshRows(true);
+}
+
+void EditorWindow::Redo() {
+	if (!loader.IsLoading() && !draft && document.Redo())
+		RefreshRows(true);
+}
+
+bool EditorWindow::SaveDocument(bool save_as) {
+	if (!document.HasDocument())
+		return false;
+	if (save_as || !document.CanSave()) {
+		agi::SaveFileDialogRequest request;
+		request.title = "Save ASS subtitles";
+		request.wildcard = "ASS subtitles (*.ass)|*.ass";
+		request.default_extension = "ass";
+		auto suggested = document.Path();
+		suggested.replace_extension(".ass");
+		request.default_filename = suggested.empty() ? "Untitled.ass" : ToUtf8(vl::WString(suggested.filename().c_str()));
+		request.default_path = ToUtf8(vl::WString(suggested.parent_path().c_str()));
+		auto path = files->RequestSaveFile(request);
+		if (path.empty())
+			return false;
+		ApplyDraft();
+		document.SaveAs(path);
+	}
+	else {
+		ApplyDraft();
+		document.Save();
+	}
+	activity = L"Saved as ASS (UTF-8).";
+	RefreshState();
+	return true;
+}
+
+bool EditorWindow::Save(bool save_as) {
+	return !loader.IsLoading() && SaveDocument(save_as);
+}
+
+bool EditorWindow::ConfirmDiscardChanges(bool allow_save_while_loading) {
+	if (!draft && !document.IsModified())
+		return true;
+	auto answer = interactions->Request({.title = "Unsaved subtitle changes",
+										 .message = "Save your subtitle changes, including any unapplied current-text draft?\nYes: Save. No: Discard. Cancel: Keep editing.",
+										 .buttons = agi::InteractionButtons::YesNoCancel,
+										 .icon = agi::InteractionIcon::Warning});
+	if (answer == agi::InteractionResult::Yes)
+		return allow_save_while_loading ? SaveDocument(false) : Save();
+	return answer == agi::InteractionResult::No;
+}
+
+void EditorWindow::Open() {
+	if (loader.IsLoading())
+		return;
+	agi::OpenFileDialogRequest request;
+	request.title = "Open ASS / SSA subtitles";
+	request.wildcard = "ASS / SSA subtitles (*.ass;*.ssa)|*.ass;*.ssa";
+	auto path = files->RequestOpenFile(request);
+	if (path.empty() || !ConfirmDiscardChanges())
+		return;
+	cancel_requested = false;
+	loader.Start(path, [this, weak = activation.GetLifetime()](SubtitleLoadResult result) {
+		if (weak.expired())
+			return;
+		RunAction([&] {
+			cancel_requested = false;
+			if (result.cancelled)
+				activity = L"Load cancelled; previous document and draft retained.";
+			else if (result.error) {
+				activity = L"Load failed; previous document and draft retained.";
+				report_error(result.error);
+			}
+			else {
+				document.Adopt(std::move(*result.document));
+				activity = L"Loaded. Edit current text, then Apply (Ctrl+Enter).";
+				grid->RefreshDocument();
+			}
+			RefreshState();
+		});
+	});
+	RefreshState();
+}
+
+void EditorWindow::CancelLoad() {
+	if (!loader.IsLoading())
+		return;
+	loader.Cancel();
+	cancel_requested = true;
+	RefreshState();
+}
+
+bool EditorWindow::RequestClose() {
+	// Native prompts pump messages. Stop the reader first so no successful
+	// completion can replace the document while the close prompt is visible.
+	if (loader.IsLoading()) {
+		loader.CancelAndWait();
+		cancel_requested = true;
+	}
+	return ConfirmDiscardChanges(true);
+}
+
+void EditorWindow::OnKey(GuiKeyEventArgs& args) {
+	if (!args.ctrl || args.alt || args.osSuper)
+		return;
+	switch (args.code) {
+		case VKEY::KEY_RETURN:
+			args.handled = true;
+			ApplyText();
+			break;
+		case VKEY::KEY_Z:
+			args.handled = true;
+			if (args.shift)
+				Redo();
+			else
+				Undo();
+			break;
+		case VKEY::KEY_Y:
+			args.handled = true;
+			Redo();
+			break;
+		case VKEY::KEY_S:
+			args.handled = true;
+			Save(args.shift);
+			break;
+		case VKEY::KEY_O:
+			args.handled = true;
+			Open();
+			break;
+		default: break;
+	}
+}
+
+}

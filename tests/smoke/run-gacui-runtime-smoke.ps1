@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
@@ -24,8 +24,8 @@ if (!$Worker) {
     foreach ($name in @('profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
         New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
     }
-    if ($Suite -eq 'grid') {
-        if (!$FixtureDirectory) { throw 'The grid smoke requires its repository fixture directory.' }
+    if ($Suite -in @('grid', 'editor')) {
+        if (!$FixtureDirectory) { throw 'The document smoke requires its repository fixture directory.' }
         $fixtures = (Resolve-Path -LiteralPath $FixtureDirectory).Path
         foreach ($name in @('unicode.ass', 'empty.ass', 'invalid.ass')) {
             Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $RunDirectory $name)
@@ -125,7 +125,7 @@ try {
         'PASS RuntimeShutdownPersistsAndResets',
         'PASS ShutdownOrderDrainsThenClosesQueue',
         'STATUS passed'
-    ) } else { @(
+    ) } elseif ($Suite -eq 'grid') { @(
         'PASS LoadsUnicodeAssFields',
         'PASS FailedLoadPreservesDocument',
         'PASS CancelledLoadPreservesDocument',
@@ -146,6 +146,27 @@ try {
         'PASS VirtualGridRapidScrollFillsViewport',
         'PASS VirtualGridWheelFramesFillViewport',
         'PASS InputSubtitleFilesRemainByteIdentical',
+        'STATUS passed'
+    ) } else { @(
+        'PASS ModelFullTextApplyUndoRedoRestoresBookmarksWithoutImplicitSave',
+        'PASS ModelSavePreservesMetadataExtradataAndUnrelatedRows',
+        'PASS ModelFailedSaveRetainsPathDirtyHistoryAndSourceBytes',
+        'PASS ModelSaveUndoEditKeepsDistinctDirtyHistoryBranch',
+        'PASS ModelSaveRejectsExternalChangesWithoutLosingEdits',
+        'PASS ModelNormalizesLineBreaksWithoutEditingEmptyDocuments',
+        'PASS ModelSsaRequiresExplicitAssSaveAs',
+        'PASS EditorApplyRefreshesRealizedCellsWithoutJumpingViewport',
+        'PASS EditorControlsApplyUndoRedoSaveFullUnicodeText',
+        'PASS EditorMultilineShortcutsRestoreReverseUtf16Bookmark',
+        'PASS EditorOpenCancelPreservesUnappliedDraftAndHistory',
+        'PASS EditorFailedOpenRetainsDraftUntilSuccessfulPublication',
+        'PASS EditorLoadingDisablesEditsAndCancellationPreservesDraft',
+        'PASS EditorCloseDuringLoadCancelsWorkerBeforeDirtyPrompt',
+        'PASS EditorOpenDiscardPublishesDocumentAndClearsHistoryAtomically',
+        'PASS EditorOpenSavePersistsDraftBeforeReplacement',
+        'PASS EditorCloseSaveDiscardCancelUsesDirtyGuard',
+        'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
+        'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
         'STATUS passed'
     ) }
     if (($lines -join "`n") -cne ($expected -join "`n")) {

@@ -170,6 +170,18 @@ void SubtitleGrid::RefreshDocument() {
 		selection_changed();
 }
 
+void SubtitleGrid::RefreshRows(bool ensure_active_visible) {
+	// Reinstall only the realized properties; the provider's revision check
+	// invalidates its window cache and the native detail template refreshes cells.
+	for (auto *style : visibleStyles.Keys())
+		OnStyleInstalled(style->GetIndex(), style, true);
+	if (ensure_active_visible && document.ActiveRow() >= 0)
+		EnsureItemVisible(document.ActiveRow());
+	GetContainerComposition()->ForceCalculateSizeImmediately();
+	if (selection_changed)
+		selection_changed();
+}
+
 void SubtitleGrid::OnMouse(GuiGraphicsComposition *, GuiItemMouseEventArgs& args) {
 	if (!GetVisuallyEnabled())
 		return;

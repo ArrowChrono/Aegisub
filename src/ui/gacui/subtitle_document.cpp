@@ -6,10 +6,20 @@
 #include "presentation/subtitle_grid_projection.h"
 
 #include <libaegisub/exception.h>
+#include <libaegisub/file_mapping.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/io.h>
+#include <libaegisub/vfr.h>
+
+#include <unicode/utf8.h>
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -28,14 +38,80 @@ void BoundField(std::string& value) {
 	value.swap(bounded);
 }
 
+void ValidateUtf8(std::string_view text) {
+	std::size_t offset = 0;
+	while (offset < text.size()) {
+		UChar32 character;
+		U8_NEXT(text.data(), offset, text.size(), character);
+		if (character <= 0)
+			throw agi::InvalidInputException("Subtitle text must be valid UTF-8 without NUL characters");
+	}
+}
+
+std::string NormalizeDialogueText(std::string_view text) {
+	ValidateUtf8(text);
+	std::string normalized;
+	normalized.reserve(text.size());
+	for (std::size_t index = 0; index < text.size(); ++index) {
+		char const character = text[index];
+		if (character == '\r' || character == '\n') {
+			normalized += "\\N";
+			if (character == '\r' && index + 1 < text.size() && text[index + 1] == '\n')
+				++index;
+		}
+		else
+			normalized += character;
+	}
+	return normalized;
+}
+
+struct StagingFile {
+	agi::fs::path path;
+	~StagingFile() {
+		std::error_code error;
+		std::filesystem::remove(path, error);
+	}
+};
+
+bool SameFile(agi::fs::path const& left, agi::fs::path const& right) {
+	if (std::filesystem::absolute(left).lexically_normal() == std::filesystem::absolute(right).lexically_normal())
+		return true;
+	if (!agi::fs::FileExists(left) || !agi::fs::FileExists(right))
+		return false;
+	return std::filesystem::equivalent(left, right);
+}
 }
 
 SubtitleDocument::SubtitleDocument() = default;
 SubtitleDocument::~SubtitleDocument() = default;
 
-void SubtitleDocument::Load(agi::fs::path const& filename, std::string const& encoding, std::stop_token const& stop) {
+SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path const& path, std::stop_token const& stop) {
+	if (stop.stop_requested())
+		throw agi::UserCancelException("Subtitle loading cancelled");
+	auto input = agi::io::Open(path, true);
+	FileFingerprint result{.hash = 14695981039346656037ULL};
+	std::array<char, 32768> buffer;
+	while (*input) {
+		if (stop.stop_requested())
+			throw agi::UserCancelException("Subtitle loading cancelled");
+		input->read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+		auto const count = static_cast<std::size_t>(input->gcount());
+		result.size += count;
+		for (unsigned char byte : std::string_view(buffer.data(), count)) {
+			result.hash ^= byte;
+			result.hash *= 1099511628211ULL;
+		}
+	}
+	if (!input->eof())
+		throw agi::fs::ReadDenied(path);
+	return result;
+}
+
+void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop) {
+	auto loaded_path = source_path;
+	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
-	ReadAssFileForCore(loaded.get(), filename, encoding, stop);
+	ReadAssFileForCore(loaded.get(), source_path, encoding, stop);
 
 	std::vector<AssDialogue const *> indexed_rows;
 	for (auto& line : loaded->Events) {
@@ -50,13 +126,18 @@ void SubtitleDocument::Load(agi::fs::path const& filename, std::string const& en
 	std::vector<int> initial_selection;
 	if (!indexed_rows.empty())
 		initial_selection.push_back(0);
-
+	if (loaded_fingerprint != Fingerprint(source_path, stop))
+		throw agi::InvalidInputException("The subtitle file changed while it was being loaded");
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
 
 	file = std::move(loaded);
+	history.reset();
 	rows.swap(indexed_rows);
 	selected_rows.swap(initial_selection);
+	filename.swap(loaded_path);
+	saved_file = loaded_fingerprint;
+	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
 	++revision;
@@ -68,24 +149,199 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 		initial_selection.push_back(0);
 
 	file.swap(loaded.file);
+	history.swap(loaded.history);
 	rows.swap(loaded.rows);
 	selected_rows.swap(loaded.selected_rows);
+	filename.swap(loaded.filename);
+	std::swap(saved_file, loaded.saved_file);
+	std::swap(text_selection, loaded.text_selection);
 	std::swap(active_row, loaded.active_row);
 	std::swap(anchor_row, loaded.anchor_row);
+	history.reset();
 	selected_rows.swap(initial_selection);
+	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
 	++revision;
 	++loaded.revision;
 }
+
+bool SubtitleDocument::IsModified() const { return history && history->IsModified(); }
+bool SubtitleDocument::CanSave() const { return file && agi::fs::HasExtension(filename, "ass"); }
+bool SubtitleDocument::CanUndo() const { return history && history->CanUndo(); }
+bool SubtitleDocument::CanRedo() const { return history && history->CanRedo(); }
+
+std::string const& SubtitleDocument::ActiveText() const {
+	static std::string const empty;
+	return active_row < 0 ? empty : rows[static_cast<std::size_t>(active_row)]->Text.get();
+}
+
+SubtitleHistoryBookmark SubtitleDocument::CaptureBookmark() const {
+	SubtitleHistoryBookmark bookmark;
+	if (active_row >= 0)
+		bookmark.active_line_id = rows[static_cast<std::size_t>(active_row)]->Id;
+	bookmark.selected_line_ids.reserve(selected_rows.size());
+	for (int row : selected_rows)
+		bookmark.selected_line_ids.push_back(rows[static_cast<std::size_t>(row)]->Id);
+	bookmark.insertion_point = text_selection.insertion_point;
+	bookmark.selection_start = text_selection.selection_start;
+	bookmark.selection_end = text_selection.selection_end;
+	return bookmark;
+}
+
+void SubtitleDocument::UpdateHistoryBookmark() {
+	if (!history)
+		return;
+	auto bookmark = CaptureBookmark();
+	history->UpdateActiveLine(bookmark.active_line_id);
+	history->UpdateSelection(std::move(bookmark.selected_line_ids));
+	history->UpdateTextSelection(bookmark.insertion_point, bookmark.selection_start, bookmark.selection_end);
+}
+
+void SubtitleDocument::SetTextSelection(SubtitleTextSelection const& selection) {
+	text_selection = selection;
+	if (history)
+		history->UpdateTextSelection(selection.insertion_point, selection.selection_start, selection.selection_end);
+}
+
+void SubtitleDocument::EnsureHistory() {
+	if (history)
+		return;
+	auto prepared = std::make_unique<SubtitleHistory>();
+	file->Commit("", AssFile::COMMIT_NEW);
+	int commit = -1;
+	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
+	prepared->MarkSaved(prepared->CurrentRevision());
+	history = std::move(prepared);
+}
+
+bool SubtitleDocument::ApplyText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after) {
+	if (active_row < 0)
+		return false;
+	auto normalized = NormalizeDialogueText(text);
+	if (normalized == ActiveText()) {
+		SetTextSelection(after);
+		return false;
+	}
+	text_selection = before;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+
+	// Projection borrows const pointers, but this row belongs to our mutable
+	// AssFile and this is the only document text mutation entry point.
+	auto& line = const_cast<AssDialogue&>(*rows[static_cast<std::size_t>(active_row)]);
+	line.Text = std::move(normalized);
+	text_selection = after;
+	std::string const description = "edit subtitle text";
+	file->Commit(description, AssFile::COMMIT_DIAG_TEXT, -1, &line);
+	int commit = -1;
+	AssDialogue const *changed[] = {&line};
+	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = &line, .type = AssFile::COMMIT_DIAG_TEXT, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
+	++revision;
+	return true;
+}
+
+void SubtitleDocument::RebuildRows() {
+	rows.clear();
+	int index = 0;
+	for (auto& line : file->Events) {
+		line.Row = index++;
+		rows.push_back(&line);
+	}
+}
+
+void SubtitleDocument::RestoreBookmark(SubtitleHistoryBookmark const& bookmark) {
+	RebuildRows();
+	auto selected_ids = bookmark.selected_line_ids;
+	std::ranges::sort(selected_ids);
+	selected_rows.clear();
+	active_row = -1;
+	for (auto const *line : rows) {
+		if (line->Id == bookmark.active_line_id)
+			active_row = line->Row;
+		if (std::ranges::binary_search(selected_ids, line->Id))
+			selected_rows.push_back(line->Row);
+	}
+	anchor_row = active_row;
+	text_selection = {.insertion_point = bookmark.insertion_point,
+					  .selection_start = bookmark.selection_start,
+					  .selection_end = bookmark.selection_end};
+}
+
+bool SubtitleDocument::RestoreHistory(bool redo) {
+	if (redo ? !CanRedo() : !CanUndo())
+		return false;
+	UpdateHistoryBookmark();
+	auto const previous = CaptureBookmark();
+	// No borrowed row pointers remain while AssFile emits its reset notification.
+	rows.clear();
+	selected_rows.clear();
+	active_row = -1;
+	anchor_row = -1;
+	try {
+		auto restore = [this](SubtitleHistoryBookmark const& bookmark) { RestoreBookmark(bookmark); };
+		if (redo)
+			history->Redo(*file, restore);
+		else
+			history->Undo(*file, restore);
+	}
+	catch (...) {
+		RestoreBookmark(previous);
+		throw;
+	}
+	++revision;
+	return true;
+}
+
+bool SubtitleDocument::Undo() { return RestoreHistory(false); }
+bool SubtitleDocument::Redo() { return RestoreHistory(true); }
+
+void SubtitleDocument::Save() {
+	if (!CanSave())
+		throw agi::InvalidInputException("Save As an .ass file is required for this document");
+	SaveAs(filename);
+}
+
+void SubtitleDocument::SaveAs(agi::fs::path const& path) {
+	if (!file)
+		throw agi::InvalidInputException("No subtitle document is open");
+	if (!agi::fs::HasExtension(path, "ass"))
+		throw agi::InvalidInputException("The GacUI host saves UTF-8 ASS files only; choose an .ass destination");
+	auto destination = path;
+	bool const overwrites_current = SameFile(destination, filename);
+	auto verify_current_file = [&] {
+		if (overwrites_current && saved_file != Fingerprint(filename))
+			throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
+	};
+	verify_current_file();
+	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / ".aegisub-gac-save-%%%%%%%%.ass")};
+	AssWriteOptions options;
+	options.write_project_garbage = true;
+	options.write_ui_state = true;
+	options.write_extradata = true;
+	WriteAssFileForCore(file.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
+	{
+		agi::read_file_mapping output(staging.path);
+		ValidateUtf8(std::string_view(output.read(), static_cast<std::size_t>(output.size())));
+	}
+	auto const written_fingerprint = Fingerprint(staging.path);
+	verify_current_file();
+	agi::fs::Rename(staging.path, destination);
+	filename.swap(destination);
+	saved_file = written_fingerprint;
+	if (history)
+		history->MarkSaved(history->CurrentRevision());
+	++revision;
+}
+
 presentation::SubtitleGridWindow SubtitleDocument::QueryRows(int first_row, int row_count) const {
 	presentation::VisibleSubtitleRowsRequest request;
 	request.first_row = std::clamp(first_row, 0, RowCount());
 	request.row_count = std::clamp(row_count, 0, std::min(MaxWindowRows, RowCount() - request.first_row));
 	auto const *active = active_row >= 0 ? rows[static_cast<std::size_t>(active_row)] : nullptr;
 
-	// The index is built once per immutable snapshot, so scrolling near EOF does
-	// not repeatedly walk the ASS intrusive list from the beginning.
+	// Rebuilt only on load and history restoration, so scrolling near EOF never
+	// repeatedly walks the ASS intrusive list from the beginning.
 	auto window = presentation::BuildSubtitleGridWindow(rows, request, revision, [&](AssDialogue const& line) {
 		presentation::SubtitleGridRowState state;
 		state.active = &line == active;
@@ -108,14 +364,19 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 	if (!plan.handled)
 		return;
 
-	bool const changed = (plan.set_active && active_row != plan.active_row) || (plan.set_selection && selected_rows != plan.selected_rows) || anchor_row != plan.anchor_row;
+	bool const active_changed = plan.set_active && active_row != plan.active_row;
+	bool const changed = active_changed || (plan.set_selection && selected_rows != plan.selected_rows) || anchor_row != plan.anchor_row;
 	if (plan.set_selection)
 		selected_rows = plan.selected_rows;
 	if (plan.set_active)
 		active_row = plan.active_row;
 	anchor_row = plan.anchor_row;
-	if (changed)
+	if (active_changed)
+		text_selection = {};
+	if (changed) {
+		UpdateHistoryBookmark();
 		++revision;
+	}
 }
 
 subtitle_grid_selection_policy::SelectionPlan SubtitleDocument::SelectMouse(
