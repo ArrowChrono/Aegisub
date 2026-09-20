@@ -1,41 +1,21 @@
-#include "composited_video_surface.h"
-#include "resize_repaint.h"
-#include "ui/gacui/ui_services.h"
+#include "runtime_host.h"
+#include "ui_services.h"
+#include "video_window.h"
 
-#include "include/aegisub/video_provider.h"
-#include "source_frame.h"
+#include "app_runtime.h"
+#include "automation_runtime_profile.h"
 #include "ui_dispatch.h"
 
-#include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
-#include <libaegisub/fs.h>
-#include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
 
 #include <GacUI.h>
 
 #include <exception>
-#include <functional>
 #include <memory>
 #include <string>
-#include <utility>
-#include <vector>
-
-// Use the existing deterministic, in-process decoder for this surface probe.
-// General provider selection, indexing progress and asynchronous seeking belong
-// to the subsequent media-session integration, not native-window validation.
-std::unique_ptr<VideoProvider> CreateYUV4MPEGVideoProvider(
-	agi::fs::path const&, std::string const&, agi::BackgroundRunner *);
 
 namespace {
-
-using namespace vl::presentation;
-using namespace vl::presentation::controls;
-using namespace vl::presentation::compositions;
-
-vl::WString ToGac(std::string const& text) {
-	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
-}
 
 std::string DescribeException(std::exception_ptr const& error) {
 	try {
@@ -48,143 +28,78 @@ std::string DescribeException(std::exception_ptr const& error) {
 		return exception.what();
 	}
 	catch (...) {
-		return "Unhandled video surface error";
+		return "Unhandled video preview error";
 	}
-}
-
-void RunProbe(GuiWindow& window, std::shared_ptr<agi::FileDialogService> const& files,
-			  std::function<void(std::exception_ptr)> const& report_error) {
-	auto make_button = [&](wchar_t const *text, int x, int width) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(text);
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 12), Size(width, 32)));
-		window.AddChild(button);
-		return button;
-	};
-	auto *open = make_button(L"Open Y4M...", 12, 125);
-	auto *previous = make_button(L"Previous frame", 145, 130);
-	auto *next = make_button(L"Next frame", 283, 110);
-	auto *close = make_button(L"Close video", 401, 110);
-	auto *status = new GuiLabel(theme::ThemeName::Label);
-	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
-	window.AddChild(status);
-	auto *pane = new GuiBoundsComposition;
-	pane->SetAlignmentToParent(Margin(12, 56, 12, 42));
-	window.GetContainerComposition()->AddChild(pane);
-
-	// The retained GL output is composited by the parent GacUI renderer. Keep its pane
-	// dedicated to this experimental GPU-sharing adapter.
-	aegisub::gacui::CompositedVideoSurface surface(window, *pane, report_error);
-	std::unique_ptr<VideoProvider> provider;
-	int frame_number = -1;
-	auto refresh_status = [&] {
-		previous->SetEnabled(provider && frame_number > 0);
-		next->SetEnabled(provider && frame_number + 1 < provider->GetFrameCount());
-		close->SetEnabled(static_cast<bool>(provider));
-		if (!provider) {
-			status->SetText(L"GL -> shared D3D11 texture -> GacUI D2D | Open an 8-bit 4:2:0 Y4M file");
-			return;
-		}
-		auto snapshot = surface.DebugSnapshot();
-		status->SetText(L"Frame " + vl::itow(frame_number + 1) + L" / " + vl::itow(provider->GetFrameCount()) + L" | " + vl::itow(provider->GetWidth()) + L" x " + vl::itow(provider->GetHeight()) + L" | GL " + ToGac(snapshot.gl_version));
-	};
-	auto present_frame = [&](VideoProvider& source, int index) {
-		VideoFrame frame;
-		source.GetFrame(index, frame);
-		// The frame owns its bytes until the synchronous texture upload finishes.
-		surface.Present(MakeSourceFrameView(frame), index);
-	};
-	auto guarded = [&](auto const& action) {
-		try {
-			action();
-		}
-		catch (...) {
-			report_error(std::current_exception());
-		}
-	};
-	std::vector<std::function<void()>> disconnect;
-	auto detach = agi::make_scope_exit([&] {
-		for (auto const& callback : disconnect)
-			callback();
-	});
-	auto listen = [&](GuiButton *button, auto action) {
-		auto handler = button->Clicked.AttachLambda([&, action](GuiGraphicsComposition *, GuiEventArgs&) { guarded(action); });
-		disconnect.emplace_back([button, handler] { button->Clicked.Detach(handler); });
-	};
-	listen(open, [&] {
-		agi::OpenFileDialogRequest request;
-		request.title = "Open a YUV4MPEG video for the native GL surface probe";
-		request.wildcard = "YUV4MPEG video (*.y4m)|*.y4m";
-		auto path = files->RequestOpenFile(request);
-		if (path.empty())
-			return;
-		auto loaded = CreateYUV4MPEGVideoProvider(path, "", nullptr);
-		if (loaded->GetWidth() % 2 || loaded->GetHeight() % 2)
-			throw agi::InvalidInputException("The Y4M probe requires even dimensions for 8-bit 4:2:0 video");
-		present_frame(*loaded, 0);
-		provider = std::move(loaded);
-		frame_number = 0;
-		window.SetText(L"AegisubGac Video Surface Probe | " + vl::WString(path.filename().c_str()));
-		refresh_status();
-	});
-	listen(previous, [&] {
-		if (provider && frame_number > 0) {
-			present_frame(*provider, frame_number - 1);
-			--frame_number;
-			refresh_status();
-		}
-	});
-	listen(next, [&] {
-		if (provider && frame_number + 1 < provider->GetFrameCount()) {
-			present_frame(*provider, frame_number + 1);
-			++frame_number;
-			refresh_status();
-		}
-	});
-	listen(close, [&] {
-		surface.Clear();
-		provider.reset();
-		frame_number = -1;
-		window.SetText(L"AegisubGac Video Surface Probe");
-		refresh_status();
-	});
-	refresh_status();
-	aegisub::gacui::ResizeRepaint repaint(window, report_error);
-	GetApplication()->Run(&window);
 }
 
 }
 
 void GuiMain() {
-	auto log = std::make_unique<agi::log::LogSink>();
-	agi::log::log = log.get();
-	auto cleanup = agi::make_scope_exit([&] {
-		log.reset();
-		agi::log::log = nullptr;
-		agi::dispatch::Shutdown();
-	});
+	using namespace vl::presentation;
+	using namespace vl::presentation::controls;
 	auto window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
-	window->SetText(L"AegisubGac Video Surface Probe");
+	window->SetText(L"AegisubGac Video Preview");
 	window->SetClientSize(Size(960, 640));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(600, 360));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(800, 400));
 	window->SetSizeBox(true);
 	window->MoveToScreenCenter();
+
 	agi::ui::UiActivationScope activation;
 	auto notifications = aegisub::gacui::CreateNotificationSink(*window, activation.GetLifetime());
-	auto files = aegisub::gacui::CreateFileDialogService(*window, activation.GetLifetime());
-	auto report_error = [notifications](std::exception_ptr const& error) {
-		// Rendering callbacks run inside the parent's BeginDraw/EndDraw pair.
-		// Show modal UI only after that transaction has unwound.
+	auto interactions = aegisub::gacui::CreateInteractionSink(*window, activation.GetLifetime());
+	auto report_error = [notifications, lifetime = activation.GetLifetime()](std::exception_ptr const& error) {
+		// A surface error can originate within the parent's drawing transaction.
+		// Defer modal UI until it unwinds, and suppress it after window shutdown.
 		auto message = DescribeException(error);
-		GetApplication()->DelayExecuteInMainThread([notifications, message] {
-			notifications->ShowError("AegisubGac Video Surface Probe", message);
+		GetApplication()->DelayExecuteInMainThread([notifications, lifetime, message] {
+			if (!lifetime.expired())
+				notifications->ShowError("AegisubGac Video Preview", message);
 		},
 												   0);
 	};
+	aegisub::gacui::MainQueue main_queue(report_error);
+	auto timer_host = aegisub::gacui::CreateUiTimerHost(report_error);
+	std::string error;
+	auto profile = AutomationRuntimeProfile::Create({}, error);
+	if (!error.empty()) {
+		notifications->ShowError("Could not create temporary profile", error);
+		return;
+	}
+	AppRuntime runtime;
+	std::unique_ptr<aegisub::gacui::VideoWindow> video;
+	bool succeeded = false;
+	auto cleanup = agi::make_scope_exit([&] {
+		activation.Deactivate();
+		// Cancel open/choice/seek producers before draining callbacks or stopping
+		// dispatch. VideoWindow also releases graphics before GuiWindow dies.
+		video.reset();
+		main_queue.Flush();
+		runtime.Shutdown();
+		main_queue.Close();
+		profile.Complete(succeeded);
+	});
+	AppRuntimeInitOptions options;
+	options.shell_mode = RuntimeShellMode::Gui;
+	options.path_overrides = profile.PathOverrides();
+	options.main_queue_hooks = main_queue.Hooks();
+	options.ui_timer_host = timer_host;
+	options.bootstrap_ui_host = {.notification_sink = notifications.get(), .interaction_sink = interactions.get(), .single_choice_sink = {}};
+	options.initialize_commands = false;
+	options.register_automation_script_factory = false;
+	options.register_export_filters = false;
+	options.warm_subtitles_provider_font_cache = false;
+	options.install_png_handler = false;
+	if (!runtime.Initialize(std::move(options), error)) {
+		notifications->ShowError("Could not initialize runtime", error);
+		return;
+	}
 	try {
-		RunProbe(*window, files, report_error);
+		auto files = aegisub::gacui::CreateFileDialogService(*window, activation.GetLifetime());
+		video = std::make_unique<aegisub::gacui::VideoWindow>(*window, files, report_error);
+		GetApplication()->Run(window.get());
+		succeeded = true;
 	}
 	catch (...) {
-		notifications->ShowError("AegisubGac Video Surface Probe", DescribeException(std::current_exception()));
+		notifications->ShowError("AegisubGac Video Preview", DescribeException(std::current_exception()));
 	}
 }

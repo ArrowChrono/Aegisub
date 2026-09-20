@@ -1,0 +1,86 @@
+#pragma once
+
+#include "media_open_contract.h"
+#include "ui_services.h"
+#include "video_render_packet.h"
+#include "video_session_core_ops.h"
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+class VideoProvider;
+namespace agi {
+class BackgroundRunner;
+}
+
+namespace aegisub::gacui {
+
+struct VideoOpenProgress {
+	std::string title;
+	std::string message;
+	std::optional<double> fraction;
+};
+
+struct VideoSessionSnapshot {
+	bool loaded = false;
+	bool opening = false;
+	agi::fs::path path;
+	agi::fs::path opening_path;
+	int width = 0;
+	int height = 0;
+	int frame_count = 0;
+	int requested_frame = -1;
+	int displayed_frame = -1;
+	std::string selected_provider;
+	std::string decoder_name;
+	video_session_ops::OpenedVideoSummary summary;
+	media_open::MediaOpenResult last_open;
+	VideoOpenProgress progress;
+};
+
+struct VideoSessionCallbacks {
+	std::function<void(VideoSessionSnapshot const&)> on_state_changed;
+	std::function<void(VideoRenderPacket, double)> on_frame_ready;
+	std::function<void(std::string const&)> on_error;
+	// Reply may be retained by a nonmodal UI. Cancellation releases the worker
+	// without needing the UI to reply; late or duplicate replies are harmless.
+	std::function<void(agi::SingleChoiceInteractionRequest const&,
+					   std::function<void(std::optional<int>)>)>
+		on_choice;
+};
+
+// A source-creation seam permits deterministic slow-open/decode tests while
+// exercising the real AsyncVideoProvider and shared session operations.
+using VideoSessionSourceFactory = std::function<std::unique_ptr<VideoProvider>(
+	media_open::MediaOpenRequest const&, agi::BackgroundRunner *,
+	std::shared_ptr<agi::SingleChoiceInteractionSink>)>;
+
+// All public operations and callbacks belong to the UI thread. Opening and
+// retiring providers run on an owned worker; frame requests use the existing
+// AsyncVideoProvider. Keep AppRuntime dispatch alive through Shutdown, then
+// drain its UI queue before destroying the runtime.
+class VideoSession {
+	struct Impl;
+	std::shared_ptr<Impl> impl;
+
+	public:
+	explicit VideoSession(VideoSessionCallbacks callbacks = {}, VideoSessionSourceFactory source_factory = {});
+	~VideoSession();
+	VideoSession(VideoSession const&) = delete;
+	VideoSession& operator=(VideoSession const&) = delete;
+
+	// Reopening supersedes any pending open. Failure/cancellation preserve the
+	// previously accepted provider and image. An empty preference means Auto.
+	void Open(agi::fs::path path, std::string preferred_provider = {});
+	void Seek(int frame);
+	void CancelOpen();
+	void Close();
+	// Idempotent terminal shutdown. Joins workers without requiring UI callbacks;
+	// a decoder that cannot interrupt an in-flight native call may delay the join.
+	void Shutdown();
+	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
+};
+
+}

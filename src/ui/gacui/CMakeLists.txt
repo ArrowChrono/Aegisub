@@ -5,6 +5,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
+    video_session.cpp
 )
 target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)
 target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
@@ -24,6 +25,7 @@ set_target_properties(AegisubGac PROPERTIES
 find_package(OpenGL REQUIRED)
 add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
+    video_window.cpp
     ../../video_renderer_opengl.cpp
     ../../video_renderer_opengl_tile.cpp
 )

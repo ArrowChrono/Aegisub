@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -172,6 +172,20 @@ try {
         'PASS EditorCloseSaveDiscardCancelUsesDirtyGuard',
         'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'video-session') { @(
+        'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',
+        'PASS VideoSessionSelectsFFmpegSourceAndSeeksRealAviContainer',
+        'PASS VideoSessionSelectsLsmasNativeAndSeeksRealAviContainer',
+        'PASS VideoSessionReportsProgressAndPreservesAcceptedVideoOnCancelOrFailure',
+        'PASS VideoSessionSupersedesOpenAndCancelsAlreadyQueuedCompletion',
+        'PASS VideoSessionCoalescesBurstSeeksAndRejectsInFlightStaleFrame',
+        'PASS VideoSessionRejectsStaleFrameAlreadyQueuedOnUiThread',
+        'PASS VideoSessionRetainsImageAfterDecodeFailureAndRecoversOnSeek',
+        'PASS VideoSessionMarshalsTrackChoiceAndCancelsWithoutWaitingForReply',
+        'PASS VideoSessionCloseReopenAndDestructionRejectOldProviderCallbacks',
+        'PASS VideoSessionHonorsConsumerAcceptanceSeekBoundsAndReentrantClose',
+        'PASS VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia',
         'STATUS passed'
     ) } else { @(
         'PASS CompositedSurfaceRendersDecodedFramesAndOverlay',

@@ -1,0 +1,78 @@
+#pragma once
+
+#include "video_session.h"
+
+#include <GacUI.h>
+
+#include <array>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace aegisub::gacui {
+
+class CompositedVideoSurface;
+class ResizeRepaint;
+
+enum class VideoAction { Open,
+						 Previous,
+						 Next,
+						 Close,
+						 CancelOpen,
+						 ChooseTrack };
+
+// The window owns controls; this adapter owns the session and graphics resources.
+// Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
+class VideoWindow {
+	vl::presentation::controls::GuiWindow& window;
+	std::shared_ptr<agi::FileDialogService> files;
+	std::function<void(std::exception_ptr)> report_error;
+	std::unique_ptr<CompositedVideoSurface> surface;
+	std::unique_ptr<VideoSession> session;
+	std::unique_ptr<ResizeRepaint> repaint;
+	std::vector<std::function<void()>> disconnect;
+	std::array<vl::presentation::controls::GuiButton *, 6> buttons{};
+	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
+	vl::presentation::controls::GuiTextList *track_items = nullptr;
+	vl::presentation::controls::GuiScroll *seek = nullptr;
+	vl::presentation::controls::GuiLabel *status = nullptr;
+	vl::presentation::controls::GuiLabel *activity = nullptr;
+	std::vector<std::string> provider_names;
+	std::function<void(std::optional<int>)> choice_reply;
+	std::string video_error;
+	bool updating_seek = false;
+
+	template <typename Event, typename Callback>
+	void Listen(Event& event, Callback callback) {
+		auto handler = event.AttachLambda(callback);
+		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
+	}
+	void RunAction(std::function<void()> const& action);
+	void Refresh(VideoSessionSnapshot const& snapshot);
+	void DismissChoice();
+	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
+					   std::function<void(std::optional<int>)> reply);
+
+	public:
+	VideoWindow(vl::presentation::controls::GuiWindow& window,
+				std::shared_ptr<agi::FileDialogService> files,
+				std::function<void(std::exception_ptr)> report_error);
+	~VideoWindow();
+	VideoWindow(VideoWindow const&) = delete;
+	VideoWindow& operator=(VideoWindow const&) = delete;
+
+	void Open();
+	void Close();
+	void CancelOpen();
+	void Seek(int frame);
+	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
+	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(VideoAction action) const {
+		return buttons.at(static_cast<std::size_t>(action));
+	}
+	[[nodiscard]] vl::presentation::controls::GuiScroll *GetSeekBar() const { return seek; }
+	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetProviderChoice() const { return providers; }
+};
+
+}

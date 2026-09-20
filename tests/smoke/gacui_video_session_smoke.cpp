@@ -1,0 +1,788 @@
+#include "app_runtime.h"
+#include "include/aegisub/video_provider.h"
+#include "ui/gacui/video_session.h"
+#include "ui/gacui/video_window.h"
+#include "video_provider_manager.h"
+
+#include <libaegisub/background_runner.h>
+#include <libaegisub/dispatch.h>
+#include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+
+#include <GacUI.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using aegisub::gacui::VideoSession;
+using aegisub::gacui::VideoSessionCallbacks;
+using aegisub::gacui::VideoSessionSnapshot;
+using aegisub::media_open::MediaOpenRequest;
+using aegisub::media_open::OpenStatus;
+using Clock = std::chrono::steady_clock;
+
+void Require(bool condition, std::string_view message) {
+	if (!condition)
+		throw std::runtime_error(std::string(message));
+}
+
+class ManualMainQueue {
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::deque<agi::dispatch::Thunk> pending;
+	std::thread::id owner = std::this_thread::get_id();
+
+	public:
+	AppRuntimeMainQueueHooks Hooks() {
+		return {
+			.invoke_main = [this](agi::dispatch::Thunk task) {
+				{
+					std::scoped_lock lock(mutex);
+					pending.push_back(std::move(task));
+				}
+				changed.notify_all(); },
+			.is_main_thread = [this] { return std::this_thread::get_id() == owner; },
+			.flush_main_jobs = [this] { return Flush(); }};
+	}
+
+	std::size_t Flush() {
+		std::deque<agi::dispatch::Thunk> ready;
+		{
+			std::scoped_lock lock(mutex);
+			ready.swap(pending);
+		}
+		for (auto& task : ready)
+			task();
+		return ready.size();
+	}
+
+	void WaitForPost() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(5), [&] { return !pending.empty(); }),
+				"The worker did not queue its UI completion before the deadline");
+	}
+
+	template <class Predicate>
+	void Until(Predicate&& done) {
+		auto deadline = Clock::now() + std::chrono::seconds(10);
+		while (!done()) {
+			agi::dispatch::Thunk task;
+			{
+				std::unique_lock lock(mutex);
+				Require(changed.wait_until(lock, deadline, [&] { return !pending.empty(); }),
+						"The video session did not reach its expected state before the deadline");
+				task = std::move(pending.front());
+				pending.pop_front();
+			}
+			task();
+			Require(Clock::now() < deadline, "Video session callbacks exceeded the total wait deadline");
+		}
+	}
+};
+
+// Gates establish ordering, not a race-dependent delay. Both sides have finite
+// deadlines, and each test releases its gates even while unwinding a failure.
+class Gate {
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool entered = false;
+	bool released = false;
+
+	public:
+	void Enter() {
+		std::unique_lock lock(mutex);
+		entered = true;
+		changed.notify_all();
+		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return released; }),
+				"A controlled worker gate was not released before the deadline");
+	}
+	void WaitEntered() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(5), [&] { return entered; }),
+				"The controlled worker did not enter its gate before the deadline");
+	}
+	void Release() {
+		{
+			std::scoped_lock lock(mutex);
+			released = true;
+		}
+		changed.notify_all();
+	}
+};
+
+struct DecodeControl {
+	std::mutex mutex;
+	std::vector<int> decoded;
+	std::shared_ptr<Gate> gate;
+	int gated_frame = -1;
+	int failing_frame = -1;
+	std::thread::id ui_thread = std::this_thread::get_id();
+
+	std::vector<int> Decoded() {
+		std::scoped_lock lock(mutex);
+		return decoded;
+	}
+};
+
+class ScriptedProvider final : public VideoProvider {
+	std::shared_ptr<DecodeControl> control;
+	unsigned char identity;
+
+	public:
+	ScriptedProvider(std::shared_ptr<DecodeControl> control, unsigned char identity = 29)
+		: control(std::move(control)), identity(identity) {}
+	void GetFrame(int index, VideoFrame& frame) override {
+		Require(std::this_thread::get_id() != control->ui_thread, "Decoding blocked the UI thread");
+		{
+			std::scoped_lock lock(control->mutex);
+			control->decoded.push_back(index);
+		}
+		if (index == control->gated_frame)
+			control->gate->Enter();
+		if (index == control->failing_frame)
+			throw VideoDecodeError("scripted frame decode failure");
+		Require(index >= 0 && index < 8, "The session sent an out-of-range frame to the decoder");
+		frame.width = 8;
+		frame.height = 4;
+		frame.pitch = 32;
+		frame.flipped = false;
+		frame.data.resize(frame.pitch * frame.height);
+		for (std::size_t i = 0; i < frame.data.size(); i += 4) {
+			frame.data[i] = static_cast<unsigned char>(index);
+			frame.data[i + 1] = identity;
+			frame.data[i + 2] = 71;
+			frame.data[i + 3] = 255;
+		}
+	}
+	void SetColorSpace(std::string const&) override {}
+	[[nodiscard]] int GetFrameCount() const override { return 8; }
+	[[nodiscard]] int GetWidth() const override { return 8; }
+	[[nodiscard]] int GetHeight() const override { return 4; }
+	[[nodiscard]] double GetDAR() const override { return 2.0; }
+	[[nodiscard]] agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(25.0); }
+	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return {0, 4}; }
+	[[nodiscard]] std::string GetColorSpace() const override { return "None"; }
+	[[nodiscard]] std::string GetDecoderName() const override { return "ScriptedDecoder"; }
+	[[nodiscard]] std::string GetWarning() const override { return "scripted metadata warning"; }
+	[[nodiscard]] bool HasAudio() const override { return true; }
+};
+
+struct Observer {
+	std::thread::id ui_thread = std::this_thread::get_id();
+	std::vector<VideoSessionSnapshot> states;
+	std::vector<VideoRenderPacket> frames;
+	std::vector<double> times;
+	std::vector<std::string> errors;
+	std::vector<agi::SingleChoiceInteractionRequest> choices;
+	std::function<void(std::optional<int>)> choice_reply;
+
+	void CheckThread() const {
+		Require(std::this_thread::get_id() == ui_thread && agi::dispatch::IsMainThread(),
+				"A session callback ran outside the configured UI thread");
+	}
+	VideoSessionCallbacks Callbacks() {
+		return {
+			.on_state_changed = [this](VideoSessionSnapshot const& snapshot) { CheckThread(); states.push_back(snapshot); },
+			.on_frame_ready = [this](VideoRenderPacket packet, double time) { CheckThread(); frames.push_back(std::move(packet)); times.push_back(time); },
+			.on_error = [this](std::string const& error) { CheckThread(); errors.push_back(error); },
+			.on_choice = [this](agi::SingleChoiceInteractionRequest const& request, std::function<void(std::optional<int>)> reply) {
+				CheckThread();
+				choices.push_back(request);
+				choice_reply = std::move(reply); }};
+	}
+};
+
+using Bytes = std::vector<unsigned char>;
+
+void U32(Bytes& bytes, std::uint32_t value) {
+	for (int shift = 0; shift < 32; shift += 8)
+		bytes.push_back(static_cast<unsigned char>(value >> shift));
+}
+
+void U16(Bytes& bytes, std::uint16_t value) {
+	bytes.push_back(static_cast<unsigned char>(value));
+	bytes.push_back(static_cast<unsigned char>(value >> 8));
+}
+
+void Text(Bytes& bytes, std::string_view value) {
+	bytes.insert(bytes.end(), value.begin(), value.end());
+}
+
+void Chunk(Bytes& target, std::string_view name, Bytes const& payload) {
+	Text(target, name);
+	U32(target, static_cast<std::uint32_t>(payload.size()));
+	target.insert(target.end(), payload.begin(), payload.end());
+	if (payload.size() % 2)
+		target.push_back(0);
+}
+
+void WriteFixtures() {
+	{
+		std::ofstream out("session.y4m", std::ios::binary);
+		out << "YUV4MPEG2 W8 H4 F25:1 Ip A1:1 C420jpeg\n";
+		for (int frame = 0; frame < 2; ++frame) {
+			out << "FRAME\n";
+			for (int i = 0; i < 32; ++i)
+				out.put(frame ? static_cast<char>(235) : 16);
+			for (int i = 0; i < 16; ++i)
+				out.put(static_cast<char>(128));
+		}
+		Require(static_cast<bool>(out), "Could not write the generated Y4M fixture");
+	}
+	// Three 8x4, 24-bit BI_RGB frames in a minimal indexed AVI. Generate the
+	// real container here so the smoke requires neither ffmpeg nor binary data.
+	Bytes avih;
+	for (auto field : std::array<std::uint32_t, 14>{40000, 2400, 0, 16, 3, 0, 1, 96, 8, 4, 0, 0, 0, 0})
+		U32(avih, field);
+	Bytes strh;
+	Text(strh, "vidsDIB ");
+	U32(strh, 0);
+	U16(strh, 0);
+	U16(strh, 0);
+	for (auto field : std::array<std::uint32_t, 8>{0, 1, 25, 0, 3, 96, 0xffffffff, 0})
+		U32(strh, field);
+	for (auto edge : std::array<std::uint16_t, 4>{0, 0, 8, 4})
+		U16(strh, edge);
+	Bytes strf;
+	U32(strf, 40);
+	U32(strf, 8);
+	U32(strf, 4);
+	U16(strf, 1);
+	U16(strf, 24);
+	for (auto field : std::array<std::uint32_t, 6>{0, 96, 0, 0, 0, 0})
+		U32(strf, field);
+	Bytes strl;
+	Text(strl, "strl");
+	Chunk(strl, "strh", strh);
+	Chunk(strl, "strf", strf);
+	Bytes hdrl;
+	Text(hdrl, "hdrl");
+	Chunk(hdrl, "avih", avih);
+	Chunk(hdrl, "LIST", strl);
+	Bytes movi;
+	Text(movi, "movi");
+	Bytes index;
+	for (int frame = 0; frame < 3; ++frame) {
+		Text(index, "00db");
+		U32(index, 16);
+		U32(index, static_cast<std::uint32_t>(movi.size()));
+		U32(index, 96);
+		Bytes pixels;
+		for (int pixel = 0; pixel < 32; ++pixel) {
+			pixels.push_back(frame ? 255 : 0);
+			pixels.push_back(frame == 1 ? 255 : 0);
+			pixels.push_back(frame == 1 ? 255 : 0);
+		}
+		Chunk(movi, "00db", pixels);
+	}
+	Bytes avi;
+	Text(avi, "AVI ");
+	Chunk(avi, "LIST", hdrl);
+	Chunk(avi, "LIST", movi);
+	Chunk(avi, "idx1", index);
+	Bytes file;
+	Chunk(file, "RIFF", avi);
+	std::ofstream out("session.avi", std::ios::binary);
+	out.write(reinterpret_cast<char const *>(file.data()), static_cast<std::streamsize>(file.size()));
+	Require(static_cast<bool>(out), "Could not write the generated AVI fixture");
+}
+
+void RequirePixels(VideoRenderPacket const& packet, std::array<int, 3> expected) {
+	auto frame = packet.DisplayFrame();
+	Require(frame && frame->width == 8 && frame->height == 4 && frame->pitch >= 32,
+			"The delivered frame lost its storage or dimensions");
+	for (std::size_t y = 0; y < frame->height; ++y) {
+		for (std::size_t x = 0; x < frame->width; ++x) {
+			for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+				auto actual = frame->data[y * frame->pitch + x * 4 + channel];
+				Require(std::abs(static_cast<int>(actual) - expected[channel]) <= 1,
+						"The decoded fixture frame has unexpected BGR pixels");
+			}
+		}
+	}
+}
+
+class SessionSmoke {
+	std::ofstream report{"video-session-result.txt"};
+	ManualMainQueue queue;
+	AppRuntime runtime;
+
+	void Pass(char const *name) {
+		report << "PASS " << name << '\n'
+			   << std::flush;
+	}
+
+	void WaitOpened(VideoSession& session, agi::fs::path const& path) {
+		queue.Until([&] { return !session.Snapshot().opening && (session.Snapshot().displayed_frame == 0 || !session.Snapshot().last_open.opened); });
+		auto const& state = session.Snapshot();
+		Require(state.loaded && state.path == path && state.last_open.opened && state.displayed_frame == 0,
+				"Opening did not install the requested video and its first frame: " + state.last_open.error);
+	}
+
+	void RealFactoryFormats() {
+		WriteFixtures();
+		Observer observer;
+		VideoSession session(observer.Callbacks());
+		session.Open("session.y4m", "y4m");
+		WaitOpened(session, "session.y4m");
+		auto state = session.Snapshot();
+		Require(state.frame_count == 2 && state.width == 8 && state.height == 4 && state.decoder_name == "YU4MPEG",
+				"The Y4M factory metadata did not reach the session");
+		Require(state.selected_provider == "YUV4MPEG" && state.last_open.provider_report.preferred_provider == "YUV4MPEG" && state.last_open.provider_report.selected_provider == "YUV4MPEG",
+				"The worker-local factory selection report or alias was lost");
+		RequirePixels(observer.frames.back(), {0, 0, 0});
+		session.Seek(1);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 1; });
+		RequirePixels(observer.frames.back(), {255, 255, 255});
+		Require(std::abs(observer.times.back() - 40.0) < 0.000001, "Y4M seek did not use the shared session millisecond timecodes");
+		Pass("VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels");
+
+		session.Open("session.avi", "ffms2");
+		WaitOpened(session, "session.avi");
+		state = session.Snapshot();
+		Require(state.frame_count == 3 && state.decoder_name == "FFmpegSource" && state.selected_provider == "FFmpegSource",
+				"The actual AVI was not decoded by the explicitly requested FFmpegSource provider");
+		Require(state.last_open.provider_report.preferred_provider == "FFmpegSource" && state.last_open.provider_report.selected_provider == "FFmpegSource" && std::ranges::any_of(state.last_open.provider_report.attempts, [](auto const& attempt) {
+					return attempt.provider_name == "FFmpegSource" && attempt.outcome == "opened";
+				}),
+				"The real-container factory selection report omitted its successful decoder");
+		RequirePixels(observer.frames.back(), {0, 0, 0});
+		session.Seek(2);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 2; });
+		RequirePixels(observer.frames.back(), {255, 0, 0});
+		session.Seek(1);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 1; });
+		RequirePixels(observer.frames.back(), {255, 255, 255});
+		Require(observer.errors.empty(), "A real provider decode emitted a session error");
+		Pass("VideoSessionSelectsFFmpegSourceAndSeeksRealAviContainer");
+
+		session.Open("session.avi", "lsmas");
+		WaitOpened(session, "session.avi");
+		state = session.Snapshot();
+		Require(state.frame_count == 3 && state.decoder_name == "LsmasNative" && state.selected_provider == "LsmasNative" && state.last_open.provider_report.preferred_provider == "LsmasNative" && state.last_open.provider_report.selected_provider == "LsmasNative" && std::ranges::any_of(state.last_open.provider_report.attempts, [](auto const& attempt) {
+					return attempt.provider_name == "LsmasNative" && attempt.outcome == "opened";
+				}),
+				"The real AVI did not use the explicitly selected LsmasNative provider");
+		RequirePixels(observer.frames.back(), {0, 0, 0});
+		session.Seek(2);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 2; });
+		RequirePixels(observer.frames.back(), {255, 0, 0});
+		session.Seek(1);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 1; });
+		RequirePixels(observer.frames.back(), {255, 255, 255});
+		Require(observer.errors.empty(), "LsmasNative emitted a session decode error");
+		Pass("VideoSessionSelectsLsmasNativeAndSeeksRealAviContainer");
+	}
+
+	void ProgressCancellationAndFailure() {
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto gate = std::make_shared<Gate>();
+		std::atomic<bool> cancellation_seen = false;
+		VideoSession session(observer.Callbacks(), [&, decode, gate](MediaOpenRequest const& request, agi::BackgroundRunner *runner, auto const&) -> std::unique_ptr<VideoProvider> {
+			Require(std::this_thread::get_id() != observer.ui_thread, "Provider opening ran on the UI thread");
+			if (request.path == "progress.fake") {
+				runner->Run([&](agi::ProgressSink *sink) {
+					sink->SetTitle("Indexing scripted video");
+					sink->SetMessage("Index entry 3 of 8");
+					sink->SetProgress(3, 8);
+					gate->Enter();
+					cancellation_seen.store(sink->IsCancelled());
+					throw agi::UserCancelException("scripted cancellation");
+				});
+			}
+			if (request.path == "failure.fake")
+				throw VideoOpenError("scripted open failure");
+			return std::make_unique<ScriptedProvider>(decode);
+		});
+		auto release = agi::make_scope_exit([&] { gate->Release(); });
+		session.Open("accepted.fake");
+		WaitOpened(session, "accepted.fake");
+		auto initial = observer.frames.back();
+		auto initial_count = observer.frames.size();
+		auto const& summary = session.Snapshot().summary;
+		Require(summary.keyframes == std::vector<int>({0, 4}) && summary.has_audio && summary.warning == "scripted metadata warning" && summary.display_aspect_ratio_override == 2.0 && std::abs(summary.timecodes.FPS() - 25.0) < 0.000001,
+				"The shared video-session summary lost provider metadata");
+		session.Open("progress.fake");
+		gate->WaitEntered();
+		queue.Until([&] { return session.Snapshot().progress.fraction == 0.375; });
+		Require(session.Snapshot().loaded && session.Snapshot().path == "accepted.fake" && session.Snapshot().opening_path == "progress.fake" && session.Snapshot().progress.title == "Indexing scripted video" && session.Snapshot().progress.message == "Index entry 3 of 8",
+				"Asynchronous progress replaced the accepted session or lost its title/message");
+		session.CancelOpen();
+		gate->Release();
+		queue.Until([&] { return !session.Snapshot().opening; });
+		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "accepted.fake" && session.Snapshot().displayed_frame == 0 && observer.frames.size() == initial_count && observer.errors.empty(),
+				"Cancelling open replaced the old video or reported an error");
+		RequirePixels(initial, {0, 29, 71});
+		session.Open("failure.fake");
+		queue.Until([&] { return !session.Snapshot().opening; });
+		Require(cancellation_seen.load(), "CancelOpen did not reach the active provider progress sink");
+		Require(!session.Snapshot().last_open.opened && session.Snapshot().last_open.error.find("scripted open failure") != std::string::npos && session.Snapshot().path == "accepted.fake" && session.Snapshot().displayed_frame == 0 && observer.frames.size() == initial_count && observer.errors.empty(),
+				"Failed opening lost the accepted video or failed to report the actual error");
+		session.Seek(3);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 3; });
+		RequirePixels(observer.frames.back(), {3, 29, 71});
+		Pass("VideoSessionReportsProgressAndPreservesAcceptedVideoOnCancelOrFailure");
+	}
+
+	void SupersedingOpenAndQueuedCancellation() {
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto gate = std::make_shared<Gate>();
+		VideoSession session(observer.Callbacks(), [decode, gate](MediaOpenRequest const& request, auto, auto const&) {
+			if (request.path == "superseded.fake")
+				gate->Enter();
+			return std::make_unique<ScriptedProvider>(decode, request.path == "latest.fake" ? 83 : 29);
+		});
+		auto release = agi::make_scope_exit([&] { gate->Release(); });
+		session.Open("accepted.fake");
+		WaitOpened(session, "accepted.fake");
+		session.Open("superseded.fake");
+		gate->WaitEntered();
+		session.Open("latest.fake");
+		Require(session.Snapshot().opening_path == "latest.fake" && session.Snapshot().path == "accepted.fake",
+				"A superseding open did not remain asynchronous or discarded the accepted session early");
+		gate->Release();
+		WaitOpened(session, "latest.fake");
+		RequirePixels(observer.frames.back(), {0, 83, 71});
+		Require(std::ranges::none_of(observer.states, [](auto const& state) { return state.loaded && state.path == "superseded.fake"; }),
+				"A superseded open was briefly published on the UI thread");
+		queue.Flush();
+		session.Open("cancel-queued.fake");
+		queue.WaitForPost();
+		session.CancelOpen();
+		queue.Until([&] { return !session.Snapshot().opening; });
+		queue.Flush();
+		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "latest.fake",
+				"Cancellation lost to a successful open completion already queued for the UI");
+		Require(observer.errors.empty(), "Superseding or cancelling an open emitted a spurious error");
+		Pass("VideoSessionSupersedesOpenAndCancelsAlreadyQueuedCompletion");
+	}
+
+	void LatestSeekAndFailure() {
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		decode->gate = std::make_shared<Gate>();
+		decode->gated_frame = 1;
+		decode->failing_frame = 7;
+		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, auto const&) {
+			return std::make_unique<ScriptedProvider>(decode);
+		});
+		auto release = agi::make_scope_exit([&] { decode->gate->Release(); });
+		session.Open("seek.fake");
+		WaitOpened(session, "seek.fake");
+		observer.frames.clear();
+		session.Seek(1);
+		decode->gate->WaitEntered();
+		for (int frame : {2, 3, 4})
+			session.Seek(frame);
+		Require(session.Snapshot().requested_frame == 4 && session.Snapshot().displayed_frame == 0,
+				"Seek blocked on decoding or updated the displayed frame before delivery");
+		decode->gate->Release();
+		queue.Until([&] { return session.Snapshot().displayed_frame == 4; });
+		Require(observer.frames.size() == 1 && observer.frames.front().frame_number == 4 && decode->Decoded() == std::vector<int>({0, 1, 4}),
+				"Burst seeks decoded obsolete pending work or delivered an in-flight stale frame");
+		RequirePixels(observer.frames.back(), {4, 29, 71});
+		Pass("VideoSessionCoalescesBurstSeeksAndRejectsInFlightStaleFrame");
+
+		queue.Flush();
+		observer.frames.clear();
+		session.Seek(2);
+		queue.WaitForPost();
+		session.Seek(5);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 5; });
+		Require(observer.frames.size() == 1 && observer.frames.front().frame_number == 5,
+				"An already queued older frame replaced a newer seek target");
+		RequirePixels(observer.frames.back(), {5, 29, 71});
+		Pass("VideoSessionRejectsStaleFrameAlreadyQueuedOnUiThread");
+
+		session.Seek(7);
+		queue.Until([&] { return !observer.errors.empty(); });
+		Require(observer.errors.size() == 1 && observer.errors.front().find("scripted frame decode failure") != std::string::npos && session.Snapshot().displayed_frame == 5 && session.Snapshot().loaded,
+				"Decode failure replaced the retained frame or lost its error details");
+		session.Seek(6);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 6; });
+		RequirePixels(observer.frames.back(), {6, 29, 71});
+		Pass("VideoSessionRetainsImageAfterDecodeFailureAndRecoversOnSeek");
+	}
+
+	void ChoiceCancellationAndLateReply() {
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, std::shared_ptr<agi::SingleChoiceInteractionSink> const& sink) {
+			agi::SingleChoiceInteractionRequest request;
+			request.title = "Select a video track";
+			request.choices = {"Track 0", "Track 1"};
+			request.default_choice = 1;
+			auto choice = sink->RequestSingleChoice(request);
+			if (!choice)
+				throw agi::UserCancelException("track choice cancelled");
+			Require(*choice == 1, "The UI track selection did not reach the provider");
+			return std::make_unique<ScriptedProvider>(decode);
+		});
+		session.Open("choice.fake");
+		queue.Until([&] { return observer.choices.size() == 1; });
+		Require(observer.choices.front().choices == std::vector<std::string>({"Track 0", "Track 1"}) && observer.choices.front().default_choice == 1 && session.Snapshot().opening,
+				"Nonmodal track choice lost its options or prematurely completed opening");
+		auto reply = observer.choice_reply;
+		reply(1);
+		WaitOpened(session, "choice.fake");
+		session.Open("cancel-choice.fake");
+		queue.Until([&] { return observer.choices.size() == 2; });
+		auto late_reply = observer.choice_reply;
+		session.CancelOpen();
+		queue.Until([&] { return !session.Snapshot().opening; });
+		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "choice.fake",
+				"Cancellation waited for a UI track-choice reply or replaced the accepted session");
+		late_reply(0);
+		late_reply(1);
+		reply(0);
+		queue.Flush();
+		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "choice.fake" && observer.errors.empty(), "A late or duplicate track reply revived a cancelled open");
+		session.Open("shutdown-choice.fake");
+		queue.Until([&] { return observer.choices.size() == 3; });
+		auto unanswered = observer.choice_reply;
+		auto callbacks_before_shutdown = observer.states.size() + observer.frames.size() + observer.errors.size() + observer.choices.size();
+		// Shutdown must release the provider's unanswered choice wait itself;
+		// there is deliberately no reply or UI-queue pumping during the join.
+		session.Shutdown();
+		queue.Flush();
+		unanswered(1);
+		queue.Flush();
+		Require(!session.Snapshot().loaded && !session.Snapshot().opening && observer.states.size() + observer.frames.size() + observer.errors.size() + observer.choices.size() == callbacks_before_shutdown,
+				"Shutdown required a track reply or allowed a late choice callback to revive the session");
+		Pass("VideoSessionMarshalsTrackChoiceAndCancelsWithoutWaitingForReply");
+	}
+
+	void CloseReopenAndDestruction() {
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto factory = [decode](MediaOpenRequest const& request, auto, auto const&) {
+			return std::make_unique<ScriptedProvider>(decode, request.path == "reopened.fake" ? 83 : 29);
+		};
+		auto session = std::make_unique<VideoSession>(observer.Callbacks(), factory);
+		session->Open("closed.fake");
+		WaitOpened(*session, "closed.fake");
+		queue.Flush();
+		session->Seek(3);
+		queue.WaitForPost();
+		session->Close();
+		Require(!session->Snapshot().loaded && !session->Snapshot().opening && session->Snapshot().path.empty() && session->Snapshot().displayed_frame == -1, "Close did not reset the public session state immediately");
+		observer.frames.clear();
+		session->Open("reopened.fake");
+		WaitOpened(*session, "reopened.fake");
+		Require(observer.frames.size() == 1 && observer.frames.front().frame_number == 0,
+				"A queued old-provider frame survived close and reopen");
+		RequirePixels(observer.frames.back(), {0, 83, 71});
+		queue.Flush();
+		session->Seek(5);
+		queue.WaitForPost();
+		auto calls = observer.frames.size() + observer.states.size() + observer.errors.size();
+		session.reset();
+		queue.Flush();
+		Require(observer.frames.size() + observer.states.size() + observer.errors.size() == calls,
+				"Destruction allowed a queued provider callback to access its former host");
+
+		auto unopened = std::make_unique<VideoSession>(observer.Callbacks(), factory);
+		unopened->Open("destroy-open.fake");
+		queue.WaitForPost();
+		calls = observer.frames.size() + observer.states.size() + observer.errors.size();
+		unopened.reset();
+		queue.Flush();
+		Require(observer.frames.size() + observer.states.size() + observer.errors.size() == calls,
+				"Destruction delivered an already queued open completion");
+		Pass("VideoSessionCloseReopenAndDestructionRejectOldProviderCallbacks");
+	}
+
+	void ConsumerAcceptanceAndReentry() {
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto callbacks = observer.Callbacks();
+		VideoSession *active = nullptr;
+		auto accept = callbacks.on_frame_ready;
+		callbacks.on_frame_ready = [&](VideoRenderPacket packet, double time) {
+			if (packet.frame_number == 1)
+				throw std::runtime_error("scripted consumer rejection");
+			if (packet.frame_number == 2) {
+				active->Close();
+				return;
+			}
+			accept(std::move(packet), time);
+		};
+		VideoSession session(std::move(callbacks), [decode](auto const&, auto, auto const&) { return std::make_unique<ScriptedProvider>(decode); });
+		active = &session;
+		session.Open("consumer.fake");
+		WaitOpened(session, "consumer.fake");
+		session.Seek(1);
+		bool rejected = false;
+		try {
+			queue.Until([&] { return session.Snapshot().displayed_frame == 1; });
+		}
+		catch (std::runtime_error const& error) {
+			rejected = std::string_view(error.what()) == "scripted consumer rejection";
+		}
+		Require(rejected && session.Snapshot().displayed_frame == 0 && observer.frames.size() == 1,
+				"A rejected frame was claimed as displayed before the consumer accepted it");
+		session.Seek(3);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 3; });
+		RequirePixels(observer.frames.back(), {3, 29, 71});
+		session.Seek(-1);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 0; });
+		Require(session.Snapshot().requested_frame == 0, "A negative seek did not clamp to the first frame");
+		session.Seek(8);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 7; });
+		Require(session.Snapshot().requested_frame == 7, "A seek beyond the end did not clamp to the last frame");
+		session.Seek(2);
+		queue.Until([&] { return !session.Snapshot().loaded; });
+		Require(session.Snapshot().displayed_frame == -1 && session.Snapshot().path.empty(),
+				"Consumer reentrant Close was overwritten by the just-delivered frame");
+		Pass("VideoSessionHonorsConsumerAcceptanceSeekBoundsAndReentrantClose");
+	}
+
+	void WindowControlsRealMedia() {
+		using namespace vl::presentation;
+		using namespace vl::presentation::controls;
+		using aegisub::gacui::VideoAction;
+		class Dialogs final : public agi::FileDialogService {
+			public:
+			agi::fs::path path = "session.avi";
+			int requests = 0;
+			agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const& request) override {
+				Require(request.must_exist, "Video open allowed a nonexistent input file");
+				++requests;
+				return path;
+			}
+			std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override {
+				throw std::runtime_error("Unexpected video multi-open dialog");
+			}
+			agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override {
+				throw std::runtime_error("Unexpected video save dialog");
+			}
+			agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override {
+				throw std::runtime_error("Unexpected video directory dialog");
+			}
+		};
+		auto dialogs = std::make_shared<Dialogs>();
+		GuiWindow window(theme::ThemeName::Window);
+		window.SetClientSize(Size(850, 540));
+		std::exception_ptr error;
+		aegisub::gacui::VideoWindow video(window, dialogs, [&](auto const& exception) { error = exception; });
+		window.ShowDeactivated();
+		window.ForceCalculateSizeImmediately();
+		auto click = [&](VideoAction action) {
+			auto *button = video.GetButton(action);
+			Require(button->GetEnabled(), "The video action was unexpectedly disabled");
+			compositions::GuiEventArgs args(button->GetBoundsComposition());
+			button->Clicked.Execute(args);
+			if (error)
+				std::rethrow_exception(error);
+		};
+		int provider_index = 1;
+		bool found = false;
+		for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
+			if (provider.hidden)
+				continue;
+			if (provider.name == "FFmpegSource") {
+				found = true;
+				break;
+			}
+			++provider_index;
+		}
+		Require(found, "The real video controls did not expose FFmpegSource selection");
+		video.GetProviderChoice()->SetSelectedIndex(provider_index);
+		click(VideoAction::Open);
+		queue.Until([&] { return video.Snapshot().displayed_frame == 0; });
+		Require(dialogs->requests == 1 && video.Snapshot().selected_provider == "FFmpegSource" && !video.GetButton(VideoAction::Previous)->GetEnabled() && video.GetButton(VideoAction::Next)->GetEnabled() && video.GetSeekBar()->GetEnabled(), "Opening through the actual video controls lost provider selection or enabled state");
+		video.GetSeekBar()->SetPosition(2);
+		queue.Until([&] { return video.Snapshot().displayed_frame == 2; });
+		Require(!video.GetButton(VideoAction::Next)->GetEnabled() && video.GetButton(VideoAction::Previous)->GetEnabled(),
+				"The real seek-bar event did not update last-frame navigation state");
+		click(VideoAction::Previous);
+		queue.Until([&] { return video.Snapshot().displayed_frame == 1; });
+		Require(video.GetSeekBar()->GetPosition() == 1, "The Previous action did not synchronize the seek bar");
+		click(VideoAction::Close);
+		Require(!video.Snapshot().loaded && !video.GetSeekBar()->GetEnabled() && !video.GetButton(VideoAction::Close)->GetEnabled(), "Closing through the controls retained an active media session");
+		if (error)
+			std::rethrow_exception(error);
+		window.Hide();
+		Pass("VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia");
+	}
+
+	public:
+	~SessionSmoke() {
+		queue.Flush();
+		runtime.Shutdown();
+	}
+
+	void Run() {
+		Require(static_cast<bool>(report), "Could not create the video-session smoke report");
+		auto profile = std::filesystem::current_path() / "profile";
+		std::filesystem::create_directories(profile / "user");
+		std::filesystem::create_directories(profile / "local");
+		AppRuntimeInitOptions options;
+		options.shell_mode = RuntimeShellMode::Gui;
+		options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
+		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
+		options.path_overrides.allow_portable_config = false;
+		options.main_queue_hooks = queue.Hooks();
+		options.initialize_commands = false;
+		options.initialize_ui_locale = false;
+		options.register_automation_script_factory = false;
+		options.warm_subtitles_provider_font_cache = false;
+		options.register_export_filters = false;
+		options.install_png_handler = false;
+		std::string error;
+		Require(runtime.Initialize(std::move(options), error), "Could not initialize the isolated video-session runtime: " + error);
+		RealFactoryFormats();
+		ProgressCancellationAndFailure();
+		SupersedingOpenAndQueuedCancellation();
+		LatestSeekAndFailure();
+		ChoiceCancellationAndLateReply();
+		CloseReopenAndDestruction();
+		ConsumerAcceptanceAndReentry();
+		WindowControlsRealMedia();
+		report << "STATUS passed\n"
+			   << std::flush;
+	}
+};
+
+}
+
+void GuiMain() {
+	try {
+		SessionSmoke smoke;
+		smoke.Run();
+	}
+	catch (agi::Exception const& error) {
+		std::ofstream("video-session-result.txt", std::ios::app) << "STATUS failed\n"
+																 << error.GetMessage() << '\n';
+	}
+	catch (std::exception const& error) {
+		std::ofstream("video-session-result.txt", std::ios::app) << "STATUS failed\n"
+																 << error.what() << '\n';
+	}
+	catch (...) {
+		std::ofstream("video-session-result.txt", std::ios::app) << "STATUS failed\nUnexpected non-standard video-session smoke exception\n";
+	}
+}
