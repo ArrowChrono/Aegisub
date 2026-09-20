@@ -478,6 +478,36 @@ void OpenGLVideoRenderer::HideLayer(LayerResources& layer) noexcept {
 	layer.has_content = false;
 }
 
+namespace {
+void UploadTileEdgeGuards(OpenGLVideoRendererTile const& tile, unsigned char const *data,
+						  ptrdiff_t pitch, SubtitleOverlayDirtyRect const& changed) {
+	// Linear filtering can read one texel past the populated source rectangle,
+	// even though its UVs remain inside the power-of-two texture allocation.
+	// GL_UNPACK_ROW_LENGTH is already set to the source pitch: a one-pixel-wide
+	// upload therefore replicates a strided source column without a staging copy.
+	bool const right = tile.source_w < tile.texture_w && changed.x + changed.width == tile.source_w;
+	bool const bottom = tile.source_h < tile.texture_h && changed.y + changed.height == tile.source_h;
+	if (right) {
+		CHECK_RENDER_ERROR(glTexSubImage2D(
+			GL_TEXTURE_2D, 0, tile.source_w, changed.y, 1, changed.height,
+			GL_BGRA_EXT, GL_UNSIGNED_BYTE,
+			data + static_cast<ptrdiff_t>(changed.y) * pitch + static_cast<ptrdiff_t>(tile.source_w - 1) * 4));
+	}
+	if (bottom) {
+		CHECK_RENDER_ERROR(glTexSubImage2D(
+			GL_TEXTURE_2D, 0, changed.x, tile.source_h, changed.width, 1,
+			GL_BGRA_EXT, GL_UNSIGNED_BYTE,
+			data + static_cast<ptrdiff_t>(tile.source_h - 1) * pitch + static_cast<ptrdiff_t>(changed.x) * 4));
+	}
+	if (right && bottom) {
+		CHECK_RENDER_ERROR(glTexSubImage2D(
+			GL_TEXTURE_2D, 0, tile.source_w, tile.source_h, 1, 1,
+			GL_BGRA_EXT, GL_UNSIGNED_BYTE,
+			data + static_cast<ptrdiff_t>(tile.source_h - 1) * pitch + static_cast<ptrdiff_t>(tile.source_w - 1) * 4));
+	}
+}
+}
+
 void OpenGLVideoRenderer::UploadBgraLayer(LayerResources& layer, unsigned char const* data, int width, int height, ptrdiff_t pitch, bool flipped, int canvas_width, int canvas_height, int offset_x, int offset_y, SubtitleOverlayCompositionMode composition_mode, bool apply_source_display_transform) {
 	if (!data || width <= 0 || height <= 0 || pitch <= 0) {
 		ClearLayer(layer);
@@ -532,6 +562,7 @@ void OpenGLVideoRenderer::UploadBgraLayer(LayerResources& layer, unsigned char c
 			GL_BGRA_EXT,
 			GL_UNSIGNED_BYTE,
 			data + tile.data_offset));
+		UploadTileEdgeGuards(tile, data + tile.data_offset, pitch, {.x = 0, .y = 0, .width = tile.source_w, .height = tile.source_h});
 	}
 	CHECK_RENDER_ERROR(glBindTexture(GL_TEXTURE_2D, 0));
 	CHECK_RENDER_ERROR(glPixelStorei(GL_UNPACK_ROW_LENGTH, 0));
@@ -570,6 +601,9 @@ void OpenGLVideoRenderer::UploadDirtyRects(LayerResources& layer, unsigned char 
 				GL_BGRA_EXT,
 				GL_UNSIGNED_BYTE,
 				data + static_cast<ptrdiff_t>(overlap_y0) * pitch + static_cast<ptrdiff_t>(overlap_x0) * 4));
+			UploadTileEdgeGuards(tile,
+								 data + static_cast<ptrdiff_t>(tile.source_y) * pitch + static_cast<ptrdiff_t>(tile.source_x) * 4,
+								 pitch, {.x = overlap_x0 - tile.source_x, .y = overlap_y0 - tile.source_y, .width = overlap_x1 - overlap_x0, .height = overlap_y1 - overlap_y0});
 		}
 	}
 	CHECK_RENDER_ERROR(glBindTexture(GL_TEXTURE_2D, 0));

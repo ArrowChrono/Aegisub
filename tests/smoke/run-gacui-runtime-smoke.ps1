@@ -191,6 +191,7 @@ try {
         'PASS CompositedSurfaceRendersDecodedFramesAndOverlay',
         'PASS CompositedSurfaceProducesOpaqueD2DPixels',
         'PASS CompositedSurfaceClearsRetainedPixels',
+        'PASS CompositedSurfaceReplicatesNpotSourceAndDirtyOverlayEdges',
         'PASS CompositedSurfaceResizesInsideParentWithoutVisibleChild',
         'PASS CompositedSurfacePresentsDuringSystemSizingLoop',
         'PASS CompositedSurfaceUsesCompositionClipAndVisibility',

@@ -419,6 +419,73 @@ class CompositedSmoke {
 		Tick();
 	}
 
+	void NpotSourceAndDirtyOverlayEdges() {
+		VideoFrame source{.data = std::vector<unsigned char>(30 * 18 * 4), .width = 30, .height = 18, .pitch = 30 * 4, .flipped = false};
+		auto fill = [](std::vector<unsigned char>& pixels, Rgb color) {
+			for (std::size_t offset = 0; offset < pixels.size(); offset += 4) {
+				pixels[offset] = static_cast<unsigned char>(color[2]);
+				pixels[offset + 1] = static_cast<unsigned char>(color[1]);
+				pixels[offset + 2] = static_cast<unsigned char>(color[0]);
+				pixels[offset + 3] = 255;
+			}
+		};
+		auto check_edges = [&](Rgb edge, Rgb corner, Rgb center) {
+			ComposeIntoIndependentTarget();
+			auto state = surface->DebugSnapshot();
+			auto pixels = surface->CaptureRgba();
+			auto const& view = state.viewport;
+			Require(view.width > 30 && view.height > 18 && view.width % 30 != 0 && view.height % 18 != 0,
+					"The NPOT edge check did not exercise fractional upscaling");
+			// glViewport is bottom-origin; diagnostic capture is top-origin.
+			int top = state.height - view.y - view.height;
+			int right = view.x + view.width - 1;
+			int bottom = top + view.height - 1;
+			Pixel(pixels, state.width, state.height, right, top + view.height / 2, edge, "NPOT right padding guard");
+			Pixel(pixels, state.width, state.height, view.x + view.width / 2, bottom, edge, "NPOT bottom padding guard");
+			Pixel(pixels, state.width, state.height, right, bottom, corner, "NPOT bottom-right padding guard");
+			Pixel(pixels, state.width, state.height, view.x + view.width / 2, top + view.height / 2, center, "NPOT unchanged interior");
+		};
+		// Two different uploads reuse the same NPOT allocation: a guard which
+		// remains uninitialized or retains the first color cannot satisfy both.
+		for (Rgb color : {Rgb{255, 0, 0}, Rgb{0, 255, 0}}) {
+			fill(source.data, color);
+			surface->Present(MakeSourceFrameView(source), 0);
+			check_edges(color, color, color);
+		}
+		fill(source.data, {0, 0, 0});
+		SubtitleOverlayStorage storage;
+		storage.Reset(30, 18, false);
+		storage.has_visible_content = true;
+		fill(storage.pixels, {255, 0, 0});
+		auto overlay = storage.MakeView(true);
+		surface->Present(MakeSourceFrameView(source), 0, &overlay);
+		check_edges({255, 0, 0}, {255, 0, 0}, {255, 0, 0});
+		auto set_pixel = [&](int x, int y, Rgb color) {
+			auto offset = static_cast<std::size_t>(y * 30 + x) * 4;
+			storage.pixels[offset] = static_cast<unsigned char>(color[2]);
+			storage.pixels[offset + 1] = static_cast<unsigned char>(color[1]);
+			storage.pixels[offset + 2] = static_cast<unsigned char>(color[0]);
+		};
+		for (int y = 0; y < 18; ++y)
+			set_pixel(29, y, {0, 0, 255});
+		for (int x = 0; x < 30; ++x)
+			set_pixel(x, 17, {0, 0, 255});
+		storage.dirty_rects = {{.x = 29, .y = 0, .width = 1, .height = 18}, {.x = 0, .y = 17, .width = 30, .height = 1}};
+		overlay = storage.MakeView(true);
+		surface->Present(MakeSourceFrameView(source), 0, &overlay);
+		check_edges({0, 0, 255}, {0, 0, 255}, {255, 0, 0});
+		set_pixel(29, 17, {0, 255, 0});
+		storage.dirty_rects = {{.x = 29, .y = 17, .width = 1, .height = 1}};
+		overlay = storage.MakeView(true);
+		surface->Present(MakeSourceFrameView(source), 0, &overlay);
+		check_edges({0, 0, 255}, {0, 255, 0}, {255, 0, 0});
+		surface->Present(MakeSourceFrameView(source), 0);
+		check_edges({0, 0, 0}, {0, 0, 0}, {0, 0, 0});
+		Pass("CompositedSurfaceReplicatesNpotSourceAndDirtyOverlayEdges");
+		Present(0);
+		Tick();
+	}
+
 	void Resize() {
 		auto owner = Handle(*window);
 		NoVisibleChild(owner);
@@ -787,6 +854,7 @@ class CompositedSmoke {
 			try {
 				Require(failure.empty(), failure);
 				DecodedAndOverlay();
+				NpotSourceAndDirtyOverlayEdges();
 				Resize();
 				NativeModalResize();
 				ClipAndVisibility();
