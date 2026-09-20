@@ -855,6 +855,7 @@ set(AEGISUB_CORE_SOURCES
     src/subtitle_grid_ops.cpp
     src/subtitle_grid_folding.cpp
     src/subtitle_grid_selection_policy.cpp
+    src/subtitle_history.cpp
     src/subtitle_timing_ops.cpp
     # Controllers / context / services
     # context.cpp currently also constructs ContextUiState/DialogManager, so it

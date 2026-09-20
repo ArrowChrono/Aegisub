@@ -166,6 +166,7 @@ if(GTEST_FOUND)
         src/subtitle_grid_ops.cpp
         src/subtitle_grid_folding.cpp
         src/subtitle_grid_selection_policy.cpp
+        src/subtitle_history.cpp
         src/video_property_update_policy.cpp
         src/video_property_update_requests.cpp
         src/video_property_update.cpp
@@ -293,6 +294,7 @@ if(GTEST_FOUND)
         tests/tests/subtitle_editor_ops.cpp
         tests/tests/subtitle_grid_ops.cpp
         tests/tests/subtitle_grid_selection_policy.cpp
+        tests/tests/subtitle_history.cpp
         tests/tests/subtitle_grid_folding.cpp
         tests/tests/subtitle_grid_renderer_contract.cpp
         tests/tests/subtitle_timing_ops.cpp
