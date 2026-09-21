@@ -465,6 +465,47 @@ bool SubtitleDocument::PasteLines(subtitle_clipboard::Data const& data) {
 	return true;
 }
 
+paste_over_policy::Plan SubtitleDocument::PreviewPasteOver(std::size_t source_count) const {
+	return paste_over_policy::BuildPlan(RowCount(), active_row, selected_rows, source_count);
+}
+
+bool SubtitleDocument::PasteOverLines(subtitle_clipboard::Data const& data, std::vector<bool> const& fields) {
+	if (!file || selected_rows.empty())
+		return false;
+	auto enabled = paste_over_policy::NormalizeFields(fields);
+	if (std::ranges::none_of(enabled, [](bool value) { return value; }))
+		return false;
+	auto source = subtitle_clipboard::PreparePaste(*file, data, false);
+	auto plan = PreviewPasteOver(source.lines.size());
+	std::vector<std::pair<AssDialogue *, AssDialogueBase>> prepared;
+	std::vector<AssDialogue const *> changed;
+	prepared.reserve(plan.targets.size());
+	changed.reserve(plan.targets.size());
+	bool active_text_changed = false;
+	for (std::size_t index = 0; index < plan.targets.size(); ++index) {
+		auto *target = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(plan.targets[index])]);
+		AssDialogue replacement(static_cast<AssDialogueBase const&>(*target));
+		if (!paste_over_policy::ApplyFields(replacement, *source.lines[index], enabled))
+			continue;
+		active_text_changed |= target == ActiveLine() && target->Text != replacement.Text;
+		prepared.emplace_back(target, static_cast<AssDialogueBase const&>(replacement));
+		changed.push_back(target);
+	}
+	if (changed.empty())
+		return false;
+
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	// Staged values retain the target identity and extradata. Assign only that
+	// value payload, never the intrusive hook or incoming clipboard metadata.
+	for (auto& [target, replacement] : prepared)
+		static_cast<AssDialogueBase&>(*target) = std::move(replacement);
+	if (active_text_changed)
+		text_selection = {};
+	RecordChange(changed, AssFile::COMMIT_DIAG_FULL, "paste over lines");
+	return true;
+}
+
 bool SubtitleDocument::MoveSelectedLines(bool up) {
 	if (selected_rows.empty())
 		return false;

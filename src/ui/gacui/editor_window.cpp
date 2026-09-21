@@ -2,6 +2,8 @@
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
+#include "options.h"
+#include "paste_over_dialog.h"
 #include "row_clipboard.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
@@ -127,7 +129,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	for (auto const& [action, label] : std::array{
 			 std::pair{EditorAction::CopyLines, L"Copy selected lines"},
 			 std::pair{EditorAction::CutLines, L"Cut selected lines"},
-			 std::pair{EditorAction::PasteLines, L"Paste lines"}}) {
+			 std::pair{EditorAction::PasteLines, L"Paste lines"},
+			 std::pair{EditorAction::PasteOver, L"Paste lines over..."}}) {
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(label);
 		row_items->GetToolstripItems().Add(item);
@@ -172,6 +175,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(GetButton(EditorAction::CopyLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyLines(); }); });
 	Listen(GetButton(EditorAction::CutLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CutLines(); }); });
 	Listen(GetButton(EditorAction::PasteLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { PasteLines(); }); });
+	Listen(GetButton(EditorAction::PasteOver)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { PasteOverLines(); }); });
 	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });
 	Listen(GetButton(EditorAction::SaveAs)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(true); }); });
 	Listen(GetButton(EditorAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { ApplyText(); }); });
@@ -209,6 +213,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
+	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
 		detach();
@@ -244,6 +249,7 @@ void EditorWindow::RefreshState() {
 	// Do not read the clipboard on refresh. The actual command handles an empty
 	// or unavailable clipboard without modifying the document.
 	GetButton(EditorAction::PasteLines)->SetEnabled(row_operations);
+	GetButton(EditorAction::PasteOver)->SetEnabled(row_operations && !selected.empty());
 	// A selection filling the leading/trailing edge cannot move past that edge.
 	GetButton(EditorAction::MoveUp)->SetEnabled(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
 	GetButton(EditorAction::MoveDown)->SetEnabled(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
@@ -555,6 +561,53 @@ bool EditorWindow::PasteLines() {
 	return true;
 }
 
+bool EditorWindow::PasteOverLines() {
+	if (loader.IsLoading() || draft || document.SelectedRows().empty() ||
+		(paste_over_dialog && paste_over_dialog->IsOpen()))
+		return false;
+	auto const revision = document.Revision();
+	auto require_intent = [this, revision] {
+		if (document.Revision() != revision || loader.IsLoading() || draft)
+			throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
+	};
+	auto data = clipboard->Read();
+	require_intent();
+	auto const count = subtitle_clipboard::CountPasteLines(data);
+	auto const plan = document.PreviewPasteOver(count);
+	if (plan.targets.empty())
+		return false;
+	if (plan.requires_confirmation) {
+		auto message = "Clipboard line count: " + std::to_string(count) +
+					   "\nAvailable target line count: " + std::to_string(plan.available_count) + "\n\n" +
+					   (count > plan.available_count
+							? "Continue to paste over the available target lines and ignore the remaining clipboard content?"
+							: "Continue to paste over selected lines until the clipboard is exhausted and leave the rest unchanged?");
+		if (interactions->Request({.title = "Paste Lines Over", .message = std::move(message), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
+			return false;
+		require_intent();
+	}
+	auto initial = paste_over_policy::NormalizeFields(OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool());
+	paste_over_dialog = std::make_unique<PasteOverDialog>(initial,
+														  [this, weak = activation.GetLifetime(), revision, data = std::move(data)](std::optional<std::vector<bool>> fields) {
+															  if (weak.expired() || !fields)
+																  return;
+															  RunAction([&] {
+																  if (document.Revision() != revision || loader.IsLoading() || draft)
+																	  throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
+																  bool const changed = document.PasteOverLines(data, *fields);
+																  OPT_SET("Tool/Paste Lines Over/Fields")->SetListBool(*fields);
+																  activity = changed ? L"Pasted selected fields over existing rows. Undo restores the previous values."
+																					 : L"Paste Over did not change any selected fields.";
+																  if (changed)
+																	  RefreshRows(false);
+																  else
+																	  RefreshState();
+															  });
+														  });
+	paste_over_dialog->Show(window);
+	return true;
+}
+
 bool EditorWindow::MoveSelectedLines(bool up) {
 	if (loader.IsLoading() || draft || !document.MoveSelectedLines(up))
 		return false;
@@ -612,6 +665,8 @@ void EditorWindow::CancelLoad() {
 }
 
 bool EditorWindow::RequestClose() {
+	if (paste_over_dialog && paste_over_dialog->IsOpen())
+		return false;
 	// Native prompts pump messages. Stop the reader first so no successful
 	// completion can replace the document while the close prompt is visible.
 	if (loader.IsLoading()) {

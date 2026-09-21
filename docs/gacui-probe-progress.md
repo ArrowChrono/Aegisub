@@ -24,11 +24,15 @@ CTest and complete C++ results are recorded below and in
 `gacui-document-operations.md`. The `3e9156999` duplicate/move/sort increment
 has shared mutation and guarded Rows-menu integration, with its own fourteen
 document checks, final 17/17 selected CTests and full C++ results recorded below.
-The next explicit row-clipboard increment has shared codec/model integration,
+The `0cce831b6` explicit row-clipboard increment has shared codec/model integration,
 an injectable native service and guarded menu actions. Core and injected-host
 checks passed narrowly, but native acceptance remains open after private-station
-creation failed its environment prerequisite. Paste-over, row hotkeys, script
-workflows and the broader gates remain open. Historical results remain separate.
+creation failed its environment prerequisite. The subsequent Paste Over increment
+connects shared field/targeting policy and one history transaction to a native
+field dialog. Its seven injected-clipboard/model/host groups, selected 19/19
+non-native-clipboard CTests and complete C++ regression passed narrowly; the
+native clipboard prerequisite stays open. Row hotkeys, script workflows and the
+broader gates remain open; historical results remain separate from acceptance.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -157,10 +161,16 @@ including platform and release obligations, remain unchecked.
   launch, leaving this gate partial. The native test remains enabled and failing,
   not silently skipped. V1 unrelated extradata carries IDs only, not portable
   definitions.
-- [ ] Connect paste-over UI, row-command hotkeys and script mutations to the
-  same history/selection/dirty contract. Ordinary text-box clipboard shortcuts
-  are not row commands. Structural operations and copied fold metadata do not
-  establish these workflows or folding UI parity.
+- [x] Connect field-selective Paste Over through shared targeting/field policy
+  and one history transaction. Seven groups validate the model and guarded native
+  field dialog with an injected clipboard: exact-time field changes, in-place
+  identity/metadata preservation, no-ops, captured source and stale intent,
+  native labels/pixels, Undo/Redo and queued-close lifetime. This does not close
+  the separate native clipboard transport or physical-input parity gates.
+- [ ] Connect row-command hotkeys and script mutations to the same history,
+  selection and dirty contract. Ordinary text-box clipboard shortcuts are not
+  row commands. Structural operations and copied fold metadata do not establish
+  these workflows or folding UI parity.
 - [ ] Accept real IME composition: start/update/commit/cancel, candidate placement,
   selection replacement, CJK and non-BMP input, focus transitions and shortcuts.
   Current tests call text/control APIs; correct Unicode text replacement does
@@ -755,7 +765,7 @@ scan-out. Clipboard/script operations, historical range-anchor parity, actual-ho
 wx parity, real IME/accessibility, both reported seek defects, platform/recovery
 obligations and the complete migration goal remain open.
 
-### Explicit row clipboard increment: partial, native prerequisite unmet
+### Explicit row clipboard increment (`0cce831b6`): partial, native prerequisite unmet
 
 The Rows menu now offers Copy selected lines, Cut selected lines and Paste lines
 through an injected `RowClipboard` transport. Shared `subtitle_clipboard` codec
@@ -777,8 +787,10 @@ clipboard, and ordinary text-box shortcuts remain separate.
 Clipboard V1 retains unrelated **numeric extradata references only**, not source
 definitions or an ID remapping table. Destination collisions and unknown IDs
 retain existing behavior; successful row transfer is not cross-document metadata
-equivalence. The format does not import style/font/attachment resources. Paste-over
-UI, row hotkeys, script mutations and folding UI parity remain open.
+equivalence. The format does not import style/font/attachment resources. At this
+clipboard baseline, Paste Over UI, row hotkeys, script mutations and folding UI
+parity remained open. The later increment below adds guarded Paste Over, without
+closing those other gates.
 
 Host workflow tests inject an in-memory clipboard. The native probe is a separate
 plain Win32 process on a fresh private window station/desktop, independently
@@ -838,6 +850,73 @@ GUI checks are in [Document and Row Operations](gacui-document-operations.md).
 This partial evidence does not close actual cross-application wx/GacUI clipboard
 parity, broader editing/media gates, real IME/accessibility, reported seek defects,
 platform/recovery or migration.
+
+### Field-selective Paste Over increment: bounded host acceptance
+
+The model adds `PreviewPasteOver(source_count)` and `PasteOverLines(data, fields)`
+through shared `paste_over_policy::BuildPlan` and `ApplyFields`. A single selected
+row targets downward from active (even active outside selection); multiple rows
+target only the sorted selection. The plan exposes capacity and confirmation
+needs: single-selection overflow, or any multi-selection count mismatch. Empty
+input has no targets. Accepted mismatch uses only the available source/target
+pairs and leaves unmatched destination rows untouched.
+
+The shared mask retains the eleven wx fields and legacy-mask normalization.
+Time change detection compares exact milliseconds. The document prepares target
+value payloads before history and edits existing rows in place, preserving IDs,
+order, row count, extradata, selected/active identities and live range anchor.
+No fields, targets or changed values is a true history/revision/dirty no-op.
+One accepted operation records `COMMIT_DIAG_FULL`; only a changed active body
+clears the text caret. Fold restoration is disabled and no style/font/attachment
+resources are imported from clipboard rows.
+
+The Rows menu now opens a guarded native GacUI field chooser with eleven fields,
+All/None/Times/Text presets and accepted-mask persistence. The 400 by 500 client
+minimum accounts for GacUI's custom title bar; acceptance inspects all eighteen
+actual child-control bounds for fit and nonoverlap. The host retains captured
+data/revision across mismatch and field choice, rejects stale document/selection/
+load/draft intent and never rereads on Apply/Redo. Modal completion is queued
+until the owner has been restored, with duplicate/normal-close guards while
+pending and lifetime rejection after editor destruction. Parent-owned composited
+video presentation is unchanged; no new provider access on paint or Present.
+
+Final `RelWithDebInfo` evidence under
+`build-dir/artifacts/gacui-paste-over/`, preserving existing configuration and
+`VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `test-final.log`: the final `gacui_paste_over_smoke` passed 1/1 in 2.43 seconds,
+  emitting seven required groups and `STATUS passed`. The timeout is 120 seconds
+  in the supervisor, 135 seconds in CTest. Independent row expectations,
+  noncontiguous targets, mismatch decisions, saved history, native labels and
+  actual libass pixels are checked. Captured clipboard replacement, independent
+  timing-draft blocking, no-op frame/history behavior and both queued/open-dialog
+  destruction paths are covered. Exact group names and details are recorded in
+  [Document and Row Operations](gacui-document-operations.md).
+- `tests-regression-final.log`: the explicitly selected non-native-clipboard
+  GacUI/core subset passed **19/19 in 32.43 seconds**, exit zero. Paste Over
+  passed again in 2.39 seconds. `gacui_native_clipboard_smoke` was explicitly
+  excluded from this invocation; this is not an all-native or 20/20 result.
+- `testagent-core/focused.stdout.log`: twelve shared policy cases plus setup
+  passed **13/13 in 1.52 seconds**, including each independently selected field
+  and sub-centisecond time differences.
+- `full-cpp-final.log` and `.result.txt`: wx `Aegisub` and `test-aegisub` built;
+  the complete C++ suite ran **2,670 tests in 270 suites, 2,634 passed, 36 existing
+  skips, zero failed**, exit zero in **40.173 seconds**, with a 300-second bound.
+- `core-link-audit.log`: whole-archive core audit executable ran, exit zero,
+  0.122 seconds under a 30-second bound.
+- `main-process/final-run/lifecycle.txt` and `supervisor.result.txt`: latest
+  actual-main discovery in 253 ms, responsiveness in 3.9091 ms and normal close
+  with exit zero. Supervisor exit zero in 1.609 seconds under a 90-second bound;
+  no global input or desktop switch. This remains lifecycle-only evidence.
+
+The native clipboard test remains registered and enabled. Its earlier
+environment-prerequisite failure is unchanged and was not rerun for this
+increment; no elevation, shared-station fallback or silent gate closure is
+implied. The successful GUI checks use an injected clipboard, framework events
+and isolated owned surfaces, not native clipboard contents or global input.
+Actual wx/GacUI interaction parity, row hotkeys, script mutations, portable V1
+extradata, native clipboard acceptance and other migration obligations remain
+open.
 
 ### Completion checklist
 

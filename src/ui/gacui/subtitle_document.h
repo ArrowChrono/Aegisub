@@ -1,5 +1,6 @@
 #pragma once
 
+#include "paste_over_policy.h"
 #include "presentation/presentation_contract.h"
 #include "subtitle_clipboard.h"
 #include "subtitle_grid_selection_policy.h"
@@ -139,6 +140,11 @@ class SubtitleDocument {
 	// effects; Paste inserts before active, or at end of a loaded empty file.
 	[[nodiscard]] subtitle_clipboard::Data CopySelectedLines(agi::vfr::Framerate const& fps);
 	bool PasteLines(subtitle_clipboard::Data const& data);
+	[[nodiscard]] paste_over_policy::Plan PreviewPasteOver(std::size_t source_count) const;
+	// Replaces only enabled fields of existing rows, preserving IDs, metadata,
+	// order and selection. A changed active body clears its text caret; other
+	// field changes preserve it. No targets/fields/changed values is a no-op.
+	bool PasteOverLines(subtitle_clipboard::Data const& data, std::vector<bool> const& fields);
 	// Reorders preserve active/selected identities and the text bookmark. A
 	// selected-only sort sorts each contiguous selected block independently.
 	// Live reorders also preserve the Shift-selection anchor. Undo/Redo retain

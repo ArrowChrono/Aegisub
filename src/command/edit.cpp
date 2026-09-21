@@ -53,6 +53,7 @@
 #include "../initial_line_state.h"
 #include "../libresrc/libresrc.h"
 #include "../options.h"
+#include "../paste_over_policy.h"
 #include "../project.h"
 #include "../selection_controller.h"
 #include "../subtitle_clipboard.h"
@@ -199,31 +200,10 @@ bool paste_focused_text_control() {
 	return false;
 }
 
-size_t count_clipboard_paste_lines() {
-	return clipboard::CountPasteLines(get_dialogue_clipboard());
-}
-
-template<typename It>
-size_t count_lines_until(It pos, It end) {
-	size_t count = 0;
-	for (; pos != end; ++pos)
-		++count;
-	return count;
-}
-
 bool confirm_paste_over_count_mismatch(wxWindow *parent, wxString const& message) {
 	wxMessageDialog dialog(parent, message, _("Paste Lines Over"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
 	dialog.SetYesNoLabels(_("Continue"), _("Cancel"));
 	return dialog.ShowModal() == wxID_YES;
-}
-
-constexpr size_t PASTE_OVER_FIELD_COUNT = 11;
-
-void normalize_paste_over_options(std::vector<bool>& options) {
-	if (options.size() == PASTE_OVER_FIELD_COUNT - 1)
-		options.insert(options.begin(), false);
-	if (options.size() < PASTE_OVER_FIELD_COUNT)
-		options.resize(PASTE_OVER_FIELD_COUNT, false);
 }
 
 struct validate_sel_nonempty : public Command {
@@ -248,10 +228,10 @@ struct validate_sel_multiple : public Command {
 	}
 };
 
-template<typename Paster>
-void paste_lines(agi::Context *c, bool paste_over, Paster&& paste_line) {
+template <typename Paster>
+void paste_lines(agi::Context *c, bool paste_over, clipboard::Data const& data, Paster&& paste_line) {
 	auto core = c->GetCore();
-	auto prepared = clipboard::PreparePaste(*core.ass, get_dialogue_clipboard(), !paste_over);
+	auto prepared = clipboard::PreparePaste(*core.ass, data, !paste_over);
 	clipboard::RestoreFoldGroups(*core.ass, prepared);
 	AssDialogue *first = nullptr;
 	Selection newsel;
@@ -278,21 +258,9 @@ void paste_lines(agi::Context *c, bool paste_over, Paster&& paste_line) {
 AssDialogue *paste_over(wxWindow *parent, std::vector<bool>& pasteOverOptions, AssDialogue *new_line, AssDialogue *old_line) {
 	if (pasteOverOptions.empty()) {
 		if (!ShowPasteOverDialog(parent)) return nullptr;
-		pasteOverOptions = OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool();
+		pasteOverOptions = aegisub::paste_over_policy::NormalizeFields(OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool());
 	}
-	normalize_paste_over_options(pasteOverOptions);
-
-	if (pasteOverOptions[0])  old_line->Comment   = new_line->Comment;
-	if (pasteOverOptions[1])  old_line->Layer     = new_line->Layer;
-	if (pasteOverOptions[2])  old_line->Start     = new_line->Start;
-	if (pasteOverOptions[3])  old_line->End       = new_line->End;
-	if (pasteOverOptions[4])  old_line->Style     = new_line->Style;
-	if (pasteOverOptions[5])  old_line->Actor     = new_line->Actor;
-	if (pasteOverOptions[6])  old_line->Margin[0] = new_line->Margin[0];
-	if (pasteOverOptions[7])  old_line->Margin[1] = new_line->Margin[1];
-	if (pasteOverOptions[8])  old_line->Margin[2] = new_line->Margin[2];
-	if (pasteOverOptions[9])  old_line->Effect    = new_line->Effect;
-	if (pasteOverOptions[10]) old_line->Text      = new_line->Text;
+	static_cast<void>(aegisub::paste_over_policy::ApplyFields(*old_line, *new_line, pasteOverOptions));
 
 	return old_line;
 }
@@ -1825,7 +1793,7 @@ struct edit_line_paste final : public Command {
 		}
 		else {
 			auto pos = core.ass->iterator_to(*core.selectionController->GetActiveLine());
-			paste_lines(c, false, [=](AssDialogue *new_line) -> AssDialogue * {
+			paste_lines(c, false, get_dialogue_clipboard(), [=](AssDialogue *new_line) -> AssDialogue * {
 				core.ass->Events.insert(pos, *new_line);
 				return new_line;
 			});
@@ -1856,67 +1824,58 @@ struct edit_line_paste_over final : public Command {
 		if (sel.empty())
 			return;
 
-		AssDialogue *active_line = nullptr;
-		std::vector<AssDialogue *> sorted_selection;
+		int active_row = -1;
+		auto const *active_line = core.selectionController->GetActiveLine();
+		std::vector<AssDialogue *> rows;
+		rows.reserve(core.ass->Events.size());
+		std::vector<int> selected_rows;
+		selected_rows.reserve(sel.size());
 		for (auto& line : core.ass->Events) {
-			if (&line == core.selectionController->GetActiveLine())
-				active_line = &line;
-			if (sel.count(&line))
-				sorted_selection.push_back(&line);
+			auto row = static_cast<int>(rows.size());
+			if (&line == active_line)
+				active_row = row;
+			if (sel.contains(&line))
+				selected_rows.push_back(row);
+			rows.push_back(&line);
 		}
-		if (sorted_selection.empty())
+		if (selected_rows.empty())
 			return;
 
-		auto clipboard_lines = count_clipboard_paste_lines();
-		if (!clipboard_lines)
+		auto data = get_dialogue_clipboard();
+		auto clipboard_lines = clipboard::CountPasteLines(data);
+		auto plan = aegisub::paste_over_policy::BuildPlan(static_cast<int>(rows.size()), active_row, selected_rows, clipboard_lines);
+		if (plan.targets.empty())
 			return;
 		std::vector<bool> pasteOverOptions;
-
-		// Only one line selected, so paste over downwards from the active line
-		if (sel.size() < 2) {
-			if (!active_line)
-				active_line = sorted_selection.front();
-
-			auto pos = core.ass->iterator_to(*active_line);
-			auto available_lines = count_lines_until(pos, core.ass->Events.end());
-			if (clipboard_lines > available_lines) {
-				if (!confirm_paste_over_count_mismatch(ui.parent, fmt_tl(
+		if (plan.requires_confirmation) {
+			wxString message;
+			if (selected_rows.size() == 1) {
+				message = fmt_tl(
 					"Clipboard line count: %u\nAvailable target line count: %u\n\nContinue to paste over the available target lines and ignore the remaining clipboard content?",
-					clipboard_lines, available_lines)))
-					return;
+					clipboard_lines, plan.available_count);
 			}
-
-			paste_lines(c, true, [&](AssDialogue *new_line) -> AssDialogue * {
-				if (pos == core.ass->Events.end()) return nullptr;
-
-				AssDialogue *ret = paste_over(ui.parent, pasteOverOptions, new_line, &*pos);
-				if (ret)
-					++pos;
-				return ret;
-			});
-		}
-		else {
-			// Multiple lines selected, so paste over the selection
-			if (clipboard_lines != sorted_selection.size()) {
-				if (!confirm_paste_over_count_mismatch(ui.parent, clipboard_lines > sorted_selection.size()
-					? fmt_tl(
-						"Clipboard line count: %u\nSelected line count: %u\n\nContinue to paste over all selected lines and ignore the remaining clipboard content?",
-						clipboard_lines, sorted_selection.size())
-					: fmt_tl(
-						"Clipboard line count: %u\nSelected line count: %u\n\nContinue to paste over selected lines until the clipboard is exhausted and leave the rest unchanged?",
-						clipboard_lines, sorted_selection.size())))
-					return;
+			else if (clipboard_lines > plan.available_count) {
+				message = fmt_tl(
+					"Clipboard line count: %u\nSelected line count: %u\n\nContinue to paste over all selected lines and ignore the remaining clipboard content?",
+					clipboard_lines, plan.available_count);
 			}
-
-			auto pos = begin(sorted_selection);
-			paste_lines(c, true, [&](AssDialogue *new_line) -> AssDialogue * {
-				if (pos == end(sorted_selection)) return nullptr;
-
-				AssDialogue *ret = paste_over(ui.parent, pasteOverOptions, new_line, *pos);
-				if (ret) ++pos;
-				return ret;
-			});
+			else {
+				message = fmt_tl(
+					"Clipboard line count: %u\nSelected line count: %u\n\nContinue to paste over selected lines until the clipboard is exhausted and leave the rest unchanged?",
+					clipboard_lines, plan.available_count);
+			}
+			if (!confirm_paste_over_count_mismatch(ui.parent, message))
+				return;
 		}
+		std::size_t index = 0;
+		paste_lines(c, true, data, [&](AssDialogue *new_line) -> AssDialogue * {
+			if (index == plan.targets.size())
+				return nullptr;
+			auto *ret = paste_over(ui.parent, pasteOverOptions, new_line, rows[static_cast<std::size_t>(plan.targets[index])]);
+			if (ret)
+				++index;
+			return ret;
+		});
 	}
 };
 

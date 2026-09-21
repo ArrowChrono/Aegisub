@@ -23,6 +23,7 @@ namespace aegisub::gacui {
 class SubtitleGrid;
 class SubtitleLoader;
 class RowClipboard;
+class PasteOverDialog;
 
 enum class EditorAction : std::uint8_t { Open,
 										 Save,
@@ -44,7 +45,8 @@ enum class EditorAction : std::uint8_t { Open,
 										 MoveDown,
 										 CopyLines,
 										 CutLines,
-										 PasteLines };
+										 PasteLines,
+										 PasteOver };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -65,7 +67,8 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 21> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 22> buttons{};
+	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
@@ -124,6 +127,9 @@ class EditorWindow {
 	bool CopyLines();
 	bool CutLines();
 	bool PasteLines();
+	// Opens the field chooser; mutation happens only after its accepted result
+	// passes the captured document/selection/draft authority checks again.
+	bool PasteOverLines();
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool Save(bool save_as = false);
@@ -144,6 +150,7 @@ class EditorWindow {
 	bool RequestClose();
 
 	[[nodiscard]] bool HasDraft() const { return draft; }
+	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRowsMenuButton() const { return rows_menu; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetSortButton(SubtitleSortKey key, bool selected_only) const {

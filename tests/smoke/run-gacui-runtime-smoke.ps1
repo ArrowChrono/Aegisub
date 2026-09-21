@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -181,6 +181,15 @@ try {
         'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
         'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
         'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'paste-over') { @(
+        'PASS PasteOverModelMapsExactFieldsAndPreservesDestinationIdentity',
+        'PASS PasteOverModelFallbackAndNoOpsDoNotCreateHistory',
+        'PASS PasteOverNativeDialogPresetsCancelAndClosePreserveState',
+        'PASS PasteOverNativeApplyUpdatesCellsMediaAndSharedHistory',
+        'PASS PasteOverMismatchConfirmationUsesActualTargetCounts',
+        'PASS PasteOverGuardsDraftsLoadsAndReentrantIntent',
+        'PASS PasteOverDialogLifetimeRejectsQueuedAcceptance',
         'STATUS passed'
     ) } elseif ($Suite -eq 'clipboard') { @(
         'PASS ClipboardCopyPreservesExactUnicodeFoldStateAndHistory',
