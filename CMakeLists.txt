@@ -1203,12 +1203,10 @@ else()
     target_precompile_headers(aegisub_app_runtime PRIVATE "libaegisub/lagi_pre.h")
 endif()
 
-# The renderer and content pipeline do not depend on either UI host. Keep their
-# GPU/font resources out of aegisub_core, and compile them once for all hosts.
-if(WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO)
-    add_library(aegisub_skia_audio_backend STATIC
-        src/skia/skia_gl_contract.cpp
-        src/skia/skia_gl_device.cpp
+# These existing sources produce CPU content and upload payloads without a
+# Skia SDK or graphics context. GacUI sessions can use them with GPU audio off.
+if(WITH_SKIA_AUDIO_DISPLAY OR AEGISUB_BUILD_GACUI_HOST)
+    add_library(aegisub_audio_content STATIC
         src/skia/audio/skia_audio_content.cpp
         src/skia/audio/skia_audio_content_analysis.cpp
         src/skia/audio/skia_audio_content_worker.cpp
@@ -1216,6 +1214,25 @@ if(WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO)
         src/skia/audio/skia_audio_frame_model.cpp
         src/skia/audio/skia_audio_upload_payload.cpp
         src/skia/audio/skia_audio_display_contract.cpp
+    )
+    target_compile_features(aegisub_audio_content PUBLIC cxx_std_20)
+    target_compile_definitions(aegisub_audio_content PRIVATE CMAKE_BUILD)
+    target_include_directories(aegisub_audio_content
+        PUBLIC "${PROJECT_SOURCE_DIR}/src"
+        PRIVATE "${PROJECT_BINARY_DIR}/src"
+    )
+    # The analyzer must share the core's FFT feature-dependent cache layout.
+    target_link_libraries(aegisub_audio_content PRIVATE aegisub_app_runtime aegisub_core_features)
+    if(MSVC)
+        target_compile_options(aegisub_audio_content PRIVATE /W4 /utf-8)
+    endif()
+endif()
+
+# Keep GPU/font resources out of core and the session's CPU content pipeline.
+if(WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO)
+    add_library(aegisub_skia_audio_backend STATIC
+        src/skia/skia_gl_contract.cpp
+        src/skia/skia_gl_device.cpp
         src/skia/audio/skia_audio_presenter.cpp
         src/skia_runtime/platform_font_runtime.cpp
         src/skia_runtime/skia_surface_provider.cpp
@@ -1230,7 +1247,7 @@ if(WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO)
         PRIVATE "${PROJECT_BINARY_DIR}/src"
     )
     target_link_libraries(aegisub_skia_audio_backend
-        PUBLIC unofficial::skia::skia OpenGL::GL
+        PUBLIC aegisub_audio_content unofficial::skia::skia OpenGL::GL
         PRIVATE aegisub_app_runtime aegisub_core_features
     )
     check_include_files(OpenGL/gl.h HAVE_OPENGL_GL_H)

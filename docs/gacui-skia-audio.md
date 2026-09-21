@@ -16,10 +16,11 @@ an attempt to revive the separately deferred Skia video visual tools.
 
 ## Reused backend and host boundary
 
-`aegisub_skia_audio_backend` compiles the existing wx-free sources at their
-original paths. The wx host retains its `SkiaAudioDisplay`/display-slot wrapper,
-but both hosts can link the same content worker, analyzer, tile/payload caches,
-frame model, presenter, GL device and platform-font implementation.
+`aegisub_audio_content` compiles the existing CPU analysis, worker, tile/payload,
+frame-model and display-contract sources at their original paths.
+`aegisub_skia_audio_backend` links that target and adds the original GPU presenter,
+GL device and platform-font implementation. The wx host retains its
+`SkiaAudioDisplay`/display-slot wrapper; neither host needs a second backend.
 
 The experiment's path is:
 
@@ -106,12 +107,13 @@ not acceptance evidence.
 
 ## Next integration boundary
 
-After this surface experiment, bind the original `ContentWorker` inside the
-worker-owned `AudioSession` source lifetime. Stop/join content work before
-retiring its borrowed provider, marshal immutable payloads and generation-checked
-notifications to the UI, and build the existing frame model from the GacUI
-viewport, settings and timing state. Do not expose a raw provider to paint/input
-callbacks or replace the established backend with a parallel implementation.
+The following [AudioSession content increment](gacui-audio-content.md) binds the
+original `ContentWorker` inside the worker-owned source lifetime, joins it before
+provider retirement, and marshals immutable payloads with source/request checks.
+Next, build the existing frame model from those payloads and the GacUI viewport,
+settings and timing state. Source changes must retire old presenter content even
+if a new worker reuses its internal generation numbers. Do not expose a raw
+provider to paint/input callbacks or introduce a parallel rendering backend.
 
 Main-panel spectrum/waveform switching, interaction/settings parity and the
 official automation input loop remain later increments. This experiment does

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_display_analysis.h"
+#include "audio_content.h"
 #include "media_open_contract.h"
 #include "ui_services.h"
 
@@ -74,6 +75,7 @@ struct AudioSessionCallbacks {
 					   std::function<void(std::optional<int>)>)>
 		on_choice;
 	std::function<void(AudioWaveformDataSnapshot const&)> on_waveform_changed;
+	std::function<void(AudioContentDataSnapshot const&)> on_content_changed;
 };
 
 using AudioSessionSourceFactory = std::function<std::unique_ptr<agi::AudioProvider>(
@@ -84,7 +86,9 @@ using AudioSessionPlayerFactory = std::function<std::unique_ptr<AudioPlayer>(agi
 // Public operations and callbacks are UI-thread-only. All provider/player
 // ownership and playback operations live on an owned worker. Injected players
 // must implement AudioPlayer::PlayWithCancellation, including cancellation
-// before their audible start. Keep runtime dispatch alive through Shutdown.
+// before their audible start. Injected providers must support concurrent content
+// analysis/playback reads like the production factory's locked/cache providers.
+// Keep runtime dispatch alive through Shutdown.
 class AudioSession {
 	struct Impl;
 	std::shared_ptr<Impl> impl;
@@ -112,6 +116,17 @@ class AudioSession {
 	std::uint64_t RequestWaveform(int first_column, int column_count, double milliseconds_per_column);
 	void CancelWaveform();
 	[[nodiscard]] AudioWaveformDataSnapshot const& WaveformSnapshot() const;
+	// Existing CPU ContentWorker output for the Skia presenter. The session
+	// supplies viewport.generation; the caller supplies immutable analysis and
+	// band-plan inputs. Provider reads never run on the UI thread. A replacement
+	// request supersedes old publications without discarding reusable caches.
+	// Play/Stop leave this independent content request running. Open/Close clear
+	// it; a failed/cancelled open allows a new request against the retained source.
+	std::uint64_t RequestContent(AudioContentRequest request);
+	// Revoke publications immediately, retain ready tiles, and asynchronously
+	// join the content worker. A native provider read may delay that join.
+	void CancelContent();
+	[[nodiscard]] AudioContentDataSnapshot const& ContentSnapshot() const;
 	void Close();
 	// Terminal, idempotent join. Native driver/decoder calls which cannot be
 	// interrupted may delay shutdown, but never wait on a UI callback.

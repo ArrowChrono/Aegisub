@@ -40,6 +40,9 @@ are recorded below; historical results remain separate from current acceptance.
 The next rendering experiment reuses the existing Skia audio backend through
 the shared composited GL surface. It is opt-in and does not yet replace the
 main audio panel or connect that backend to the main `AudioSession`.
+The following session-content increment connects the original CPU worker to
+`AudioSession`, with source/request-checked immutable payload delivery. It still
+does not switch the main audio panel to Skia; its scope is recorded below.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -82,7 +85,7 @@ including platform and release obligations, remain unchecked.
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, and contextual cancellable background-runner service with a real read-only font-check consumer. | Positive native-dialog interactions, remaining consumers, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition have dedicated checks. An opt-in Skia audio surface now reuses the existing PCM worker and presenter for waveform/spectrum pixels; the main panel is not switched yet. | Main-session Skia audio integration, spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
+| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition have dedicated checks. An opt-in Skia audio surface reuses the existing worker/presenter for waveform/spectrum pixels; AudioSession now owns the CPU content worker and generation-checked payload delivery. The main panel is not switched yet. | Main-panel Skia rendering, spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
 | 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor-command routing and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
@@ -1286,6 +1289,113 @@ immutable content to the UI. Main-panel switching, settings/input parity and
 full A/V quality remain open. Shared media bugs still belong on `exp`; this
 experiment does not close the two reported seek defects, IME/native clipboard,
 non-Windows, other GPU/RDP/VM, device recovery or release gates.
+
+### Main AudioSession ownership of existing content analysis
+
+The session now exposes `RequestContent`, `CancelContent`, `ContentSnapshot`
+and `on_content_changed`, using the original CPU ContentWorker and immutable
+upload payloads. `aegisub_audio_content` separates seven existing CPU sources
+from the opt-in GPU backend without moving files or changing shared algorithms.
+GacUI sessions therefore do not require `WITH_GACUI_SKIA_AUDIO=ON` or Skia GPU
+imports to analyze content. Main-panel rendering remains unchanged.
+
+The accepted source lazily owns the worker bridge. Open/Close revoke and clear
+old UI content, while cancelled/failed opening retains the old provider for a
+fresh request. Cancel revokes publication immediately, retains ready payloads
+and joins asynchronously on the session worker. Source retirement joins content
+before destroying its provider, without holding callback mutexes. In a batch
+containing Stop/Open/Close, output stopping/retirement precedes a potentially
+blocking analysis join. An uninterruptible read can still delay later commands
+already queued behind such a join; no hard real-time cancellation is claimed.
+
+Play/Stop retain the independent content identity. Analysis failures affect only
+content, not the player or successful audio open. Ready/error notifications wake
+the owner without synchronously invoking UI. The owner checks the current
+visible keys and worker failure serial; UI delivery additionally checks the
+session source generation and request ID. This also covers worker recreation
+reusing internal generation numbers. The eventual GPU consumer must clear old
+presenter content on session source changes rather than trusting those internal
+numbers alone.
+
+Progressive decoding uses the existing owner poll. A pending viewport is
+resubmitted only when its decoded frontier changed and the worker is idle, after
+draining current failure delivery. That order prevents progress refresh from
+silently superseding a genuine in-flight read error. Missing payloads remain
+missing, not synthetic silence. See [AudioSession ContentWorker Integration](gacui-audio-content.md).
+
+The dedicated smoke requires eight groups:
+
+1. `AudioContentRealPcmPublishesWaveformAndSpectrumPayloads`
+2. `AudioContentRejectsInvalidRequestsWithoutChangingSnapshot`
+3. `AudioContentCompletesProgressiveDecodeWithoutReadingUnknownSamples`
+4. `AudioContentSupersedesQueuedAndInFlightReadyAndErrors`
+5. `AudioContentFailurePreservesPlayerAndNewRequestRecovers`
+6. `AudioContentCancelRevokesPendingButRetainsReadyTiles`
+7. `AudioContentFailedAndCancelledOpenRetainsReusableSource`
+8. `AudioContentReplacementCloseAndShutdownJoinBeforeProviderDestruction`
+
+These are actual AudioSession/runtime-queue checks with the default PCM factory
+and controlled provider/silent-player collaborators. They do not use global
+input, the interactive clipboard or audible output. Existing GacUI runtime
+facilities and isolated process supervision are reused, not another GUI input
+framework. Renderer switching and full keyboard/popup/media interaction remain
+the next increments, with shared media defects still assigned to `exp`.
+
+Final evidence under `build-dir/artifacts/gacui-audio-content`, using preserved
+`RelWithDebInfo` configurations and `VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-regression-final.log` and `build-content-failure-contract.log`: both
+  GacUI entry targets, all eighteen GacUI smoke binaries, five core/facade/
+  provider smoke targets and the whole-archive audit target built. The audit
+  executable actually ran successfully, not just its linker.
+- `tests-regression-final.log`: **23/23 selected GacUI/core CTests passed in
+  43.30 seconds**, exit zero, including **3.05 seconds** for the new content
+  smoke and **2.24 seconds** for the earlier GPU pixel experiment. Native
+  clipboard remains enabled but explicitly excluded because of its known
+  private-station prerequisite; it was neither retried nor counted as passed.
+- `test-content-repeat.log`: a fixed **three consecutive content-smoke runs
+  passed in 9.28 seconds**, using `until-fail:3`, not retry-until-pass. Each
+  required all eight groups and retained the 120-second supervisor/135-second
+  CTest bounds. The preceding corrected narrow run also passed in 3.25 seconds.
+- `wx-build-and-unit.stdout.log` and `wx-validation-summary.json`: wx `Aegisub`,
+  `test-aegisub` and the old `skia-audio-display-smoke` built. The full C++ suite
+  ran **2,682 tests in 272 suites: 2,646 passed, 36 existing skips, zero failed**,
+  exit zero, in **27.892 seconds**. The old WGL/Ganesh smoke also ran and passed
+  with two submits, two waveform uploads, one waveform eviction, two spectrum
+  uploads and two palette uploads. The whole wx chain finished in **41.789
+  seconds** under its 300-second bound.
+- `wx-final-build-boundary-audit.json`: all seven CPU content entries have no
+  wx/GacUI/Skia usage and retain the core's FFTW/PFFFT definitions. The 188 core
+  entries have no host/GPU usage or reverse dependency on content/Gac targets.
+  `wx-final-executable-imports.json` records no wx/Skia imports in the main or
+  final content-smoke executable. This is a compile/link audit, not a clean
+  dependency installation or arbitrary dynamic-loading guarantee.
+- `main-process/run-f5f4d55972cd4e1cbaced0807cc893c9`: actual `AegisubGac` was
+  identified after **208 ms**, resized to verified **1000 x 900** and **1200 x
+  1060** bounds, responded in **0.2599/0.4086 ms**, and closed normally with exit
+  zero. The isolated supervisor finished in **1.734 seconds** under 90 seconds,
+  with no global input or desktop switch. This is lifecycle-only evidence.
+
+The three changed C++ translation units completed clang-tidy against the
+separate `build-tidy` database, with no new modernize/performance diagnostics in
+changed code; existing header/readability diagnostics remain. New C++ files
+passed the repository clang-format dry check.
+
+Earlier failures remain recorded separately:
+
+- `first/` retains the wx test run that rejected a changed literal CMake runtime
+  dependency line. Keeping that original line and adding CPU linkage separately
+  satisfied the existing boundary contract; no assertion was relaxed.
+- `test-content-first.log` retains the fixture's incorrect original-rate FFT
+  assumption. The production factory accepted the 8192-Hz WAV as 32768-Hz audio;
+  the corrected fixture uses session metadata. `audio-content-spectrum.txt` in
+  successful run artifacts records frequency-band powers **1.58799 / 0 /
+  1.50989 / 0** for the known 512/2048-Hz signals.
+- `test-content-metadata.log` retains the terminal-error fixture timeout: the
+  shared display source's existing single checked-read retry correctly recovered
+  its one injected failure. The final fixture injects exactly two failures and
+  asserts that both occurred, including stale-error scenarios. No production
+  retry, timeout or numeric expectation was changed to obtain the passing run.
 
 ### Completion checklist
 
