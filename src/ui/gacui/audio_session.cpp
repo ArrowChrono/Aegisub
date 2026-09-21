@@ -1,6 +1,9 @@
 #include "audio_session.h"
 
+#include "audio_display_source.h"
 #include "audio_provider_factory.h"
+#include "audio_waveform_column_ref.h"
+#include "audio_waveform_summary_cache.h"
 #include "include/aegisub/audio_player.h"
 #include "options.h"
 #include "project_session_ops.h"
@@ -23,6 +26,38 @@
 
 namespace aegisub::gacui {
 namespace {
+
+// The shared cache batches provider reads. Check between those reads so a
+// replaced viewport or playback command cannot leave a whole block running.
+// An individual native decoder call still has its provider's latency contract.
+class WaveformDisplaySource final : public AudioDisplaySource {
+	std::unique_ptr<AudioDisplaySource> source;
+	std::stop_token cancellation;
+
+	void CheckCancellation() const {
+		if (cancellation.stop_requested())
+			throw agi::UserCancelException("Waveform request cancelled");
+	}
+
+	public:
+	explicit WaveformDisplaySource(agi::AudioProvider *provider)
+		: source(CreateInt16MonoAudioDisplaySource(provider)) {}
+	void SetCancellation(std::stop_token stop) { cancellation = std::move(stop); }
+	[[nodiscard]] int64_t GetNumSamples() const override { return source->GetNumSamples(); }
+	[[nodiscard]] int GetChannels() const override { return source->GetChannels(); }
+	[[nodiscard]] int GetSampleRate() const override { return source->GetSampleRate(); }
+	void GetFloatAudio(float *buffer, int64_t start, int64_t count) const override {
+		CheckCancellation();
+		source->GetFloatAudio(buffer, start, count);
+		CheckCancellation();
+	}
+	bool GetInt16MonoAudio(int16_t *buffer, int64_t start, int64_t count) const override {
+		CheckCancellation();
+		bool result = source->GetInt16MonoAudio(buffer, start, count);
+		CheckCancellation();
+		return result;
+	}
+};
 
 class AudioProgressRunner final : public agi::BackgroundRunner, public agi::ProgressSink {
 	std::stop_token stop;
@@ -145,10 +180,17 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		std::int64_t end = 0;
 		std::stop_source cancellation;
 	};
+	struct WaveformOperation {
+		AudioWaveformDataSnapshot initial;
+		std::stop_source cancellation;
+	};
 	struct Source {
 		std::unique_ptr<agi::AudioProvider> provider;
 		// Reverse destruction order is required: the player borrows provider.
 		std::unique_ptr<AudioPlayer> player;
+		// The cache borrows display_source, which in turn borrows provider.
+		std::unique_ptr<WaveformDisplaySource> display_source;
+		std::unique_ptr<AudioWaveformSummaryCache> waveform_cache;
 		std::uint64_t generation = 0;
 		void ReleasePlayer() noexcept {
 			if (player) {
@@ -181,10 +223,12 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	struct Work {
 		std::shared_ptr<OpenOperation> open;
 		std::shared_ptr<PlayOperation> play;
+		std::shared_ptr<WaveformOperation> waveform;
 		std::optional<std::uint64_t> accept;
 		bool close = false;
 		bool stop = false;
 		bool set_volume = false;
+		bool cancel_waveform = false;
 	};
 
 	AudioSessionCallbacks callbacks;
@@ -192,11 +236,14 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	AudioSessionPlayerFactory player_factory;
 	agi::ui::Lifetime lifetime = agi::ui::MakeLifetime();
 	AudioSessionSnapshot snapshot;
+	AudioWaveformDataSnapshot waveform_snapshot;
 	std::shared_ptr<OpenOperation> current_open;
 	std::shared_ptr<PlayOperation> current_play;
+	std::shared_ptr<WaveformOperation> current_waveform;
 	std::uint64_t next_generation = 0;
 	std::uint64_t accepted_generation = 0;
 	std::uint64_t next_playback_id = 0;
+	std::uint64_t next_waveform_id = 0;
 	bool shut_down = false;
 
 	std::mutex mutex;
@@ -206,6 +253,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	double requested_volume = 1.0;
 	std::optional<PlaybackUpdate> published;
 	bool publication_queued = false;
+	std::optional<AudioWaveformDataSnapshot> published_waveform;
+	bool waveform_publication_queued = false;
 	std::jthread worker;
 
 	// These objects are used and destroyed exclusively by the worker.
@@ -214,6 +263,10 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<OpenOperation> candidate_open;
 	PlaybackUpdate playback;
 	std::optional<PlaybackUpdate> last_published;
+	std::shared_ptr<WaveformOperation> waveform_operation;
+	AudioWaveformDataSnapshot waveform_update;
+	std::vector<AudioWaveformSummary> waveform_columns;
+	std::optional<AudioWaveformDataSnapshot> last_waveform_published;
 
 	Impl(AudioSessionCallbacks callbacks, AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory)
 		: callbacks(std::move(callbacks)), source_factory(std::move(source_factory)), player_factory(std::move(player_factory)) {
@@ -300,6 +353,104 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			}
 			owner->Notify();
 		});
+	}
+
+	void NotifyWaveform() {
+		if (!shut_down && callbacks.on_waveform_changed)
+			callbacks.on_waveform_changed(waveform_snapshot);
+	}
+
+	void PublishWaveform() {
+		if (last_waveform_published == waveform_update)
+			return;
+		last_waveform_published = waveform_update;
+		{
+			std::scoped_lock lock(mutex);
+			published_waveform = waveform_update;
+			if (waveform_publication_queued)
+				return;
+			waveform_publication_queued = true;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this()] {
+			auto owner = weak.lock();
+			if (!owner || owner->shut_down)
+				return;
+			AudioWaveformDataSnapshot update;
+			{
+				std::scoped_lock lock(owner->mutex);
+				update = std::move(*owner->published_waveform);
+				owner->published_waveform.reset();
+				owner->waveform_publication_queued = false;
+			}
+			if (!owner->current_waveform || owner->current_waveform->cancellation.stop_requested() || owner->accepted_generation != update.source_generation || owner->current_waveform->initial.request_id != update.request_id)
+				return;
+			owner->waveform_snapshot = std::move(update);
+			owner->NotifyWaveform();
+		});
+	}
+
+	// One cache block per turn leaves control commands and player polling ahead
+	// of the next block. Partial decoding never admits an incomplete cache block.
+	bool RunWaveform() {
+		if (!waveform_operation)
+			return false;
+		auto operation = waveform_operation;
+		if (operation->cancellation.stop_requested() || !source || source->generation != operation->initial.source_generation) {
+			waveform_operation.reset();
+			return false;
+		}
+		try {
+			if (!source->waveform_cache) {
+				source->display_source = std::make_unique<WaveformDisplaySource>(source->provider.get());
+				source->waveform_cache = std::make_unique<AudioWaveformSummaryCache>();
+				source->waveform_cache->SetPrefetchEnabled(false);
+				source->waveform_cache->SetSource(source->display_source.get());
+			}
+			source->display_source->SetCancellation(operation->cancellation.get_token());
+			source->waveform_cache->SetMillisecondsPerPixel(waveform_update.milliseconds_per_column);
+			auto total = source->provider->GetNumSamples();
+			auto decoded = std::clamp(source->provider->GetDecodedSamples(), std::int64_t{0}, total);
+			auto rate = source->provider->GetSampleRate();
+			// EOF clipping and exact block readiness are separate: the planner
+			// follows the cache's fractional sample rounding at each block edge.
+			auto file_columns = GetAudioDisplayRenderLength(waveform_update.first_column, waveform_update.column_count,
+															total, total, rate, waveform_update.milliseconds_per_column, AudioWaveformSummaryBlock::width);
+			auto range = PlanWaveformPrefetchBlocks(waveform_update.first_column, file_columns, decoded, total,
+													rate, waveform_update.milliseconds_per_column, 0);
+			int ready_limit = range ? static_cast<int>(std::min<std::int64_t>(file_columns,
+																			  (static_cast<std::int64_t>(range->last) + 1) * AudioWaveformSummaryBlock::width - waveform_update.first_column))
+									: 0;
+			if (waveform_update.ready_columns < ready_limit) {
+				auto ref = GetWaveformSummaryColumnRef(waveform_update.first_column + waveform_update.ready_columns);
+				auto block = source->waveform_cache->Get(ref.block_index);
+				if (operation->cancellation.stop_requested()) {
+					waveform_operation.reset();
+					return false;
+				}
+				if (!block)
+					throw std::runtime_error("The waveform cache could not build the requested block");
+				auto count = std::min(static_cast<int>(AudioWaveformSummaryBlock::width - ref.summary_index), ready_limit - waveform_update.ready_columns);
+				for (int i = 0; i < count; ++i)
+					waveform_columns.push_back(block->summaries[ref.summary_index + static_cast<std::size_t>(i)]);
+				waveform_update.ready_columns += count;
+				waveform_update.columns = std::make_shared<std::vector<AudioWaveformSummary> const>(waveform_columns);
+			}
+			waveform_update.decoded_samples = decoded;
+			waveform_update.pending = waveform_update.ready_columns < file_columns;
+			PublishWaveform();
+			if (!waveform_update.pending)
+				waveform_operation.reset();
+			return waveform_update.ready_columns < ready_limit;
+		}
+		catch (...) {
+			if (!operation->cancellation.stop_requested()) {
+				waveform_update.pending = false;
+				waveform_update.error = CurrentError();
+				PublishWaveform();
+			}
+			waveform_operation.reset();
+			return false;
+		}
 	}
 
 	void StopPlayer() {
@@ -478,14 +629,15 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 
 	void StartWorker() {
 		worker = std::jthread([this](std::stop_token const& stop) {
+			bool more_waveform_work = false;
 			while (!stop.stop_requested()) {
 				Work work;
 				double volume;
 				{
 					std::unique_lock lock(mutex);
-					auto has_work = [&] { return pending.open || pending.play || pending.accept || pending.close || pending.stop || pending.set_volume; };
+					auto has_work = [&] { return pending.open || pending.play || pending.accept || pending.close || pending.stop || pending.set_volume || pending.waveform || pending.cancel_waveform; };
 					if (source || candidate)
-						changed.wait_for(lock, stop, std::chrono::milliseconds(25), has_work);
+						changed.wait_for(lock, stop, std::chrono::milliseconds(more_waveform_work ? 0 : 25), has_work);
 					else
 						changed.wait(lock, stop, has_work);
 					work = std::move(pending);
@@ -495,6 +647,10 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 				}
 				if (stop.stop_requested())
 					break;
+				if (work.cancel_waveform) {
+					waveform_operation.reset();
+					waveform_columns.clear();
+				}
 				// Retirement must not depend on an ordinary Stop call succeeding.
 				if (work.close) {
 					candidate.reset();
@@ -539,7 +695,15 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 				if (work.open && !work.open->cancellation.stop_requested())
 					RunOpen(work.open);
 				PublishPlayback();
+				if (work.waveform) {
+					waveform_operation = std::move(work.waveform);
+					waveform_update = waveform_operation->initial;
+					waveform_columns.clear();
+				}
+				more_waveform_work = RunWaveform();
 			}
+			waveform_operation.reset();
+			waveform_columns.clear();
 			candidate.reset();
 			candidate_open.reset();
 			source.reset();
@@ -562,11 +726,63 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.completed = false;
 	}
 
+	void InvalidateWaveform(bool clear) {
+		if (current_waveform)
+			current_waveform->cancellation.request_stop();
+		current_waveform.reset();
+		if (clear)
+			waveform_snapshot = {};
+		else {
+			waveform_snapshot.request_id = 0;
+			waveform_snapshot.pending = false;
+		}
+		{
+			std::scoped_lock lock(mutex);
+			pending.waveform.reset();
+			pending.cancel_waveform = true;
+		}
+	}
+
+	std::uint64_t RequestWaveform(int first_column, int column_count, double milliseconds_per_column) {
+		RequireActive();
+		if (!snapshot.loaded || snapshot.opening)
+			throw agi::InvalidInputException("Open an audio source before requesting a waveform");
+		if (first_column < 0 || column_count <= 0 || column_count > 8192 || first_column > std::numeric_limits<int>::max() - column_count || !std::isfinite(milliseconds_per_column) || milliseconds_per_column < 1000.0 / snapshot.sample_rate || milliseconds_per_column > 1000.0)
+			throw agi::InvalidInputException("Waveform requests require 1..8192 nonnegative columns and one sample..1000 milliseconds per column");
+		InvalidateWaveform(true);
+		auto operation = std::make_shared<WaveformOperation>();
+		operation->initial = {.request_id = ++next_waveform_id,
+							  .source_generation = accepted_generation,
+							  .first_column = first_column,
+							  .column_count = column_count,
+							  .milliseconds_per_column = milliseconds_per_column,
+							  .decoded_samples = snapshot.decoded_samples,
+							  .pending = true};
+		current_waveform = operation;
+		waveform_snapshot = operation->initial;
+		{
+			std::scoped_lock lock(mutex);
+			pending.waveform = operation;
+		}
+		changed.notify_one();
+		NotifyWaveform();
+		return operation->initial.request_id;
+	}
+
+	void CancelWaveform() {
+		if (shut_down)
+			return;
+		InvalidateWaveform(false);
+		changed.notify_one();
+		NotifyWaveform();
+	}
+
 	void Open(agi::fs::path path, std::string preferred) {
 		RequireActive();
 		if (current_open)
 			current_open->cancellation.request_stop();
 		CancelPlayback();
+		InvalidateWaveform(true);
 		auto operation = std::make_shared<OpenOperation>();
 		operation->request.kind = media_open::MediaKind::Audio;
 		operation->request.path = std::move(path);
@@ -586,6 +802,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			pending.stop = true;
 		}
 		changed.notify_one();
+		NotifyWaveform();
 		Notify();
 	}
 
@@ -615,6 +832,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		if (start >= end)
 			throw agi::InvalidInputException("The selected range is outside the audio source");
 		CancelPlayback();
+		InvalidateWaveform(false);
 		auto operation = std::make_shared<PlayOperation>();
 		operation->generation = accepted_generation;
 		operation->id = ++next_playback_id;
@@ -633,6 +851,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			pending.play = operation;
 		}
 		changed.notify_one();
+		NotifyWaveform();
 		Notify();
 		return operation->id;
 	}
@@ -641,6 +860,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		if (shut_down)
 			return;
 		CancelPlayback();
+		InvalidateWaveform(false);
 		{
 			std::scoped_lock lock(mutex);
 			++revision;
@@ -648,6 +868,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			pending.stop = true;
 		}
 		changed.notify_one();
+		NotifyWaveform();
 		Notify();
 	}
 
@@ -670,15 +891,17 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			current_open->cancellation.request_stop();
 		current_open.reset();
 		CancelPlayback();
+		InvalidateWaveform(true);
 		accepted_generation = 0;
 		auto const volume = snapshot.volume;
 		snapshot = {.stopping = snapshot.loaded, .volume = volume};
 		{
 			std::scoped_lock lock(mutex);
 			++revision;
-			pending = {.close = true, .stop = true};
+			pending = {.close = true, .stop = true, .cancel_waveform = true};
 		}
 		changed.notify_one();
+		NotifyWaveform();
 		Notify();
 	}
 
@@ -727,6 +950,20 @@ void AudioSession::SetVolume(double volume) {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->SetVolume(volume);
+}
+std::uint64_t AudioSession::RequestWaveform(int first_column, int column_count, double milliseconds_per_column) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->RequestWaveform(first_column, column_count, milliseconds_per_column);
+}
+void AudioSession::CancelWaveform() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CancelWaveform();
+}
+AudioWaveformDataSnapshot const& AudioSession::WaveformSnapshot() const {
+	agi::ui::VerifyAccess();
+	return impl->waveform_snapshot;
 }
 void AudioSession::Close() {
 	agi::ui::VerifyAccess();

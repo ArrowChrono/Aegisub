@@ -50,8 +50,8 @@ void GuiMain() {
 	aegisub::gacui::SubtitleDocument document;
 	auto window = std::make_unique<GuiWindow>(ThemeName::Window);
 	window->SetText(L"AegisubGac | Core " + vl::atow(GetAegisubShortVersionString()));
-	window->SetClientSize(Size(1100, 900));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 760));
+	window->SetClientSize(Size(1100, 1040));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
 	window->SetSizeBox(true);
 	window->MoveToScreenCenter();
 

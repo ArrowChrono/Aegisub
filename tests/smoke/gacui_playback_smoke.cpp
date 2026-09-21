@@ -629,7 +629,7 @@ void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
 	now = Clock::now();
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	window->SetClientSize(Size(1100, 1000));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 760));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [audio_samples](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(audio_samples); }, [control = player](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source, control); }, [control = decode](MediaOpenRequest const& request, auto, auto const&) {
             if (request.path == "replacement.video") {
                 auto replacement = std::make_shared<DecodeControl>(); replacement->identity = 165; replacement->ui_thread = control->ui_thread;
@@ -850,7 +850,7 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 			"Stopped transport advanced through a stale timer or retained desired target");
 	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-size-check\n";
 	// Match main's logical minimum and let GacUI apply DPI/nonclient limits.
-	window->SetBounds(window->GetLocation(), Size(820, 760));
+	window->SetBounds(window->GetLocation(), Size(820, 840));
 	auto native_minimum = window->GetNativeWindow()->GetBounds().GetSize();
 	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-native=" << native_minimum.x.value << 'x' << native_minimum.y.value << '\n';
 	window->ForceCalculateSizeImmediately();
@@ -861,7 +861,7 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 	for (auto action : {VideoAction::Open, VideoAction::Previous, VideoAction::Next, VideoAction::Close, VideoAction::CancelOpen, VideoAction::Play, VideoAction::PlayLine, VideoAction::Stop}) {
 		controls.push_back(workspace->Video().GetButton(action));
 	}
-	for (auto action : {AudioAction::Open, AudioAction::PlayLine, AudioAction::Stop, AudioAction::Close, AudioAction::CancelOpen}) {
+	for (auto action : {AudioAction::Open, AudioAction::PlayLine, AudioAction::Stop, AudioAction::Close, AudioAction::CancelOpen, AudioAction::PlaySelection, AudioAction::ZoomIn, AudioAction::ZoomOut, AudioAction::FitLine, AudioAction::PanLeft, AudioAction::PanRight}) {
 		controls.push_back(workspace->Audio().GetButton(action));
 	}
 	for (auto action : {EditorAction::Open, EditorAction::Save, EditorAction::SaveAs, EditorAction::Undo, EditorAction::Redo, EditorAction::Apply, EditorAction::Discard, EditorAction::CancelLoad, EditorAction::SnapStart, EditorAction::SnapEnd}) {

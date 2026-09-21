@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_display_analysis.h"
 #include "media_open_contract.h"
 #include "ui_services.h"
 
@@ -9,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 class AudioPlayer;
 namespace agi {
@@ -50,12 +52,28 @@ struct AudioSessionSnapshot {
 	std::string error;
 };
 
+struct AudioWaveformDataSnapshot {
+	std::uint64_t request_id = 0;
+	std::uint64_t source_generation = 0;
+	int first_column = 0;
+	int column_count = 0;
+	double milliseconds_per_column = 0.0;
+	int ready_columns = 0;
+	std::int64_t decoded_samples = 0;
+	bool pending = false;
+	// Only the ready prefix is present. An undecoded column is not silence.
+	std::shared_ptr<std::vector<AudioWaveformSummary> const> columns;
+	std::string error;
+	bool operator==(AudioWaveformDataSnapshot const&) const = default;
+};
+
 struct AudioSessionCallbacks {
 	std::function<void(AudioSessionSnapshot const&)> on_state_changed;
 	std::function<void(std::string const&)> on_error;
 	std::function<void(agi::SingleChoiceInteractionRequest const&,
 					   std::function<void(std::optional<int>)>)>
 		on_choice;
+	std::function<void(AudioWaveformDataSnapshot const&)> on_waveform_changed;
 };
 
 using AudioSessionSourceFactory = std::function<std::unique_ptr<agi::AudioProvider>(
@@ -87,6 +105,13 @@ class AudioSession {
 	std::uint64_t PlayRange(std::int64_t start_ms, std::int64_t end_ms);
 	void Stop();
 	void SetVolume(double volume);
+	// Global column coordinates match the shared waveform cache. Requests use
+	// 1..8192 columns and one sample..1000 ms per column; invalid inputs throw.
+	// Open/Close discard old data. Play/Stop/CancelWaveform cancel work but retain
+	// its ready prefix; a caller can request the desired viewport again.
+	std::uint64_t RequestWaveform(int first_column, int column_count, double milliseconds_per_column);
+	void CancelWaveform();
+	[[nodiscard]] AudioWaveformDataSnapshot const& WaveformSnapshot() const;
 	void Close();
 	// Terminal, idempotent join. Native driver/decoder calls which cannot be
 	// interrupted may delay shutdown, but never wait on a UI callback.

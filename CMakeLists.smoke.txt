@@ -834,13 +834,34 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-playback-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-playback-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-playback-smoke)
+    add_executable(gacui-waveform-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_waveform_smoke.cpp
+    )
+    target_compile_features(gacui-waveform-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-waveform-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-waveform-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-waveform-smoke)
     foreach(_gacui_smoke IN ITEMS gacui-runtime-smoke gacui-grid-smoke gacui-editor-smoke
             gacui-video-smoke gacui-video-session-smoke gacui-workspace-smoke
-            gacui-timing-smoke gacui-audio-smoke gacui-playback-smoke)
+            gacui-timing-smoke gacui-audio-smoke gacui-playback-smoke gacui-waveform-smoke)
         aegisub_stage_xaudio2_runtime(${_gacui_smoke})
     endforeach()
     if(BUILD_TESTING)
         find_program(AEGISUB_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
+        add_test(NAME gacui_waveform_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-waveform-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite waveform
+                -TimeoutSeconds 120
+        )
+        set_tests_properties(gacui_waveform_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;waveform;workspace;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 135
+        )
         add_test(NAME gacui_playback_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

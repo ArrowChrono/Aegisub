@@ -10,16 +10,20 @@ source files, or make wx a hidden dependency of the GacUI host.
 The workspace provides audio open, per-open provider choice, progress and track
 choice, Cancel, **Play applied line**, Stop, volume and close. The audition range
 comes from `SubtitleDocument::ActiveLine()` after Apply/Undo/Redo or selection
-changes. Editing a timing draft alone does not change that range. Apply the
-subtitle edit before auditioning it. Audio audition does not start, seek, or
-synchronize the video session.
+changes. Editing a timing draft alone does not change that applied-line range.
+The subsequent waveform increment adds **Play selection**, which auditions the
+staged range without Apply; it does not redefine Play applied line. Audio-only
+audition does not start, seek, or synchronize the video session and first stops
+any workspace A/V coordination.
 
 This closes only the narrow audition gate described in
 `gacui-probe-progress.md`. The subsequent [A/V playback increment](gacui-playback.md)
-adds separate coordinated controls in the video panel without changing these
-audio-only audition controls. Waveform/timing-surface editing, perceptual A/V and
-audible media-content acceptance, the two user-reported video defects, platform
-coverage and the complete host-migration goal remain open.
+adds separate coordinated controls in the video panel. The
+[waveform/timing-draft increment](gacui-waveform.md) adds a worker-fed mono view,
+visual range preview and explicit timing staging. Its final acceptance evidence
+is tracked separately; spectrum/multichannel parity, perceptual A/V and audible
+media-content acceptance, the two user-reported video defects, platform coverage
+and the complete host-migration goal remain open.
 
 ## Ownership and open acceptance
 
@@ -118,6 +122,31 @@ retained; backends without the cancellable-start capability reject that request
 explicitly instead of pretending ordinary `Play` is cancellation-safe.
 
 ## Native cancellation boundary
+
+### Waveform queries and playback controls
+
+The same worker now owns the mono display adapter and shared waveform-summary
+cache. `RequestWaveform` has an identity separate from playback revision and
+publishes immutable ready-prefix data through `on_waveform_changed`, not through
+every position update. Only complete decoded 32-column blocks are admitted while
+the source is incomplete; final EOF padding becomes available after decoding
+finishes. Display errors are separate from output errors and do not retire a
+healthy player. UI paint/input never reads a provider.
+
+Play/Stop cancel the current display request, retaining its published prefix;
+Open/Close clear it. The window reissues its viewport after control transitions
+settle. Display work is still permitted during playback and uses existing
+provider locks. One block is processed per worker iteration with cancellation
+checks between shared source reads; an in-flight native read can still delay a
+control command. There is no hard latency or contention-free playback promise.
+
+Requests are limited to 8192 columns and one sample..1000 ms per column. The
+underlying cache's global-column metadata remains source-length/zoom dependent,
+so this is not a constant whole-process-memory bound. See the waveform contract
+for numeric representability, viewport limits, draft preservation, local capture
+cancellation, and the seven-check waveform acceptance scope.
+
+### Native output startup
 
 The real XAudio2 backend remains in `src/audio_player_xaudio2.cpp`. Its
 `PlayWithCancellation` handoff has monotonically increasing request IDs,
@@ -251,3 +280,7 @@ Other final evidence under `build-dir/artifacts/gacui-audio`:
 These records close this increment's narrow audition/control gate. They do not
 close the outstanding gates in `gacui-probe-progress.md`, replace user-reported
 video failures with numeric-state assertions, or justify removing the wx host.
+They are historical audio-increment results, not evidence that every later
+waveform change has passed. The waveform increment's wx/core regression,
+16/16 selected CTests and separate actual-main lifecycle results are recorded in
+[the waveform contract](gacui-waveform.md) and the progress tracker.

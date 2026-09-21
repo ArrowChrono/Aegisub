@@ -21,7 +21,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	layout->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	layout->SetRowsAndColumns(3, 1);
 	layout->SetRowOption(0, GuiCellOption::PercentageOption(0.4));
-	layout->SetRowOption(1, GuiCellOption::AbsoluteOption(110));
+	layout->SetRowOption(1, GuiCellOption::AbsoluteOption(210));
 	layout->SetRowOption(2, GuiCellOption::PercentageOption(0.6));
 	layout->SetColumnOption(0, GuiCellOption::PercentageOption(1.0));
 	layout->SetBorderVisible(false);
@@ -38,6 +38,9 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(0), std::move(video_source));
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(1), std::move(audio_source), std::move(audio_player));
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(2));
+	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
+							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
+	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); });
 	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
 	playback->SetRangeCallback([this]() -> std::optional<std::pair<int, int>> {
 		if (auto const *line = this->document.ActiveLine())
@@ -70,6 +73,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 
 WorkspaceWindow::~WorkspaceWindow() {
 	connections.clear();
+	editor->SetTimingStateChangedCallback({});
+	audio->SetTimingCallbacks({}, {});
 	video->SetOpenedCallback({});
 	video->SetStateChangedCallback({});
 	video->SetSeekCallback({});

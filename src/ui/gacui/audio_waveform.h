@@ -1,0 +1,78 @@
+#pragma once
+
+#include "audio_display_analysis.h"
+
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace vl::presentation::controls {
+class GuiControl;
+class GuiWindow;
+}
+namespace vl::presentation::compositions {
+class GuiBoundsComposition;
+}
+
+namespace aegisub::gacui {
+
+using WaveformRange = std::pair<std::int64_t, std::int64_t>;
+
+struct AudioWaveformCallbacks {
+	std::function<void(std::int64_t, std::int64_t, int)> on_viewport_changed;
+	// Preview is visual only. Release proposes one timing draft, not history Apply.
+	std::function<void(std::int64_t, std::int64_t)> on_range_preview;
+	std::function<void(std::int64_t, std::int64_t)> on_range_commit;
+	std::function<void()> on_range_cancel;
+};
+
+struct AudioWaveformSnapshot {
+	std::int64_t duration_ms = 0;
+	std::int64_t viewport_start_ms = 0;
+	std::int64_t viewport_end_ms = 20000;
+	std::optional<WaveformRange> range;
+	std::optional<std::int64_t> cursor_ms;
+	bool enabled = true;
+	bool dragging = false;
+	int width = 0;
+	int height = 0;
+	std::size_t ready_columns = 0;
+	std::uint64_t draw_count = 0;
+};
+
+// UI-only view over immutable, already computed columns. The parent owns the
+// GacUI control; destroy this adapter before the control and native window.
+// It performs no provider access, decoding, cache building or independent present.
+class AudioWaveform final {
+	class Impl;
+	std::unique_ptr<Impl> impl;
+
+	public:
+	AudioWaveform(vl::presentation::controls::GuiWindow& window,
+				  vl::presentation::controls::GuiControl& container,
+				  AudioWaveformCallbacks callbacks = {},
+				  std::function<void(std::exception_ptr)> report_error = {});
+	~AudioWaveform();
+	AudioWaveform(AudioWaveform const&) = delete;
+	AudioWaveform& operator=(AudioWaveform const&) = delete;
+
+	// Column i covers [first + i * step, first + (i + 1) * step). A missing
+	// column is visibly unavailable, never rendered as known silence.
+	void SetData(std::shared_ptr<std::vector<AudioWaveformSummary> const> columns,
+				 double first_column_time_ms, double milliseconds_per_column);
+	void SetDuration(std::int64_t duration_ms);
+	void SetViewport(std::int64_t start_ms, std::int64_t end_ms);
+	void SetRange(std::optional<WaveformRange> range);
+	void SetCursor(std::optional<std::int64_t> milliseconds);
+	void SetEnabled(bool enabled);
+	void CancelInteraction();
+	[[nodiscard]] AudioWaveformSnapshot const& Snapshot() const;
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetControl() const;
+	[[nodiscard]] vl::presentation::compositions::GuiBoundsComposition *GetComposition() const;
+};
+
+}

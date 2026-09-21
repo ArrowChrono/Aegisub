@@ -11,9 +11,13 @@ worker-owned audio opening and applied-line audition, with seven session/control
 checks and four opt-in real-XAudio2 silent-PCM checks. Its final GacUI/core CTests
 and full C++ regression run passed; the precise scope and remaining media gates
 are recorded below and in `gacui-audio-session.md`. Historical results are not
-substitutes for validation of later changes. The current A/V increment connects
+substitutes for validation of later changes. The A/V increment connects
 those sessions through a draw-gated, clock-driven transport; its exact acceptance
 evidence is recorded in the playback section below and `gacui-playback.md`.
+The current waveform increment adds a shared-analysis mono view, timing-draft
+interaction and selection audition. Its wx/full-C++ regression, final 16/16
+selected CTests and separate actual-main lifecycle evidence are recorded in its
+section below and `gacui-waveform.md`; these close only that narrow mono workflow.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -56,7 +60,7 @@ including platform and release obligations, remain unchecked.
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, bounded runtime smoke. | Positive native-dialog interactions, shared cancellable background-runner service, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with live libass overlays, shared-history updates and active-line seek; shared CFR/VFR snaps, timing-boundary pixels, audio-only audition, and draw-gated A/V session coordination. | Two reported seek defects and physical-present caveat, waveform/timing-surface editing, perceptual audio/video synchronization and audible-content acceptance, active font-initialization and attachment-font replacement proofs, video input/tools/detachment, platform compatibility and recovery. |
+| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition passed seven dedicated checks and final 16/16 selected CTests. | Spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
 | 6. Tools and Automation | Existing core facilities and reusable CDB launcher; host snapshot hooks. | Ordinary dialogs, styles, export, script UI, commands/hotkeys, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
@@ -176,12 +180,19 @@ including platform and release obligations, remain unchecked.
   `gacui_audio_smoke` checks, four strengthened real-XAudio2 silent-PCM checks,
   final 14/14 GacUI/core CTests and full C++ regression results below. This is not
   an audio/video playback or audible-content acceptance gate.
-- [ ] Complete waveform/timing-surface editing and perceptual A/V acceptance,
-  including real-media drift/seek behavior, content and audible-output checks.
-  The audio-panel audition controls remain audio-only; the video panel now owns
-  separate coordinated playback controls. Applied-line playback in both panels
-  uses committed timing, not uncommitted drafts. Deterministic clock and rendered
-  pixel checks do not establish audible synchronization quality.
+- [x] Establish the narrow mono waveform/timing-draft
+  surface: ready-prefix analysis, provider-free UI drawing, cancellation/capture
+  bookkeeping, preserved body draft/caret, atomic Apply, and selection audition.
+  Evidence: seven `gacui_waveform_smoke` checks, final 16/16 selected CTests,
+  wx/full-C++ regression and separate actual-main lifecycle record below. This
+  does not establish full audio-tool parity or perceptual playback quality.
+- [ ] Complete spectrum rendering, multichannel display and remaining wx audio
+  tooling parity. The new mono waveform surface does not establish these.
+- [ ] Establish perceptual A/V acceptance, including real-media drift/seek,
+  content and audible-output checks. Audio-panel audition remains audio-only;
+  Play applied line in both panels uses committed timing, while Play selection
+  explicitly auditions the timing draft without Apply. Deterministic clocks and
+  rendered pixels do not establish audible synchronization quality.
 - [x] Connect draw-gated A/V playback to the existing sessions with current audio
   clock identity, bounded startup/final gates, coalesced video requests and
   explicit failures. Evidence: the seven playback smoke checks below, including
@@ -451,8 +462,10 @@ Final audio-increment records are under `build-dir/artifacts/gacui-audio`, using
 selected redist DLL beside wx/GacUI/test consumers without adding wx to the
 GacUI dependency path. Missing native output is an explicit failure, not a skip.
 
-Waveform editing, perceptual synchronized-playback acceptance, both reported video defects,
-non-Windows/platform gates and the full host/migration goal remain open.
+At this audio-only baseline, waveform editing remained open; its subsequent
+implementation and narrow final acceptance are recorded below. Perceptual
+synchronized-playback acceptance, both reported video defects, non-Windows and
+the full host/migration goal remain open.
 
 ### A/V playback coordination increment
 
@@ -518,6 +531,83 @@ forcing an 820 x 760 physical HWND at 125% DPI. It correctly failed the unchange
 draw assertion. The corrected test uses GacUI's DPI-aware declared minimum;
 it does not remove the size/pixel assertions or change production layout.
 Historical failing artifacts are retained rather than reused as final evidence.
+
+### Established mono waveform and timing-draft increment
+
+`AudioSession` now reuses the worker-owned mono display source and shared summary
+cache for identity-checked, coalesced immutable ready prefixes. The UI owns no
+provider; it composes waveform/range/cursor pixels into GacUI's parent target.
+Incomplete decoded blocks remain unavailable rather than cached silence, and
+completed EOF tails are clipped to the source. Display failures do not become
+audio-output failures. Playback controls invalidate display work at read
+boundaries; builds during playback still contend through existing provider
+locks, and a native read already in progress can delay Stop or shutdown.
+
+Dragging previews without editing the document; release stages timing while
+preserving body text and caret. Apply/save use the existing atomic shared-history
+path. Play selection auditions the staged range; Play applied line continues to
+use committed timing. Pan/zoom and draft staging do not stop coordinated playback.
+The pane is 210 layout units; the main entry's default is 1100 x 1040 with an
+820 x 840 preferred minimum. These new dimensions supersede the earlier minimum
+for this increment without rewriting historical playback-run evidence.
+
+Requests are bounded to 8192 columns and one sample..1000 ms per column.
+Samples-to-milliseconds conversion avoids multiplying a declared source extent
+before division; column representability is checked before integer conversion.
+Unsupported viewport positions report a recoverable zoom-out error rather than
+repeating an invalid query on every audio notification. The shared cache's index
+and touch metadata still scale with global source columns at the selected zoom:
+bounded payload/request size is not constant whole-process memory.
+
+The pinned GacUI capture-loss gap is handled by a window-local native adapter,
+with ordinary mouse-up distinguished from cancellation and no global input hook.
+Cancellation retires framework capture/button bookkeeping through the public
+`DisconnectComposition` API, without synthetic clicks or focus restoration
+during routed focus transfer, disabling or destruction.
+Acceptance must cover subsequent clicks after cancellation, not just a cleared
+drag flag. Full details and numeric/capture boundaries are in
+[GacUI Waveform and Timing Drafts](gacui-waveform.md).
+
+The dedicated `gacui_waveform_smoke` passed these seven named checks in its final
+`RelWithDebInfo` run:
+
+| Named check | Acceptance boundary exercised |
+| --- | --- |
+| `WaveformSessionUsesSharedSummariesForRealPcmSignals` | Real PCM, silence/peaks/averages, transient preservation, global viewport/zoom, EOF and invalid request isolation. |
+| `WaveformSessionSeparatesReadyBlocksFromUnknownAudio` | Exact partial-decoding frontiers, unknown versus zero, final tail and worker-owned provider access. |
+| `WaveformSessionRejectsStaleRequestsSourcesAndDestroyedCallbacks` | Supersession, queued cancellation, retained prefixes, source replacement, display-error isolation/recovery and shutdown. |
+| `WaveformControlDrawsSignalSilenceUnknownAndTimelineMarkers` | D2D pixel distinctions, viewport/range/cursor mapping and local mouse/capture cancellation. |
+| `WaveformPointerStagesPreservedDraftAndCommitsOneSharedHistoryEntry` | Body/caret preservation, timing staging/rejection, atomic history and save/discard workflow. |
+| `WaveformRefreshPreservesPlaybackAuthorityAndAppliedAudition` | Playback-safe view updates and separation of committed-line versus draft-selection audition. |
+| `WaveformWindowBoundsLongRecordingQueriesAndRecoversExplicitly` | Exact safe 64-bit duration, far-end one-sample column rejection, no automatic invalid-query retries and explicit viewport recovery. |
+
+Evidence status for `RelWithDebInfo`, under `build-dir/artifacts/gacui-waveform`:
+
+- **Executed:** `full-cpp-final.log` and `full-cpp-final.result.txt` record
+  `cmake --build build-dir --config RelWithDebInfo --target Aegisub test-aegisub --parallel`.
+  wx `Aegisub` built; 2,638 tests ran in 269 suites, with 2,602 passed,
+  36 existing skips and zero failures. Exit zero in 59.389 seconds, no timeout,
+  under a 300-second hidden-process supervisor. Existing configuration, empty
+  build-time clang-tidy setting and `VCPKG_MANIFEST_INSTALL=OFF` were preserved.
+- **Executed:** `build-final.log` records both GacUI entries and all ten GacUI
+  smoke executables built, exit zero. `tests-final.log` records **16/16 selected
+  CTests passed**, exit zero in 24.85 seconds: 11 GacUI process cases and five
+  core/facade/C API/provider checks. The waveform CTest took 2.17 seconds.
+  Its final named-check report is
+  `build-gacui/artifacts/gacui-waveform-e5c9b8efabf344d5b4d7fab89a165c2a/waveform-result.txt`:
+  seven PASS entries and `STATUS passed`. The waveform process supervisor has a
+  120-second deadline and its CTest has a 135-second deadline.
+- **Executed:** `main-process/final-run/lifecycle.txt` records actual
+  `AegisubGac` main-window discovery after 194 ms, an 8.0427 ms responsiveness
+  probe and normal close with exit zero on an isolated desktop. Global input and
+  desktop switching were both false. Its 820 x 840 **physical** resize checks
+  native lifecycle, not the declared logical minimum's layout or final pixels.
+- Changed-source clang-tidy logs are retained in this directory; no new
+  modernize/performance warnings were reported for the final changed sources.
+
+This increment does not close spectrum/multichannel parity, audible-content or
+perceptual synchronization, the two user-reported seek defects, other platform
+and recovery gates, or the full migration goal.
 
 ### Completion checklist
 

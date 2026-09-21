@@ -5,7 +5,8 @@
 The combined `WorkspaceWindow` connects its existing `VideoSession` and
 `AudioSession` through a UI-thread `PlaybackController`. The video panel exposes
 **Play**, **Play applied line**, and **Stop**. The separate audio panel retains
-its audio-only applied-line audition. A video open does not implicitly open an
+its audio-only applied-line audition and now offers waveform selection audition
+of an unapplied timing draft. A video open does not implicitly open an
 audio source: use the audio panel to choose audio, including a supported video
 container's audio track.
 
@@ -114,9 +115,14 @@ Workspace command boundaries are explicit:
   without selecting a path does not issue a source-change command.
 - Active-line changes stop playback before seeking the newly active line. Content
   Apply/Undo/Redo stops playback before publishing its new subtitle snapshot.
-- User audio-only Play applied line and Stop first stop A/V coordination.
+- User audio-only Play applied line, Play selection and Stop first stop A/V coordination.
   Coordinator-owned audio play/stop methods bypass that user-command hook, so
   starting audio cannot recursively stop its own transport.
+- Waveform pan/zoom, visual drag preview and timing-draft staging do not change
+  the current playback command or applied-line range. Play selection explicitly
+  auditions the staged range; Apply still commits through shared history and
+  follows the existing content-change stop boundary. Background waveform work
+  shares the existing provider locks, so this is not an audio-latency guarantee.
 - Destruction disconnects workspace callbacks and stops the controller before
   retiring either media window. Owned provider/player workers retain their
   existing shutdown boundaries; uninterruptible native calls can delay joins.
@@ -141,9 +147,12 @@ D2D draw callback, not physical scan-out or audible media content.
 GAC-VIDEO001 (slider-click seek) and GAC-VIDEO002 (repeated Next changes the frame
 number without visibly updating the picture) remain **OPEN** until their specific
 native-input and pixel acceptance evidence exists. Playback scheduling and draw
-metadata do not close those reports. Waveform editing, perceptual A/V quality,
-full project persistence, compatibility backends and device/session recovery
-also remain outside this increment.
+metadata do not close those reports. The subsequent
+[waveform/timing-draft increment](gacui-waveform.md) adds a narrow mono editing
+surface with seven passing waveform checks and 16/16 selected GacUI/core CTests;
+its actual-main lifecycle evidence is recorded separately. Spectrum/multichannel
+parity, perceptual A/V quality, full project persistence, compatibility backends
+and device/session recovery remain open.
 
 Implementation: `src/ui/gacui/playback_controller.*`, `workspace_window.*`,
 `video_session.*`, `audio_session.*`, and `composited_video_surface.*`.

@@ -12,6 +12,7 @@
 #include <libaegisub/vfr.h>
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -183,6 +184,8 @@ void EditorWindow::RefreshState() {
 	else
 		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply (Ctrl+Enter). Undo/Redo use document history.");
 	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + (document.IsModified() ? L" | Modified" : L" | Saved") + (draft ? L" + draft" : L""));
+	if (timing_state_changed)
+		timing_state_changed();
 }
 
 SubtitleTextSelection EditorWindow::CaptureTextSelection() const {
@@ -284,6 +287,42 @@ bool EditorWindow::ApplyDraft() {
 
 bool EditorWindow::ApplyText() {
 	return !loader.IsLoading() && ApplyDraft();
+}
+
+bool EditorWindow::SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms) {
+	if (loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty())
+		return false;
+	if (start_ms < 0 || end_ms < start_ms || end_ms > std::numeric_limits<int>::max())
+		throw agi::InvalidInputException("Waveform timing requires an ordered range of nonnegative 32-bit milliseconds");
+	{
+		updating_editor = true;
+		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+		start_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(start_ms), true)));
+		end_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(end_ms), true)));
+	}
+	UpdateDraft();
+	return true;
+}
+
+std::optional<std::pair<std::int64_t, std::int64_t>> EditorWindow::GetTimingRange() const {
+	if (loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty())
+		return std::nullopt;
+	try {
+		auto first = ParseEditorTime(start_editor->GetText());
+		auto last = ParseEditorTime(end_editor->GetText());
+		if (last >= first)
+			return std::pair<std::int64_t, std::int64_t>{first, last};
+	}
+	catch (agi::InvalidInputException const&) {
+		// Invalid typed drafts remain intact; they are not a usable waveform range.
+	}
+	return std::nullopt;
+}
+
+void EditorWindow::SetTimingStateChangedCallback(std::function<void()> callback) {
+	timing_state_changed = std::move(callback);
+	if (timing_state_changed)
+		timing_state_changed();
 }
 
 void EditorWindow::DiscardDraft() {

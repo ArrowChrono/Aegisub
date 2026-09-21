@@ -1,12 +1,17 @@
 #include "audio_window.h"
 
+#include "audio_waveform.h"
+
 #include "audio_provider_factory.h"
 
 #include <libaegisub/fs.h>
+#include <libaegisub/exception.h>
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -20,6 +25,17 @@ vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
 
+std::int64_t SampleTime(std::int64_t samples, int rate, bool round_up) {
+	if (samples < 0 || rate <= 0)
+		throw agi::InvalidInputException("Audio time requires nonnegative samples and a positive sample rate");
+	// A truncated Wave64 can declare far more samples than it contains. Avoid
+	// multiplying that declared extent by 1000 before dividing by the rate.
+	auto seconds = samples / rate;
+	auto remainder = ((samples % rate) * 1000 + (round_up ? rate - 1 : 0)) / rate;
+	if (seconds > (std::numeric_limits<std::int64_t>::max() - remainder) / 1000)
+		throw agi::InvalidInputException("The audio duration cannot be represented in milliseconds");
+	return seconds * 1000 + remainder;
+}
 }
 
 AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
@@ -31,6 +47,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		wchar_t const *text;
 		int x;
 		int width;
+		bool waveform = false;
 	};
 	for (auto const& spec : std::array{
 			 ButtonSpec{.action = AudioAction::Open, .text = L"Open audio...", .x = 12, .width = 105},
@@ -38,10 +55,20 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			 ButtonSpec{.action = AudioAction::Stop, .text = L"Stop", .x = 442, .width = 60},
 			 ButtonSpec{.action = AudioAction::Close, .text = L"Close audio", .x = 510, .width = 95},
 			 ButtonSpec{.action = AudioAction::CancelOpen, .text = L"Cancel", .x = 613, .width = 70},
-			 ButtonSpec{.action = AudioAction::ChooseTrack, .text = L"Use track", .x = 510, .width = 95}}) {
+			 ButtonSpec{.action = AudioAction::ChooseTrack, .text = L"Use track", .x = 510, .width = 95},
+			 ButtonSpec{.action = AudioAction::ZoomIn, .text = L"Zoom +", .x = 12, .width = 70, .waveform = true},
+			 ButtonSpec{.action = AudioAction::ZoomOut, .text = L"Zoom -", .x = 90, .width = 70, .waveform = true},
+			 ButtonSpec{.action = AudioAction::FitLine, .text = L"Fit line", .x = 168, .width = 90, .waveform = true},
+			 ButtonSpec{.action = AudioAction::PlaySelection, .text = L"Play selection", .x = 266, .width = 130, .waveform = true},
+			 ButtonSpec{.action = AudioAction::PanLeft, .text = L"Pan <", .x = 404, .width = 70, .waveform = true},
+			 ButtonSpec{.action = AudioAction::PanRight, .text = L"Pan >", .x = 482, .width = 70, .waveform = true}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == AudioAction::ChooseTrack ? 73 : 8), Size(spec.width, 30)));
+		if (spec.waveform) {
+			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 8));
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 28));
+		}
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
@@ -88,8 +115,34 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	session = std::make_unique<AudioSession>(AudioSessionCallbacks{
 												 .on_state_changed = [this](auto const& state) { Refresh(state); },
 												 .on_error = [this](std::string const&) { Refresh(session->Snapshot()); },
-												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); }},
+												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
+												 .on_waveform_changed = [this](auto const& state) { RefreshWaveform(state); }},
 											 std::move(source_factory), std::move(player_factory));
+	AudioWaveformCallbacks waveform_callbacks;
+	waveform_callbacks.on_viewport_changed = [this](auto first, auto last, int width) {
+		RunAction([&] { RequestWaveform(first, last, width); });
+	};
+	waveform_callbacks.on_range_commit = [this](auto first, auto last) {
+		RunAction([&] {
+			try {
+				if (stage_timing && stage_timing(first, last))
+					RefreshTimingRange();
+				else
+					// With no editable subtitle, retain an audio-only audition range.
+					RefreshRangeState();
+			}
+			catch (...) {
+				RefreshTimingRange();
+				throw;
+			}
+		});
+	};
+	waveform = std::make_unique<AudioWaveform>(window, this->container, std::move(waveform_callbacks), this->report_error);
+	waveform->GetComposition()->SetAlignmentToParent(Margin(12, 110, 12, 44));
+	auto *waveform_help = new GuiLabel(theme::ThemeName::Label);
+	waveform_help->SetText(L"Drag: timing draft | Apply to commit");
+	waveform_help->GetBoundsComposition()->SetAlignmentToParent(Margin(560, -1, 12, 15));
+	this->container.AddChild(waveform_help);
 	auto button_action = [this](AudioAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
 	};
@@ -98,6 +151,12 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	button_action(AudioAction::Stop, [this] { Stop(); });
 	button_action(AudioAction::Close, [this] { Close(); });
 	button_action(AudioAction::CancelOpen, [this] { CancelOpen(); });
+	button_action(AudioAction::ZoomIn, [this] { ZoomWaveform(0.5); });
+	button_action(AudioAction::ZoomOut, [this] { ZoomWaveform(2.0); });
+	button_action(AudioAction::FitLine, [this] { FitTimingRange(); });
+	button_action(AudioAction::PlaySelection, [this] { PlaySelection(); });
+	button_action(AudioAction::PanLeft, [this] { PanWaveform(-1); });
+	button_action(AudioAction::PanRight, [this] { PanWaveform(1); });
 	button_action(AudioAction::ChooseTrack, [this] {
 		if (!choice_reply || tracks->GetSelectedIndex() < 0) {
 			return;
@@ -153,6 +212,19 @@ void AudioWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 }
 
 void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
+	if (waveform_source != state.source_generation || !state.loaded) {
+		waveform_source = state.source_generation;
+		waveform_view_error.clear();
+		waveform->CancelInteraction();
+		waveform->SetData({}, 0, 1);
+		waveform->SetDuration(state.loaded && state.sample_rate > 0 ? SampleTime(state.total_samples, state.sample_rate, true) : 0);
+	}
+	waveform->SetEnabled(state.loaded && !state.opening);
+	waveform->SetCursor(state.loaded && state.sample_rate > 0 ? std::optional(SampleTime(state.current_sample, state.sample_rate, false)) : std::nullopt);
+	if (state.loaded && !state.opening && !state.starting && !state.stopping && waveform_view_error.empty() && session->WaveformSnapshot().request_id == 0) {
+		auto const& view = waveform->Snapshot();
+		RequestWaveform(view.viewport_start_ms, view.viewport_end_ms, view.width);
+	}
 	if (!state.opening) {
 		DismissChoice();
 	}
@@ -193,6 +265,12 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 	else if (!state.last_open.error.empty()) {
 		message = state.last_open.error;
 	}
+	else if (!waveform_view_error.empty()) {
+		message = waveform_view_error;
+	}
+	else if (!session->WaveformSnapshot().error.empty()) {
+		message = "Waveform: " + session->WaveformSnapshot().error;
+	}
 	else if (state.last_open.status == media_open::OpenStatus::Cancelled) {
 		message = "Audio open cancelled; previous source retained";
 	}
@@ -201,7 +279,7 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 							  state.total_samples > 0 ? 100.0 * static_cast<double>(state.decoded_samples) / static_cast<double>(state.total_samples) : 0.0);
 	}
 	else {
-		message = "Audio only: play the active line's applied timing. Apply drafts before auditioning edits.";
+		message = "Play applied line uses committed timing. Play selection auditions the timing draft without applying it.";
 	}
 	activity->SetText(ToGac(message));
 }
@@ -266,7 +344,89 @@ void AudioWindow::RefreshRangeState() {
 	auto range = line_range ? line_range() : std::nullopt;
 	auto const& state = session->Snapshot();
 	GetButton(AudioAction::PlayLine)->SetEnabled(state.loaded && !state.opening && range && range->first >= 0 && range->second > range->first);
+	auto selected = waveform->Snapshot().range;
+	GetButton(AudioAction::PlaySelection)->SetEnabled(state.loaded && !state.opening && selected && selected->second > selected->first);
+	for (auto action : {AudioAction::ZoomIn, AudioAction::ZoomOut, AudioAction::PanLeft, AudioAction::PanRight})
+		GetButton(action)->SetEnabled(state.loaded && !state.opening);
+	GetButton(AudioAction::FitLine)->SetEnabled(state.loaded && !state.opening && selected.has_value());
 }
+
+void AudioWindow::RequestWaveform(std::int64_t start_ms, std::int64_t end_ms, int width) {
+	auto const& state = session->Snapshot();
+	if (!state.loaded || state.opening || width <= 0 || end_ms <= start_ms || state.sample_rate <= 0)
+		return;
+	auto resolution = std::min(width, 8191);
+	auto columns = resolution + 1; // Cover the leading partial global column too.
+	auto step = std::max(static_cast<double>(end_ms - start_ms) / resolution, 1000.0 / state.sample_rate);
+	auto first = std::floor(static_cast<double>(start_ms) / step);
+	if (!std::isfinite(first) || first < 0 || first > std::numeric_limits<int>::max() - columns) {
+		// The global cache-column contract is finite. Report this viewport once
+		// and let an explicit zoom/pan recover; audio clock ticks must not retry it.
+		waveform_view_error = "Waveform position exceeds the column range; zoom out to continue";
+		session->CancelWaveform();
+		waveform->SetData({}, 0, 1);
+		return;
+	}
+	waveform_view_error.clear();
+	auto const& current = session->WaveformSnapshot();
+	if (current.request_id != 0 && current.first_column == first && current.column_count == columns && current.milliseconds_per_column == step)
+		return;
+	session->RequestWaveform(static_cast<int>(first), columns, step);
+}
+
+void AudioWindow::RefreshWaveform(AudioWaveformDataSnapshot const& state) {
+	if (!waveform)
+		return;
+	waveform->SetData(waveform_view_error.empty() ? state.columns : nullptr,
+					  state.first_column * state.milliseconds_per_column, state.milliseconds_per_column > 0 ? state.milliseconds_per_column : 1);
+	// Refresh the shared activity line on recovery too, not only on failure.
+	Refresh(session->Snapshot());
+}
+
+void AudioWindow::SetTimingCallbacks(std::function<std::optional<WaveformRange>()> range,
+									 std::function<bool(std::int64_t, std::int64_t)> stage) {
+	timing_range = std::move(range);
+	stage_timing = std::move(stage);
+	RefreshTimingRange();
+}
+
+void AudioWindow::RefreshTimingRange() {
+	waveform->CancelInteraction();
+	waveform->SetRange(timing_range ? timing_range() : std::nullopt);
+	RefreshRangeState();
+}
+
+void AudioWindow::PlaySelection() {
+	auto range = waveform->Snapshot().range;
+	if (!range || range->second <= range->first)
+		return;
+	if (before_command)
+		before_command();
+	session->PlayRange(range->first, range->second);
+}
+
+void AudioWindow::ZoomWaveform(double factor) {
+	auto const& view = waveform->Snapshot();
+	auto span = std::max<std::int64_t>(1, static_cast<std::int64_t>((view.viewport_end_ms - view.viewport_start_ms) * factor));
+	auto first = std::max<std::int64_t>(0, (view.viewport_start_ms + view.viewport_end_ms - span) / 2);
+	waveform->SetViewport(first, first + span);
+}
+
+void AudioWindow::PanWaveform(int direction) {
+	auto const& view = waveform->Snapshot();
+	auto span = view.viewport_end_ms - view.viewport_start_ms;
+	auto first = std::max<std::int64_t>(0, view.viewport_start_ms + direction * (span / 2));
+	waveform->SetViewport(first, first + span);
+}
+
+void AudioWindow::FitTimingRange() {
+	if (auto range = waveform->Snapshot().range) {
+		auto margin = std::max<std::int64_t>(250, (range->second - range->first) / 4);
+		waveform->SetViewport(std::max<std::int64_t>(0, range->first - margin), range->second + margin);
+	}
+}
+
+AudioWaveformDataSnapshot const& AudioWindow::WaveformData() const { return session->WaveformSnapshot(); }
 
 AudioSessionSnapshot const& AudioWindow::Snapshot() const { return session->Snapshot(); }
 

@@ -15,12 +15,20 @@
 
 namespace aegisub::gacui {
 
+class AudioWaveform;
+
 enum class AudioAction { Open,
 						 PlayLine,
 						 Stop,
 						 Close,
 						 CancelOpen,
-						 ChooseTrack };
+						 ChooseTrack,
+						 ZoomIn,
+						 ZoomOut,
+						 FitLine,
+						 PlaySelection,
+						 PanLeft,
+						 PanRight };
 
 // The native window owns the controls. Join audio work before destroying it or
 // shutting down AppRuntime; the session never uses the UI thread for playback.
@@ -29,8 +37,9 @@ class AudioWindow {
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<AudioSession> session;
+	std::unique_ptr<AudioWaveform> waveform;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 6> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 12> buttons{};
 	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
 	vl::presentation::controls::GuiTextList *track_items = nullptr;
@@ -41,6 +50,10 @@ class AudioWindow {
 	std::function<void(std::optional<int>)> choice_reply;
 	std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> line_range;
 	std::function<void()> before_command;
+	std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> timing_range;
+	std::function<bool(std::int64_t, std::int64_t)> stage_timing;
+	std::uint64_t waveform_source = 0;
+	std::string waveform_view_error;
 	bool updating_volume = false;
 
 	template <typename Event, typename Callback>
@@ -50,6 +63,8 @@ class AudioWindow {
 	}
 	void RunAction(std::function<void()> const& action);
 	void Refresh(AudioSessionSnapshot const& state);
+	void RequestWaveform(std::int64_t start_ms, std::int64_t end_ms, int width);
+	void RefreshWaveform(AudioWaveformDataSnapshot const& state);
 	void DismissChoice();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
@@ -69,12 +84,21 @@ class AudioWindow {
 	void CancelOpen();
 	void PlayLine();
 	void Stop();
+	void PlaySelection();
+	void ZoomWaveform(double factor);
+	void PanWaveform(int direction);
+	void FitTimingRange();
+	void SetTimingCallbacks(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> range,
+							std::function<bool(std::int64_t, std::int64_t)> stage);
+	void RefreshTimingRange();
 	std::uint64_t PlayRangeForVideo(int start_ms, int end_ms);
 	void StopForVideo();
 	void SetBeforeCommandCallback(std::function<void()> callback);
 	void SetRangeCallback(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> callback);
 	void RefreshRangeState();
 	[[nodiscard]] AudioSessionSnapshot const& Snapshot() const;
+	[[nodiscard]] AudioWaveformDataSnapshot const& WaveformData() const;
+	[[nodiscard]] AudioWaveform& Waveform() const { return *waveform; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(AudioAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));
 	}

@@ -59,6 +59,7 @@ class EditorWindow {
 	vl::presentation::controls::GuiSinglelineTextBox *start_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *end_editor = nullptr;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
+	std::function<void()> timing_state_changed;
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
 	bool updating_editor = false;
@@ -101,6 +102,11 @@ class EditorWindow {
 	bool Save(bool save_as = false);
 	// Apply the active text and selected-row timing drafts as one history step.
 	bool ApplyText();
+	// Stage a waveform selection without replacing the body draft or its caret.
+	// Only the existing Apply operation writes this timing into shared history.
+	bool SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms);
+	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange() const;
+	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
 	void RefreshVideoState();
