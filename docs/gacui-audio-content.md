@@ -4,9 +4,10 @@
 
 `AudioSession` now accepts waveform and spectrum content requests using the
 existing CPU `ContentWorker`. This follows the separate
-[composited Skia surface experiment](gacui-skia-audio.md). The main `AudioWindow`
-still uses its earlier mono waveform view; this increment does not switch its
-renderer, add another FFT implementation or change shared playback behavior.
+[composited Skia surface experiment](gacui-skia-audio.md). This increment itself
+did not switch the main renderer, add another FFT implementation or change shared
+playback behavior. The later [main-panel increment](gacui-audio-panel.md) consumes
+these payloads for the configured AudioWindow in ON builds.
 
 The reused content, analysis, worker, tile diagnostics, frame model, upload
 payload and display-contract sources form `aegisub_audio_content`. Their source
@@ -91,12 +92,15 @@ ctest --test-dir build-gacui -C RelWithDebInfo -R '^gacui_audio_content_smoke$' 
 Preserve the build's toolchain, dependency features and configuration. Final
 execution evidence is recorded in the [progress tracker](gacui-probe-progress.md).
 
-The next step builds the existing Skia `ContentFrame` from these payloads and
-the main panel's viewport/settings/timing state, then connects it to the proven
-composited audio surface. That consumer must retire old presenter content when
-the session source generation changes, since a new worker can reuse the same
-internal generation numbers and tile keys. Full interaction follows through pinned
-GacUI native automation. Shared provider/FFT/cache/playback bugs remain work for `exp`, not
-opportunistic changes in this integration branch. This increment does not close
-physical A/V quality, GPU/RDP/VM compatibility, IME/native clipboard, the reported
-seek defects or the wider migration gates.
+The subsequent [main-panel increment](gacui-audio-panel.md) builds the existing
+Skia `ContentFrame` from these payloads and the main panel's viewport/settings/
+timing state, then connects it to the composited audio surface. It retires the
+old presenter cache on source changes and content-request revocation: failed or
+cancelled opens can recreate a worker for the same accepted source, also reusing
+internal generations and tile keys. Its bounded native interaction scenarios use
+pinned GacUI automation, not global input.
+
+Shared provider/FFT/cache/playback bugs remain work for `exp`, not opportunistic
+changes in this integration branch. These increments do not close full audio
+interaction/settings parity, physical A/V quality, GPU/RDP/VM compatibility,
+IME/native clipboard, the reported seek defects or the wider migration gates.

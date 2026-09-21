@@ -7,6 +7,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace aegisub::gacui {
@@ -30,15 +31,19 @@ class CompositedAudioSurface final {
 	std::unique_ptr<Impl> impl;
 
 	public:
+	using PrepareFrame = std::function<std::optional<aegisub::skia::audio::ContentFrame>(CompositedGlLayout const&)>;
 	CompositedAudioSurface(vl::presentation::controls::GuiWindow& window,
 						   vl::presentation::compositions::GuiBoundsComposition& composition,
-						   std::function<void(std::exception_ptr)> report_error);
+						   std::function<void(std::exception_ptr)> report_error, PrepareFrame prepare = {});
 	~CompositedAudioSurface();
 	CompositedAudioSurface(CompositedAudioSurface const&) = delete;
 	CompositedAudioSurface& operator=(CompositedAudioSurface const&) = delete;
 
 	void Present(aegisub::skia::audio::ContentFrame frame);
 	void Clear();
+	void Invalidate();
+	// Retire cached GPU content during the next locked render, never from this call.
+	void ResetContent();
 	[[nodiscard]] CompositedAudioSurfaceSnapshot DebugSnapshot() const;
 	[[nodiscard]] std::uint64_t DebugInteropRenderCount() const;
 	// Diagnostic only: last completed output, top-left RGBA8. Never requests

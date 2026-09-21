@@ -47,6 +47,7 @@ class CompositedVideoSurface::Impl final {
 																				 .render = [this](CompositedGlTarget const& target) { Render(target); },
 																				 .release_output = {},
 																				 .release_context = [this](bool) { renderer.reset(); },
+																				 .prepare = {},
 																			 },
 														std::move(report_error));
 		surface->WithCurrentContext([this] { renderer = std::make_unique<OpenGLVideoRenderer>(true, true, false); });

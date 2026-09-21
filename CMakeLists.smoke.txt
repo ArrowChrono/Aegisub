@@ -773,6 +773,14 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_link_libraries(gacui-audio-content-smoke PRIVATE aegisub_gacui_host)
     aegisub_stage_xaudio2_runtime(gacui-audio-content-smoke)
     if(WITH_GACUI_SKIA_AUDIO)
+        add_executable(gacui-skia-audio-window-smoke WIN32 EXCLUDE_FROM_ALL
+            tests/smoke/gacui_skia_audio_window_smoke.cpp
+        )
+        target_compile_features(gacui-skia-audio-window-smoke PRIVATE cxx_std_20)
+        target_compile_options(gacui-skia-audio-window-smoke PRIVATE /W4 /utf-8)
+        target_link_libraries(gacui-skia-audio-window-smoke PRIVATE
+            aegisub_gacui_host aegisub_gacui_audio_surface aegisub_gacui_video_surface)
+        aegisub_stage_xaudio2_runtime(gacui-skia-audio-window-smoke)
         add_executable(gacui-skia-audio-smoke WIN32 EXCLUDE_FROM_ALL
             tests/smoke/gacui_skia_audio_smoke.cpp
         )
@@ -911,6 +919,20 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             TIMEOUT 135
         )
         if(WITH_GACUI_SKIA_AUDIO)
+            add_test(NAME gacui_skia_audio_window_smoke
+                COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-skia-audio-window-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite skia-audio-window
+                    -TimeoutSeconds 120
+            )
+            set_tests_properties(gacui_skia_audio_window_smoke PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                LABELS "smoke;gacui;skia;audio;window;process;windows"
+                RUN_SERIAL TRUE
+                TIMEOUT 135
+            )
             add_test(NAME gacui_skia_audio_smoke
                 COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                     -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

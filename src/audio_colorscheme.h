@@ -34,12 +34,9 @@
 /// Manage colour schemes for the audio display
 
 
-#include <vector>
+#include "audio_color_palette.h"
 
 #include <wx/colour.h>
-
-#include "utils.h"
-
 
 /// @class AudioSpectrumColorMap
 /// @brief Provides colour maps for audio display rendering
@@ -50,19 +47,9 @@
 /// in it to fill the palette with a colour map.
 class AudioColorScheme {
 	/// The palette data for the map
-	std::vector<unsigned char> palette;
+	AudioColorPalette palette;
 
-	/// Factor to multiply 0..1 values by to map them into the palette range
-	size_t factor;
-
-	/// @brief Get a floating point value's colour as a 24-bit RGB pixel
-	/// @param val The value to map from
-	const unsigned char *get_color(float val) const
-	{
-		return &palette[mid<size_t>(0, val * factor, factor) * 3];
-	}
-
-public:
+	public:
 	/// @brief Constructor
 	/// @param prec Bit precision to create the colour map with
 	/// @param scheme_name Name of the colour scheme to use
@@ -77,10 +64,9 @@ public:
 	///
 	/// Writes into the XRGB pixel (assumed 32 bit without alpha) passed.
 	/// The pixel format is assumed to be the same as that in the palette.
-	void map(float val, unsigned char *pixel) const
-	{
+	void map(float val, unsigned char *pixel) const {
 		// Find the colour in the palette
-		const unsigned char *color = get_color(val);
+		auto const color = palette.Rgb(val);
 		// Copy to the destination.
 		// Has to be done one byte at a time since we're writing RGB and not RGBX or RGBA
 		// data, and we otherwise write past the end of the pixel we're writing, possibly
@@ -95,9 +81,8 @@ public:
 	/// @brief Get a floating point value's colour as a wxColour
 	/// @param val The value to map from
 	/// @return The corresponding wxColour
-	wxColour get(float val) const
-	{
-		const unsigned char *color = get_color(val);
+	wxColour get(float val) const {
+		auto const color = palette.Rgb(val);
 		return wxColour(color[0], color[1], color[2]);
 	}
 };

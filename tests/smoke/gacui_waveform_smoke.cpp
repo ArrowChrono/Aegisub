@@ -701,7 +701,7 @@ void WaveformSmoke::WindowNumericLimits() {
 		// Model the declared extent accepted by a truncated Wave64, without a
 		// physical enormous fixture or layout that could allocate a global cache.
 		GuiWindow unlaid_out(theme::ThemeName::Window);
-		AudioWindow audio(unlaid_out, files, on_error, nullptr, [source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(source); }, PlayerFactory(player));
+		AudioWindow audio(unlaid_out, files, on_error, nullptr, [source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(source); }, PlayerFactory(player), AudioDisplayBackend::Legacy);
 		audio.Open();
 		queue.Until([&] { return !audio.Snapshot().opening; });
 		Require(audio.Snapshot().loaded && audio.Waveform().Snapshot().duration_ms == 192153584101141163LL,
@@ -719,7 +719,7 @@ void WaveformSmoke::WindowNumericLimits() {
 	{
 		GuiWindow visual(theme::ThemeName::Window);
 		visual.SetClientSize(Size(1000, 400));
-		AudioWindow audio(visual, files, on_error, nullptr, [source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(source); }, PlayerFactory(player));
+		AudioWindow audio(visual, files, on_error, nullptr, [source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(source); }, PlayerFactory(player), AudioDisplayBackend::Legacy);
 		visual.ShowDeactivated();
 		visual.ForceCalculateSizeImmediately();
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
@@ -858,6 +858,7 @@ void WaveformSmoke::ControlPixelsAndInput() {
 	send(WM_MOUSEMOVE, 160, 60, MK_LBUTTON);
 	Require(wave.Snapshot().dragging && visual.GetNativeWindow()->IsCapturing(), "Native waveform input did not use framework mouse capture");
 	Require(ReleaseCapture() != 0, "Could not release the isolated waveform's mouse capture");
+	queue.Flush();
 	Require(!wave.Snapshot().dragging && !wave.Snapshot().range && commits == 1 && cancels == 2, "Capture loss committed or retained a waveform preview without another move");
 	auto view_start = wave.Snapshot().viewport_start_ms;
 	auto view_end = wave.Snapshot().viewport_end_ms;
@@ -874,6 +875,20 @@ void WaveformSmoke::ControlPixelsAndInput() {
 	send(WM_MOUSEMOVE, 100, 60, MK_LBUTTON);
 	auto native_end = send(WM_LBUTTONUP, 100, 60, 0);
 	Require(commits == 2 && last == WaveformRange{native_start * 4, native_end * 4} && !wave.Snapshot().dragging && !visual.GetNativeWindow()->IsCapturing(), "Normal native button-up failed: commits=" + std::to_string(commits) + " cancels=" + std::to_string(cancels) + " start=" + std::to_string(last ? last->first : -1) + " end=" + std::to_string(last ? last->second : -1) + " dragging=" + std::to_string(wave.Snapshot().dragging) + " captured=" + std::to_string(visual.GetNativeWindow()->IsCapturing()));
+	auto before_loss_range = wave.Snapshot().range;
+	auto before_loss_cancels = cancels;
+	send(WM_LBUTTONDOWN, 200, 60, MK_LBUTTON);
+	send(WM_MOUSEMOVE, 250, 60, MK_LBUTTON);
+	Require(wave.Snapshot().dragging && visual.GetNativeWindow()->IsCapturing(), "Loss-before-up fixture did not establish a real native drag");
+	Require(visual.GetNativeWindow()->ReleaseCapture(), "Could not release capture before the next native dispatch");
+	// Deliberately do not pump the cancellation queue before the later physical
+	// button-up. It must not turn an already lost interaction into a commit.
+	send(WM_LBUTTONUP, 250, 60, 0);
+	Require(commits == 2 && cancels == before_loss_cancels + 1 && !wave.Snapshot().dragging && !visual.GetNativeWindow()->IsCapturing() && wave.Snapshot().range == before_loss_range,
+			"Native button-up committed a lost drag before its queued cancellation ran");
+	queue.Flush();
+	Require(commits == 2 && cancels == before_loss_cancels + 1 && wave.Snapshot().range == before_loss_range,
+			"Queued capture cancellation ran twice or changed the restored range");
 	wave.SetViewport(0, 1000);
 	GuiMouseEventArgs wheel(wave.GetComposition());
 	wheel.x = 160;
@@ -899,7 +914,7 @@ void WaveformSmoke::OpenWorkspace() {
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	window->SetClientSize(Size(1100, 1040));
 	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
-	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [control = source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(control); }, PlayerFactory(player));
+	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [control = source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(control); }, PlayerFactory(player), VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Legacy);
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
 	dialogs->path = "workspace.audio";
@@ -983,6 +998,7 @@ void WaveformSmoke::DraftHistoryAndAudition() {
 	native_mouse(WM_MOUSEMOVE, 700, MK_LBUTTON);
 	Require(wave.Snapshot().dragging && window->GetNativeWindow()->IsCapturing(), "Integrated draft drag did not establish native capture");
 	Require(ReleaseCapture() != 0, "Could not release integrated waveform capture");
+	queue.Flush();
 	Require(!wave.Snapshot().dragging && editor.GetStartEditor()->GetText() == L"invalid timing draft" && editor.GetEndEditor()->GetText() == end_text && body->GetText() == L"new unsaved body" && document.Revision() == revision,
 			"Native capture loss changed an existing invalid editor draft or shared history");
 	native_mouse(WM_LBUTTONUP, 700, 0);

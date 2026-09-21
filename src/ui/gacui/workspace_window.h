@@ -37,7 +37,8 @@ class WorkspaceWindow {
 					AudioSessionSourceFactory audio_source = {}, AudioSessionPlayerFactory audio_player = {},
 					VideoSessionSourceFactory video_source = {}, PlaybackClock now = {}, std::shared_ptr<UiTimerHost> timers = {},
 					std::shared_ptr<RowClipboard> clipboard = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
-					std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {});
+					std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
+					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured);
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;

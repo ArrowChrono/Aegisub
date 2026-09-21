@@ -24,6 +24,14 @@ struct CompositedGlTarget {
 	int height = 0;
 };
 
+struct CompositedGlLayout {
+	int width = 0;
+	int height = 0;
+	double scale_x = 1.0;
+	double scale_y = 1.0;
+	bool operator==(CompositedGlLayout const&) const = default;
+};
+
 struct CompositedGlCallbacks {
 	// The owning GL context is current and its shared FBO is locked and bound.
 	// Submit all writes before returning; the host then transfers ownership to D2D.
@@ -36,6 +44,9 @@ struct CompositedGlCallbacks {
 	// false requires abandoning context-bound resources, even if that context
 	// is current, because the shared target may no longer be accessible to GL.
 	std::function<void(bool current)> release_context;
+	// Lightweight CPU preparation using exact physical bounds, before GL access.
+	// Session work must be deferred; never pump messages or perform provider I/O.
+	std::function<void(CompositedGlLayout const&)> prepare;
 };
 
 struct CompositedGlSurfaceSnapshot {

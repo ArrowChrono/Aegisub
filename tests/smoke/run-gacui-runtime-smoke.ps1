@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -193,6 +193,15 @@ try {
         'PASS ProgressRejectsReentrancyAndDrainsLifetimeCallbacks',
         'PASS ProgressDefaultEditorFactoryRunsReadOnlyFontConsumer',
         'PASS ProgressShutdownDrainsAcceptedCallbacksAndRepostsQuit',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'skia-audio-window') { @(
+        'PASS SkiaAudioWindowDefaultPcmWaveformReachesParentD2D',
+        'PASS SkiaAudioWindowNativeModeSwitchRendersSpectrumAndReusesSource',
+        'PASS SkiaAudioWindowReplacementFailureCancelAndCloseRevokeGpuIdentity',
+        'PASS SkiaAudioWindowResizeAndFractionalDpiUsePhysicalViewport',
+        'PASS SkiaAudioWindowOwnedInputStagesDraftAndPreservesSharedHistory',
+        'PASS SkiaAudioWindowPlaybackMovesCursorWithoutRestartingAnalysis',
+        'PASS SkiaAudioWindowContentFailureIsVisibleAndExplicitRequestRecovers',
         'STATUS passed'
     ) } elseif ($Suite -eq 'audio-content') { @(
         'PASS AudioContentRealPcmPublishesWaveformAndSpectrumPayloads',

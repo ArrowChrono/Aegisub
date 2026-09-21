@@ -464,7 +464,7 @@ option(WITH_CSRI "Enable CSRI support" ON)
 option(WITH_DRAWING_SKIA "Enable Skia-backed Lua drawing path operations" OFF)
 option(WITH_SKIA_VIDEO_TOOLS "Build the opt-in Skia video tools overlay" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
-option(WITH_GACUI_SKIA_AUDIO "Build the opt-in GacUI composited Skia audio experiment" OFF)
+option(WITH_GACUI_SKIA_AUDIO "Build the opt-in GacUI composited Skia audio display" OFF)
 option(WITH_SKIA_SUBTITLE_GRID "Build the opt-in Skia CPU subtitle grid renderer" OFF)
 option(WITH_SKIA_SOFTWARE_VIDEO "Build the Skia software video presenter (not implemented)" OFF)
 if(NOT AEGISUB_BUILD_WX_HOST AND
@@ -1184,6 +1184,7 @@ add_library(aegisub_app_runtime STATIC
     ${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}
     src/hotkey_config.cpp
     src/perf_trace.cpp
+    src/audio_color_palette.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.cpp"
 )
 add_dependencies(aegisub_app_runtime aegisub_generated_resources)
@@ -2357,7 +2358,7 @@ message(STATUS "\n"
     "  Drawing Skia:          ${WITH_DRAWING_SKIA}\n"
     "  Video tools Skia:      ${WITH_SKIA_VIDEO_TOOLS}\n"
     "  Audio display Skia:    ${WITH_SKIA_AUDIO_DISPLAY}\n"
-    "  GacUI Skia audio experiment: ${WITH_GACUI_SKIA_AUDIO}\n"
+    "  GacUI Skia audio:      ${WITH_GACUI_SKIA_AUDIO}\n"
     "  Subtitle grid Skia:    ${WITH_SKIA_SUBTITLE_GRID}\n"
     "  Software video Skia:   ${WITH_SKIA_SOFTWARE_VIDEO}\n"
     "\n"

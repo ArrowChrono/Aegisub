@@ -14,7 +14,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 AudioSessionSourceFactory audio_source, AudioSessionPlayerFactory audio_player,
 								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
-								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners)
+								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend)
 	: document(document), report_error(std::move(report_error)) {
 	using namespace vl::presentation;
 	using namespace vl::presentation::controls;
@@ -38,7 +38,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		return panel;
 	};
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(0), std::move(video_source));
-	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(1), std::move(audio_source), std::move(audio_player));
+	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(1), std::move(audio_source), std::move(audio_player), audio_backend);
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(2), std::move(clipboard), std::move(hotkeys), std::move(background_runners));
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });

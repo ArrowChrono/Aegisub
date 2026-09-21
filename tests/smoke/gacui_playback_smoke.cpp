@@ -2,6 +2,9 @@
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/video_provider.h"
 #include "ui/gacui/audio_session.h"
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+#include "ui/gacui/audio_skia_view.h"
+#endif
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/playback_controller.h"
 #include "ui_timer.h"
@@ -415,6 +418,13 @@ class PlaybackSmoke {
 	std::unique_ptr<GuiWindow> window;
 	std::unique_ptr<WorkspaceWindow> workspace;
 	std::vector<std::string> errors;
+	char const *phase = "initialization";
+	unsigned host_epoch = 0;
+	void ReportError(std::exception_ptr const& error) {
+		auto message = Describe(error);
+		errors.push_back(message);
+		std::ofstream("playback-errors.txt", std::ios::app) << "phase=" << phase << " host=" << host_epoch << " error=" << message << '\n';
+	}
 	std::string failure;
 	bool completed = false;
 
@@ -615,6 +625,7 @@ void PlaybackSmoke::AudioIdentity() {
 	Pass("AudioPlaybackIdentityRejectsPendingStoppedReentrantAndReplacedClocks");
 }
 void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
+	++host_epoch;
 	workspace.reset();
 	queue.Flush();
 	window.reset();
@@ -630,7 +641,7 @@ void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	window->SetClientSize(Size(1100, 1000));
 	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
-	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [audio_samples](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(audio_samples); }, [control = player](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source, control); }, [control = decode](MediaOpenRequest const& request, auto, auto const&) {
+	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, [audio_samples](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(audio_samples); }, [control = player](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source, control); }, [control = decode](MediaOpenRequest const& request, auto, auto const&) {
             if (request.path == "replacement.video") {
                 auto replacement = std::make_shared<DecodeControl>(); replacement->identity = 165; replacement->ui_thread = control->ui_thread;
                 return std::make_unique<ColoredVideo>(replacement);
@@ -919,6 +930,7 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 	now = workspace->Audio().Snapshot().position_sampled_at;
 	timers->Fire();
 	auto *native = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+	phase = "CombinedInvalidationAndErrors: destroy native owner";
 	Require(GetWindowThreadProcessId(native, nullptr) == GetCurrentThreadId() && DestroyWindow(native) != 0,
 			"Could not destroy the owned isolated playback surface's native window");
 	bool rejected = false;
@@ -937,6 +949,16 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Error && workspace->Playback().Snapshot().error.find("presentation") != std::string::npos && workspace->Audio().Snapshot().playback_id == 0,
 			"Terminal surface failure allowed the audible clock to continue over a frozen image");
 	queue.Until([&] { auto const& state = workspace->Audio().Snapshot(); return !state.playing && !state.stopping; });
+	queue.Flush();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (workspace->Audio().UsesSkiaAudio()) {
+		auto display = workspace->Audio().SkiaView()->DebugSnapshot();
+		auto const& content = workspace->Audio().ContentData();
+		Require(display.surface.failed && display.error.find("native owner") != std::string::npos && !content.pending && content.request_id == 0 && !workspace->Audio().Snapshot().playing && workspace->Audio().Snapshot().playback_id == 0,
+				"Destroyed native audio owner did not publish terminal display failure, cancel content and stop playback");
+	}
+#endif
+	phase = "CombinedInvalidationAndErrors: after destroyed-owner stop";
 
 	ResetHost(false);
 	Draw(0);
@@ -996,14 +1018,21 @@ void PlaybackSmoke::Run() {
 	driver.SetClientSize(Size(160, 100));
 	GetApplication()->DelayExecuteInMainThread([this, &driver] {
 		try {
+			phase = "SessionCoalescing";
 			SessionCoalescing();
+			phase = "SessionInvalidation";
 			SessionInvalidation();
+			phase = "AudioIdentity";
 			AudioIdentity();
+			phase = "FirstFrameAndAudioStartGate";
 			FirstFrameAndAudioStartGate();
+			phase = "AudioClockAndStop";
 			AudioClockAndStop();
+			phase = "SteadyClockAndBoundaries";
 			SteadyClockAndBoundaries();
+			phase = "CombinedInvalidationAndErrors";
 			CombinedInvalidationAndErrors();
-			Require(errors.empty(), "The real playback surface or workspace emitted an unexpected error");
+			Require(errors.empty(), "The real playback surface or workspace emitted an unexpected error: " + (errors.empty() ? std::string{} : errors.front()));
 			completed = true;
 		}
 		catch (...) {

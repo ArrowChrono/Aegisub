@@ -37,12 +37,13 @@ wx registry or closing remaining command/script workflows. The background-task
 increment adds the existing runner/progress contracts, cooperative cancellation
 and a read-only font-check consumer. Its scope and timer-reentrancy adaptation
 are recorded below; historical results remain separate from current acceptance.
-The next rendering experiment reuses the existing Skia audio backend through
-the shared composited GL surface. It is opt-in and does not yet replace the
-main audio panel or connect that backend to the main `AudioSession`.
-The following session-content increment connects the original CPU worker to
-`AudioSession`, with source/request-checked immutable payload delivery. It still
-does not switch the main audio panel to Skia; its scope is recorded below.
+The rendering experiment reuses the existing Skia audio backend through the
+shared composited GL surface. The following session-content increment connects
+the original CPU worker to `AudioSession`, with source/request-checked immutable
+payload delivery. The main-panel increment now selects that renderer in opt-in
+ON builds, retaining the original timing/input control and adding mode switching.
+The build option remains OFF by default; this is not a platform fallback or a
+claim of full wx audio-tool parity. Each increment's evidence is recorded below.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -85,7 +86,7 @@ including platform and release obligations, remain unchecked.
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, and contextual cancellable background-runner service with a real read-only font-check consumer. | Positive native-dialog interactions, remaining consumers, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition have dedicated checks. An opt-in Skia audio surface reuses the existing worker/presenter for waveform/spectrum pixels; AudioSession now owns the CPU content worker and generation-checked payload delivery. The main panel is not switched yet. | Main-panel Skia rendering, spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
+| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. The configured main audio panel now uses the existing Skia worker/presenter for waveform/spectrum in opt-in ON builds, through AudioSession's generation-checked immutable payloads; the existing input control still owns timing drafts and capture. | Full audio-tool/settings/multichannel parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
 | 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor-command routing and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
@@ -1396,6 +1397,122 @@ Earlier failures remain recorded separately:
   its one injected failure. The final fixture injects exactly two failures and
   asserts that both occurred, including stale-error scenarios. No production
   retry, timeout or numeric expectation was changed to obtain the passing run.
+
+### Main audio panel: configured Skia waveform and spectrum
+
+`WITH_GACUI_SKIA_AUDIO=ON` now selects the existing Skia audio presenter in the
+main `AudioWindow`, not only a separate surface smoke. `AudioWaveform` continues
+to own input, timing drafts, capture, pan/zoom and selection. The Skia view
+consumes AudioSession's immutable payloads, shares the composited GL/D2D output
+with the video design, and binds the original palette, spectrum settings,
+vertical amplitude and cursor/boundary colors. OFF remains the default; explicit
+Legacy selection preserves the earlier mono acceptance path, not a runtime GPU
+fallback. See [main-panel design and ownership](gacui-audio-panel.md).
+
+The panel uses exact physical viewport dimensions and nonzero time origins for
+content, Primary fill, markers and cursor. Source replacement and revoked
+requests retire the GPU cache even when a recreated worker reuses internal
+generations for the same accepted source. Cursor-only clock updates use the
+original Presenter retained layers without restarting analysis or repainting
+the static tiles. `AudioColorPalette` is a behavior-preserving extraction of the
+wx palette; provider, playback, FFT and shared cache algorithms are unchanged.
+
+The main-panel smoke requires all seven named groups, in order:
+
+| Behavior | Exact check |
+| --- | --- |
+| Real PCM waveform, default configured view, opaque parent-composited pixels | `SkiaAudioWindowDefaultPcmWaveformReachesParentD2D` |
+| Native mode button, independently known frequency bands and return-to-waveform pixels, same source/player | `SkiaAudioWindowNativeModeSwitchRendersSpectrumAndReusesSource` |
+| Replacement, failed/cancelled open and close revoke stale source/request/GPU identities and pixels | `SkiaAudioWindowReplacementFailureCancelAndCloseRevokeGpuIdentity` |
+| Real resize and fractional DPI use independently truncated physical edges and matching payload geometry | `SkiaAudioWindowResizeAndFractionalDpiUsePhysicalViewport` |
+| Official native drag, capture loss and Escape, exact draft/Apply/Undo history, panned Primary/marker pixels | `SkiaAudioWindowOwnedInputStagesDraftAndPreservesSharedHistory` |
+| Acknowledged silent-player clock moves actual cursor pixels, reuses retained layers and leaves content unchanged | `SkiaAudioWindowPlaybackMovesCursorWithoutRestartingAnalysis` |
+| Terminal content-read error reaches the visible activity label without discarding playback; explicit display request recovers | `SkiaAudioWindowContentFailureIsVisibleAndExplicitRequestRecovers` |
+
+The owned IO scenarios exposed a host cancellation ordering defect: pinned
+GacUI releases capture before routing MouseUp, while official IO bypasses the
+outer Win32 WM_LBUTTONUP that the old guard assumed. Null-owner loss now waits
+until that dispatch completes; routed MouseUp revokes it. Capture theft and
+CancelMode remain synchronous, and later native input cancels a pending loss
+before routing. The legacy suite retains its previous state assertions after
+one deterministic queue flush and adds a no-pump late physical release case;
+that release must not commit a lost drag or cause duplicate cancellation.
+
+Evidence is under `build-dir/artifacts/gacui-audio-panel`, preserving
+`RelWithDebInfo`, the existing dependency installation and
+`VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-regression-terminal.log`: both GacUI entries, all nineteen currently
+  declared GacUI smoke binaries, five core/facade/provider smoke targets and the
+  whole-archive audit target built. `link-audit-run-final.log` records actual
+  successful execution of the whole-archive binary.
+- `tests-regression-final.log`: **24/24 selected CTests passed in 51.54
+  seconds**, exit zero, including **3.79 seconds** for the main-panel smoke and
+  **4.06 seconds** for combined playback with the native-owner failure check.
+  Native clipboard remained explicitly excluded, not counted as passed.
+- `test-window-repeat.log`: a fixed **three consecutive main-panel runs**
+  passed in **11.25 seconds** with `until-fail:3`, not retry-until-pass. These
+  verify the new dispatch/cursor/lifetime paths with unchanged finite bounds.
+- `test-window-dpi.log`: the corrected narrow main-panel CTest passed in
+  **3.98 seconds**, requiring all seven groups and exit zero. Each supervisor
+  has a 120-second total bound; CTest has 135 seconds. Official native IO runs
+  on a private desktop with no global input, desktop switch or audible fixture.
+- `final-wx-build-and-unit.stdout.log` and `final-wx-validation-summary.json`:
+  wx `Aegisub`, `test-aegisub` and `skia-audio-display-smoke` built; the full
+  C++ suite ran **2,690 tests / 273 suites: 2,654 passed, 36 existing skips,
+  zero failed**, in **30.659 seconds**, including the eight palette tests.
+  The old WGL/Ganesh content smoke independently exited zero. The whole chain
+  finished in **63.651 seconds** under a 300-second total bound.
+- `wx-final-build-boundary-audit.json`: thirteen checks pass for the generated
+  acyclic graph, consistent PUBLIC host-layout macro and PRIVATE FFT features.
+  The seven CPU-content, 188 core and eleven app-runtime compile entries remain
+  free of host/GPU usage; the palette has one app-runtime compilation. ON main
+  now intentionally links Skia. Explicit Legacy in an ON build is not proof of
+  a fresh OFF build, and this audit is not a clean dependency installation.
+  `wx-final-executable-imports.json` confirms the final main imports Skia and
+  no wx DLL, while the video probe and CPU-content smoke import neither.
+- `main-process/run-f67837826f414ffa870204a83f1b05b2`: the actual final
+  `AegisubGac` window was identified after **250 ms**, resized to verified
+  **1000 x 900** and **1200 x 1060** bounds, responded in **25.8756 / 0.1883 ms**,
+  and closed normally with exit zero. Its isolated supervisor finished in
+  **2.197 seconds** under 90 seconds, with profile redirection, no global input
+  and no desktop switch. This is lifecycle-only evidence, not loaded-media
+  smoothness or physical A/V acceptance.
+
+All thirteen changed/new C++ translation units completed clang-tidy against the
+separate `build-tidy` database; no new modernize/performance diagnostics remain
+in changed code. Existing header/readability warnings remain non-blocking.
+New C++ files passed clang-format's dry check, existing files were formatted only
+in changed ranges, and added code/documentation contains no local real paths.
+
+Intermediate failures are retained, not counted as successful acceptance:
+
+- `test-window-first.log` records the native-IO capture cancellation defect.
+- `test-window-capture.log` records the next exact timing assertion: the input
+  was staged with correct text/caret/history, but the fixture omitted the
+  framework's integer native-pixel round trip at fractional DPI. Corrected
+  expectations use that conversion and still assert the exact **250..749 ms**
+  result rather than a widened tolerance or a conveniently aligned fixture.
+- `build-regression.log` records a build-target inventory error: enumerating
+  old generated project files also selected a retired scratch overlay from
+  earlier artifacts. The final target list is derived from current source
+  declarations instead; no tracked code or failing test was removed.
+- `tests-regression-before-terminal.log` records the combined-playback
+  destroyed-native-owner failure. Synchronous audio-view invalidation originally
+  escaped into the workspace's exception channel rather than its terminal
+  display state. Both synchronous invalidation and asynchronous render failure
+  now publish that same terminal state and cancel content. The existing
+  `PlaybackControlsBoundSeekBurstsAndInvalidateStopReplacementErrorAndShutdown`
+  scenario adds explicit failed-surface/native-owner-error/revoked-content
+  assertions while retaining the original zero-unexpected-errors guard.
+  `test-terminal.log` then passed both panel and playback CTests in **7.72
+  seconds**; no fake-source rate or Legacy override was used to bypass it.
+
+Native clipboard is still excluded for its recorded private-station prerequisite,
+not passed or silently retried. Full audio-tool/settings/multichannel parity,
+media hotkeys and popup workflows, the two reported seek defects, IME, physical
+A/V quality and other GPUs/RDP/VM/device recovery remain open. Shared-media bugs
+still belong on `exp`, not this integration worktree.
 
 ### Completion checklist
 

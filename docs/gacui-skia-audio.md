@@ -2,9 +2,10 @@
 
 ## Scope
 
-The first experiment reuses the existing Skia + GL audio backend in a native
-GacUI composition. It does not replace the main workspace's `AudioWindow` yet.
-That panel still uses the earlier mono waveform adapter. Playback, providers,
+The first experiment reused the existing Skia + GL audio backend in a native
+GacUI composition without replacing the main workspace's `AudioWindow`.
+The later [main-panel increment](gacui-audio-panel.md) connects that path to
+the configured panel in ON builds. Playback, providers,
 FFT implementations, analysis/cache algorithms and the shared audio clock are
 unchanged. Shared media defects belong on `exp`; this branch owns the GacUI
 integration and behavior-preserving build boundaries.
@@ -110,12 +111,14 @@ not acceptance evidence.
 The following [AudioSession content increment](gacui-audio-content.md) binds the
 original `ContentWorker` inside the worker-owned source lifetime, joins it before
 provider retirement, and marshals immutable payloads with source/request checks.
-Next, build the existing frame model from those payloads and the GacUI viewport,
-settings and timing state. Source changes must retire old presenter content even
-if a new worker reuses its internal generation numbers. Do not expose a raw
-provider to paint/input callbacks or introduce a parallel rendering backend.
+The subsequent [main-panel increment](gacui-audio-panel.md) now builds the
+existing frame model from those payloads and the GacUI viewport, settings and
+timing state. In ON builds it selects Skia for the configured main AudioWindow,
+with Waveform/Spectrum switching and the original input control. Source changes
+and revoked content requests retire old presenter content even when a recreated
+worker reuses internal generations. No raw provider reaches paint/input callbacks.
 
-Main-panel spectrum/waveform switching, interaction/settings parity and the
-official automation input loop remain later increments. This experiment does
-not close the recorded seek defects, native clipboard/IME acceptance, physical
-A/V quality, unsupported device/session environments or the whole migration.
+Full interaction/settings parity remains open; the main-panel acceptance uses
+the pinned framework's native automation only for the implemented controls.
+Neither increment closes the recorded seek defects, native clipboard/IME,
+physical A/V quality, unsupported device/session environments or the migration.

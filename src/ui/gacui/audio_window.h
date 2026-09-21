@@ -16,6 +16,12 @@
 namespace aegisub::gacui {
 
 class AudioWaveform;
+class AudioSkiaView;
+
+// Configured selects the opt-in Skia build when available. Legacy keeps the
+// earlier mono view available for explicit comparison and OFF-build acceptance.
+enum class AudioDisplayBackend { Configured,
+								 Legacy };
 
 enum class AudioAction { Open,
 						 PlayLine,
@@ -28,7 +34,8 @@ enum class AudioAction { Open,
 						 FitLine,
 						 PlaySelection,
 						 PanLeft,
-						 PanRight };
+						 PanRight,
+						 ToggleSpectrum };
 
 // The native window owns the controls. Join audio work before destroying it or
 // shutting down AppRuntime; the session never uses the UI thread for playback.
@@ -38,8 +45,11 @@ class AudioWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<AudioSession> session;
 	std::unique_ptr<AudioWaveform> waveform;
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	std::unique_ptr<AudioSkiaView> skia_view;
+#endif
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 12> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 13> buttons{};
 	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
 	vl::presentation::controls::GuiTextList *track_items = nullptr;
@@ -65,6 +75,8 @@ class AudioWindow {
 	void Refresh(AudioSessionSnapshot const& state);
 	void RequestWaveform(std::int64_t start_ms, std::int64_t end_ms, int width);
 	void RefreshWaveform(AudioWaveformDataSnapshot const& state);
+	void RefreshContent(AudioContentDataSnapshot const& state);
+	void RefreshSkiaView();
 	void DismissChoice();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
@@ -74,7 +86,8 @@ class AudioWindow {
 				std::shared_ptr<agi::FileDialogService> files,
 				std::function<void(std::exception_ptr)> report_error,
 				vl::presentation::controls::GuiControl *container = nullptr,
-				AudioSessionSourceFactory source_factory = {}, AudioSessionPlayerFactory player_factory = {});
+				AudioSessionSourceFactory source_factory = {}, AudioSessionPlayerFactory player_factory = {},
+				AudioDisplayBackend backend = AudioDisplayBackend::Configured);
 	~AudioWindow();
 	AudioWindow(AudioWindow const&) = delete;
 	AudioWindow& operator=(AudioWindow const&) = delete;
@@ -88,6 +101,10 @@ class AudioWindow {
 	void ZoomWaveform(double factor);
 	void PanWaveform(int direction);
 	void FitTimingRange();
+	void SetSpectrum(bool spectrum);
+	[[nodiscard]] bool IsSpectrum() const;
+	[[nodiscard]] bool UsesSkiaAudio() const;
+	[[nodiscard]] AudioSkiaView *SkiaView() const;
 	void SetTimingCallbacks(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> range,
 							std::function<bool(std::int64_t, std::int64_t)> stage);
 	void RefreshTimingRange();
@@ -98,6 +115,7 @@ class AudioWindow {
 	void RefreshRangeState();
 	[[nodiscard]] AudioSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] AudioWaveformDataSnapshot const& WaveformData() const;
+	[[nodiscard]] AudioContentDataSnapshot const& ContentData() const;
 	[[nodiscard]] AudioWaveform& Waveform() const { return *waveform; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(AudioAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));

@@ -1,8 +1,12 @@
 #include "audio_window.h"
 
 #include "audio_waveform.h"
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+#include "audio_skia_view.h"
+#endif
 
 #include "audio_provider_factory.h"
+#include "options.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
@@ -40,8 +44,14 @@ std::int64_t SampleTime(std::int64_t samples, int rate, bool round_up) {
 
 AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory)
+						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory, AudioDisplayBackend backend)
 	: container(container ? *container : window), files(std::move(files)), report_error(std::move(report_error)) {
+	bool use_skia = false;
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	use_skia = backend == AudioDisplayBackend::Configured;
+#else
+	static_cast<void>(backend);
+#endif
 	struct ButtonSpec {
 		AudioAction action;
 		wchar_t const *text;
@@ -61,7 +71,8 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			 ButtonSpec{.action = AudioAction::FitLine, .text = L"Fit line", .x = 168, .width = 90, .waveform = true},
 			 ButtonSpec{.action = AudioAction::PlaySelection, .text = L"Play selection", .x = 266, .width = 130, .waveform = true},
 			 ButtonSpec{.action = AudioAction::PanLeft, .text = L"Pan <", .x = 404, .width = 70, .waveform = true},
-			 ButtonSpec{.action = AudioAction::PanRight, .text = L"Pan >", .x = 482, .width = 70, .waveform = true}}) {
+			 ButtonSpec{.action = AudioAction::PanRight, .text = L"Pan >", .x = 482, .width = 70, .waveform = true},
+			 ButtonSpec{.action = AudioAction::ToggleSpectrum, .text = L"Spectrum", .x = 560, .width = 102, .waveform = true}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == AudioAction::ChooseTrack ? 73 : 8), Size(spec.width, 30)));
@@ -116,12 +127,14 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 												 .on_state_changed = [this](auto const& state) { Refresh(state); },
 												 .on_error = [this](std::string const&) { Refresh(session->Snapshot()); },
 												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
-												 .on_waveform_changed = [this](auto const& state) { RefreshWaveform(state); }},
+												 .on_waveform_changed = [this](auto const& state) { RefreshWaveform(state); },
+												 .on_content_changed = [this](auto const& state) { RunAction([&] { RefreshContent(state); }); }},
 											 std::move(source_factory), std::move(player_factory));
 	AudioWaveformCallbacks waveform_callbacks;
 	waveform_callbacks.on_viewport_changed = [this](auto first, auto last, int width) {
 		RunAction([&] { RequestWaveform(first, last, width); });
 	};
+	waveform_callbacks.on_visual_changed = [this] { RunAction([this] { RefreshSkiaView(); }); };
 	waveform_callbacks.on_range_commit = [this](auto first, auto last) {
 		RunAction([&] {
 			try {
@@ -137,11 +150,21 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			}
 		});
 	};
-	waveform = std::make_unique<AudioWaveform>(window, this->container, std::move(waveform_callbacks), this->report_error);
+	waveform = std::make_unique<AudioWaveform>(window, this->container, std::move(waveform_callbacks), this->report_error, use_skia);
 	waveform->GetComposition()->SetAlignmentToParent(Margin(12, 110, 12, 44));
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (use_skia) {
+		skia_view = std::make_unique<AudioSkiaView>(window, *waveform->GetComposition(), [this](AudioContentRequest request) { return session->RequestContent(std::move(request)); }, [this] { session->CancelContent(); }, [this](std::string const& error) {
+				if (waveform_view_error != error) {
+					waveform_view_error = error;
+					Refresh(session->Snapshot());
+				} });
+	}
+#endif
+	GetButton(AudioAction::ToggleSpectrum)->SetVisible(use_skia);
 	auto *waveform_help = new GuiLabel(theme::ThemeName::Label);
 	waveform_help->SetText(L"Drag: timing draft | Apply to commit");
-	waveform_help->GetBoundsComposition()->SetAlignmentToParent(Margin(560, -1, 12, 15));
+	waveform_help->GetBoundsComposition()->SetAlignmentToParent(Margin(use_skia ? 670 : 560, -1, 12, 15));
 	this->container.AddChild(waveform_help);
 	auto button_action = [this](AudioAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
@@ -157,6 +180,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	button_action(AudioAction::PlaySelection, [this] { PlaySelection(); });
 	button_action(AudioAction::PanLeft, [this] { PanWaveform(-1); });
 	button_action(AudioAction::PanRight, [this] { PanWaveform(1); });
+	button_action(AudioAction::ToggleSpectrum, [this] { SetSpectrum(!IsSpectrum()); });
 	button_action(AudioAction::ChooseTrack, [this] {
 		if (!choice_reply || tracks->GetSelectedIndex() < 0) {
 			return;
@@ -214,23 +238,29 @@ void AudioWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 	if (waveform_source != state.source_generation || !state.loaded) {
 		waveform_source = state.source_generation;
-		waveform_view_error.clear();
+		// The Skia adapter owns display-error recovery, including terminal
+		// graphics failures before a source is loaded or after it is replaced.
+		if (!UsesSkiaAudio())
+			waveform_view_error.clear();
 		waveform->CancelInteraction();
 		waveform->SetData({}, 0, 1);
 		waveform->SetDuration(state.loaded && state.sample_rate > 0 ? SampleTime(state.total_samples, state.sample_rate, true) : 0);
 	}
 	waveform->SetEnabled(state.loaded && !state.opening);
 	waveform->SetCursor(state.loaded && state.sample_rate > 0 ? std::optional(SampleTime(state.current_sample, state.sample_rate, false)) : std::nullopt);
-	if (state.loaded && !state.opening && !state.starting && !state.stopping && waveform_view_error.empty() && session->WaveformSnapshot().request_id == 0) {
+	if (!UsesSkiaAudio() && state.loaded && !state.opening && !state.starting && !state.stopping && waveform_view_error.empty() && session->WaveformSnapshot().request_id == 0) {
 		auto const& view = waveform->Snapshot();
 		RequestWaveform(view.viewport_start_ms, view.viewport_end_ms, view.width);
 	}
+	RefreshSkiaView();
 	if (!state.opening) {
 		DismissChoice();
 	}
 	GetButton(AudioAction::Close)->SetEnabled(state.loaded || state.opening);
 	GetButton(AudioAction::CancelOpen)->SetEnabled(state.opening);
 	GetButton(AudioAction::Stop)->SetEnabled(state.starting || state.playing || state.stopping);
+	GetButton(AudioAction::ToggleSpectrum)->SetEnabled(UsesSkiaAudio() && state.loaded && !state.opening);
+	GetButton(AudioAction::ToggleSpectrum)->SetText(IsSpectrum() ? L"Waveform" : L"Spectrum");
 	updating_volume = true;
 	auto reset = agi::make_scope_exit([&] { updating_volume = false; });
 	volume->SetPosition(static_cast<int>(state.volume * 100.0 + 0.5));
@@ -352,6 +382,10 @@ void AudioWindow::RefreshRangeState() {
 }
 
 void AudioWindow::RequestWaveform(std::int64_t start_ms, std::int64_t end_ms, int width) {
+	if (UsesSkiaAudio()) {
+		RefreshSkiaView();
+		return;
+	}
 	auto const& state = session->Snapshot();
 	if (!state.loaded || state.opening || width <= 0 || end_ms <= start_ms || state.sample_rate <= 0)
 		return;
@@ -375,7 +409,7 @@ void AudioWindow::RequestWaveform(std::int64_t start_ms, std::int64_t end_ms, in
 }
 
 void AudioWindow::RefreshWaveform(AudioWaveformDataSnapshot const& state) {
-	if (!waveform)
+	if (!waveform || UsesSkiaAudio())
 		return;
 	waveform->SetData(waveform_view_error.empty() ? state.columns : nullptr,
 					  state.first_column * state.milliseconds_per_column, state.milliseconds_per_column > 0 ? state.milliseconds_per_column : 1);
@@ -427,6 +461,50 @@ void AudioWindow::FitTimingRange() {
 }
 
 AudioWaveformDataSnapshot const& AudioWindow::WaveformData() const { return session->WaveformSnapshot(); }
+
+void AudioWindow::RefreshSkiaView() {
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (skia_view && waveform)
+		skia_view->Refresh(waveform->Snapshot(), session->Snapshot());
+#endif
+}
+
+void AudioWindow::RefreshContent(AudioContentDataSnapshot const& state) {
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (skia_view) {
+		skia_view->SetContent(state);
+		Refresh(session->Snapshot());
+	}
+#else
+	static_cast<void>(state);
+#endif
+}
+
+bool AudioWindow::UsesSkiaAudio() const { return SkiaView() != nullptr; }
+AudioSkiaView *AudioWindow::SkiaView() const {
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	return skia_view.get();
+#else
+	return nullptr;
+#endif
+}
+
+bool AudioWindow::IsSpectrum() const { return UsesSkiaAudio() && OPT_GET("Audio/Spectrum")->GetBool(); }
+
+void AudioWindow::SetSpectrum(bool spectrum) {
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (skia_view) {
+		waveform->CancelInteraction();
+		OPT_SET("Audio/Spectrum")->SetBool(spectrum);
+		skia_view->RefreshSettings();
+		Refresh(session->Snapshot());
+	}
+#else
+	static_cast<void>(spectrum);
+#endif
+}
+
+AudioContentDataSnapshot const& AudioWindow::ContentData() const { return session->ContentSnapshot(); }
 
 AudioSessionSnapshot const& AudioWindow::Snapshot() const { return session->Snapshot(); }
 

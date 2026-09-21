@@ -11,6 +11,8 @@ class CompositedAudioSurface::Impl {
 	std::unique_ptr<aegisub::skia::audio::Presenter> presenter;
 	SkiaGlContextToken context;
 	std::uint64_t renderer_generation = 0;
+	bool reset_content = false;
+	PrepareFrame prepare;
 	std::unique_ptr<CompositedGlSurface> surface;
 
 	void ReleasePresenter(bool current) noexcept {
@@ -27,6 +29,10 @@ class CompositedAudioSurface::Impl {
 	}
 
 	void Render(CompositedGlTarget const& output) {
+		if (reset_content) {
+			ReleasePresenter(true);
+			reset_content = false;
+		}
 		if (!frame) {
 			return;
 		}
@@ -44,7 +50,17 @@ class CompositedAudioSurface::Impl {
 			.framebuffer_id = output.framebuffer_id,
 			.bottom_left_origin = true,
 		};
-		if (!presenter->RenderContentFrame(context, target, *frame)) {
+		// Prepared models track static revisions across cursor ticks. Explicit
+		// Present calls remain full content replacements, as before.
+		bool rendered = prepare && presenter->RenderCursorFrame(context, target, *frame);
+		if (!rendered) {
+			// Missing retained layers are normal after static changes or resize.
+			// A failed GL operation is not a cache miss and must remain terminal.
+			auto const health = presenter->Health();
+			if (health == SkiaGlDeviceHealth::Uninitialized || health == SkiaGlDeviceHealth::Healthy)
+				rendered = presenter->RenderContentFrame(context, target, *frame);
+		}
+		if (!rendered) {
 			auto message = presenter->TakeFailureLogMessage();
 			throw std::runtime_error(message.empty() ? "Skia audio presenter did not complete its frame" : message);
 		}
@@ -53,13 +69,16 @@ class CompositedAudioSurface::Impl {
 	public:
 	Impl(vl::presentation::controls::GuiWindow& window,
 		 vl::presentation::compositions::GuiBoundsComposition& composition,
-		 std::function<void(std::exception_ptr)> report_error) {
+		 std::function<void(std::exception_ptr)> report_error, PrepareFrame prepare) : prepare(std::move(prepare)) {
 		CompositedGlCallbacks callbacks{
 			.render = [this](CompositedGlTarget const& output) { Render(output); },
 			// Ganesh retains a wrapped FBO surface. Retire it while the old FBO
 			// and context still exist, not lazily after the driver's name reuse.
 			.release_output = [this] { ReleasePresenter(true); },
 			.release_context = [this](bool current) { ReleasePresenter(current); },
+			.prepare = [this](CompositedGlLayout const& layout) {
+				if (this->prepare)
+					frame = this->prepare(layout); },
 		};
 		surface = std::make_unique<CompositedGlSurface>(window, composition, std::move(callbacks), std::move(report_error));
 	}
@@ -73,6 +92,11 @@ class CompositedAudioSurface::Impl {
 	}
 	void Clear() {
 		surface->WithCurrentContext([&] { frame.reset(); });
+		surface->Invalidate();
+	}
+	void Invalidate() { surface->Invalidate(); }
+	void ResetContent() {
+		reset_content = true;
 		surface->Invalidate();
 	}
 	[[nodiscard]] CompositedAudioSurfaceSnapshot DebugSnapshot() const {
@@ -89,11 +113,13 @@ class CompositedAudioSurface::Impl {
 
 CompositedAudioSurface::CompositedAudioSurface(vl::presentation::controls::GuiWindow& window,
 											   vl::presentation::compositions::GuiBoundsComposition& composition,
-											   std::function<void(std::exception_ptr)> report_error)
-	: impl(std::make_unique<Impl>(window, composition, std::move(report_error))) {}
+											   std::function<void(std::exception_ptr)> report_error, PrepareFrame prepare)
+	: impl(std::make_unique<Impl>(window, composition, std::move(report_error), std::move(prepare))) {}
 CompositedAudioSurface::~CompositedAudioSurface() = default;
 void CompositedAudioSurface::Present(aegisub::skia::audio::ContentFrame frame) { impl->Present(std::move(frame)); }
 void CompositedAudioSurface::Clear() { impl->Clear(); }
+void CompositedAudioSurface::Invalidate() { impl->Invalidate(); }
+void CompositedAudioSurface::ResetContent() { impl->ResetContent(); }
 CompositedAudioSurfaceSnapshot CompositedAudioSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }
 std::uint64_t CompositedAudioSurface::DebugInteropRenderCount() const { return impl->DebugInteropRenderCount(); }
 std::vector<unsigned char> CompositedAudioSurface::CaptureRgba() { return impl->CaptureRgba(); }

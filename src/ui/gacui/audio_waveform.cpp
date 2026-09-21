@@ -1,5 +1,7 @@
 #include "audio_waveform.h"
 
+#include "ui_dispatch.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -57,6 +59,25 @@ class AudioWaveform::Impl {
 	ID2D1RenderTarget *brush_target = nullptr;
 	HWND native_handle = nullptr;
 	bool releasing_mouse = false;
+	agi::ui::Lifetime lifetime = agi::ui::MakeLifetime();
+	std::uint64_t capture_loss_serial = 0;
+	bool capture_loss_pending = false;
+
+	void ClearPendingCaptureLoss() {
+		capture_loss_pending = false;
+		++capture_loss_serial;
+	}
+
+	void DeferCaptureLoss() {
+		if (!snapshot.dragging || capture_loss_pending)
+			return;
+		capture_loss_pending = true;
+		auto serial = ++capture_loss_serial;
+		agi::ui::MainAsyncIfAlive(lifetime, [this, serial] {
+			if (capture_loss_pending && capture_loss_serial == serial)
+				CancelSafely(this);
+		});
+	}
 
 	static void CancelSafely(Impl *self, CancelFocus focus = CancelFocus::Preserve) noexcept {
 		try {
@@ -83,14 +104,39 @@ class AudioWaveform::Impl {
 			CancelSafely(self, CancelFocus::Release);
 			return DefSubclassProc(hwnd, message, wparam, lparam);
 		}
+		// Retire a prior dispatch's loss before routing the next real input:
+		// a later up cannot commit it, or a move be sent to its old capture.
+		if (self->capture_loss_pending &&
+			((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
+			 (message >= WM_KEYFIRST && message <= WM_KEYLAST))) {
+			CancelSafely(self);
+			DWORD_PTR current = 0;
+			if (!GetWindowSubclass(hwnd, CaptureProc, id, &current) || current != data)
+				return DefSubclassProc(hwnd, message, wparam, lparam);
+		}
 		// GacUI releases native capture before delivering the routed mouseUp.
 		// That nested notification is completion, not unexpected capture loss.
 		if (message == WM_LBUTTONUP) {
 			self->releasing_mouse = true;
 		}
-		if (message == WM_CANCELMODE ||
-			(message == WM_CAPTURECHANGED && !self->releasing_mouse && reinterpret_cast<HWND>(lparam) != hwnd)) {
+		if (message == WM_CANCELMODE) {
 			CancelSafely(self);
+		}
+		else if (message == WM_CAPTURECHANGED && !self->releasing_mouse && reinterpret_cast<HWND>(lparam) != hwnd) {
+			if (lparam) {
+				CancelSafely(self);
+			}
+			else {
+				// Official GacUI native IO routes MouseUp without WM_LBUTTONUP.
+				// Let that same dispatch finish before interpreting a null capture
+				// owner as loss. MouseUp revokes this task; real loss still cancels.
+				try {
+					self->DeferCaptureLoss();
+				}
+				catch (...) {
+					CancelSafely(self);
+				}
+			}
 		}
 		auto result = DefSubclassProc(hwnd, message, wparam, lparam);
 		DWORD_PTR current = 0;
@@ -109,6 +155,8 @@ class AudioWaveform::Impl {
 	}
 
 	void RequestRender() {
+		if (callbacks.on_visual_changed)
+			callbacks.on_visual_changed();
 		if (auto *host = composition->GetRelatedGraphicsHost()) {
 			host->RequestRender();
 		}
@@ -177,6 +225,7 @@ class AudioWaveform::Impl {
 		if (!snapshot.dragging || args.button != NativeMouseButton::Left) {
 			return;
 		}
+		ClearPendingCaptureLoss();
 		args.handled = true;
 		Preview(args.x);
 		// A preview callback can cancel/rebind this interaction.
@@ -320,26 +369,28 @@ class AudioWaveform::Impl {
 
 	public:
 	Impl(GuiWindow& window, GuiControl& container, AudioWaveformCallbacks callbacks,
-		 std::function<void(std::exception_ptr)> report_error)
+		 std::function<void(std::exception_ptr)> report_error, bool external_rendering)
 		: control(new GuiCustomControl(theme::ThemeName::CustomControl)),
 		  composition(control->GetBoundsComposition()), callbacks(std::move(callbacks)), report_error(std::move(report_error)) {
 		container.AddChild(control);
 		control->SetFocusableComposition(composition);
-		element = vl::Ptr(elements::GuiDirect2DElement::Create());
-		composition->SetOwnedElement(element);
-		Listen(element->BeforeRenderTargetChanged, [this](GuiGraphicsComposition *, elements::GuiDirect2DElementEventArgs&) {
-			brush.Reset();
-			brush_target = nullptr;
-		});
-		Listen(element->Rendering, [this](GuiGraphicsComposition *, elements::GuiDirect2DElementEventArgs& args) {
-			try {
-				Draw(args);
-			}
-			catch (...) {
-				if (this->report_error)
-					this->report_error(std::current_exception());
-			}
-		});
+		if (!external_rendering) {
+			element = vl::Ptr(elements::GuiDirect2DElement::Create());
+			composition->SetOwnedElement(element);
+			Listen(element->BeforeRenderTargetChanged, [this](GuiGraphicsComposition *, elements::GuiDirect2DElementEventArgs&) {
+				brush.Reset();
+				brush_target = nullptr;
+			});
+			Listen(element->Rendering, [this](GuiGraphicsComposition *, elements::GuiDirect2DElementEventArgs& args) {
+				try {
+					Draw(args);
+				}
+				catch (...) {
+					if (this->report_error)
+						this->report_error(std::current_exception());
+				}
+			});
+		}
 		Listen(composition->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 			auto bounds = composition->GetCachedBounds();
 			auto width = static_cast<int>(bounds.Width());
@@ -355,7 +406,7 @@ class AudioWaveform::Impl {
 		Listen(events->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { MouseUp(args); });
 		Listen(events->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 			if (snapshot.dragging) {
-				if (!args.left)
+				if (!args.left || capture_loss_pending)
 					CancelInteraction();
 				else {
 					args.handled = true;
@@ -390,6 +441,7 @@ class AudioWaveform::Impl {
 	}
 
 	~Impl() {
+		lifetime.reset();
 		callbacks = {};
 		if (native_handle) {
 			RemoveWindowSubclass(native_handle, CaptureProc, reinterpret_cast<UINT_PTR>(this));
@@ -404,6 +456,7 @@ class AudioWaveform::Impl {
 	}
 
 	void CancelInteraction(CancelFocus focus = CancelFocus::Preserve) {
+		ClearPendingCaptureLoss();
 		if (!snapshot.dragging) {
 			return;
 		}
@@ -516,8 +569,8 @@ class AudioWaveform::Impl {
 };
 
 AudioWaveform::AudioWaveform(GuiWindow& window, GuiControl& container, AudioWaveformCallbacks callbacks,
-							 std::function<void(std::exception_ptr)> report_error)
-	: impl(std::make_unique<Impl>(window, container, std::move(callbacks), std::move(report_error))) {}
+							 std::function<void(std::exception_ptr)> report_error, bool external_rendering)
+	: impl(std::make_unique<Impl>(window, container, std::move(callbacks), std::move(report_error), external_rendering)) {}
 AudioWaveform::~AudioWaveform() = default;
 void AudioWaveform::SetData(std::shared_ptr<std::vector<AudioWaveformSummary> const> columns, double first, double step) { impl->SetData(std::move(columns), first, step); }
 void AudioWaveform::SetDuration(std::int64_t duration) { impl->SetDuration(duration); }

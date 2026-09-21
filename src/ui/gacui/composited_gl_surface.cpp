@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -117,6 +118,7 @@ class CompositedGlSurface::Impl final {
 	bool failed = false;
 	bool client_context_released = false;
 	CompositedGlSurfaceSnapshot snapshot;
+	std::optional<CompositedGlLayout> last_layout;
 	uint64_t render_count = 0;
 
 	void InvalidateDraw() {
@@ -386,6 +388,14 @@ class CompositedGlSurface::Impl final {
 		// Scaling a width in isolation can disagree with the composed rectangle.
 		auto width = std::max(1, static_cast<int>(args.bounds.x2 * dpi_x / 96.0) - static_cast<int>(args.bounds.x1 * dpi_x / 96.0));
 		auto height = std::max(1, static_cast<int>(args.bounds.y2 * dpi_y / 96.0) - static_cast<int>(args.bounds.y1 * dpi_y / 96.0));
+		CompositedGlLayout layout{.width = width, .height = height, .scale_x = dpi_x / 96.0, .scale_y = dpi_y / 96.0};
+		if (last_layout && (last_layout->scale_x != layout.scale_x || last_layout->scale_y != layout.scale_y)) {
+			InvalidateDraw();
+			dirty = true;
+		}
+		last_layout = layout;
+		if (callbacks.prepare)
+			callbacks.prepare(layout);
 		{
 			CurrentContext current(dc, context);
 			Resize(width, height);

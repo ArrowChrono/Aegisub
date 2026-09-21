@@ -28,6 +28,9 @@ struct AudioWaveformCallbacks {
 	std::function<void(std::int64_t, std::int64_t)> on_range_preview;
 	std::function<void(std::int64_t, std::int64_t)> on_range_commit;
 	std::function<void()> on_range_cancel;
+	// Rendering adapters observe the same state as the existing input control.
+	// This does not request content or change timing by itself.
+	std::function<void()> on_visual_changed;
 };
 
 struct AudioWaveformSnapshot {
@@ -55,7 +58,8 @@ class AudioWaveform final {
 	AudioWaveform(vl::presentation::controls::GuiWindow& window,
 				  vl::presentation::controls::GuiControl& container,
 				  AudioWaveformCallbacks callbacks = {},
-				  std::function<void(std::exception_ptr)> report_error = {});
+				  std::function<void(std::exception_ptr)> report_error = {},
+				  bool external_rendering = false);
 	~AudioWaveform();
 	AudioWaveform(AudioWaveform const&) = delete;
 	AudioWaveform& operator=(AudioWaveform const&) = delete;
