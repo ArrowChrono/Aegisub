@@ -655,11 +655,6 @@ class CompositedSmoke {
 			}
 			if (state->waiting_frame)
 				return;
-			if (state->step == 3) {
-				state->finished = true;
-				CancelModalResize(owner);
-				return;
-			}
 			constexpr std::array<POINT, 3> changes{{{.x = 24, .y = 18}, {.x = 56, .y = 36}, {.x = 0, .y = 0}}};
 			auto change = changes[state->step++];
 			auto step = state->step;
@@ -687,6 +682,15 @@ class CompositedSmoke {
 							"Native sizing presented the parent without refreshing the resized video");
 					++current->presented_steps;
 					current->waiting_frame = false;
+					if (step == 3) {
+						Require(std::chrono::steady_clock::now() < current->deadline,
+								"Native sizing completed its final presentation after the deadline");
+						// Finish with the verified draw, not an unrelated later timer tick.
+						// Post cancellation so the current render stack can unwind first.
+						Require(PostMessageW(Handle(*self->window), WM_CANCELMODE, 0, 0) != 0,
+								"Could not end native sizing after the final presentation");
+						current->finished = true;
+					}
 					current->diagnostics << "step=" << step << " presented_while_sizing=1 parent_paints="
 										 << current->parent_paints << '\n'
 										 << std::flush;
@@ -746,7 +750,8 @@ class CompositedSmoke {
 				"Could not select the isolated keyboard sizing edge");
 		SendMessageW(owner, WM_SYSCOMMAND, SC_SIZE, 0);
 		state.diagnostics << "entered=" << state.entered << " exited=" << state.exited
-						  << " presented_steps=" << state.presented_steps << " failure=" << state.failure << '\n';
+						  << " presented_steps=" << state.presented_steps << " finished=" << state.finished
+						  << " failure=" << state.failure << '\n';
 		Require(state.failure.empty(), state.failure);
 		Require(state.entered == 1 && state.exited == 1 && state.finished && state.presented_steps == 3,
 				"The isolated native sizing loop did not enter, present every size, and exit normally");
