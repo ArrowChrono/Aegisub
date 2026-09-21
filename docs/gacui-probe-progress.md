@@ -46,7 +46,10 @@ The build option remains OFF by default; this is not a platform fallback or a
 claim of full wx audio-tool parity. The workspace-command increment connects
 implemented media actions to that same hotkey map and native Audio/Video menus,
 with owned-popup, modal and draft protection. Each increment's evidence is
-recorded below.
+recorded below. The real-media acceptance increment exercises their combined
+workflow through actual FFmpegSource and LsmasNative providers, retaining the
+normal RAM audio cache and using a silent PCM-reading output sink. It adds no
+new production media behavior or physical synchronization claim.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -143,9 +146,10 @@ The Skia backend is now wired into the configured main audio panel in opt-in ON
 builds, with reusable wx-free build ownership and session-bound worker lifetime.
 Implemented media commands now use the shared hotkey authority and native menus,
 with exact display-focus contexts and owned-popup/modal guards. Remaining
-dynamic-audio commands, complete menu navigation and actual-source acceptance
-remain separate gates; preserve that reuse boundary rather than duplicate the
-backend.
+dynamic-audio commands, complete menu navigation and broader codec/device
+acceptance remain separate gates. The lossless same-file workflow below now
+provides narrowly scoped actual-source evidence; preserve that reuse boundary
+rather than duplicate the backend.
 Keep shared dependencies read-only and `VCPKG_MANIFEST_INSTALL=OFF`; use a
 separate dependency install tree if different package features are needed.
 
@@ -1628,6 +1632,128 @@ navigation, dynamic audio timing, karaoke, native clipboard/IME, physical A/V
 quality, the two reported real-video seek defects, fresh OFF/clean-dependency
 builds and other GPU/RDP/VM/device-recovery environments remain open. Confirmed
 shared-media defects still belong on `exp`, not this integration worktree.
+
+### Real compressed-media workspace workflow
+
+This acceptance slice combines the workspace over a single compressed A/V
+file instead of injecting video frames or PCM. The two owned FFV1/FLAC fixtures
+have independent frame-color and sample-value formulas and identical metadata
+but different content. This exposes stale frame/source identity across real
+FFmpegSource and LsmasNative selection, asynchronous seek, subtitle history,
+waveform timing and coordinated playback. The repository's normal RAM audio
+cache remains enabled. Only the audio output device and clock progression are
+controlled, so no hardware audio is played. See
+[real-media workflow scope](gacui-media-workflow.md).
+
+The dedicated suite requires these five groups, in order:
+
+| Workflow requirement | Exact check |
+| --- | --- |
+| Same compressed file through actual video/audio factories, selected-provider reports, decoded PCM and displayed content | `RealWorkflowOpensSameMediaWithRealProvidersAndDecodedPcm` |
+| Native row selection/Next reach distinct asynchronous frame pixels; Apply/Undo/Redo retain document identity and exact subtitle overlays | `RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels` |
+| Native timing preview/release, draft/applied PCM ranges, one shared Apply/Undo, authorized audio position reaches real video pixels | `RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply` |
+| Playing-source replacement, picker cancellation, prepared-real-provider cancellation and actual invalid-container failure retain accepted state and edits | `RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits` |
+| Identified queued PCM-worker publication, pending video work, worker/output retirement and post-destruction callback rejection | `RealWorkflowShutdownRevokesQueuedRealMediaCallbacks` |
+
+Prepared-open gates wrap a completed real factory call and prove host acceptance
+ordering, not immediate interruption of a native codec. Shutdown identifies the
+actual PCM worker's queued publication while its start acknowledgement has not
+reached the UI; pending video seek/open work is not mislabeled as an already
+queued frame/open completion. Native input uses the existing owned GacUI IO on
+a private desktop, not global keyboard/mouse injection. File choices are supplied
+by an injected chooser; OS file-picker interactions remain a separate gate.
+
+The test requires Skia audio and both decoder capabilities instead of silently
+skipping unavailable groups. CTest passes a repository-relative fixture path;
+the supervisor stages exactly two files inside its worker deadline, leaving
+decoder indexes/caches in the owned run/profile rather than modifying committed
+fixtures. The total bounds remain 120 seconds for the supervisor and 135 seconds
+for CTest. The new runner branch also has explicit absolute-path, parent-escape
+and missing-file rejection checks; all three ran with a 20-second process bound
+and failed at the expected staging boundary without timing out.
+
+Final evidence is under `build-dir/artifacts/gacui-media-workflow`, using
+`RelWithDebInfo`, Skia audio ON in `build-gacui`, the existing wx configuration
+in `build-dir`, and `VCPKG_MANIFEST_INSTALL=OFF` throughout:
+
+- `build-regression-final.log`: **29 targets** built, comprising both main
+  entries, all twenty-one current-source GacUI smoke binaries, five
+  core/facade/provider targets and the whole-archive audit. The independent
+  resize-driver correction below was then rebuilt in `build-resize-final.log`.
+- `tests-regression-final.log`: **26/26 selected CTests passed in 61.74
+  seconds**, exit zero. The new `gacui_media_workflow_smoke` passed all five
+  required groups in **2.89 seconds**. `gacui_native_clipboard_smoke` remains
+  explicitly excluded, not passed.
+- `test-workflow-repeat-final.log`: the final workflow smoke separately passed
+  **three consecutive runs**, **3.32 / 3.07 / 3.11 seconds**, **9.51 seconds**
+  total, using `--repeat until-fail:3`, not retry-until-pass.
+- `test-resize-repeat-final.log`: both `gacui_video_default_smoke` and
+  `gacui_video_compatibility_smoke` passed **three consecutive runs each** after
+  the driver correction, **15.40 seconds** total. The final full regression
+  also passed both paths in **3.01 / 2.49 seconds**.
+- `wx-validation-summary.json` and `wx-build-and-unit.stdout.log`: wx
+  `Aegisub`, `test-aegisub` and `skia-audio-display-smoke` built. The complete
+  C++ suite ran **2,690 tests / 273 suites: 2,654 passed, 36 existing skips,
+  zero failed**, in **33.429 seconds**. The old WGL/Ganesh smoke separately
+  exited zero, including its diagnostic-capture-disabled assertion. The full
+  chain completed in **263.255 seconds** under a 300-second deadline. These
+  final results follow a rebuild after an external shared-dependency timestamp
+  refresh; earlier results are retained with `before-shared-refresh-` names.
+  This work did not install or change shared dependencies.
+- `link-audit-run-final.log`: the whole-archive binary actually ran and exited
+  zero under a 30-second bound.
+- `final-read-only-audit-summary.json`: thirteen generated-graph checks pass;
+  the 188 core, seven CPU-content and eleven app-runtime compilation entries
+  remain host/GPU-free. All four audited binaries have no wx DLL imports.
+  Main and workflow smoke intentionally import Skia; video probe and
+  CPU-content smoke do not. This is not a fresh OFF build or dynamic-load audit.
+- `main-process/run-9043cb1b295b461599fd2a7f5f2dba2e`: the actual main window
+  was found after **260 ms**, reached verified **1000 x 900** and **1200 x 1060**
+  bounds, responded in **27.0917 / 0.0658 ms**, and closed with exit zero.
+  The isolated supervisor completed in **2.259 seconds** under 90 seconds,
+  with profile redirection and no global input or desktop switch. This is a
+  lifecycle check, not loaded-media smoothness or physical A/V acceptance.
+- `fixtures/validation.json`: each committed fixture was independently decoded
+  and checked at all **50 frames / 2,880,000 pixels / 96,000 PCM samples**,
+  including exact timestamps and opaque alpha. Repeated generation retained
+  the documented hashes. Runtime tests do not require regeneration tools.
+
+Both changed C++ translation units completed clang-tidy against the separate
+`build-tidy` database without new modernize/performance warnings in changed
+code; existing/readability warnings are not represented as a warning-free run.
+New-file and changed-range clang-format checks, PowerShell/Python parsing,
+diff checks, fixture hashes and source/document/media-metadata privacy review
+passed. No production source was changed in this acceptance increment.
+
+Failures and their resolutions remain recorded rather than hidden by retries:
+
+- `test-workflow-first.log`: native row selection correctly increments the
+  shared document revision for selection/bookmark changes. The initial test
+  incorrectly required no revision change. The corrected oracle pins exact
+  Down/Down/Up increments while retaining unchanged rows, undo/redo and modified
+  state checks; no direct seek was added to bypass native selection.
+- `test-workflow-second.log` and `test-workflow-diagnostic.log`: invalid media
+  open errors are delivered to the session snapshot and visible activity label,
+  not the outer exception callback. The corrected check verifies that actual
+  error channel, unsuccessful factory attempt and retained accepted source;
+  the outer error collection must remain empty. Production error behavior was
+  not modified to match the initial test assumption.
+- `tests-regression-first.log`: the old compatibility resize test verified all
+  three sizes and parent/video draws, then lost native capture before a fourth
+  timer could set its completion flag. Completion now follows the third
+  verified draw within the existing deadline, posting `WM_CANCELMODE` so the
+  render stack can unwind without synchronous reentry. All native-active,
+  size, parent/video-presentation and enter/exit/count assertions remain.
+  This log demonstrates a test-driver completion race, not a reproduced
+  production disappearance or transparency defect.
+
+Lossless intra-frame files are not evidence for long-GOP, VFR, lossy-audio
+priming/preroll, arbitrary user media or physical A/V synchronization. The
+reported real-video seek defects remain open despite narrower native Next/row
+checks. Native clipboard/IME, new device/session environments, clean dependency
+and fresh OFF builds remain separate acceptance obligations. Shared-media
+defects still belong on `exp`; this integration work does not change their
+algorithms merely to satisfy a test.
 
 ### Completion checklist
 

@@ -773,6 +773,17 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_link_libraries(gacui-audio-content-smoke PRIVATE aegisub_gacui_host)
     aegisub_stage_xaudio2_runtime(gacui-audio-content-smoke)
     if(WITH_GACUI_SKIA_AUDIO)
+        if(HAVE_FFMS2 AND HAVE_LSMASNATIVE)
+            add_executable(gacui-media-workflow-smoke WIN32 EXCLUDE_FROM_ALL
+                tests/smoke/gacui_media_workflow_smoke.cpp
+            )
+            target_compile_features(gacui-media-workflow-smoke PRIVATE cxx_std_20)
+            target_compile_options(gacui-media-workflow-smoke PRIVATE /W4 /utf-8)
+            target_link_libraries(gacui-media-workflow-smoke PRIVATE
+                aegisub_gacui_video_surface aegisub_gacui_audio_surface)
+            aegisub_stage_libass_runtime(gacui-media-workflow-smoke)
+            aegisub_stage_xaudio2_runtime(gacui-media-workflow-smoke)
+        endif()
         add_executable(gacui-skia-audio-window-smoke WIN32 EXCLUDE_FROM_ALL
             tests/smoke/gacui_skia_audio_window_smoke.cpp
         )
@@ -927,6 +938,23 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             TIMEOUT 135
         )
         if(WITH_GACUI_SKIA_AUDIO)
+            if(HAVE_FFMS2 AND HAVE_LSMASNATIVE)
+                add_test(NAME gacui_media_workflow_smoke
+                    COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                        -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                        -Executable "$<TARGET_FILE:gacui-media-workflow-smoke>"
+                        -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                        -Suite media-workflow
+                        -FixtureDirectory "tests/fixtures/media-workflow"
+                        -TimeoutSeconds 120
+                )
+                set_tests_properties(gacui_media_workflow_smoke PROPERTIES
+                    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                    LABELS "smoke;gacui;media;workflow;workspace;process;windows"
+                    RUN_SERIAL TRUE
+                    TIMEOUT 135
+                )
+            endif()
             add_test(NAME gacui_skia_audio_window_smoke
                 COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                     -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

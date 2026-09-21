@@ -1,0 +1,956 @@
+#include "gacui_owned_io.h"
+#include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "audio_provider_factory.h"
+#include "include/aegisub/audio_player.h"
+#include "include/aegisub/video_provider.h"
+#include "options.h"
+#include "skia/audio/skia_audio_presenter.h"
+#include "ui/gacui/audio_skia_view.h"
+#include "ui/gacui/audio_waveform.h"
+#include "ui/gacui/composited_video_surface.h"
+#include "ui/gacui/keyboard_shortcuts.h"
+#include "ui/gacui/row_clipboard.h"
+#include "ui/gacui/subtitle_grid.h"
+#include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/workspace_media_commands.h"
+#include "ui/gacui/workspace_window.h"
+#include "ui_timer.h"
+#include "video_provider_manager.h"
+
+#include <libaegisub/audio/provider.h>
+#include <libaegisub/background_runner.h>
+#include <libaegisub/dispatch.h>
+#include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+using namespace aegisub::gacui;
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+using Clock = std::chrono::steady_clock;
+constexpr int SampleRate = 48000;
+constexpr int TotalSamples = 96000;
+constexpr int BlockSamples = 64;
+void Require(bool condition, std::string_view reason) {
+	if (!condition)
+		throw std::runtime_error(std::string(reason));
+}
+std::string Describe(std::exception_ptr const& error) {
+	try {
+		std::rethrow_exception(error);
+	}
+	catch (agi::Exception const& value) {
+		return value.GetMessage();
+	}
+	catch (std::exception const& value) {
+		return value.what();
+	}
+	catch (...) {
+		return "Unexpected real-media workflow exception";
+	}
+}
+GuiLabel *VisibleLabel(GuiControl& root, std::string_view text) {
+	if (!root.GetVisible())
+		return nullptr;
+	if (auto *label = dynamic_cast<GuiLabel *>(&root)) {
+		auto value = vl::wtou8(label->GetText());
+		std::string_view bytes(reinterpret_cast<char const *>(value.Buffer()), static_cast<std::size_t>(value.Length()));
+		if (bytes.find(text) != std::string_view::npos)
+			return label;
+	}
+	for (vl::vint index = 0; index < root.GetChildrenCount(); ++index)
+		if (auto *label = VisibleLabel(*root.GetChild(index), text))
+			return label;
+	return nullptr;
+}
+class MainQueue {
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::deque<agi::dispatch::Thunk> pending;
+	std::thread::id owner = std::this_thread::get_id();
+	std::thread::id watched;
+	std::size_t watched_posts = 0;
+
+	public:
+	AppRuntimeMainQueueHooks Hooks() {
+		return {.invoke_main = [this](agi::dispatch::Thunk task) {
+            { std::scoped_lock lock(mutex); pending.push_back(std::move(task)); if (std::this_thread::get_id() == watched) ++watched_posts; }
+            changed.notify_all(); }, .is_main_thread = [this] { return std::this_thread::get_id() == owner; }, .flush_main_jobs = [this] { return Flush(); }};
+	}
+	std::size_t Flush() {
+		std::deque<agi::dispatch::Thunk> ready;
+		{
+			std::scoped_lock lock(mutex);
+			ready.swap(pending);
+		}
+		for (auto& task : ready)
+			task();
+		return ready.size();
+	}
+	void Watch(std::thread::id thread) {
+		std::scoped_lock lock(mutex);
+		watched = thread;
+		watched_posts = 0;
+	}
+	void WaitWatchedPost() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(15), [&] { return watched_posts > 0; }), "The actual PCM player worker did not queue its playback publication");
+	}
+	template <class Predicate>
+	void Until(Predicate&& done) {
+		auto deadline = Clock::now() + std::chrono::seconds(20);
+		while (!done()) {
+			agi::dispatch::Thunk task;
+			{
+				std::unique_lock lock(mutex);
+				Require(changed.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Real-media transition timed out");
+				task = std::move(pending.front());
+				pending.pop_front();
+			}
+			task();
+			Require(Clock::now() < deadline, "Real-media callbacks exceeded the total deadline");
+		}
+	}
+};
+class Gate {
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool entered = false, released = false;
+
+	public:
+	void Enter() {
+		std::unique_lock lock(mutex);
+		entered = true;
+		changed.notify_all();
+		Require(changed.wait_for(lock, std::chrono::seconds(15), [&] { return released; }), "Prepared real-provider gate timed out");
+	}
+	void WaitEntered() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(15), [&] { return entered; }), "Real provider never reached its prepared-open gate");
+	}
+	void Release() {
+		{
+			std::scoped_lock lock(mutex);
+			released = true;
+		}
+		changed.notify_all();
+	}
+};
+struct OpenGates {
+	std::mutex mutex;
+	std::shared_ptr<Gate> audio, video;
+	std::atomic<int> opened_audio = 0, opened_video = 0;
+	std::atomic<int> attempted_audio = 0, attempted_video = 0;
+	std::shared_ptr<Gate> Arm(bool for_audio) {
+		std::scoped_lock lock(mutex);
+		return (for_audio ? audio : video) = std::make_shared<Gate>();
+	}
+	void Prepared(bool for_audio, agi::BackgroundRunner *runner) {
+		if (for_audio)
+			++opened_audio;
+		else
+			++opened_video;
+		std::shared_ptr<Gate> gate;
+		{
+			std::scoped_lock lock(mutex);
+			gate = std::exchange(for_audio ? audio : video, {});
+		}
+		if (gate)
+			runner->Run([&](agi::ProgressSink *progress) {
+				gate->Enter();
+				if (progress->IsCancelled())
+					throw agi::UserCancelException("Real-provider prepared open cancelled");
+			});
+	}
+};
+struct SampleBlock {
+	int64_t first;
+	std::array<int16_t, BlockSamples> samples{};
+};
+struct PlayedRange {
+	int player;
+	int64_t first, count;
+	std::array<SampleBlock, 3> blocks;
+};
+struct PcmControl {
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<PlayedRange> ranges;
+	std::atomic<int> created = 0, destroyed = 0, stops = 0;
+	std::atomic<int64_t> position = 0;
+	std::atomic<bool> wrong_thread = false, playing = false;
+	std::thread::id ui = std::this_thread::get_id();
+	std::thread::id worker;
+	std::thread::id Worker() {
+		std::scoped_lock lock(mutex);
+		return worker;
+	}
+	std::vector<PlayedRange> Ranges() {
+		std::scoped_lock lock(mutex);
+		return ranges;
+	}
+	void WaitRanges(std::size_t count) {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(15), [&] { return ranges.size() >= count; }), "Silent sink did not read the real decoded PCM before deadline");
+	}
+};
+class PcmSink final : public AudioPlayer {
+	std::shared_ptr<PcmControl> control;
+	std::thread::id owner = std::this_thread::get_id();
+	int identity;
+	bool playing = false;
+	int64_t end = 0;
+	void CheckThread() {
+		if (owner == control->ui || std::this_thread::get_id() != owner)
+			control->wrong_thread = true;
+	}
+
+	public:
+	PcmSink(agi::AudioProvider *provider, std::shared_ptr<PcmControl> value) : AudioPlayer(provider), control(std::move(value)), identity(++control->created) {
+		CheckThread();
+		{
+			std::scoped_lock lock(control->mutex);
+			control->worker = owner;
+		}
+		Require(provider->GetSampleRate() == SampleRate && provider->GetChannels() == 1 && provider->GetBytesPerSample() == 2 && !provider->AreSamplesFloat() && provider->GetNumSamples() == TotalSamples, "Real workflow sink received unexpected PCM format");
+	}
+	~PcmSink() override {
+		CheckThread();
+		++control->destroyed;
+	}
+	void Play(int64_t, int64_t) override { throw std::runtime_error("Workflow bypassed cancellable output"); }
+	void PlayWithCancellation(int64_t first, int64_t count, std::stop_token const& stop) override {
+		CheckThread();
+		Require(first >= 0 && count >= BlockSamples * 2 && first + count <= TotalSamples, "Workflow requested an invalid real PCM range");
+		PlayedRange range{.player = identity, .first = first, .count = count, .blocks = {}};
+		auto starts = std::array<int64_t, 3>{first, first + count / 2, first + count - BlockSamples};
+		for (std::size_t i = 0; i < starts.size(); ++i) {
+			if (stop.stop_requested())
+				return;
+			range.blocks[i].first = starts[i];
+			// This is the accepted factory provider, not generated/silent samples.
+			provider->GetAudioChecked(range.blocks[i].samples.data(), starts[i], BlockSamples);
+		}
+		if (stop.stop_requested())
+			return;
+		playing = true;
+		end = first + count;
+		control->position = first;
+		control->playing = true;
+		{
+			std::scoped_lock lock(control->mutex);
+			control->ranges.push_back(range);
+		}
+		control->changed.notify_all();
+	}
+	void Stop() override {
+		CheckThread();
+		playing = false;
+		control->playing = false;
+		++control->stops;
+	}
+	bool IsPlaying() override {
+		CheckThread();
+		return playing;
+	}
+	int64_t GetCurrentPosition() override {
+		CheckThread();
+		return control->position;
+	}
+	int64_t GetEndPosition() override {
+		CheckThread();
+		return end;
+	}
+	void SetEndPosition(int64_t value) override {
+		CheckThread();
+		end = value;
+	}
+	void SetVolume(double) override { CheckThread(); }
+};
+class ManualTimer final : public UiTimer {
+	bool running = false;
+
+	public:
+	void StartOnce(int) override { running = true; }
+	void StartRepeating(int) override { running = true; }
+	void Stop() override { running = false; }
+	[[nodiscard]] bool IsRunning() const override { return running; }
+};
+class ManualTimers final : public UiTimerHost {
+	public:
+	std::unique_ptr<UiTimer> CreateTimer(std::function<void()>) override { return std::make_unique<ManualTimer>(); }
+};
+class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
+	public:
+	agi::fs::path path;
+	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override { return path; }
+	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected workflow multiple-file chooser"); }
+	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override { throw std::runtime_error("Unexpected workflow save chooser"); }
+	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected workflow directory chooser"); }
+	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Media workflow unexpectedly asked to discard edits"); }
+};
+class Clipboard final : public RowClipboard {
+	public:
+	aegisub::subtitle_clipboard::Data Read() override { throw std::runtime_error("Workflow unexpectedly read clipboard"); }
+	void Write(aegisub::subtitle_clipboard::Data const&) override { throw std::runtime_error("Workflow unexpectedly wrote clipboard"); }
+};
+class PreviousManager final : public GuiShortcutKeyManager {
+	public:
+	int calls = 0;
+	bool Execute(NativeWindowKeyInfo const& key) override {
+		if (key.code == VKEY::KEY_F1) {
+			++calls;
+			return true;
+		}
+		return GuiShortcutKeyManager::Execute(key);
+	}
+};
+struct Row {
+	int id, first, last;
+	std::string text;
+	bool operator==(Row const&) const = default;
+};
+struct EditorState {
+	std::vector<Row> rows;
+	std::uint64_t revision;
+	int active;
+	std::vector<int> selected;
+	bool undo, redo, draft, modified;
+	vl::WString body, first, last;
+	TextPos begin, end;
+	bool operator==(EditorState const&) const = default;
+};
+constexpr auto EditedShape = LR"({\an7\pos(220,20)\bord0\shad0\c&H0000FF&\p1}m 0 0 l 60 0 60 40 0 40)";
+std::array<unsigned char, 4> Color(int frame, bool replacement) {
+	return replacement ? std::array<unsigned char, 4>{static_cast<unsigned char>(220 - 2 * frame), static_cast<unsigned char>(160 - frame), static_cast<unsigned char>(30 + 2 * frame), 255}
+					   : std::array<unsigned char, 4>{static_cast<unsigned char>(20 + 3 * frame), static_cast<unsigned char>(40 + 2 * frame), static_cast<unsigned char>(80 + frame), 255};
+}
+class WorkflowSmoke {
+	std::ofstream report{"media-workflow-result.txt"};
+	MainQueue queue;
+	AppRuntime runtime;
+	SubtitleDocument document;
+	SubtitleLoader loader;
+	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
+	std::shared_ptr<PcmControl> pcm = std::make_shared<PcmControl>();
+	std::shared_ptr<OpenGates> gates = std::make_shared<OpenGates>();
+	Clock::time_point now = Clock::now();
+	std::unique_ptr<GuiWindow> window;
+	std::unique_ptr<WorkspaceWindow> workspace;
+	std::unique_ptr<smoke::OwnedKeyIo> io;
+	PreviousManager *previous = nullptr;
+	std::vector<std::string> errors;
+	std::string phase, failure;
+	bool completed = false;
+	auto& Video() { return workspace->Video(); }
+	auto& Audio() { return workspace->Audio(); }
+	auto& Editor() { return workspace->Editor(); }
+	void Pass(char const *name) { report << "PASS " << name << '\n'
+										 << std::flush; }
+	void Mouse(GuiGraphicsComposition *composition, wchar_t const *action, int x, int y) {
+		auto origin = composition->GetGlobalBounds().LeftTop();
+		io->Run(vl::WString(action) + vl::itow(origin.x + x) + L"," + vl::itow(origin.y + y));
+	}
+	void Click(GuiButton *button) {
+		Require(button->GetEnabled() && button->GetVisible(), "Required real-workflow button is unavailable");
+		auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+		Mouse(button->GetBoundsComposition(), L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
+	}
+	void Focus(GuiControl *control) { Require(window->GetGraphicsHost()->SetFocus(control->GetFocusableComposition()), "Cannot focus owned workflow control"); }
+	void MakeHost();
+	EditorState State();
+	void SelectProvider(bool audio, std::string const& name);
+	void Open(bool audio, char const *path, bool succeed = true);
+	void CheckProvider(bool audio, char const *name, char const *path);
+	void CheckAudioView();
+	void WaitFrame(int frame, std::uint64_t after = 0);
+	std::vector<unsigned char> Draw(int frame, bool replacement = false);
+	void Pixel(std::vector<unsigned char> const& pixels, int source_x, int source_y, std::array<unsigned char, 4> expected);
+	void CheckPcm(std::size_t before, int64_t first, int64_t count, bool replacement = false);
+	void WaitStopped();
+	void Stop();
+	void PlayLine(bool video_replacement = false, bool audio_replacement = false);
+	void Advance(int milliseconds, int frame, bool replacement = false);
+	void SameFile();
+	void RowAndEdit();
+	void NativeRange();
+	void Replacement();
+	void Shutdown();
+
+	public:
+	~WorkflowSmoke() {
+		loader.CancelAndWait();
+		io.reset();
+		workspace.reset();
+		queue.Flush();
+		window.reset();
+		runtime.Shutdown();
+	}
+	void Run();
+};
+void WorkflowSmoke::MakeHost() {
+	document.Load("workflow.ass");
+	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+	window->SetClientSize(Size(1100, 1040));
+	previous = new PreviousManager;
+	window->SetShortcutKeyManager(previous);
+	// These delegates are identical to the session defaults. The only extra
+	// boundary is a one-shot gate after a real provider has opened successfully.
+	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(Describe(error)); }, [control = gates](auto const& request, agi::BackgroundRunner *runner, agi::NotificationSink& notifications, auto choices) {
+            ++control->attempted_audio;
+            auto provider = GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choices));
+            control->Prepared(true, runner); return provider; }, [control = pcm](agi::AudioProvider *source) { return std::make_unique<PcmSink>(source, control); }, [control = gates](auto const& request, agi::BackgroundRunner *runner, auto choices) {
+            ++control->attempted_video;
+            auto provider = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
+            control->Prepared(false, runner); return provider; }, [this] { return now; }, std::make_shared<ManualTimers>(), std::make_shared<Clipboard>());
+	io = std::make_unique<smoke::OwnedKeyIo>(*window);
+	window->ShowDeactivated();
+	window->ForceCalculateSizeImmediately();
+}
+EditorState WorkflowSmoke::State() {
+	std::vector<Row> rows;
+	for (auto const& line : document.ReadOnlyFile()->Events)
+		rows.push_back({.id = line.Id, .first = line.Start.GetMillisecond(), .last = line.End.GetMillisecond(), .text = line.Text.get()});
+	return {.rows = std::move(rows), .revision = document.Revision(), .active = document.ActiveRow(), .selected = document.SelectedRows(), .undo = document.CanUndo(), .redo = document.CanRedo(), .draft = Editor().HasDraft(), .modified = document.IsModified(), .body = Editor().GetTextEditor()->GetText(), .first = Editor().GetStartEditor()->GetText(), .last = Editor().GetEndEditor()->GetText(), .begin = Editor().GetTextEditor()->GetCaretBegin(), .end = Editor().GetTextEditor()->GetCaretEnd()};
+}
+void WorkflowSmoke::SelectProvider(bool audio, std::string const& name) {
+	auto catalog = audio ? GetAudioProviderCatalog() : VideoProviderFactory::GetCatalog();
+	int selected = -1, index = 1;
+	for (auto const& entry : catalog.providers) {
+		if (entry.hidden)
+			continue;
+		if (entry.name == name) {
+			Require(entry.available, "Required real provider is unavailable: " + name);
+			selected = index;
+		}
+		++index;
+	}
+	Require(selected >= 1, "Required real provider is not registered: " + name);
+	auto *combo = audio ? Audio().GetProviderChoice() : Video().GetProviderChoice();
+	Click(combo);
+	Require(combo->GetSubMenuOpening(), "Provider combo did not open through native input");
+	io->Run(L"!KeyPress:Home");
+	for (int step = 0; step < selected; ++step)
+		io->Run(L"!KeyPress:Down");
+	io->Run(L"!KeyPress:Enter");
+	auto handle = windows::GetWindowsForm(combo->GetSubMenu()->GetNativeWindow())->GetWindowHandle();
+	MSG message{};
+	for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+		DispatchMessageW(&message);
+	Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) && !combo->GetSubMenuOpening() && combo->GetSelectedIndex() == selected, "Native provider selection did not commit the requested catalog entry");
+}
+void WorkflowSmoke::Open(bool audio, char const *path, bool succeed) {
+	dialogs->path = path;
+	auto before_errors = errors.size();
+	auto attempted = audio ? gates->attempted_audio.load() : gates->attempted_video.load();
+	auto opened = audio ? gates->opened_audio.load() : gates->opened_video.load();
+	Click(audio ? Audio().GetButton(AudioAction::Open) : Video().GetButton(VideoAction::Open));
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0, "Choosing a nonempty media path did not immediately revoke coordinated playback");
+	queue.Until([&] { return audio ? !Audio().Snapshot().opening : !Video().Snapshot().opening; });
+	auto const& result = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
+	Require(result.opened == succeed, "Real file open outcome did not match expectation: " + result.error);
+	std::string error_detail;
+	for (std::size_t index = before_errors; index < errors.size(); ++index)
+		error_detail += " [" + errors[index] + "]";
+	Require(errors.size() == before_errors,
+			"Real file open reported an unexpected number of errors: audio=" + std::to_string(audio) +
+				" path=" + path + " opened=" + std::to_string(result.opened) + " selected=" + result.selected_provider +
+				" before=" + std::to_string(before_errors) + " after=" + std::to_string(errors.size()) +
+				" result_error=" + result.error + error_detail);
+	if (!succeed) {
+		using aegisub::media_open::OpenStatus;
+		bool const data_failure = result.status == OpenStatus::Error || result.status == OpenStatus::NotSupported || result.status == OpenStatus::NoMedia;
+		// Asynchronous media failures belong to the session and its activity
+		// label, not the workspace's unexpected-exception callback.
+		Require(data_failure && !result.error.empty() && result.selected_provider.empty() &&
+					(audio ? gates->attempted_audio.load() : gates->attempted_video.load()) == attempted + 1 &&
+					(audio ? gates->opened_audio.load() : gates->opened_video.load()) == opened &&
+					VisibleLabel(*window, result.error),
+				"Corrupt real container did not fail its factory and reach a visible activity error");
+	}
+	if (succeed && audio)
+		queue.Until([&] { return Audio().Snapshot().decoded_samples == TotalSamples; });
+	if (succeed && !audio) {
+		queue.Until([&] { return Video().Snapshot().displayed_frame >= 0 && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+	}
+}
+void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path) {
+	auto const& result = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
+	auto const& selected = audio ? Audio().Snapshot().selected_provider : Video().Snapshot().selected_provider;
+	auto const& filename = audio ? Audio().Snapshot().path : Video().Snapshot().path;
+	Require(result.opened && filename == path && selected == name && result.selected_provider == name && result.provider_report.selected_provider == name && result.provider_report.preferred_provider == name && !aegisub::provider_selection_diagnostics::UsedFallback(result.provider_report), "Real workflow did not use its explicitly selected provider on the expected file");
+	Require(std::ranges::any_of(result.provider_report.attempts, [&](auto const& attempt) { return attempt.provider_name == name && attempt.outcome == "opened"; }), "Selected provider has no successful real factory attempt");
+	if (audio)
+		Require(Audio().Snapshot().sample_rate == SampleRate && Audio().Snapshot().total_samples == TotalSamples && Audio().Snapshot().decoded_samples == TotalSamples && Audio().Snapshot().storage_kind == "memory" && Audio().UsesSkiaAudio(), "Same-file audio metadata, default RAM cache readiness or configured Skia host differs from contract");
+	else
+		Require(Video().Snapshot().width == 320 && Video().Snapshot().height == 180 && Video().Snapshot().frame_count == 50 && Video().Snapshot().summary.timecodes.TimeAtFrame(50) == 2000, "Same-file video metadata differs from contract");
+}
+void WorkflowSmoke::CheckAudioView() {
+	Audio().Waveform().SetViewport(0, 2000);
+	queue.Until([&] {
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto view = Audio().SkiaView()->DebugSnapshot();
+		auto const& content = Audio().ContentData();
+		Require(view.error.empty() && content.error.empty() && !view.surface.failed, "Real-source Skia waveform reported a content or presentation error");
+		return content.request_id != 0 && !content.pending && !content.tiles.empty() && content.decoded_samples == TotalSamples &&
+			   content.source_generation == Audio().Snapshot().source_generation && view.frame && !view.pending &&
+			   view.request_id == content.request_id && view.source_generation == content.source_generation &&
+			   view.surface.content_revision != 0 && view.surface.drawn_revision == view.surface.content_revision;
+	});
+	auto view = Audio().SkiaView()->DebugSnapshot();
+	auto const& frame = *view.frame;
+	auto pixels = Audio().SkiaView()->CaptureRgba();
+	Require(frame.kind == aegisub::skia::audio::ContentKind::Waveform && !frame.tiles.empty() && frame.generation == Audio().ContentData().viewport.generation && view.surface.visible && view.surface.width > 0 && view.surface.height > 0 && pixels.size() == static_cast<std::size_t>(view.surface.width) * view.surface.height * 4, "Real-source waveform lacks current decoded tiles or completed GPU output");
+	for (std::size_t offset = 3; offset < pixels.size(); offset += 4)
+		Require(pixels[offset] == 255, "Real-source Skia waveform contains transparent output");
+	auto matches = [&](int x, int y, std::uint32_t color) {
+		Require(x >= 0 && x < view.surface.width && y >= 0 && y < view.surface.height, "Waveform pixel oracle mapped outside the real surface");
+		auto offset = (static_cast<std::size_t>(y) * view.surface.width + x) * 4;
+		for (int channel = 0; channel < 3; ++channel)
+			if (std::abs(static_cast<int>(pixels[offset + channel]) - static_cast<int>((color >> ((2 - channel) * 8)) & 255)) > 2)
+				return false;
+		return true;
+	};
+	// The fixture's sawtooth reaches +/-0.5. At default amplitude the upper
+	// 0.36..0.48 band therefore contains real peaks, while 0.7 is background.
+	// This right-hand region excludes current timing markers, cursor and labels.
+	int left = static_cast<int>(frame.x + frame.width * .78f), right = static_cast<int>(frame.x + frame.width * .94f);
+	int center = static_cast<int>(frame.y + frame.height / 2);
+	int top = center - static_cast<int>(frame.height * .24f * frame.amplitude);
+	int bottom = center - static_cast<int>(frame.height * .18f * frame.amplitude);
+	Require(frame.waveform_peak_color != frame.background_color && left < right && top < bottom && bottom < center, "Waveform fixture has no independent peak-only pixel region");
+	std::size_t peaks = 0;
+	for (int x = left; x < right; ++x)
+		for (int y = top; y < bottom; ++y)
+			if (matches(x, y, frame.waveform_peak_color))
+				++peaks;
+	Require(peaks > 0 && matches((left + right) / 2, center - static_cast<int>(frame.height * .35f * frame.amplitude), frame.background_color), "Current real decoded source did not produce bounded non-background waveform peaks");
+}
+void WorkflowSmoke::WaitFrame(int frame, std::uint64_t after) {
+	try {
+		queue.Until([&] { auto const& state = Video().Snapshot(); return state.displayed_frame == frame && !state.frame_pending && !state.subtitles_pending && Video().DebugAcceptedFrameCount() > after; });
+	}
+	catch (...) {
+		auto const& state = Video().Snapshot();
+		throw std::runtime_error(Describe(std::current_exception()) + ": expected=" + std::to_string(frame) + " requested=" + std::to_string(state.requested_frame) + " displayed=" + std::to_string(state.displayed_frame) + " frame_pending=" + std::to_string(state.frame_pending) + " subtitles_pending=" + std::to_string(state.subtitles_pending) + " decode_error=" + state.last_frame_error);
+	}
+}
+void WorkflowSmoke::Pixel(std::vector<unsigned char> const& pixels, int source_x, int source_y, std::array<unsigned char, 4> expected) {
+	auto surface = Video().DebugSurfaceSnapshot();
+	auto const& view = surface.viewport;
+	int x = view.x + source_x * view.width / 320;
+	int y = surface.height - view.y - view.height + source_y * view.height / 180;
+	Require(x >= 0 && x < surface.width && y >= 0 && y < surface.height, "Source pixel oracle mapped outside the actual composited viewport");
+	auto offset = (static_cast<std::size_t>(y) * surface.width + x) * 4;
+	for (std::size_t channel = 0; channel < 4; ++channel) {
+		int tolerance = channel == 3 ? 0 : 1;
+		Require(std::abs(static_cast<int>(pixels.at(offset + channel)) - expected[channel]) <= tolerance, "Actual real-media RGBA differs at source(" + std::to_string(source_x) + "," + std::to_string(source_y) + ") channel=" + std::to_string(channel) + " expected=" + std::to_string(expected[channel]) + " actual=" + std::to_string(pixels.at(offset + channel)));
+	}
+}
+std::vector<unsigned char> WorkflowSmoke::Draw(int frame, bool replacement) {
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto state = Video().DebugSurfaceSnapshot();
+	auto pixels = Video().CaptureRgba();
+	Require(state.visible && !state.failed && state.width > 0 && state.height > 0 && pixels.size() == static_cast<std::size_t>(state.width) * state.height * 4 && state.frame_number == frame && state.drawn_frame_number == frame && state.drawn_revision == state.upload_revision && Video().IsCurrentFrameDrawn(), "Real media upload was not drawn by the current composited surface");
+	Pixel(pixels, 160, 90, Color(frame, replacement));
+	return pixels;
+}
+void WorkflowSmoke::CheckPcm(std::size_t before, int64_t first, int64_t count, bool replacement) {
+	queue.Until([&] { return Audio().Snapshot().playing || !Audio().Snapshot().error.empty(); });
+	Require(Audio().Snapshot().playing && Audio().Snapshot().error.empty(), "Real PCM playback failed: " + Audio().Snapshot().error);
+	auto ranges = pcm->Ranges();
+	Require(ranges.size() == before + 1 && ranges.back().player == pcm->created && ranges.back().first == first && ranges.back().count == count && Audio().Snapshot().range_start_sample == first && Audio().Snapshot().range_end_sample == first + count && Audio().Snapshot().playback_id != 0, "Silent real-provider sink received an incorrect, obsolete-player or duplicate range");
+	for (auto const& block : ranges.back().blocks)
+		for (int sample = 0; sample < BlockSamples; ++sample) {
+			auto expected = static_cast<int16_t>((((block.first + sample) % 257) - 128) * 128 * (replacement ? -1 : 1));
+			Require(block.samples[sample] == expected, "Decoded PCM does not match the independently specified source formula at sample " + std::to_string(block.first + sample));
+		}
+	Require(!pcm->wrong_thread, "Real PCM decoding/playback escaped its worker thread");
+}
+void WorkflowSmoke::WaitStopped() {
+	queue.Until([&] { auto const& state = Audio().Snapshot(); return !state.playing && !state.starting && !state.stopping; });
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0 && !pcm->playing, "Stop retained real-media playback authority");
+}
+void WorkflowSmoke::Stop() {
+	Require(workspace->MediaCommands().Execute("audio/stop"), "Shared audio Stop command is unavailable");
+	WaitStopped();
+}
+void WorkflowSmoke::PlayLine(bool video_replacement, bool audio_replacement) {
+	int first = document.ActiveLine()->Start.GetMillisecond(), last = document.ActiveLine()->End.GetMillisecond();
+	auto count = pcm->Ranges().size();
+	Click(Video().GetButton(VideoAction::PlayLine));
+	WaitFrame(first / 40);
+	Draw(first / 40, video_replacement);
+	workspace->Playback().Tick();
+	CheckPcm(count, first * 48LL, (last - first) * 48LL, audio_replacement);
+	now = Audio().Snapshot().position_sampled_at;
+	workspace->Playback().Tick();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock, "Coordinated real-media playback never reached its acknowledged audio-clock phase");
+}
+void WorkflowSmoke::Advance(int milliseconds, int frame, bool replacement) {
+	auto identity = Audio().Snapshot().playback_id;
+	auto ranges = pcm->Ranges().size();
+	pcm->position = milliseconds * 48LL;
+	queue.Until([&] { return Audio().Snapshot().current_sample == milliseconds * 48LL; });
+	now = Audio().Snapshot().position_sampled_at;
+	workspace->Playback().Tick();
+	WaitFrame(frame);
+	Draw(frame, replacement);
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().target_frame == frame && Audio().Snapshot().playback_id == identity && pcm->Ranges().size() == ranges, "Authorized sample-clock advance restarted output or lost real video/frame identity");
+}
+void WorkflowSmoke::SameFile() {
+	MakeHost();
+	SelectProvider(false, "FFmpegSource");
+	Open(false, "primary.mkv");
+	CheckProvider(false, "FFmpegSource", "primary.mkv");
+	SelectProvider(true, "FFmpegSource");
+	Open(true, "primary.mkv");
+	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	CheckAudioView();
+	WaitFrame(0);
+	auto pixels = Draw(0);
+	Pixel(pixels, 50, 40, {255, 255, 255, 255});
+	auto state = State();
+	auto count = pcm->Ranges().size();
+	Require(Audio().PlayRangeForVideo(0, 2000) != 0, "Full real-source audition did not receive a playback identity");
+	CheckPcm(count, 0, TotalSamples);
+	Stop();
+	Require(State() == state && Video().Snapshot().path == Audio().Snapshot().path && errors.empty(), "Same-file provider acceptance changed subtitles or reported errors");
+	Pass("RealWorkflowOpensSameMediaWithRealProvidersAndDecodedPcm");
+}
+void WorkflowSmoke::RowAndEdit() {
+	auto original = State();
+	Focus(Editor().GetGrid());
+	auto *grid_focus = Editor().GetGrid()->GetFocusableComposition();
+	auto *receiver = grid_focus->GetEventReceiver();
+	int previews = 0, downs = 0;
+	auto preview = receiver->previewKey.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& args) { if (args.code == VKEY::KEY_DOWN) ++previews; });
+	auto key_down = receiver->keyDown.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& args) { if (args.code == VKEY::KEY_DOWN) ++downs; });
+	auto detach = agi::make_scope_exit([&] { receiver->previewKey.Detach(preview); receiver->keyDown.Detach(key_down); });
+	auto focus_before = window->GetGraphicsHost()->GetFocusedComposition() == grid_focus;
+	io->Run(L"!KeyPress:Down");
+	std::string selected;
+	for (auto row : document.SelectedRows())
+		selected += std::to_string(row) + ",";
+	auto detail = "active_before=" + std::to_string(original.active) + " active_after=" + std::to_string(document.ActiveRow()) + " selected=" + selected + " revision_before=" + std::to_string(original.revision) + " revision_after=" + std::to_string(document.Revision()) + " focused_grid_before=" + std::to_string(focus_before) + " focused_grid_after=" + std::to_string(window->GetGraphicsHost()->GetFocusedComposition() == grid_focus) + " focus_kind=" + std::to_string(static_cast<int>(GetKeyboardFocus(*window, Editor().GetGrid()))) + " popup=" + std::to_string(GetOwnedPopup(*window) != nullptr) + " blocked=" + std::to_string(Editor().CommandsBlocked()) + " enabled=" + std::to_string(Editor().GetGrid()->GetVisuallyEnabled()) + " preview_packets=" + std::to_string(previews) + " key_down_packets=" + std::to_string(downs);
+	std::ofstream("media-workflow-row-input.txt") << detail << '\n';
+	Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.Revision() == original.revision + 1 && State().rows == original.rows && document.CanUndo() == original.undo && document.CanRedo() == original.redo && document.IsModified() == original.modified, "Native grid Down failed its exact selection-revision/content-history contract: " + detail);
+	WaitFrame(10);
+	auto initial = Draw(10);
+	Pixel(initial, 50, 40, {0, 255, 0, 255});
+	for (int expected : {11, 12}) {
+		Click(Video().GetButton(VideoAction::Next));
+		WaitFrame(expected);
+		Draw(expected);
+	}
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Down");
+	WaitFrame(20);
+	auto later = Draw(20);
+	Pixel(later, 50, 40, {0, 0, 255, 255});
+	Require(initial != later && document.ActiveRow() == 2 && document.SelectedRows() == std::vector<int>{2} && document.Revision() == original.revision + 2 && State().rows == original.rows && document.CanUndo() == original.undo && document.CanRedo() == original.redo && document.IsModified() == original.modified, "Row-driven asynchronous seek retained old pixels or changed committed content/history");
+	io->Run(L"!KeyPress:Up");
+	WaitFrame(10);
+	Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.Revision() == original.revision + 3 && State().rows == original.rows && document.CanUndo() == original.undo && document.CanRedo() == original.redo && document.IsModified() == original.modified, "Native grid Up failed to reverse selection without changing content/history");
+	initial = Draw(10);
+	auto before = State();
+	Editor().GetTextEditor()->SetText(EditedShape);
+	Require(Editor().HasDraft() && document.ActiveText() == before.rows[1].text && Draw(10) == initial, "Unapplied body draft changed real rendered subtitles");
+	auto accepted = Video().DebugAcceptedFrameCount();
+	Click(Editor().GetButton(EditorAction::Apply));
+	WaitFrame(10, accepted);
+	auto edited = Draw(10);
+	Pixel(edited, 50, 40, Color(10, false));
+	Pixel(edited, 250, 40, {255, 0, 0, 255});
+	auto committed = State();
+	Require(committed.rows[1].id == before.rows[1].id && committed.rows[1].first == 400 && committed.rows[1].last == 800 && committed.revision == before.revision + 1 && !committed.draft && committed.undo && edited != initial, "One Apply lost row/timing identity or failed its actual libass overlay update");
+	accepted = Video().DebugAcceptedFrameCount();
+	Click(Editor().GetButton(EditorAction::Undo));
+	WaitFrame(10, accepted);
+	Require(State().rows == before.rows && document.Revision() == committed.revision + 1 && Draw(10) == initial, "Undo did not restore real subtitle pixels and all committed rows");
+	accepted = Video().DebugAcceptedFrameCount();
+	Click(Editor().GetButton(EditorAction::Redo));
+	WaitFrame(10, accepted);
+	Require(State().rows == committed.rows && Draw(10) == edited, "Redo did not restore the exact applied real-media overlay");
+	accepted = Video().DebugAcceptedFrameCount();
+	Click(Editor().GetButton(EditorAction::Undo));
+	WaitFrame(10, accepted);
+	Require(State().rows == before.rows && Draw(10) == initial, "Final undo did not restore the source workflow baseline");
+	Pass("RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels");
+}
+void WorkflowSmoke::NativeRange() {
+	auto& wave = Audio().Waveform();
+	wave.SetViewport(0, 2000);
+	queue.Until([&] { return !Audio().ContentData().pending; });
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto *body = Editor().GetTextEditor();
+	body->SetText(EditedShape);
+	body->SetCaret(TextPos(0, 2), TextPos(0, 8));
+	auto before = State();
+	auto width = wave.Snapshot().width;
+	Require(width > 800 && Audio().UsesSkiaAudio(), "Real audio has no usable configured native range surface");
+	auto routed = [&](int x) { auto origin = wave.GetComposition()->GetGlobalBounds().LeftTop(); return window->GetNativeWindow()->Convert(window->GetNativeWindow()->Convert(Point(origin.x + x, origin.y + 35))).x - origin.x; };
+	int x1 = width / 4, x2 = width * 3 / 4;
+	auto first = static_cast<int64_t>(std::llround(static_cast<double>(routed(x1)) * 2000 / width));
+	auto last = static_cast<int64_t>(std::llround(static_cast<double>(routed(x2)) * 2000 / width));
+	Mouse(wave.GetComposition(), L"!LeftDown:", x1, 35);
+	Mouse(wave.GetComposition(), L"!MouseMove:", x2, 35);
+	Require(wave.Snapshot().dragging && window->GetNativeWindow()->IsCapturing() && Editor().GetTimingRange() == WaveformRange(400, 800) && State() == before, "Native range preview committed real-media timing or changed the body draft");
+	Mouse(wave.GetComposition(), L"!LeftUp:", x2, 35);
+	Require(!wave.Snapshot().dragging && !window->GetNativeWindow()->IsCapturing() && Editor().GetTimingRange() == WaveformRange(first, last) && State().rows == before.rows && document.Revision() == before.revision && body->GetText() == before.body && body->GetCaretBegin() == before.begin && body->GetCaretEnd() == before.end, "Native range release failed exact draft coordinates or changed history/caret");
+	auto staged = State();
+	auto count = pcm->Ranges().size();
+	Require(workspace->MediaCommands().Execute("audio/play/current"), "Current audio-range command unknown");
+	CheckPcm(count, first * 48, (last - first) * 48);
+	Stop();
+	count = pcm->Ranges().size();
+	Click(Audio().GetButton(AudioAction::PlayLine));
+	CheckPcm(count, 19200, 19200);
+	Stop();
+	Require(State() == staged, "Real PCM audition applied/discarded the timing/body draft");
+	auto accepted = Video().DebugAcceptedFrameCount();
+	Click(Editor().GetButton(EditorAction::Apply));
+	WaitFrame(10, accepted);
+	Require(document.Revision() == before.revision + 1 && document.ActiveLine()->Start.GetMillisecond() == first && document.ActiveLine()->End.GetMillisecond() == last && !Editor().HasDraft(), "Native timing/body Apply was not one shared-history transaction");
+	accepted = Video().DebugAcceptedFrameCount();
+	Click(Editor().GetButton(EditorAction::Undo));
+	WaitFrame(10, accepted);
+	Require(State().rows == before.rows && document.Revision() == before.revision + 2, "One Undo did not restore both body and timing after native range edit");
+	auto original = Draw(10);
+	PlayLine();
+	Advance(600, 15);
+	auto advanced = Draw(15);
+	Require(advanced != original, "Real coordinated sample clock retained old video pixels");
+	Stop();
+	Require(Draw(15) == advanced, "Stop lost the last actually decoded/drawn real frame");
+	Pass("RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply");
+}
+void WorkflowSmoke::Replacement() {
+	Editor().GetTextEditor()->SetText(EditedShape);
+	Editor().GetTextEditor()->SetCaret(TextPos(0, 2), TextPos(0, 8));
+	Require(Editor().SetTimingDraft(480, 760), "Cannot stage replacement-preservation timing");
+	auto draft = State();
+	auto old_video = Video().Snapshot().source_generation, old_audio = Audio().Snapshot().source_generation;
+	PlayLine();
+	for (bool audio : {false, true}) {
+		auto id = Audio().Snapshot().playback_id;
+		auto count = pcm->Ranges().size();
+		auto audio_attempts = gates->attempted_audio.load(), video_attempts = gates->attempted_video.load();
+		auto frame = Video().Snapshot().displayed_frame;
+		auto pixels = Draw(frame);
+		dialogs->path.clear();
+		Click(audio ? Audio().GetButton(AudioAction::Open) : Video().GetButton(VideoAction::Open));
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && Audio().Snapshot().playback_id == id && id != 0 && pcm->Ranges().size() == count && Audio().Snapshot().source_generation == old_audio && Video().Snapshot().source_generation == old_video && !Audio().Snapshot().opening && !Video().Snapshot().opening && gates->attempted_audio == audio_attempts && gates->attempted_video == video_attempts && State() == draft && Draw(frame) == pixels, "Cancelling a file chooser stopped playback, invoked a factory or changed the accepted workspace");
+		Advance(audio ? 680 : 600, audio ? 17 : 15);
+	}
+	auto old_play = Audio().Snapshot().playback_id;
+	SelectProvider(false, "LsmasNative");
+	dialogs->path = "replacement.mkv";
+	Click(Video().GetButton(VideoAction::Open));
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0 && old_play != 0, "Opening replacement video did not immediately revoke the old real audio clock");
+	queue.Until([&] { return !Video().Snapshot().opening && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+	CheckProvider(false, "LsmasNative", "replacement.mkv");
+	WaitFrame(10);
+	Draw(10, true);
+	WaitStopped();
+	Require(Audio().Snapshot().path == "primary.mkv" && Audio().Snapshot().source_generation == old_audio && State() == draft, "Independent Video B replacement also replaced Audio A or editor state");
+	PlayLine(true, false);
+	Advance(560, 14, true);
+	auto mixed_play = Audio().Snapshot().playback_id;
+	auto mixed_ranges = pcm->Ranges().size();
+	SelectProvider(true, "LsmasNative");
+	Open(true, "replacement.mkv");
+	WaitStopped();
+	CheckProvider(true, "LsmasNative", "replacement.mkv");
+	CheckAudioView();
+	Require(Video().Snapshot().source_generation != old_video && Audio().Snapshot().source_generation != old_audio && mixed_play != 0 && pcm->Ranges().size() == mixed_ranges && State() == draft && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0, "Successful same-file replacement retained old epochs, resumed output or changed editor/history state");
+	PlayLine(true, true);
+	Advance(640, 16, true);
+	Stop();
+	auto accepted_video = Video().Snapshot().source_generation, accepted_audio = Audio().Snapshot().source_generation;
+	auto check_retained = [&] {
+		Require(Video().Snapshot().path == "replacement.mkv" && Audio().Snapshot().path == "replacement.mkv" && Video().Snapshot().source_generation == accepted_video && Audio().Snapshot().source_generation == accepted_audio && State() == draft && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0, "Failed/cancelled real open replaced accepted source, retained playback or lost draft/history");
+	};
+	for (bool audio : {false, true}) {
+		PlayLine(true, true);
+		auto pixels = Draw(10, true);
+		auto count = pcm->Ranges().size();
+		Open(audio, "broken.mkv", false);
+		WaitStopped();
+		check_retained();
+		Require(Draw(10, true) == pixels && pcm->Ranges().size() == count, "Failed real container open changed accepted pixels or restarted output");
+	}
+	// A real decoder opens successfully before the gate. Cancel is tested at
+	// its normal prepared-result boundary, not by returning a fake provider.
+	for (bool audio : {false, true}) {
+		PlayLine(true, true);
+		auto count = pcm->Ranges().size();
+		auto error_count = errors.size();
+		auto actual_opens = audio ? gates->opened_audio.load() : gates->opened_video.load();
+		SelectProvider(audio, "FFmpegSource");
+		auto gate = gates->Arm(audio);
+		auto release = agi::make_scope_exit([&] { gate->Release(); });
+		dialogs->path = "primary.mkv";
+		Click(audio ? Audio().GetButton(AudioAction::Open) : Video().GetButton(VideoAction::Open));
+		gate->WaitEntered();
+		Require((audio ? Audio().Snapshot().opening : Video().Snapshot().opening) && (audio ? gates->opened_audio.load() : gates->opened_video.load()) == actual_opens + 1 && Audio().Snapshot().playback_id == 0 && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped, "Prepared real open did not reach pending state with old clock revoked");
+		Click(audio ? Audio().GetButton(AudioAction::CancelOpen) : Video().GetButton(VideoAction::CancelOpen));
+		gate->Release();
+		queue.Until([&] { return audio ? !Audio().Snapshot().opening : !Video().Snapshot().opening; });
+		WaitStopped();
+		check_retained();
+		auto const& result = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
+		Require(result.status == aegisub::media_open::OpenStatus::Cancelled && !result.opened && errors.size() == error_count && pcm->Ranges().size() == count, "Prepared real-provider cancellation became an error, source replacement or late playback");
+		Draw(10, true);
+	}
+	// Explicit playback still works on B after two failures and two cancels.
+	PlayLine(true, true);
+	Advance(680, 17, true);
+	Stop();
+	check_retained();
+	Require(errors.empty(), "Real workflow reported an unexpected workspace exception");
+	Pass("RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits");
+}
+void WorkflowSmoke::Shutdown() {
+	auto before = State();
+	auto error_count = errors.size();
+	queue.Until([&] { return !Audio().ContentData().pending; });
+	queue.Flush();
+	queue.Watch(pcm->Worker());
+	auto accepted = Video().DebugAcceptedFrameCount();
+	Video().Seek(37);
+	auto count = pcm->Ranges().size();
+	Require(workspace->MediaCommands().Execute("audio/play/current"), "Pending-close current-range audition command unknown");
+	pcm->WaitRanges(count + 1);
+	queue.WaitWatchedPost();
+	Require(Video().Snapshot().frame_pending && Video().DebugAcceptedFrameCount() == accepted && Audio().Snapshot().starting && !Audio().Snapshot().playing, "Shutdown did not hold a real PCM-worker playback publication while a video seek was pending");
+	// The precise queued evidence is the PCM worker publication, not an arbitrary
+	// Skia callback. Video has an unaccepted seek and a real prepared replacement;
+	// this test does not claim its frame or open completion is already queued.
+	auto prepared = gates->opened_video.load();
+	auto gate = gates->Arm(false);
+	auto release = agi::make_scope_exit([&] { gate->Release(); });
+	dialogs->path = "primary.mkv";
+	Click(Video().GetButton(VideoAction::Open));
+	gate->WaitEntered();
+	Require(gates->opened_video == prepared + 1 && Video().Snapshot().opening && Audio().Snapshot().playback_id == 0, "Shutdown fixture did not prepare a real replacement while revoking pending output");
+	gate->Release();
+	auto reads = pcm->Ranges().size();
+	workspace.reset();
+	auto drained = queue.Flush();
+	Require(drained > 0 && errors.size() == error_count && pcm->Ranges().size() == reads && pcm->created > 0 && pcm->destroyed == pcm->created && !pcm->playing && !pcm->wrong_thread && document.Revision() == before.revision && document.ActiveRow() == before.active && document.SelectedRows() == before.selected && document.ActiveText() == before.rows[before.active].text && document.CanUndo() == before.undo && document.CanRedo() == before.redo, "Destroyed real-media owner accepted stale callbacks, retained output or mutated shared history");
+	Require(window->GetShortcutKeyManager() == previous, "Real workflow failed to restore its previous shortcut manager");
+	io->Run(L"!KeyPress:F1");
+	Require(previous->calls == 1, "Restored manager did not receive owned native IO after real-provider shutdown");
+	io->Run(L"!KeyPress:Alt+A");
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	Require(pcm->Ranges().size() == reads && errors.size() == error_count && document.Revision() == before.revision, "Post-shutdown native input reached retired real-media callbacks");
+	Pass("RealWorkflowShutdownRevokesQueuedRealMediaCallbacks");
+}
+void WorkflowSmoke::Run() {
+	Require(static_cast<bool>(report), "Cannot create real-media workflow report");
+	smoke::RequireIsolatedKeyDesktop();
+	Require(std::filesystem::is_regular_file("primary.mkv") && std::filesystem::is_regular_file("replacement.mkv"), "Supervised real AV fixtures were not staged");
+	auto profile = std::filesystem::current_path() / "profile";
+	std::filesystem::create_directories(profile / "user");
+	std::filesystem::create_directories(profile / "local");
+	AppRuntimeInitOptions options;
+	options.shell_mode = RuntimeShellMode::Gui;
+	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
+	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
+	options.path_overrides.allow_portable_config = false;
+	options.main_queue_hooks = queue.Hooks();
+	options.initialize_commands = false;
+	options.initialize_ui_locale = false;
+	options.register_automation_script_factory = false;
+	options.warm_subtitles_provider_font_cache = false;
+	options.register_export_filters = false;
+	options.install_png_handler = false;
+	std::string error;
+	Require(runtime.Initialize(std::move(options), error), "Real-media runtime failed: " + error);
+	OPT_SET("Audio/Spectrum")->SetBool(false);
+	Require(OPT_GET("Audio/Cache/Type")->GetInt() == 1, "Real workflow requires the repository's default RAM cache chain");
+	std::ofstream("broken.mkv", std::ios::binary) << "not an AV container\n";
+	std::ofstream ass("workflow.ass", std::ios::binary);
+	ass << R"([Script Info]
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.40,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c&HFFFFFF&\p1}m 0 0 l 60 0 60 40 0 40
+Dialogue: 0,0:00:00.40,0:00:00.80,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c&H00FF00&\p1}m 0 0 l 60 0 60 40 0 40
+Dialogue: 0,0:00:00.80,0:00:01.60,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c&HFF0000&\p1}m 0 0 l 60 0 60 40 0 40
+)";
+	ass.close();
+	Require(static_cast<bool>(ass), "Cannot create workflow subtitle fixture");
+	GuiWindow driver(theme::ThemeName::Window);
+	driver.SetClientSize(Size(160, 100));
+	GetApplication()->DelayExecuteInMainThread([&] {
+		try {
+			phase = "same real AV providers";
+			SameFile();
+			phase = "native row/real seek/edit";
+			RowAndEdit();
+			phase = "native range/real PCM/coordinated clock";
+			NativeRange();
+			phase = "real replacement/failure/cancel";
+			Replacement();
+			phase = "real pending callback shutdown";
+			Shutdown();
+			completed = true;
+		}
+		catch (...) {
+			failure = phase + ": " + Describe(std::current_exception());
+			loader.CancelAndWait();
+			io.reset();
+			workspace.reset();
+		}
+		driver.Close();
+	},
+											   0);
+	GetApplication()->Run(&driver);
+	Require(failure.empty(), failure);
+	Require(completed, "Real-media workflow ended before acceptance completed");
+	report << "STATUS passed\n"
+		   << std::flush;
+}
+}
+void GuiMain() {
+	try {
+		WorkflowSmoke smoke;
+		smoke.Run();
+	}
+	catch (...) {
+		std::ofstream("media-workflow-result.txt", std::ios::app) << "STATUS failed\n"
+																  << Describe(std::current_exception()) << '\n';
+	}
+}
