@@ -24,6 +24,13 @@ class Framerate;
 
 namespace aegisub::gacui {
 
+enum class SubtitleSortKey { Start,
+							 End,
+							 Style,
+							 Actor,
+							 Effect,
+							 Layer };
+
 // Offsets in the committed editor text, measured in UTF-16 code units (GacUI
 // wchar positions), not UTF-8 bytes. ASS line breaks are the two characters \N.
 struct SubtitleTextSelection {
@@ -126,6 +133,14 @@ class SubtitleDocument {
 	// requires an active row; delete requires a nonempty row selection.
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
+	bool DuplicateSelectedLines();
+	// Reorders preserve active/selected identities and the text bookmark. A
+	// selected-only sort sorts each contiguous selected block independently.
+	// Live reorders also preserve the Shift-selection anchor. Undo/Redo retain
+	// the existing history bookmark's active-row anchor fallback.
+	// No-op reorders leave history, dirty state and revision unchanged.
+	bool MoveSelectedLines(bool up);
+	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

@@ -104,24 +104,7 @@ wxDataFormat dialogue_folding_clipboard_format() {
 	return format;
 }
 
-struct CopiedFoldGroup {
-	size_t start;
-	size_t end;
-	bool collapsed;
-};
-
-std::vector<CopiedFoldGroup> copied_fold_groups(AssFile& ass, std::vector<AssDialogue *> const& selection) {
-	std::vector<CopiedFoldGroup> result;
-	for (auto const& group : ass.Folding().Groups()) {
-		auto first = std::ranges::lower_bound(selection, group.start, {}, &AssDialogue::Row);
-		int length = group.end - group.start + 1;
-		if (first == selection.end() || (*first)->Row != group.start || selection.end() - first < length || (*(first + length - 1))->Row != group.end)
-			continue;
-		auto start = static_cast<size_t>(first - selection.begin());
-		result.push_back({.start = start, .end = start + static_cast<size_t>(length) - 1, .collapsed = group.collapsed});
-	}
-	return result;
-}
+using aegisub::subtitle_editor_ops::CopiedFoldGroup;
 
 std::string serialize_copied_fold_groups(std::vector<CopiedFoldGroup> const& groups) {
 	std::ostringstream stream;
@@ -1733,7 +1716,7 @@ static void copy_lines(agi::Context *c) {
 	set_dialogue_clipboard(
 		agi::util::strings::join(text_lines, "\r\n"),
 		agi::util::strings::join(exact_lines, "\r\n"),
-		serialize_copied_fold_groups(copied_fold_groups(*core.ass, selection)));
+		serialize_copied_fold_groups(aegisub::subtitle_editor_ops::CaptureCopiedFoldGroups(*core.ass, selection)));
 }
 
 static void delete_lines(agi::Context *c, std::string const& commit_message) {
@@ -1796,75 +1779,40 @@ struct edit_line_delete final : public validate_sel_nonempty {
 
 static void duplicate_lines(agi::Context *c, int shift) {
 	auto core = c->GetCore();
-	auto groups = copied_fold_groups(*core.ass, core.selectionController->GetSortedSelection());
-	std::vector<AssDialogue *> copies;
-	auto const& sel = core.selectionController->GetSelectedSet();
-	auto in_selection = [&](AssDialogue const& d) { return sel.count(const_cast<AssDialogue *>(&d)); };
+	std::function<void(AssDialogue&, AssDialogue&)> adjust_timing;
+	if (shift) {
+		adjust_timing = [core, shift](AssDialogue& old_diag, AssDialogue& new_diag) {
+			int cur_frame = core.videoController->GetFrameN();
+			int old_start = core.videoController->FrameAtTime(new_diag.Start, agi::vfr::START);
+			int old_end = core.videoController->FrameAtTime(new_diag.End, agi::vfr::END);
 
-	Selection new_sel;
-	AssDialogue *new_active = nullptr;
-
-	auto start = core.ass->Events.begin();
-	auto end = core.ass->Events.end();
-	while (start != end) {
-		// Find the first line in the selection
-		start = std::find_if(start, end, in_selection);
-		if (start == end) break;
-
-		// And the last line in this contiguous selection
-		auto insert_pos = std::find_if_not(start, end, in_selection);
-		auto last = std::prev(insert_pos);
-
-		// Duplicate each of the selected lines, inserting them in a block
-		// after the selected block
-		do {
-			auto old_diag = &*start;
-			auto new_diag = new AssDialogue(*old_diag);
-			SubtitleGridFolding::StripMarkers(*core.ass, *new_diag);
-			copies.push_back(new_diag);
-
-			core.ass->Events.insert(insert_pos, *new_diag);
-			new_sel.insert(new_diag);
-			if (!new_active)
-				new_active = new_diag;
-
-			if (shift) {
-				int cur_frame = core.videoController->GetFrameN();
-				int old_start = core.videoController->FrameAtTime(new_diag->Start, agi::vfr::START);
-				int old_end = core.videoController->FrameAtTime(new_diag->End, agi::vfr::END);
-
-				// If the current frame isn't within the range of the line then
-				// splitting doesn't make any sense, so instead just duplicate
-				// the line and set the new one to just this frame
-				if (cur_frame < old_start || cur_frame > old_end) {
-					new_diag->Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::START);
-					new_diag->End = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
-				}
-				/// @todo This does dumb things when old_start == old_end
-				else if (shift < 0) {
-					old_diag->End = core.videoController->TimeAtFrame(cur_frame - 1, agi::vfr::END);
-					new_diag->Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::START);
-				}
-				else {
-					old_diag->End = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
-					new_diag->Start = core.videoController->TimeAtFrame(cur_frame + 1, agi::vfr::START);
-				}
-
-				/// @todo also split \t and \move?
+			// If the current frame isn't within the range of the line then
+			// splitting doesn't make any sense, so instead just duplicate
+			// the line and set the new one to just this frame.
+			if (cur_frame < old_start || cur_frame > old_end) {
+				new_diag.Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::START);
+				new_diag.End = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
 			}
-		} while (start++ != last);
-
-		// Skip over the lines we just made
-		start = insert_pos;
+			/// @todo This does dumb things when old_start == old_end
+			else if (shift < 0) {
+				old_diag.End = core.videoController->TimeAtFrame(cur_frame - 1, agi::vfr::END);
+				new_diag.Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::START);
+			}
+			else {
+				old_diag.End = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
+				new_diag.Start = core.videoController->TimeAtFrame(cur_frame + 1, agi::vfr::START);
+			}
+			/// @todo also split \t and \move?
+		};
 	}
-
-	if (new_sel.empty()) return;
-	for (auto const& group : groups)
-		SubtitleGridFolding::AddCopiedGroup(*core.ass, *copies[group.start], *copies[group.end], group.collapsed);
+	auto duplicated = aegisub::subtitle_editor_ops::DuplicateLines(*core.ass, core.selectionController->GetSelectedSet(), adjust_timing);
+	if (duplicated.ordered_lines.empty())
+		return;
+	Selection new_sel(duplicated.ordered_lines.begin(), duplicated.ordered_lines.end());
 
 	core.ass->Commit(from_wx(shift ? _("split") : _("duplicate lines")), AssFile::COMMIT_DIAG_ADDREM);
 
-	core.selectionController->SetSelectionAndActive(std::move(new_sel), new_active);
+	core.selectionController->SetSelectionAndActive(std::move(new_sel), duplicated.active_line);
 }
 
 struct edit_line_duplicate final : public validate_sel_nonempty {

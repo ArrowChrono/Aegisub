@@ -3,10 +3,15 @@
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/subtitle_editor_ops.h"
+#include "../../src/subtitle_grid_folding.h"
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <set>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -44,6 +49,15 @@ struct DeleteFixture {
 		for (auto& line : file.Events)
 			rows.push_back(&line);
 		return rows;
+	}
+
+	[[nodiscard]] std::vector<std::string> Values(AssDialogue const& line, std::string const& key) const {
+		std::vector<std::string> values;
+		for (auto const& entry : file.GetExtradata(line.ExtradataIds.get())) {
+			if (entry.key == key)
+				values.push_back(entry.value);
+		}
+		return values;
 	}
 };
 }
@@ -232,4 +246,218 @@ TEST(subtitle_editor_ops, delete_retains_rows_through_commit_and_selection_callb
 	};
 	selection_changed(result.active_line);
 	EXPECT_EQ((std::vector<std::string>{"commit", "selection"}), callbacks);
+}
+
+TEST(subtitle_editor_ops, duplicate_inserts_copies_after_each_selected_run_in_event_order) {
+	DeleteFixture fixture;
+	auto *a = fixture.AddLine("A", 0, 1000);
+	auto *b = fixture.AddLine("B", 1000, 2000);
+	auto *c = fixture.AddLine("C", 2000, 3000);
+	auto *d = fixture.AddLine("D", 3000, 4000);
+	auto *e = fixture.AddLine("E", 4000, 5000);
+	auto *f = fixture.AddLine("F", 5000, 6000);
+	int commits = 0;
+	auto observer = agi::signal::Connection(fixture.file.AddCommitListener([&](int, AssDialogue const *) { ++commits; }));
+
+	auto result = aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, {e, c, b});
+
+	ASSERT_EQ(3U, result.ordered_lines.size());
+	auto const& copies = result.ordered_lines;
+	EXPECT_EQ((std::vector<AssDialogue *>{a, b, c, copies[0], copies[1], d, e, copies[2], f}), fixture.Rows());
+	EXPECT_EQ(copies[0], result.active_line);
+	EXPECT_EQ("B", copies[0]->Text.get());
+	EXPECT_EQ("C", copies[1]->Text.get());
+	EXPECT_EQ("E", copies[2]->Text.get());
+	std::set<int> ids;
+	for (auto const& line : fixture.file.Events)
+		EXPECT_TRUE(ids.insert(line.Id).second) << "duplicate line ID " << line.Id;
+	EXPECT_EQ(9U, ids.size());
+	EXPECT_EQ(0, commits);
+}
+
+TEST(subtitle_editor_ops, duplicate_preserves_exact_dialogue_fields_and_unrelated_extradata) {
+	DeleteFixture fixture;
+	auto *original = fixture.AddLine("{\\pos(12,34)}字幕\\N second line", 1234, 5678);
+	original->Comment = true;
+	original->Layer = 7;
+	original->Margin = {11, 22, 33};
+	original->Style = "Alt Style";
+	original->Actor = "Speaker";
+	original->Effect = "scroll up;20;30";
+	auto first_id = fixture.file.AddExtradata("other", "one");
+	auto second_id = fixture.file.AddExtradata("owner", "two");
+	original->ExtradataIds = std::vector<uint32_t>{first_id, second_id};
+
+	auto result = aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, {original});
+
+	ASSERT_EQ(1U, result.ordered_lines.size());
+	auto *copy = result.ordered_lines.front();
+	EXPECT_EQ((std::vector<AssDialogue *>{original, copy}), fixture.Rows());
+	EXPECT_NE(original->Id, copy->Id);
+	EXPECT_EQ(copy, result.active_line);
+	for (auto const *line : {original, copy}) {
+		EXPECT_TRUE(line->Comment);
+		EXPECT_EQ(7, line->Layer);
+		EXPECT_EQ((std::array<int, 3>{11, 22, 33}), line->Margin);
+		EXPECT_EQ(1234, line->Start.GetMillisecond());
+		EXPECT_EQ(5678, line->End.GetMillisecond());
+		EXPECT_EQ("Alt Style", line->Style.get());
+		EXPECT_EQ("Speaker", line->Actor.get());
+		EXPECT_EQ("scroll up;20;30", line->Effect.get());
+		EXPECT_EQ("{\\pos(12,34)}字幕\\N second line", line->Text.get());
+		EXPECT_EQ((std::vector<uint32_t>{first_id, second_id}), line->ExtradataIds.get());
+	}
+}
+
+TEST(subtitle_editor_ops, duplicate_complete_fold_groups_have_fresh_ids_and_original_collapsed_states) {
+	DeleteFixture fixture;
+	for (int row = 0; row < 8; ++row)
+		fixture.AddLine("row " + std::to_string(row), row * 1000, (row + 1) * 1000);
+	fixture.file.Commit("setup", AssFile::COMMIT_DIAG_ADDREM);
+	auto rows = fixture.Rows();
+	rows[0]->ExtradataIds = std::vector<uint32_t>{fixture.file.AddExtradata("other", "retained")};
+	auto& folding = fixture.file.Folding();
+	ASSERT_TRUE(folding.Create(fixture.file, 0, 2, true));
+	ASSERT_TRUE(folding.Create(fixture.file, 5, 6, false));
+	ASSERT_EQ(2U, folding.Groups().size());
+	auto first_id = folding.Groups()[0].id;
+	auto second_id = folding.Groups()[1].id;
+
+	auto groups = aegisub::subtitle_editor_ops::CaptureCopiedFoldGroups(fixture.file, {rows[0], rows[1], rows[2], rows[5], rows[6]});
+	ASSERT_EQ(2U, groups.size());
+	EXPECT_EQ(0U, groups[0].start);
+	EXPECT_EQ(2U, groups[0].end);
+	EXPECT_TRUE(groups[0].collapsed);
+	EXPECT_EQ(3U, groups[1].start);
+	EXPECT_EQ(4U, groups[1].end);
+	EXPECT_FALSE(groups[1].collapsed);
+
+	auto result = aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, {rows[0], rows[1], rows[2], rows[5], rows[6]});
+	ASSERT_EQ(5U, result.ordered_lines.size());
+	fixture.file.Commit("duplicate fold groups", AssFile::COMMIT_DIAG_ADDREM);
+
+	auto const& duplicated = folding.Groups();
+	ASSERT_EQ(4U, duplicated.size());
+	EXPECT_EQ(first_id, duplicated[0].id);
+	EXPECT_EQ(0, duplicated[0].start);
+	EXPECT_EQ(2, duplicated[0].end);
+	EXPECT_EQ(3, duplicated[1].start);
+	EXPECT_EQ(5, duplicated[1].end);
+	EXPECT_TRUE(duplicated[0].collapsed);
+	EXPECT_TRUE(duplicated[1].collapsed);
+	EXPECT_EQ(second_id, duplicated[2].id);
+	EXPECT_EQ(8, duplicated[2].start);
+	EXPECT_EQ(9, duplicated[2].end);
+	EXPECT_EQ(10, duplicated[3].start);
+	EXPECT_EQ(11, duplicated[3].end);
+	EXPECT_FALSE(duplicated[2].collapsed);
+	EXPECT_FALSE(duplicated[3].collapsed);
+	EXPECT_EQ(4U, (std::set<uint64_t>{duplicated[0].id, duplicated[1].id, duplicated[2].id, duplicated[3].id}).size());
+	EXPECT_EQ(std::vector<std::string>{"retained"}, fixture.Values(*result.ordered_lines[0], "other"));
+	EXPECT_EQ(-1, folding.SourceToDisplay(result.ordered_lines[1]->Row));
+	EXPECT_GE(folding.SourceToDisplay(result.ordered_lines[4]->Row), 0);
+}
+
+TEST(subtitle_editor_ops, duplicate_partial_fold_selection_strips_boundaries_but_keeps_other_data) {
+	DeleteFixture fixture;
+	auto *first = fixture.AddLine("first", 0, 1000);
+	fixture.AddLine("middle", 1000, 2000);
+	auto *last = fixture.AddLine("last", 2000, 3000);
+	fixture.file.Commit("setup", AssFile::COMMIT_DIAG_ADDREM);
+	first->ExtradataIds = std::vector<uint32_t>{fixture.file.AddExtradata("other", "retained")};
+	ASSERT_TRUE(fixture.file.Folding().Create(fixture.file, 0, 2));
+	EXPECT_TRUE(aegisub::subtitle_editor_ops::CaptureCopiedFoldGroups(fixture.file, {first, last}).empty());
+
+	auto result = aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, {first, last});
+
+	ASSERT_EQ(2U, result.ordered_lines.size());
+	EXPECT_TRUE(fixture.Values(*result.ordered_lines[0], "_aegi_folddata").empty());
+	EXPECT_TRUE(fixture.Values(*result.ordered_lines[1], "_aegi_folddata").empty());
+	EXPECT_EQ(std::vector<std::string>{"retained"}, fixture.Values(*result.ordered_lines[0], "other"));
+	fixture.file.Commit("duplicate partial fold", AssFile::COMMIT_DIAG_ADDREM);
+	ASSERT_EQ(1U, fixture.file.Folding().Groups().size());
+}
+
+TEST(subtitle_editor_ops, duplicate_no_matching_lines_does_not_mutate_or_call_timing_adjustment) {
+	DeleteFixture fixture;
+	auto *first = fixture.AddLine("first", 1234, 2345);
+	auto *second = fixture.AddLine("second", 3456, 4567);
+	first->ExtradataIds = std::vector<uint32_t>{fixture.file.AddExtradata("other", "retained")};
+	AssDialogue unrelated;
+	int callbacks = 0;
+	auto adjust_timing = [&](AssDialogue&, AssDialogue&) { ++callbacks; };
+	for (auto const& selected : {std::set<AssDialogue *>{}, std::set<AssDialogue *>{&unrelated}}) {
+		auto result = aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, selected, adjust_timing);
+		EXPECT_TRUE(result.ordered_lines.empty());
+		EXPECT_EQ(nullptr, result.active_line);
+		EXPECT_EQ((std::vector<AssDialogue *>{first, second}), fixture.Rows());
+		EXPECT_EQ(1234, first->Start.GetMillisecond());
+		EXPECT_EQ(4567, second->End.GetMillisecond());
+		EXPECT_EQ(std::vector<std::string>{"retained"}, fixture.Values(*first, "other"));
+		EXPECT_EQ(1U, fixture.file.Extradata.size());
+	}
+	AssFile empty;
+	auto result = aegisub::subtitle_editor_ops::DuplicateLines(empty, {}, adjust_timing);
+	EXPECT_TRUE(empty.Events.empty());
+	EXPECT_TRUE(result.ordered_lines.empty());
+	EXPECT_EQ(nullptr, result.active_line);
+	EXPECT_EQ(0, callbacks);
+}
+
+TEST(subtitle_editor_ops, duplicate_timing_callback_receives_inserted_copy_and_original_in_event_order) {
+	DeleteFixture fixture;
+	auto *first = fixture.AddLine("first", 1234, 2234);
+	auto *middle = fixture.AddLine("middle", 3000, 4000);
+	auto *last = fixture.AddLine("last", 5234, 6234);
+	std::vector<AssDialogue *> visited_originals;
+	std::vector<AssDialogue *> visited_copies;
+
+	auto result = aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, {last, first}, [&](AssDialogue& original, AssDialogue& copy) {
+		EXPECT_TRUE(original.is_linked());
+		EXPECT_TRUE(copy.is_linked());
+		EXPECT_NE(original.Id, copy.Id);
+		EXPECT_EQ(original.Start, copy.Start);
+		EXPECT_EQ(original.End, copy.End);
+		visited_originals.push_back(&original);
+		visited_copies.push_back(&copy);
+		original.End = original.Start.GetMillisecond() + 250;
+		copy.Start = original.End;
+	});
+
+	ASSERT_EQ(2U, result.ordered_lines.size());
+	EXPECT_EQ((std::vector<AssDialogue *>{first, last}), visited_originals);
+	EXPECT_EQ(result.ordered_lines, visited_copies);
+	ASSERT_EQ(2U, visited_copies.size());
+	EXPECT_EQ((std::vector<AssDialogue *>{first, visited_copies[0], middle, last, visited_copies[1]}), fixture.Rows());
+	EXPECT_EQ(1484, first->End.GetMillisecond());
+	EXPECT_EQ(1484, visited_copies[0]->Start.GetMillisecond());
+	EXPECT_EQ(2234, visited_copies[0]->End.GetMillisecond());
+	EXPECT_EQ(5484, last->End.GetMillisecond());
+	EXPECT_EQ(5484, visited_copies[1]->Start.GetMillisecond());
+	EXPECT_EQ(6234, visited_copies[1]->End.GetMillisecond());
+	EXPECT_EQ(3000, middle->Start.GetMillisecond());
+	EXPECT_EQ(4000, middle->End.GetMillisecond());
+}
+
+TEST(subtitle_editor_ops, duplicate_propagates_callback_failure_with_inserted_copy_still_owned) {
+	DeleteFixture fixture;
+	auto *first = fixture.AddLine("first", 0, 1000);
+	auto *second = fixture.AddLine("second", 1000, 2000);
+	auto *after = fixture.AddLine("after", 2000, 3000);
+	AssDialogue *inserted = nullptr;
+	int callbacks = 0;
+
+	EXPECT_THROW(static_cast<void>(aegisub::subtitle_editor_ops::DuplicateLines(fixture.file, {first, second}, [&](AssDialogue&, AssDialogue& copy) {
+					 ++callbacks;
+					 inserted = &copy;
+					 throw std::runtime_error("timing adjustment failed");
+				 })),
+				 std::runtime_error);
+
+	ASSERT_NE(nullptr, inserted);
+	EXPECT_EQ(1, callbacks);
+	EXPECT_EQ((std::vector<AssDialogue *>{first, second, inserted, after}), fixture.Rows());
+	EXPECT_TRUE(inserted->is_linked());
+	EXPECT_EQ("first", inserted->Text.get());
+	EXPECT_EQ(1000, inserted->End.GetMillisecond());
 }

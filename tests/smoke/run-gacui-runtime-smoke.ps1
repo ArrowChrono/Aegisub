@@ -192,6 +192,11 @@ try {
         'PASS DocumentNewGuardsCancelInvalidSaveAndRetainsMedia',
         'PASS DocumentNewFailedSaveRetainsAppliedHistoryAndExternalFile',
         'PASS DocumentNewSuccessfulSaveAndDiscardStartFreshHistory',
+        'PASS DocumentDuplicateUsesFreshRunCopiesAndSharedHistory',
+        'PASS DocumentMovePreservesIdentityBookmarksAndBoundaryNoOps',
+        'PASS DocumentSortUsesStableKeysAndSelectedRunScope',
+        'PASS DocumentRowsMenuRoutesCommandsAndPreservesDraftGuards',
+        'PASS DocumentReorderRefreshesNativeCellsAndLiveOverlay',
         'STATUS passed'
     ) } elseif ($Suite -eq 'waveform') { @(
         'PASS WaveformSessionUsesSharedSummariesForRealPcmSignals',

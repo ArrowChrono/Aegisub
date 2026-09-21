@@ -1,7 +1,13 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_io_core.h"
 #include "ass_style.h"
+#include "subtitle_grid_folding.h"
 #include "include/aegisub/audio_player.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
@@ -16,7 +22,10 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/vfr.h>
 #include <GacUI.h>
+#include <GacUI.Windows.h>
+#undef GetMessage
 
 #include <algorithm>
 #include <array>
@@ -202,6 +211,75 @@ Dialogue: 2,0:00:01.00,0:00:02.00,StyleA,First,11,12,13,,)"
 			  << luma << chroma;
 	Require(static_cast<bool>(video), "Cannot create document-operations video");
 }
+
+constexpr std::array SortKeys{SubtitleSortKey::Start, SubtitleSortKey::End, SubtitleSortKey::Style, SubtitleSortKey::Actor, SubtitleSortKey::Effect, SubtitleSortKey::Layer};
+constexpr std::array<std::array<int, 6>, 6> SortedAll{{{1, 4, 3, 0, 2, 5}, {2, 5, 1, 4, 0, 3}, {2, 4, 0, 3, 1, 5}, {1, 5, 2, 3, 0, 4}, {2, 5, 0, 3, 1, 4}, {3, 5, 1, 4, 0, 2}}};
+constexpr std::array<std::array<int, 6>, 6> SortedRuns{{{1, 0, 2, 4, 3, 5}, {1, 0, 2, 5, 4, 3}, {0, 1, 2, 4, 3, 5}, {1, 0, 2, 5, 3, 4}, {0, 1, 2, 5, 3, 4}, {1, 0, 2, 3, 5, 4}}};
+
+void RowOrderFixtures() {
+	auto fixture = ReadBytes("document.ass");
+	auto header = fixture.substr(0, fixture.find("[Events]"));
+	header += "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+	std::ofstream order("row-order.ass", std::ios::binary);
+	order << header;
+	constexpr std::array starts{3000, 1000, 3000, 2000, 1000, 4000};
+	constexpr std::array ends{8000, 6000, 5000, 8000, 7000, 5000};
+	constexpr std::array layers{2, 1, 2, 0, 1, 0};
+	constexpr std::array styles{"StyleA", "StyleB", "Default", "StyleA", "Default", "StyleB"};
+	constexpr std::array actors{"C", "A", "B", "B", "C", "A"};
+	constexpr std::array effects{"Y", "Z", "X", "Y", "Z", "X"};
+	for (std::size_t row = 0; row < starts.size(); ++row)
+		order << "Dialogue: " << layers[row] << ',' << agi::Time(starts[row]).GetAssFormatted() << ',' << agi::Time(ends[row]).GetAssFormatted() << ',' << styles[row] << ',' << actors[row] << ",0,0,0," << effects[row] << ",order-" << row << '\n';
+	Require(static_cast<bool>(order), "Cannot write row-order comparator fixture");
+	order.close();
+	auto folded = ReadAssFileForCore("row-order.ass", "UTF-8");
+	auto data = folded.AddExtradata("row-order.test", "keep payload");
+	folded.Events.front().ExtradataIds = std::vector<uint32_t>{data};
+	Require(folded.Folding().Create(folded, 0, 1, true), "Cannot prepare complete fold for duplication");
+	AssWriteOptions options;
+	options.write_extradata = true;
+	WriteAssFileForCore(&folded, "row-order-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
+	std::ofstream overlay("row-order-overlay.ass", std::ios::binary);
+	overlay << header
+			<< "Dialogue: 0,0:00:01.00,0:00:06.00,Default,Zulu,0,0,0,,{\\an7\\pos(40,40)\\bord0\\shad0\\1c&H0000FF&\\p1}m 0 0 l 80 0 80 60 0 60\n"
+			<< "Dialogue: 0,0:00:01.00,0:00:06.00,Default,Alpha,0,0,0,,{\\an7\\pos(40,40)\\bord0\\shad0\\1c&HFF0000&\\p1}m 0 0 l 80 0 80 60 0 60\n";
+	Require(static_cast<bool>(overlay), "Cannot write order-sensitive vector subtitle fixture");
+}
+
+std::vector<LineState> Reordered(std::vector<LineState> const& original, std::array<int, 6> const& order) {
+	std::vector<LineState> result;
+	result.reserve(order.size());
+	for (int row : order)
+		result.push_back(original.at(static_cast<std::size_t>(row)));
+	return result;
+}
+
+void SelectRows(SubtitleDocument& document, std::vector<int> const& selected, int active) {
+	document.SelectMouse(selected.front());
+	for (std::size_t row = 1; row < selected.size(); ++row)
+		document.SelectMouse(selected[row], {.ctrl = true});
+	document.SelectMouse(active, {.alt = true});
+}
+
+void DrainPopupCloses(GuiToolstripButton *button) {
+	auto *menu = button->GetToolstripSubMenu();
+	if (!menu)
+		return;
+	if (auto *native = menu->GetNativeWindow()) {
+		auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+		MSG message{};
+		// GacUI Hide(true) posts WM_CLOSE. This smoke intentionally holds the
+		// main callback, so dispatch only that owned popup's queued close work;
+		// never pump unrelated mouse/keyboard input or activate another window.
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Popup close messages exceeded their finite dispatch bound");
+	}
+	for (auto *item : menu->GetToolstripItems()) {
+		if (auto *child = dynamic_cast<GuiToolstripButton *>(item))
+			DrainPopupCloses(child);
+	}
+}
 class MainQueue {
 	std::mutex mutex;
 	std::condition_variable changed;
@@ -273,14 +351,43 @@ class DocumentOpsSmoke {
 		button->Clicked.Execute(event);
 	}
 	void Click(EditorAction action) { Click(workspace->Editor().GetButton(action)); }
-	void Select(int row, bool ctrl = false, bool shift = false) {
+	void Select(int row, bool ctrl = false, bool shift = false, bool alt = false) {
 		auto *grid = workspace->Editor().GetGrid();
 		GuiItemMouseEventArgs event(grid->GetBoundsComposition());
 		event.itemIndex = row;
 		event.left = true;
 		event.ctrl = ctrl;
 		event.shift = shift;
+		event.alt = alt;
 		grid->ItemLeftButtonDown.Execute(event);
+	}
+	void OpenRowsMenu() {
+		auto *button = workspace->Editor().GetRowsMenuButton();
+		Require(button->GetEnabled(), "Rows popup is disabled unexpectedly");
+		button->SetSubMenuOpening(true);
+		button->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
+		Require(button->GetSubMenuOpening() && button->GetToolstripSubMenu()->GetOpening() && button->GetToolstripSubMenu()->GetNativeWindow(), "Rows action did not create/open its actual native popup");
+	}
+	void RowMenu(EditorAction action) {
+		OpenRowsMenu();
+		Click(action);
+		workspace->Editor().GetRowsMenuButton()->SetSubMenuOpening(false);
+		DrainPopupCloses(workspace->Editor().GetRowsMenuButton());
+	}
+	void SortMenu(SubtitleSortKey key, bool selected_only) {
+		OpenRowsMenu();
+		auto *root = workspace->Editor().GetRowsMenuButton();
+		auto& children = root->GetToolstripSubMenu()->GetToolstripItems();
+		Require(children.Count() == 5, "Rows popup has an unexpected command hierarchy");
+		auto *parent = dynamic_cast<GuiToolstripButton *>(children[selected_only ? 4 : 3]);
+		Require(parent && parent->GetEnabled() && parent->GetText() == (selected_only ? L"Sort selected blocks" : L"Sort all lines"), "Sort scope is wired to the wrong actual submenu");
+		parent->SetSubMenuOpening(true);
+		parent->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
+		auto *command = workspace->Editor().GetSortButton(key, selected_only);
+		Require(parent->GetSubMenuOpening() && parent->GetToolstripSubMenu()->GetOpening() && parent->GetToolstripSubMenu()->GetToolstripItems().Count() == 6 && parent->GetToolstripSubMenu()->GetToolstripItems()[static_cast<vl::vint>(key)] == command, "Sort command accessor does not identify its visible native menu item");
+		Click(command);
+		root->SetSubMenuOpening(false);
+		DrainPopupCloses(root);
 	}
 	void WaitFrame(std::uint64_t before, int frame) {
 		queue.Until([&] {
@@ -333,7 +440,7 @@ class DocumentOpsSmoke {
 		if (scrolled)
 			Require(state.first_visible_row > 0, "Virtual-grid structural check unexpectedly returned to the beginning");
 	}
-	void OpenDocument(agi::fs::path const& path) {
+	void OpenDocument(agi::fs::path const& path, int first_frame = 25) {
 		if (document.IsModified() || workspace->Editor().HasDraft())
 			dialogs->decisions.push_back(agi::InteractionResult::No);
 		dialogs->open_path = path;
@@ -342,7 +449,7 @@ class DocumentOpsSmoke {
 		queue.Until([&] { return !loader.IsLoading(); });
 		Require(document.Path() == path && !workspace->Editor().HasDraft(), "Actual editor did not replace the requested document");
 		if (workspace->Video().Snapshot().loaded)
-			WaitFrame(before, 25);
+			WaitFrame(before, first_frame);
 	}
 	void SetDraft(std::string const& body) {
 		auto *control = workspace->Editor().GetTextEditor();
@@ -360,6 +467,11 @@ class DocumentOpsSmoke {
 	void NewGuards();
 	void NewSaveFailure();
 	void NewSaveAndDiscard();
+	void ModelDuplicate();
+	void ModelMove();
+	void ModelSort();
+	void RowMenuAndGuards();
+	void ReorderMedia();
 
 	public:
 	~DocumentOpsSmoke() {
@@ -488,6 +600,7 @@ void DocumentOpsSmoke::OpenWorkspace() {
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
 	Require(workspace->Editor().GetButton(EditorAction::New)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::InsertBefore)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::InsertAfter)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::Delete)->GetEnabled(), "Absent-document structural button states are wrong");
+	Require(!workspace->Editor().GetRowsMenuButton()->GetEnabled(), "Absent document left Rows menu available");
 	OpenDocument("document.ass");
 	dialogs->open_path = "document.y4m";
 	Click(workspace->Video().GetButton(VideoAction::Open));
@@ -562,6 +675,7 @@ void DocumentOpsSmoke::LiveStructural() {
 	window->ForceCalculateSizeImmediately();
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	std::vector<GuiControl *> controls{workspace->Editor().GetStartEditor(), workspace->Editor().GetEndEditor(), workspace->Editor().GetTextEditor(), workspace->Editor().GetGrid()};
+	controls.push_back(workspace->Editor().GetRowsMenuButton());
 	for (auto action : {EditorAction::Open, EditorAction::Save, EditorAction::SaveAs, EditorAction::Undo, EditorAction::Redo, EditorAction::Apply, EditorAction::Discard, EditorAction::CancelLoad, EditorAction::SnapStart, EditorAction::SnapEnd, EditorAction::New, EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
 		controls.push_back(workspace->Editor().GetButton(action));
 	auto client = window->GetContainerComposition()->GetGlobalBounds();
@@ -762,6 +876,283 @@ void DocumentOpsSmoke::NewSaveAndDiscard() {
 	Require(key.handled && document.ActiveLine()->Id != id && document.Path().empty() && workspace->Video().Snapshot().loaded && workspace->Audio().Snapshot().loaded, "Routed Ctrl+N failed to invoke New without replacing media");
 	Pass("DocumentNewSuccessfulSaveAndDiscardStartFreshHistory");
 }
+void DocumentOpsSmoke::ModelDuplicate() {
+	SubtitleDocument model;
+	Require(!model.DuplicateSelectedLines() && model.Revision() == 0, "No-document duplication created history");
+	model.Load("row-order-fold.ass");
+	auto original = Lines(model);
+	SelectRows(model, {0, 1, 4}, 5);
+	SubtitleTextSelection caret{.insertion_point = 5, .selection_start = 1, .selection_end = 5};
+	model.SetTextSelection(caret);
+	auto revision = model.Revision();
+	Require(model.DuplicateSelectedLines() && model.Revision() == revision + 1 && model.RowCount() == 9, "Discontiguous duplication did not create one transaction");
+	auto after = Lines(model);
+	constexpr std::array originals{0, 1, 4, 5, 6, 8};
+	for (std::size_t i = 0; i < original.size(); ++i)
+		Require(after[originals[i]] == original[i], "Duplicate changed an original row or placed copies before the selected run");
+	constexpr std::array copy_rows{2, 3, 7};
+	constexpr std::array source_rows{0, 1, 4};
+	for (std::size_t i = 0; i < copy_rows.size(); ++i) {
+		auto copy = after[copy_rows[i]];
+		for (auto const& line : original)
+			Require(copy.id != line.id, "Duplicate reused an original dialogue ID");
+		for (std::size_t j = 0; j < i; ++j)
+			Require(copy.id != after[copy_rows[j]].id, "Separate copies share the same dialogue ID");
+		copy.id = original[source_rows[i]].id;
+		Require(copy == original[source_rows[i]], "Duplicate did not preserve source timing/style/body/metadata fields");
+	}
+	Bookmark(model, 2, {2, 3, 7});
+	AssFile inspected(*model.ReadOnlyFile());
+	auto const& groups = inspected.Folding().Groups();
+	Require(groups.size() == 2 && groups[0].start == 0 && groups[0].end == 1 && groups[1].start == 2 && groups[1].end == 3 && groups[0].id != groups[1].id && groups[0].collapsed && groups[1].collapsed, "Complete duplicated fold did not retain distinct boundaries/collapsed state");
+	for (int index : {0, 2}) {
+		auto row = model.ReadOnlyFile()->Events.begin();
+		std::advance(row, index);
+		auto extra = model.ReadOnlyFile()->GetExtradata(row->ExtradataIds.get());
+		Require(std::ranges::any_of(extra, [](auto const& entry) { return entry.key == "row-order.test" && entry.value == "keep payload"; }), "Duplicate stripped unrelated per-line extradata");
+	}
+	model.SaveAs("duplicated-order.ass");
+	Require(model.Undo() && Lines(model) == original && model.IsModified() && !model.CanUndo(), "Duplicate Undo did not restore all originals in one step");
+	Bookmark(model, 5, {0, 1, 4}, caret);
+	Require(model.Redo() && Lines(model) == after && !model.IsModified(), "Duplicate Redo lost fresh IDs or the saved checkpoint");
+	Bookmark(model, 2, {2, 3, 7});
+	Pass("DocumentDuplicateUsesFreshRunCopiesAndSharedHistory");
+}
+void DocumentOpsSmoke::ModelMove() {
+	for (bool up : {true, false}) {
+		SubtitleDocument model;
+		model.Load("row-order.ass");
+		auto original = Lines(model);
+		SelectRows(model, {0, 2, 3, 5}, 4);
+		SubtitleTextSelection caret{.insertion_point = 5, .selection_start = 1, .selection_end = 5};
+		model.SetTextSelection(caret);
+		auto revision = model.Revision();
+		int content = 0, active = 0;
+		agi::signal::Connection content_connection = model.AddContentChangedListener([&] { ++content; });
+		agi::signal::Connection active_connection = model.AddActiveLineChangedListener([&] { ++active; });
+		std::array<int, 6> order = up ? std::array{0, 2, 3, 1, 5, 4} : std::array{1, 0, 4, 2, 3, 5};
+		auto expected = Reordered(original, order);
+		Require(model.MoveSelectedLines(up) && Lines(model) == expected && model.Revision() == revision + 1 && content == 1 && active == 0, "Move did not preserve shared one-row/boundary-run semantics and active identity");
+		Bookmark(model, up ? 5 : 2, up ? std::vector<int>{0, 1, 2, 4} : std::vector<int>{1, 3, 4, 5}, caret);
+		Require(model.Undo() && Lines(model) == original && !model.IsModified() && !model.CanUndo(), "Move Undo did not restore original identity order once");
+		Bookmark(model, 4, {0, 2, 3, 5}, caret);
+		Require(model.Redo() && Lines(model) == expected, "Move Redo changed row IDs or fields");
+	}
+	SubtitleDocument boundary;
+	boundary.Load("row-order.ass");
+	for (bool up : {true, false}) {
+		SelectRows(boundary, up ? std::vector<int>{0, 1} : std::vector<int>{4, 5}, up ? 0 : 5);
+		auto original = Lines(boundary);
+		auto revision = boundary.Revision();
+		Require(!boundary.MoveSelectedLines(up) && Lines(boundary) == original && boundary.Revision() == revision && !boundary.CanUndo() && !boundary.IsModified(), "Boundary-only move created history or wrapped selection");
+	}
+	SelectRows(boundary, {0, 1, 2, 3, 4, 5}, 3);
+	auto revision = boundary.Revision();
+	Require(!boundary.MoveSelectedLines(true) && !boundary.MoveSelectedLines(false) && boundary.Revision() == revision, "All-selected move changed order");
+	SubtitleDocument empty;
+	Require(!empty.MoveSelectedLines(true) && !empty.MoveSelectedLines(false), "Absent document accepted row movement");
+	for (bool sort : {false, true}) {
+		SubtitleDocument anchored;
+		anchored.Load("row-order.ass");
+		anchored.SelectMouse(1);
+		anchored.SelectMouse(3, {.shift = true});
+		auto id = anchored.ActiveLine()->Id;
+		SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+		anchored.SetTextSelection(caret);
+		Require(anchored.AnchorRow() == 1 && anchored.ActiveRow() == 3, "Live-anchor fixture did not retain a distinct Shift anchor");
+		Require(sort ? anchored.SortLines(SubtitleSortKey::End, false) : anchored.MoveSelectedLines(false), "Distinct-anchor reorder was unexpectedly a no-op");
+		Require(anchored.ActiveLine()->Id == id && anchored.AnchorRow() == 2 && anchored.ActiveRow() == (sort ? 5 : 4) && anchored.TextSelection().insertion_point == 4, "Reorder changed live anchor identity or active caret");
+		anchored.SelectMouse(0, {.shift = true});
+		Require(anchored.AnchorRow() == 2 && anchored.ActiveRow() == 0 && anchored.SelectedRows() == std::vector<int>{0, 1, 2}, "Shift selection after reorder followed active row instead of the preserved anchor identity");
+	}
+	Pass("DocumentMovePreservesIdentityBookmarksAndBoundaryNoOps");
+}
+void DocumentOpsSmoke::ModelSort() {
+	for (std::size_t key = 0; key < SortKeys.size(); ++key)
+		for (bool selected_only : {false, true}) {
+			SubtitleDocument model;
+			model.Load("row-order.ass");
+			auto original = Lines(model);
+			SelectRows(model, {0, 1, 3, 4, 5}, selected_only ? 2 : 1);
+			SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+			model.SetTextSelection(caret);
+			auto order = selected_only ? SortedRuns[key] : SortedAll[key];
+			auto expected = Reordered(original, order);
+			auto revision = model.Revision();
+			Require(model.SortLines(SortKeys[key], selected_only) && model.Revision() == revision + 1 && Lines(model) == expected, "Sort key/scope/tie order differs from the independent expected permutation");
+			std::vector<int> selected;
+			int active = -1;
+			for (std::size_t row = 0; row < order.size(); ++row) {
+				if (order[row] != 2)
+					selected.push_back(static_cast<int>(row));
+				if (order[row] == (selected_only ? 2 : 1))
+					active = static_cast<int>(row);
+			}
+			Bookmark(model, active, selected, caret);
+			revision = model.Revision();
+			Require(!model.SortLines(SortKeys[key], selected_only) && Lines(model) == expected && model.Revision() == revision && model.CanUndo() && model.IsModified(), "Already-sorted input changed revision/history/dirty state");
+			Require(model.Undo() && Lines(model) == original && !model.CanUndo() && !model.IsModified(), "One sort Undo did not restore tied-row order and clean checkpoint");
+			Bookmark(model, selected_only ? 2 : 1, {0, 1, 3, 4, 5}, caret);
+			Require(model.Redo() && Lines(model) == expected, "Sort Redo changed stable tied identities");
+		}
+	SubtitleDocument model;
+	model.Load("row-order.ass");
+	SelectRows(model, {0, 2, 4}, 2);
+	auto original = Lines(model);
+	auto revision = model.Revision();
+	for (auto key : SortKeys)
+		Require(!model.SortLines(key, true) && Lines(model) == original && model.Revision() == revision && !model.CanUndo(), "Selected-only singleton runs sorted across gaps or fell back to sort-all");
+	model.Load("empty-document.ass");
+	revision = model.Revision();
+	Require(model.SelectedRows().empty(), "Empty-selection sort fixture has selected rows");
+	for (auto key : SortKeys)
+		Require(!model.SortLines(key, true) && !model.SortLines(key, false) && model.Revision() == revision && !model.CanUndo(), "Empty document/selection sort created history");
+	model.New();
+	revision = model.Revision();
+	for (auto key : SortKeys)
+		Require(!model.SortLines(key, true) && !model.SortLines(key, false) && model.Revision() == revision, "Single-row sort created history");
+	Pass("DocumentSortUsesStableKeysAndSelectedRunScope");
+}
+
+void DocumentOpsSmoke::RowMenuAndGuards() {
+	for (auto key : SortKeys)
+		for (bool selected_only : {false, true})
+			Require(!workspace->Editor().GetSortButton(key, selected_only)->GetEnabled(), "Single-row document enabled a sort submenu item");
+	for (std::size_t key = 0; key < SortKeys.size(); ++key)
+		for (bool selected_only : {false, true}) {
+			OpenDocument("row-order.ass", 75);
+			auto original = Lines(document);
+			Select(0);
+			for (int row : {1, 3, 4, 5})
+				Select(row, true);
+			Select(2, false, false, true);
+			workspace->Editor().GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
+			SortMenu(SortKeys[key], selected_only);
+			auto const& order = selected_only ? SortedRuns[key] : SortedAll[key];
+			auto expected = Reordered(original, order);
+			Require(Lines(document) == expected, "Actual submenu routed the wrong sort key or selected/all scope");
+			std::vector<int> selected;
+			int active = -1;
+			for (std::size_t row = 0; row < order.size(); ++row) {
+				if (order[row] == 2)
+					active = static_cast<int>(row);
+				else
+					selected.push_back(static_cast<int>(row));
+			}
+			Grid(6, active, selected);
+			Require(workspace->Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 1) && workspace->Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 4), "Actual sort lost active text caret");
+			Click(EditorAction::Undo);
+			Grid(6, 2, {0, 1, 3, 4, 5});
+			Require(Lines(document) == original, "Native sort Undo did not restore original cells");
+			Click(EditorAction::Redo);
+			Grid(6, active, selected);
+			Require(Lines(document) == expected, "Native sort Redo did not restore sorted cells");
+		}
+	OpenDocument("many-lines.ass");
+	Select(119);
+	workspace->Editor().GetGrid()->EnsureItemVisible(119);
+	Require(!workspace->Editor().GetButton(EditorAction::MoveDown)->GetEnabled(), "EOF selection can move past the bottom");
+	RowMenu(EditorAction::MoveUp);
+	Grid(120, 118, {118}, true);
+	Require(document.ActiveText() == "row-119", "Move-up menu lost the active row identity");
+	RowMenu(EditorAction::MoveDown);
+	Grid(120, 119, {119}, true);
+	Require(document.ActiveText() == "row-119", "Move-down menu moved the wrong native row");
+	RowMenu(EditorAction::Duplicate);
+	Grid(121, 120, {120}, true);
+	auto duplicate = document.ActiveLine()->Id;
+	Require(document.ActiveText() == "row-119", "Duplicate menu did not retain source text");
+	Click(EditorAction::Undo);
+	Grid(120, 119, {119}, true);
+	Click(EditorAction::Redo);
+	Grid(121, 120, {120}, true);
+	Require(document.ActiveLine()->Id == duplicate, "Menu duplicate Redo created a different copy ID");
+	OpenDocument("document.ass");
+	auto& editor = workspace->Editor();
+	Require(!editor.GetButton(EditorAction::MoveUp)->GetEnabled() && editor.GetButton(EditorAction::MoveDown)->GetEnabled(), "Leading singleton move-menu boundary is wrong");
+	OpenRowsMenu();
+	SetDraft("Row menu must not consume this draft");
+	auto timing_text = editor.GetStartEditor()->GetText();
+	auto revision = document.Revision();
+	auto original = Lines(document);
+	auto pixels = Capture();
+	auto accepted = workspace->Video().DebugAcceptedFrameCount();
+	auto guarded = [&] {
+		DrainPopupCloses(editor.GetRowsMenuButton());
+		for (auto action : {EditorAction::Rows, EditorAction::Duplicate, EditorAction::MoveUp, EditorAction::MoveDown})
+			Require(!editor.GetButton(action)->GetEnabled(), "Draft/loading left a row-order menu action enabled");
+		Require(!editor.GetRowsMenuButton()->GetSubMenuOpening() && !editor.DuplicateSelectedLines() && !editor.MoveSelectedLines(true) && !editor.MoveSelectedLines(false), "Draft/loading did not close/refuse row commands");
+		for (auto key : SortKeys)
+			for (bool selected_only : {false, true}) {
+				Require(!editor.GetSortButton(key, selected_only)->GetEnabled() && !editor.SortLines(key, selected_only), "Draft/loading left a sort menu or direct method available");
+			}
+		Require(Lines(document) == original && document.Revision() == revision && editor.HasDraft() && editor.GetTextEditor()->GetText() == L"Row menu must not consume this draft" && editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7) && editor.GetStartEditor()->GetText() == timing_text, "Blocked Rows operation changed draft/caret or shared history");
+		Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels, "Blocked Rows operation changed committed media pixels");
+	};
+	guarded();
+	editor.GetStartEditor()->SetText(L"invalid timing draft");
+	timing_text = editor.GetStartEditor()->GetText();
+	guarded();
+	dialogs->open_path = "replacement.ass";
+	dialogs->decisions.push_back(agi::InteractionResult::No);
+	Click(EditorAction::Open);
+	Require(loader.IsLoading(), "Rows loading guard has no pending completion");
+	guarded();
+	Click(EditorAction::CancelLoad);
+	loader.CancelAndWait();
+	queue.Until([&] { return !loader.IsLoading(); });
+	guarded();
+	Click(EditorAction::Discard);
+	Pass("DocumentRowsMenuRoutesCommandsAndPreservesDraftGuards");
+}
+void DocumentOpsSmoke::ReorderMedia() {
+	OpenDocument("row-order-overlay.ass");
+	auto generation = workspace->Video().Snapshot().source_generation;
+	auto audio_generation = workspace->Audio().Snapshot().source_generation;
+	auto original = Lines(document);
+	auto blue = Capture();
+	auto colors = [](std::vector<unsigned char> const& pixels) {
+		std::array<int, 2> count{};
+		for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) {
+			if (pixels[i] > 200 && pixels[i + 1] < 10 && pixels[i + 2] < 10)
+				++count[0];
+			if (pixels[i + 2] > 200 && pixels[i + 1] < 10 && pixels[i] < 10)
+				++count[1];
+		}
+		return count;
+	};
+	Require(colors(blue)[1] > 1000 && colors(blue)[0] == 0, "Same-layer vector fixture does not initially show the last blue drawing");
+	auto before = workspace->Video().DebugAcceptedFrameCount();
+	Select(1);
+	WaitFrame(before, 25);
+	before = workspace->Video().DebugAcceptedFrameCount();
+	RowMenu(EditorAction::MoveUp);
+	WaitFrame(before, 25);
+	Grid(2, 0, {0});
+	auto red = Capture();
+	Require(colors(red)[0] > 1000 && colors(red)[1] == 0 && red != blue, "Moving same-layer rows failed to change actual subtitle compositing order");
+	Require(Lines(document) == std::vector<LineState>{original[1], original[0]}, "Media reorder replaced identities instead of moving rows");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	Grid(2, 1, {1});
+	Require(Capture() == blue, "Reorder Undo did not restore exact original overlay pixels");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Redo);
+	WaitFrame(before, 25);
+	Grid(2, 0, {0});
+	Require(Capture() == red, "Reorder Redo did not restore exact reordered overlay pixels");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	before = workspace->Video().DebugAcceptedFrameCount();
+	SortMenu(SubtitleSortKey::Actor, false);
+	WaitFrame(before, 25);
+	Grid(2, 0, {0});
+	Require(Capture() == red && document.ActiveLine()->Id == original[1].id && workspace->Video().Snapshot().source_generation == generation && workspace->Audio().Snapshot().source_generation == audio_generation, "Actor sort did not update live draw order while preserving active/media identities");
+	Pass("DocumentReorderRefreshesNativeCellsAndLiveOverlay");
+}
+
 void DocumentOpsSmoke::Run() {
 	Require(static_cast<bool>(report), "Cannot create document-operations report");
 	Fixtures();
@@ -783,6 +1174,7 @@ void DocumentOpsSmoke::Run() {
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Document runtime initialization failed: " + error);
 	OPT_SET("Timing/Default Duration")->SetInt(1000);
+	RowOrderFixtures();
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
 	GetApplication()->DelayExecuteInMainThread([&] {
@@ -796,6 +1188,11 @@ void DocumentOpsSmoke::Run() {
 			NewGuards();
 			NewSaveFailure();
 			NewSaveAndDiscard();
+			ModelDuplicate();
+			ModelMove();
+			ModelSort();
+			RowMenuAndGuards();
+			ReorderMedia();
 			Require(errors.size() == 2 && dialogs->decisions.empty(), "Document smoke emitted an unexpected error or skipped a scripted dirty-document prompt");
 			completed = true;
 		}

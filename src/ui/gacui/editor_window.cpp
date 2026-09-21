@@ -82,6 +82,44 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
+	rows_menu = new GuiToolstripButton(theme::ThemeName::ToolstripDropdownButton);
+	rows_menu->SetText(L"Rows");
+	rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
+	this->container.AddChild(rows_menu);
+	buttons.at(static_cast<std::size_t>(EditorAction::Rows)) = rows_menu;
+	rows_menu->CreateToolstripSubMenu({});
+	auto *row_items = rows_menu->GetToolstripSubMenu();
+	for (auto const& [action, label] : std::array{
+			 std::pair{EditorAction::Duplicate, L"Duplicate selected lines"},
+			 std::pair{EditorAction::MoveUp, L"Move selected lines up"},
+			 std::pair{EditorAction::MoveDown, L"Move selected lines down"}}) {
+		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+		item->SetText(label);
+		row_items->GetToolstripItems().Add(item);
+		buttons.at(static_cast<std::size_t>(action)) = item;
+	}
+	for (bool selected_only : {false, true}) {
+		auto *sort_menu = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+		sort_menu->SetText(selected_only ? L"Sort selected blocks" : L"Sort all lines");
+		row_items->GetToolstripItems().Add(sort_menu);
+		sort_menus.at(selected_only ? 1 : 0) = sort_menu;
+		sort_menu->CreateToolstripSubMenu({});
+		for (auto const& [key, label] : std::array{
+				 std::pair{SubtitleSortKey::Start, L"Start time"},
+				 std::pair{SubtitleSortKey::End, L"End time"},
+				 std::pair{SubtitleSortKey::Style, L"Style"},
+				 std::pair{SubtitleSortKey::Actor, L"Actor"},
+				 std::pair{SubtitleSortKey::Effect, L"Effect"},
+				 std::pair{SubtitleSortKey::Layer, L"Layer"}}) {
+			auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+			item->SetText(label);
+			sort_menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
+			sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key)) = item;
+			Listen(item->Clicked, [this, key, selected_only](GuiGraphicsComposition *, GuiEventArgs&) {
+				RunAction([&] { SortLines(key, selected_only); });
+			});
+		}
+	}
 	status = new GuiLabel(theme::ThemeName::Label);
 	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 54, 12, -1));
 	this->container.AddChild(status);
@@ -115,6 +153,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(GetButton(EditorAction::InsertBefore)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { InsertLine(true); }); });
 	Listen(GetButton(EditorAction::InsertAfter)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { InsertLine(false); }); });
 	Listen(GetButton(EditorAction::Delete)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DeleteSelectedLines(); }); });
+	Listen(GetButton(EditorAction::Duplicate)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DuplicateSelectedLines(); }); });
+	Listen(GetButton(EditorAction::MoveUp)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { MoveSelectedLines(true); }); });
+	Listen(GetButton(EditorAction::MoveDown)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { MoveSelectedLines(false); }); });
 	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });
 	Listen(GetButton(EditorAction::SaveAs)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(true); }); });
 	Listen(GetButton(EditorAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { ApplyText(); }); });
@@ -152,6 +193,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
+	rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
 		detach();
 }
@@ -175,6 +217,22 @@ void EditorWindow::RefreshState() {
 	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !draft && document.ActiveLine());
 	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !draft && document.ActiveLine());
 	GetButton(EditorAction::Delete)->SetEnabled(!loading && !draft && !document.SelectedRows().empty());
+	bool const row_operations = loaded && !loading && !draft;
+	auto const& selected = document.SelectedRows();
+	rows_menu->SetEnabled(row_operations);
+	if (!row_operations)
+		rows_menu->SetSubMenuOpening(false);
+	GetButton(EditorAction::Duplicate)->SetEnabled(row_operations && !selected.empty());
+	// A selection filling the leading/trailing edge cannot move past that edge.
+	GetButton(EditorAction::MoveUp)->SetEnabled(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
+	GetButton(EditorAction::MoveDown)->SetEnabled(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
+	for (bool selected_only : {false, true}) {
+		bool const enabled = row_operations && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
+		auto const index = selected_only ? 1 : 0;
+		sort_menus.at(index)->SetEnabled(enabled);
+		for (auto *item : sort_buttons.at(index))
+			item->SetEnabled(enabled);
+	}
 	GetButton(EditorAction::Save)->SetEnabled(loaded && !loading);
 	GetButton(EditorAction::SaveAs)->SetEnabled(loaded && !loading);
 	GetButton(EditorAction::Apply)->SetEnabled(draft && !loading);
@@ -423,6 +481,30 @@ bool EditorWindow::DeleteSelectedLines() {
 	if (loader.IsLoading() || draft || !document.DeleteSelectedLines())
 		return false;
 	activity = L"Deleted selected lines. Undo restores the lines and selection.";
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::DuplicateSelectedLines() {
+	if (loader.IsLoading() || draft || !document.DuplicateSelectedLines())
+		return false;
+	activity = L"Duplicated selected lines. Undo restores the previous selection.";
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::MoveSelectedLines(bool up) {
+	if (loader.IsLoading() || draft || !document.MoveSelectedLines(up))
+		return false;
+	activity = up ? L"Moved selected lines up." : L"Moved selected lines down.";
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
+	if (loader.IsLoading() || draft || !document.SortLines(key, selected_only))
+		return false;
+	activity = selected_only ? L"Sorted each selected block; unselected lines stay in place." : L"Sorted all lines.";
 	RefreshRows(true);
 	return true;
 }

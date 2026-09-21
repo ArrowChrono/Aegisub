@@ -1,10 +1,70 @@
 #include "subtitle_editor_ops.h"
 
 #include "ass_dialogue.h"
+#include "subtitle_grid_folding.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace aegisub::subtitle_editor_ops {
+
+std::vector<CopiedFoldGroup> CaptureCopiedFoldGroups(AssFile& file, std::vector<AssDialogue *> const& selection) {
+	std::vector<CopiedFoldGroup> result;
+	for (auto const& group : file.Folding().Groups()) {
+		auto first = std::ranges::lower_bound(selection, group.start, {}, &AssDialogue::Row);
+		int length = group.end - group.start + 1;
+		if (first == selection.end() || (*first)->Row != group.start || selection.end() - first < length || (*(first + length - 1))->Row != group.end)
+			continue;
+		auto start = static_cast<std::size_t>(first - selection.begin());
+		result.push_back({.start = start, .end = start + static_cast<std::size_t>(length) - 1, .collapsed = group.collapsed});
+	}
+	return result;
+}
+
+LineSelectionResult DuplicateLines(AssFile& file, std::set<AssDialogue *> const& selection,
+								   std::function<void(AssDialogue&, AssDialogue&)> const& adjust_timing) {
+	auto in_selection = [&selection](AssDialogue const& line) { return selection.contains(const_cast<AssDialogue *>(&line)); };
+	auto originals = SelectMatchingLines(file.Events, in_selection);
+	LineSelectionResult result;
+	if (originals.ordered_lines.empty())
+		return result;
+	auto groups = CaptureCopiedFoldGroups(file, originals.ordered_lines);
+
+	// Prepare all clones before insertion so failures while cloning or stripping
+	// markers leave Events unchanged. Uninserted clones remain owned.
+	std::vector<std::unique_ptr<AssDialogue>> prepared;
+	prepared.reserve(originals.ordered_lines.size());
+	result.ordered_lines.reserve(originals.ordered_lines.size());
+	for (auto *original : originals.ordered_lines) {
+		auto copy = std::make_unique<AssDialogue>(*original);
+		SubtitleGridFolding::StripMarkers(file, *copy);
+		result.ordered_lines.push_back(copy.get());
+		prepared.push_back(std::move(copy));
+	}
+	result.active_line = result.ordered_lines.front();
+
+	std::size_t copy_index = 0;
+	auto start = file.Events.begin();
+	auto end = file.Events.end();
+	while (start != end) {
+		start = std::ranges::find_if(start, end, in_selection);
+		if (start == end)
+			break;
+		auto insert_pos = std::ranges::find_if_not(start, end, in_selection);
+		auto last = std::prev(insert_pos);
+		do {
+			auto *copy = prepared[copy_index].get();
+			file.Events.insert(insert_pos, *copy);
+			prepared[copy_index++].release();
+			if (adjust_timing)
+				adjust_timing(*start, *copy);
+		} while (start++ != last);
+		start = insert_pos;
+	}
+	for (auto const& group : groups)
+		SubtitleGridFolding::AddCopiedGroup(file, *result.ordered_lines[group.start], *result.ordered_lines[group.end], group.collapsed);
+	return result;
+}
 
 DeleteLinesResult DeleteSelectedLines(EntryList<AssDialogue>& events, std::set<AssDialogue *> const& selection) {
 	DeleteLinesResult result;

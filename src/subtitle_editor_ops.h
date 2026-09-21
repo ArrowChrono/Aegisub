@@ -2,6 +2,7 @@
 
 #include "ass_file.h"
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <set>
@@ -13,6 +14,23 @@ struct LineSelectionResult {
 	std::vector<AssDialogue *> ordered_lines;
 	AssDialogue *active_line = nullptr;
 };
+
+struct CopiedFoldGroup {
+	std::size_t start;
+	std::size_t end;
+	bool collapsed;
+};
+
+// Indices refer to a row-ordered selection whose Row values are up to date.
+[[nodiscard]] std::vector<CopiedFoldGroup> CaptureCopiedFoldGroups(AssFile& file, std::vector<AssDialogue *> const& selection);
+
+// Insert copies after each contiguous selected run; Events owns the copies.
+// Full fold groups receive fresh markers; partial markers are stripped while
+// unrelated extradata is retained. The first copy becomes active. Does not commit.
+// adjust_timing runs after each insertion and may edit only that original/copy's
+// fields, not the event list or selection. Exceptions propagate to the caller.
+[[nodiscard]] LineSelectionResult DuplicateLines(AssFile& file, std::set<AssDialogue *> const& selection,
+												 std::function<void(AssDialogue& original, AssDialogue& copy)> const& adjust_timing = {});
 
 struct DeleteLinesResult {
 	// Keep this result alive through the caller's commit and selection observers.

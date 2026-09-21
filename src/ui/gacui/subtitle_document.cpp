@@ -8,6 +8,7 @@
 #include "options.h"
 #include "presentation/subtitle_grid_projection.h"
 #include "subtitle_editor_ops.h"
+#include "subtitle_grid_ops.h"
 #include "subtitle_timing_ops.h"
 
 #include <libaegisub/exception.h>
@@ -74,6 +75,18 @@ std::string NormalizeDialogueText(std::string_view text) {
 void ValidateTimingRange(std::int64_t start_ms, std::int64_t end_ms) {
 	if (start_ms < 0 || end_ms < start_ms || end_ms > std::numeric_limits<int>::max())
 		throw agi::InvalidInputException("Subtitle timing must be a nonnegative, ordered range of 32-bit milliseconds");
+}
+
+AssFile::CompFunc SortComparator(SubtitleSortKey key) {
+	switch (key) {
+		case SubtitleSortKey::Start: return AssFile::CompStart;
+		case SubtitleSortKey::End: return AssFile::CompEnd;
+		case SubtitleSortKey::Style: return AssFile::CompStyle;
+		case SubtitleSortKey::Actor: return AssFile::CompActor;
+		case SubtitleSortKey::Effect: return AssFile::CompEffect;
+		case SubtitleSortKey::Layer: return AssFile::CompLayer;
+	}
+	throw agi::InvalidInputException("Unknown subtitle sort key");
 }
 
 struct StagingFile {
@@ -379,6 +392,95 @@ bool SubtitleDocument::DeleteSelectedLines() {
 	// Removed rows remain alive through commit, history and host notifications.
 	auto deleted = subtitle_editor_ops::DeleteSelectedLines(file->Events, selection);
 	RecordStructuralChange(*deleted.active_line, previous_active_id, "delete lines");
+	return true;
+}
+
+bool SubtitleDocument::DuplicateSelectedLines() {
+	if (selected_rows.empty())
+		return false;
+	if (selected_rows.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size())
+		throw std::length_error("Subtitle document has too many rows");
+	std::set<AssDialogue *> selection;
+	for (int row : selected_rows)
+		selection.insert(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
+	rows.reserve(rows.size() + selected_rows.size());
+	int const previous_active_id = ActiveLine() ? ActiveLine()->Id : -1;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	auto duplicated = subtitle_editor_ops::DuplicateLines(*file, selection);
+	RebuildRows();
+	selected_rows.clear();
+	for (auto const *line : duplicated.ordered_lines)
+		selected_rows.push_back(line->Row);
+	active_row = duplicated.active_line->Row;
+	anchor_row = active_row;
+	text_selection = {};
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, "duplicate lines");
+	if (previous_active_id != duplicated.active_line->Id)
+		active_line_changed();
+	return true;
+}
+
+bool SubtitleDocument::MoveSelectedLines(bool up) {
+	if (selected_rows.empty())
+		return false;
+	// A complete selected prefix/suffix has no unselected neighbor to cross.
+	// Check before EnsureHistory so boundary no-ops do not create a baseline.
+	int const selected_count = static_cast<int>(selected_rows.size());
+	if (up ? selected_rows.back() == selected_count - 1 : selected_rows.front() == RowCount() - selected_count)
+		return false;
+	std::set<AssDialogue *> selection;
+	for (int row : selected_rows)
+		selection.insert(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
+	auto const bookmark = CaptureBookmark();
+	auto const *anchor = anchor_row < 0 ? nullptr : rows[static_cast<std::size_t>(anchor_row)];
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	bool const changed = up ? subtitle_grid_ops::MoveSelectionUp(file->Events, selection)
+							: subtitle_grid_ops::MoveSelectionDown(file->Events, selection);
+	if (!changed)
+		return false;
+	RestoreBookmark(bookmark);
+	anchor_row = anchor ? anchor->Row : -1;
+	RecordChange({}, AssFile::COMMIT_ORDER, "move lines");
+	return true;
+}
+
+bool SubtitleDocument::SortLines(SubtitleSortKey key, bool selected_only) {
+	if (rows.size() < 2 || (selected_only && selected_rows.size() < 2))
+		return false;
+	auto compare = SortComparator(key);
+	bool changes_order = false;
+	if (selected_only) {
+		// AssFile::Sort treats an empty limit as sort-all and sorts each selected
+		// contiguous run separately. Test only adjacent pairs inside those runs.
+		for (std::size_t index = 1; index < selected_rows.size(); ++index) {
+			int const previous = selected_rows[index - 1];
+			int const current = selected_rows[index];
+			if (current == previous + 1 && compare(*rows[static_cast<std::size_t>(current)], *rows[static_cast<std::size_t>(previous)])) {
+				changes_order = true;
+				break;
+			}
+		}
+	}
+	else
+		changes_order = !std::ranges::is_sorted(rows, [compare](auto const *left, auto const *right) { return compare(*left, *right); });
+	if (!changes_order)
+		return false;
+
+	std::set<AssDialogue *> selection;
+	if (selected_only) {
+		for (int row : selected_rows)
+			selection.insert(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
+	}
+	auto const bookmark = CaptureBookmark();
+	auto const *anchor = anchor_row < 0 ? nullptr : rows[static_cast<std::size_t>(anchor_row)];
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	file->Sort(compare, selection);
+	RestoreBookmark(bookmark);
+	anchor_row = anchor ? anchor->Row : -1;
+	RecordChange({}, AssFile::COMMIT_ORDER, "sort lines");
 	return true;
 }
 

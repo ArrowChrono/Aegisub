@@ -18,10 +18,14 @@ The waveform increment adds a shared-analysis mono view, timing-draft
 interaction and selection audition. Its wx/full-C++ regression, final 16/16
 selected CTests and separate actual-main lifecycle evidence are recorded in its
 section below and `gacui-waveform.md`; these close only that narrow mono workflow.
-The current document increment adds guarded New and initial row insertion/deletion,
+The `a6e0543ec` document increment adds guarded New and initial row insertion/deletion,
 including shared wx deletion ownership and native row-count refresh. Its 17/17
 CTest and complete C++ results are recorded below and in
-`gacui-document-operations.md`; other row/script workflows remain open.
+`gacui-document-operations.md`. The subsequent duplicate/move/sort increment now
+has shared mutation and guarded Rows-menu integration, with its own fourteen
+document checks, final 17/17 selected CTests and full C++ results recorded below.
+Clipboard/script workflows and the broader gates remain open. Historical
+results are kept separate from this increment's current-source acceptance.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -138,9 +142,15 @@ including platform and release obligations, remain unchecked.
   history/selection/dirty guards. The document-operation increment uses the same
   deletion helper as wx; nine named host checks, six focused core cases and the
   final regression results are recorded below.
-- [ ] Connect duplicate/move/sort, row clipboard operations and script mutations
-  to the same history/selection/dirty contract. Initial structural operations do
-  not complete these workflows or folding UI parity.
+- [x] Connect duplicate/move/sort through the same history, selection and dirty
+  contract. Shared duplication, shared moves, six existing comparators and
+  guarded Rows-menu actions passed the five added row-order checks, final 17/17
+  selected CTests and full C++ regression recorded below. Selected-only sorting
+  acts on contiguous blocks. Live reorders preserve Shift-anchor identity;
+  historical Undo/Redo retains the existing active-row anchor fallback.
+- [ ] Connect row clipboard operations and script mutations to the same
+  history/selection/dirty contract. Structural operations and preservation of
+  copied fold metadata do not establish these workflows or folding UI parity.
 - [ ] Accept real IME composition: start/update/commit/cancel, candidate placement,
   selection replacement, CJK and non-BMP input, focus transitions and shortcuts.
   Current tests call text/control APIs; correct Unicode text replacement does
@@ -618,7 +628,7 @@ This increment does not close spectrum/multichannel parity, audible-content or
 perceptual synchronization, the two user-reported seek defects, other platform
 and recovery gates, or the full migration goal.
 
-### Document and initial row-operation increment
+### Document and initial row-operation increment (`a6e0543ec`)
 
 The host now exposes guarded New, Insert before, Insert after and Delete lines.
 New prepares fresh application defaults and resets document-local history only
@@ -662,6 +672,78 @@ Final evidence, all `RelWithDebInfo`, is retained under
 These records establish the narrow New/Insert/Delete workflow, not the remaining
 row operations, actual-host wx parity, either reported video defect, real IME,
 platform/recovery obligations or complete host migration.
+
+### Established duplicate, move and sort increment
+
+The existing document adapter now delegates duplication to the same extracted
+`subtitle_editor_ops::DuplicateLines` used by wx duplication/frame splitting.
+Each contiguous selected run is copied after its originals with fresh dialogue
+IDs. Complete copied fold groups receive fresh group IDs, partial copied fold
+markers are stripped, and unrelated extradata is retained. GacUI selects the
+copies, makes the first copy active and records `COMMIT_DIAG_ADDREM`; the helper
+does not own history or host selection.
+
+Move delegates to existing shared Up/Down operations. Sort delegates to the six
+existing `AssFile` comparators, either across all lines or independently within
+each contiguous selected block. Order-only changes use `COMMIT_ORDER`, preserve
+active/selected IDs and text caret, and rebuild the borrowed index before commit
+observers. Empty selected scopes, boundary moves and already sorted scopes do
+not alter history, dirty state or revision. A live reorder also remaps the
+Shift-selection anchor by dialogue identity. The existing history bookmark does
+not store that separate anchor: Undo/Redo still falls back to the active row.
+
+The **Rows** dropdown uses the existing top-toolbar space, with no additional
+toolbar row or increased minimum. Actions refuse pending loads and unapplied
+text/timing drafts at both the UI and method boundary. Native cells refresh on
+same-count reorders; duplicate uses the established count-change path. Existing
+media sources and the parent-composited video path are unchanged. Preservation
+of fold metadata is not acceptance of folding UI or display-row parity.
+
+The document-operation smoke adds five checks to the earlier nine:
+
+1. `DocumentDuplicateUsesFreshRunCopiesAndSharedHistory`
+2. `DocumentMovePreservesIdentityBookmarksAndBoundaryNoOps`
+3. `DocumentSortUsesStableKeysAndSelectedRunScope`
+4. `DocumentRowsMenuRoutesCommandsAndPreservesDraftGuards`
+5. `DocumentReorderRefreshesNativeCellsAndLiveOverlay`
+
+These include independent permutations for every comparator and selected-block
+scope, stable ties, live next-Shift behavior, fresh copied/fold identities,
+actual native row labels/highlights and same-layer drawing-order pixels. Empty
+selection is exercised on an empty-event document; the public policy prevents
+deselecting the final selected row of a nonempty document. Native popup closure
+is checked after bounded, targeted dispatch of the owned windows' posted
+`WM_CLOSE` messages, not a general queue pump or synthetic global input.
+
+Final evidence, all `RelWithDebInfo`, is under
+`build-dir/artifacts/gacui-row-order`:
+
+- `build-all-final.log`: both GacUI entries, all eleven GacUI smoke executables
+  and the five core smoke targets rebuilt successfully.
+- `tests-all-final.log`: **17/17 selected CTests passed** in **28.03 seconds**,
+  exit zero; the expanded fourteen-group document case took **2.48 seconds**.
+  Its named report is
+  `build-gacui/artifacts/gacui-document-ops-5513d313487e4ee9a8493934a5388bff/document-ops-result.txt`.
+  The exact-source narrow run also passed 1/1 CTest, fourteen groups, in
+  2.65 seconds (2.66 total), recorded in `build-final.log` and `test-final.log`.
+- `full-cpp-final.log` / `full-cpp-final.result.txt`: wx `Aegisub` built and
+  `test-aegisub` ran **2,651 tests / 269 suites; 2,615 passed, 36 existing skips,
+  zero failures**, exit zero in **48.619 seconds**, no timeout under the
+  300-second supervisor. All seven new shared duplicate regressions passed.
+  Existing build configuration and disabled manifest installation were retained.
+- `main-process/final-run/lifecycle.txt`: latest actual `AegisubGac` discovery
+  after 215 ms, responsiveness in 5.6174 ms, resize and normal close with exit
+  zero. The isolated-desktop check used no global input or desktop switch;
+  physical resize remains lifecycle rather than logical-layout/scan-out proof.
+
+These records supersede pending acceptance for this narrow increment without
+rewriting the historical `a6e0543ec` evidence. The detailed current contracts and
+evidence boundaries are in
+[Document and Row Operations](gacui-document-operations.md). Framework-event
+native popup checks and retained GL readback do not establish physical input or
+scan-out. Clipboard/script operations, historical range-anchor parity, actual-host
+wx parity, real IME/accessibility, both reported seek defects, platform/recovery
+obligations and the complete migration goal remain open.
 
 ### Completion checklist
 

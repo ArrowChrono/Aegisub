@@ -36,7 +36,11 @@ enum class EditorAction : std::uint8_t { Open,
 										 New,
 										 InsertBefore,
 										 InsertAfter,
-										 Delete };
+										 Delete,
+										 Rows,
+										 Duplicate,
+										 MoveUp,
+										 MoveDown };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -56,7 +60,10 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 14> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 18> buttons{};
+	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
+	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
+	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *summary = nullptr;
 	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;
@@ -107,6 +114,9 @@ class EditorWindow {
 	// Structural edits require an applied/discarded draft; never decide for the user.
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
+	bool DuplicateSelectedLines();
+	bool MoveSelectedLines(bool up);
+	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool Save(bool save_as = false);
 	// Apply the active text and selected-row timing drafts as one history step.
 	bool ApplyText();
@@ -126,6 +136,10 @@ class EditorWindow {
 
 	[[nodiscard]] bool HasDraft() const { return draft; }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRowsMenuButton() const { return rows_menu; }
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetSortButton(SubtitleSortKey key, bool selected_only) const {
+		return sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key));
+	}
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetStartEditor() const { return start_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEndEditor() const { return end_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
