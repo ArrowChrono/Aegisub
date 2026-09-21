@@ -850,6 +850,7 @@ set(AEGISUB_CORE_SOURCES
     src/export_framerate_transform.cpp
     # Subtitle edit / grid / timing ops (framework-agnostic)
     src/subtitle_character_markers.cpp
+    src/subtitle_clipboard.cpp
     src/subtitle_edit_ops.cpp
     src/subtitle_editor_ops.cpp
     src/subtitle_grid_ops.cpp

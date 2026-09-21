@@ -35,7 +35,8 @@ class WorkspaceWindow {
 					std::shared_ptr<agi::InteractionSink> interactions,
 					std::function<void(std::exception_ptr)> report_error,
 					AudioSessionSourceFactory audio_source = {}, AudioSessionPlayerFactory audio_player = {},
-					VideoSessionSourceFactory video_source = {}, PlaybackClock now = {}, std::shared_ptr<UiTimerHost> timers = {});
+					VideoSessionSourceFactory video_source = {}, PlaybackClock now = {}, std::shared_ptr<UiTimerHost> timers = {},
+					std::shared_ptr<RowClipboard> clipboard = {});
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;

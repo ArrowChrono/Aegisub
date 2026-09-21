@@ -38,6 +38,8 @@ class SubtitleHistory {
 	public:
 	using CaptureBookmark = std::function<SubtitleHistoryBookmark()>;
 	using RestoreBookmark = std::function<void(SubtitleHistoryBookmark const&)>;
+	enum class EmptyDialoguePolicy { AddDefault,
+									 Preserve };
 
 	SubtitleHistory();
 	~SubtitleHistory();
@@ -46,8 +48,11 @@ class SubtitleHistory {
 
 	// Preserve the monotonic revision allocator when opening another document.
 	void Clear();
+	// Hosts which allow empty loaded event lists can retain that baseline for
+	// Undo. The default keeps the existing wx normalization behavior.
 	void Record(AssFile& file, AssFileCommit const& commit,
-				CaptureBookmark const& capture_bookmark, int depth);
+				CaptureBookmark const& capture_bookmark, int depth,
+				EmptyDialoguePolicy empty_dialogues = EmptyDialoguePolicy::AddDefault);
 	// Empty COMMIT_NEW notifications precede bookmark restoration. Replaced
 	// dialogue/style objects survive both the notification and restore callback.
 	bool Undo(AssFile& file, RestoreBookmark const& restore_bookmark);

@@ -163,6 +163,7 @@ if(GTEST_FOUND)
         src/subtitle_character_markers.cpp
         src/subtitle_edit_ops.cpp
         src/subtitle_editor_ops.cpp
+        src/subtitle_clipboard.cpp
         src/subtitle_grid_ops.cpp
         src/subtitle_grid_folding.cpp
         src/subtitle_grid_selection_policy.cpp
@@ -292,6 +293,7 @@ if(GTEST_FOUND)
         tests/tests/subtitle_grid_query_service.cpp
         tests/tests/subtitle_edit_ops.cpp
         tests/tests/subtitle_editor_ops.cpp
+        tests/tests/subtitle_clipboard.cpp
         tests/tests/subtitle_grid_ops.cpp
         tests/tests/subtitle_grid_selection_policy.cpp
         tests/tests/subtitle_history.cpp

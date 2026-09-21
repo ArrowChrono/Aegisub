@@ -83,7 +83,7 @@ void SubtitleHistory::Clear() {
 }
 
 void SubtitleHistory::Record(AssFile& file, AssFileCommit const& commit,
-							 CaptureBookmark const& capture_bookmark, int depth) {
+							 CaptureBookmark const& capture_bookmark, int depth, EmptyDialoguePolicy empty_dialogues) {
 	if (commit.message.empty() && !undo_stack.empty())
 		return;
 
@@ -100,7 +100,7 @@ void SubtitleHistory::Record(AssFile& file, AssFileCommit const& commit,
 
 	if (file.Styles.empty())
 		file.Styles.push_back(*new AssStyle);
-	if (file.Events.empty()) {
+	if (file.Events.empty() && empty_dialogues == EmptyDialoguePolicy::AddDefault) {
 		file.Events.push_back(*new AssDialogue);
 		file.Events.back().Row = 0;
 	}

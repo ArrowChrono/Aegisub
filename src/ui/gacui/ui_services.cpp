@@ -1,4 +1,5 @@
 #include "ui_services.h"
+#include "row_clipboard.h"
 
 #include "options.h"
 
@@ -242,4 +243,8 @@ std::shared_ptr<agi::FileDialogService> CreateFileDialogService(GuiWindow& windo
 	return std::make_shared<FileDialogService>(window, std::move(lifetime));
 }
 
+std::shared_ptr<RowClipboard> CreateRowClipboard(GuiWindow& window, agi::ui::WeakLifetime lifetime) {
+	auto *form = vl::presentation::windows::GetWindowsForm(window.GetNativeWindow());
+	return CreateNativeRowClipboard(reinterpret_cast<std::uintptr_t>(form->GetWindowHandle()), std::move(lifetime));
+}
 }

@@ -848,14 +848,57 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-document-ops-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-document-ops-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-document-ops-smoke)
+    add_executable(gacui-clipboard-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_clipboard_smoke.cpp
+    )
+    target_compile_features(gacui-clipboard-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-clipboard-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-clipboard-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-clipboard-smoke)
+    # Native clipboard checks run on a private window station, without starting
+    # GacUI or a graphics device. The interactive clipboard is never inspected.
+    add_executable(gacui-native-clipboard-smoke EXCLUDE_FROM_ALL
+        tests/smoke/gacui_native_clipboard_smoke.cpp
+        src/ui/gacui/row_clipboard.cpp
+    )
+    target_compile_features(gacui-native-clipboard-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-native-clipboard-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-native-clipboard-smoke PRIVATE aegisub_core user32)
     foreach(_gacui_smoke IN ITEMS gacui-runtime-smoke gacui-grid-smoke gacui-editor-smoke
             gacui-video-smoke gacui-video-session-smoke gacui-workspace-smoke
             gacui-timing-smoke gacui-audio-smoke gacui-playback-smoke gacui-waveform-smoke
-            gacui-document-ops-smoke)
+            gacui-document-ops-smoke gacui-clipboard-smoke)
         aegisub_stage_xaudio2_runtime(${_gacui_smoke})
     endforeach()
     if(BUILD_TESTING)
         find_program(AEGISUB_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
+        add_test(NAME gacui_clipboard_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-clipboard-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite clipboard
+                -TimeoutSeconds 120
+        )
+        set_tests_properties(gacui_clipboard_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;clipboard;workspace;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 135
+        )
+        add_test(NAME gacui_native_clipboard_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-native-clipboard-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-native-clipboard-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -TimeoutSeconds 60
+        )
+        set_tests_properties(gacui_native_clipboard_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;clipboard;native;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 75
+        )
         add_test(NAME gacui_document_ops_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

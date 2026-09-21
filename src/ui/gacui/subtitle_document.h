@@ -1,6 +1,7 @@
 #pragma once
 
 #include "presentation/presentation_contract.h"
+#include "subtitle_clipboard.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
 
@@ -134,6 +135,10 @@ class SubtitleDocument {
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
+	// Clipboard transport belongs to the host. Copy has no history/content
+	// effects; Paste inserts before active, or at end of a loaded empty file.
+	[[nodiscard]] subtitle_clipboard::Data CopySelectedLines(agi::vfr::Framerate const& fps);
+	bool PasteLines(subtitle_clipboard::Data const& data);
 	// Reorders preserve active/selected identities and the text bookmark. A
 	// selected-only sort sorts each contiguous selected block independently.
 	// Live reorders also preserve the Shift-selection anchor. Undo/Redo retain

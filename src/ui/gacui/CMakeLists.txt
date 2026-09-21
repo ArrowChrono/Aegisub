@@ -1,6 +1,7 @@
 add_library(aegisub_gacui_host STATIC
     runtime_host.cpp
     ui_services.cpp
+    row_clipboard.cpp
     subtitle_document.cpp
     subtitle_loader.cpp
     subtitle_grid.cpp

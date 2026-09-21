@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -181,6 +181,14 @@ try {
         'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
         'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
         'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'clipboard') { @(
+        'PASS ClipboardCopyPreservesExactUnicodeFoldStateAndHistory',
+        'PASS ClipboardPasteUsesFreshIdsExactTimesAndSharedHistory',
+        'PASS ClipboardPasteFallsBackToPlainRowsAndRestoresEmptyDocuments',
+        'PASS ClipboardCutRequiresSuccessfulWriteAndUsesSharedHistory',
+        'PASS ClipboardPasteRefreshesNativeMediaAndRejectsReentrantSelections',
+        'PASS ClipboardGuardsDraftsLoadsAndLeavesTextShortcutsUntouched',
         'STATUS passed'
     ) } elseif ($Suite -eq 'document-ops') { @(
         'PASS DocumentNewCreatesUntitledDefaultsAndResetsHistory',

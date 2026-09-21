@@ -271,3 +271,49 @@ TEST(subtitle_history_empty, initial_snapshot_supplies_default_rows_and_clear_re
 	EXPECT_GT(commit_id, allocated_revision);
 	EXPECT_EQ(1u, history.UndoDepth());
 }
+
+TEST(subtitle_history_empty, preserve_policy_restores_empty_baseline_and_inserted_identities) {
+	AssFile file;
+	SubtitleHistory history;
+	SubtitleHistoryBookmark bookmark{.selected_line_ids = {}, .active_line_id = -1};
+	auto capture = [&] { return bookmark; };
+	auto restore = [&](SubtitleHistoryBookmark const& value) { bookmark = value; };
+	int commit_id = -1;
+	history.Record(file, {.message = "", .commit_id = &commit_id, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, capture, 10, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+	history.MarkSaved(commit_id);
+	EXPECT_TRUE(file.Events.empty());
+	EXPECT_EQ(1u, file.Styles.size());
+	EXPECT_FALSE(history.CanUndo());
+	EXPECT_FALSE(history.IsModified());
+
+	file.Events.push_back(*new AssDialogue);
+	file.Events.push_back(*new AssDialogue);
+	file.Events.front().Text = "first pasted row";
+	file.Events.back().Text = "second pasted row";
+	int const first_id = file.Events.front().Id;
+	int const second_id = file.Events.back().Id;
+	bookmark = {.selected_line_ids = {first_id, second_id}, .active_line_id = first_id};
+	file.Commit("paste", AssFile::COMMIT_DIAG_ADDREM);
+	commit_id = -1;
+	history.Record(file, {.message = "paste", .commit_id = &commit_id, .single_line = nullptr, .type = AssFile::COMMIT_DIAG_ADDREM, .changed_lines = {}}, capture, 10, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+	EXPECT_TRUE(history.IsModified());
+	ASSERT_EQ(2u, history.UndoDepth());
+
+	ASSERT_TRUE(history.Undo(file, restore));
+	EXPECT_TRUE(file.Events.empty());
+	EXPECT_TRUE(bookmark.selected_line_ids.empty());
+	EXPECT_EQ(-1, bookmark.active_line_id);
+	EXPECT_FALSE(history.CanUndo());
+	EXPECT_FALSE(history.IsModified());
+	ASSERT_TRUE(history.Redo(file, restore));
+	ASSERT_EQ(2u, file.Events.size());
+	EXPECT_EQ(first_id, file.Events.front().Id);
+	EXPECT_EQ(second_id, file.Events.back().Id);
+	EXPECT_EQ("first pasted row", file.Events.front().Text.get());
+	EXPECT_EQ("second pasted row", file.Events.back().Text.get());
+	EXPECT_EQ(0, file.Events.front().Row);
+	EXPECT_EQ(1, file.Events.back().Row);
+	EXPECT_EQ((std::vector<int>{first_id, second_id}), bookmark.selected_line_ids);
+	EXPECT_EQ(first_id, bookmark.active_line_id);
+	EXPECT_TRUE(history.IsModified());
+}

@@ -38,7 +38,6 @@
 #include "../ass_karaoke.h"
 #include "../ass_style.h"
 #include "../ass_style_resolution.h"
-#include "../ass_time_projection.h"
 #include "../compat.h"
 #include "../dialog_font_face.h"
 #include "../dialog_search_replace.h"
@@ -56,6 +55,7 @@
 #include "../options.h"
 #include "../project.h"
 #include "../selection_controller.h"
+#include "../subtitle_clipboard.h"
 #include "../subtitle_edit_ops.h"
 #include "../subtitle_editor_ops.h"
 #include "../subtitle_grid_folding.h"
@@ -92,96 +92,78 @@
 #include <wx/textentry.h>
 
 namespace {
-	using cmd::Command;
+using cmd::Command;
+namespace clipboard = aegisub::subtitle_clipboard;
 
 wxDataFormat dialogue_exact_clipboard_format() {
-	static wxDataFormat format(wxS("AegisubInternalDialogueExactMsV1"));
+	static wxDataFormat format(wxString::FromUTF8(clipboard::ExactFormat));
 	return format;
 }
 
 wxDataFormat dialogue_folding_clipboard_format() {
-	static wxDataFormat format(wxS("AegisubInternalDialogueFoldingV1"));
+	static wxDataFormat format(wxString::FromUTF8(clipboard::FoldingFormat));
 	return format;
 }
 
-using aegisub::subtitle_editor_ops::CopiedFoldGroup;
-
-std::string serialize_copied_fold_groups(std::vector<CopiedFoldGroup> const& groups) {
-	std::ostringstream stream;
-	for (auto const& group : groups)
-		stream << group.start << ' ' << group.end << ' ' << group.collapsed << '\n';
-	return stream.str();
-}
-
-void restore_copied_fold_groups(AssFile& ass, EntryList<AssDialogue>& lines, std::string const& data) {
-	std::vector<AssDialogue *> copies;
-	for (auto& line : lines) {
-		SubtitleGridFolding::StripMarkers(ass, line);
-		copies.push_back(&line);
-	}
-
-	std::vector<CopiedFoldGroup> groups;
-	std::istringstream stream(data);
-	size_t start, end;
-	int collapsed;
-	while (stream >> std::ws && !stream.eof()) {
-		if (!(stream >> start >> end >> collapsed) || start >= end || end >= copies.size() || (collapsed != 0 && collapsed != 1) || (!groups.empty() && start <= groups.back().end))
-			return;
-		groups.push_back({.start = start, .end = end, .collapsed = collapsed != 0});
-	}
-	for (auto const& group : groups)
-		SubtitleGridFolding::AddCopiedGroup(ass, *copies[group.start], *copies[group.end], group.collapsed);
-}
-
-bool is_dialogue_clipboard_line(std::string const& data) {
-	auto trimmed = agi::util::strings::trim_copy(data);
-	return agi::util::strings::starts_with(trimmed, "Dialogue:")
-		|| agi::util::strings::starts_with(trimmed, "Comment:");
-}
-
-std::string serialize_dialogue_for_exact_clipboard(AssDialogue const& line) {
-	return line.GetEntryData(line.Start.GetAssFormatted(true), line.End.GetAssFormatted(true));
-}
-
-std::string get_exact_dialogue_clipboard_payload(std::string *fold_data = nullptr) {
+std::string get_custom_clipboard_payload(wxClipboard& cb, wxDataFormat const& format) {
 	std::string data;
-	wxClipboard *cb = wxClipboard::Get();
-	if (cb->Open()) {
-		auto const format = dialogue_exact_clipboard_format();
-		if (cb->IsSupported(format)) {
-			wxCustomDataObject raw_data(format);
-			if (cb->GetData(raw_data) && raw_data.GetData() && raw_data.GetSize())
-				data.assign(static_cast<char const*>(raw_data.GetData()), raw_data.GetSize());
+	if (cb.IsSupported(format)) {
+		wxCustomDataObject raw_data(format);
+		if (cb.GetData(raw_data) && raw_data.GetData() && raw_data.GetSize()) {
+			data.assign(static_cast<char const *>(raw_data.GetData()), raw_data.GetSize());
+			// Windows custom clipboard formats use GlobalSize, which can include
+			// trailing allocation padding beyond the logical V1 payload bytes.
+			while (!data.empty() && data.back() == '\0')
+				data.pop_back();
 		}
-		if (fold_data && !data.empty() && cb->IsSupported(dialogue_folding_clipboard_format())) {
-			wxCustomDataObject raw_data(dialogue_folding_clipboard_format());
-			if (cb->GetData(raw_data) && raw_data.GetData() && raw_data.GetSize())
-				fold_data->assign(static_cast<char const *>(raw_data.GetData()), raw_data.GetSize());
-		}
-		cb->Close();
 	}
 	return data;
 }
 
-void set_dialogue_clipboard(std::string const& text_data, std::string const& exact_data, std::string const& fold_data) {
+clipboard::Data get_dialogue_clipboard() {
+	clipboard::Data data;
 	wxClipboard *cb = wxClipboard::Get();
-	if (cb->Open()) {
-		auto *composite = new wxDataObjectComposite;
-		composite->Add(new wxTextDataObject(to_wx(text_data)), true);
-
-		auto *exact_object = new wxCustomDataObject(dialogue_exact_clipboard_format());
-		exact_object->SetData(exact_data.size(), exact_data.data());
-		composite->Add(exact_object);
-		if (!fold_data.empty()) {
-			auto *fold_object = new wxCustomDataObject(dialogue_folding_clipboard_format());
-			fold_object->SetData(fold_data.size(), fold_data.data());
-			composite->Add(fold_object);
-		}
-
-		cb->SetData(composite);
-		cb->Flush();
-		cb->Close();
+	wxClipboardLocker locker(cb);
+	if (!locker)
+		return data;
+	data.exact = get_custom_clipboard_payload(*cb, dialogue_exact_clipboard_format());
+	if (!data.exact.empty())
+		data.folds = get_custom_clipboard_payload(*cb, dialogue_folding_clipboard_format());
+	if (cb->IsSupported(wxDF_TEXT) || cb->IsSupported(wxDF_UNICODETEXT)) {
+		wxTextDataObject text;
+		if (cb->GetData(text))
+			data.text = from_wx(text.GetText());
 	}
+	return data;
+}
+
+bool set_dialogue_clipboard(clipboard::Data const& data) {
+	wxClipboard *cb = wxClipboard::Get();
+	wxClipboardLocker locker(cb);
+	if (!locker)
+		return false;
+	auto composite = std::make_unique<wxDataObjectComposite>();
+	composite->Add(new wxTextDataObject(to_wx(data.text)), true);
+	auto exact_object = std::make_unique<wxCustomDataObject>(dialogue_exact_clipboard_format());
+	if (!exact_object->SetData(data.exact.size(), data.exact.data()))
+		return false;
+	composite->Add(exact_object.release());
+	if (!data.folds.empty()) {
+		auto fold_object = std::make_unique<wxCustomDataObject>(dialogue_folding_clipboard_format());
+		if (!fold_object->SetData(data.folds.size(), data.folds.data()))
+			return false;
+		composite->Add(fold_object.release());
+	}
+	auto *published = composite.release();
+	bool const written = cb->SetData(published);
+#ifdef __WXMSW__
+	// wxMSW transfers ownership only after OleSetClipboard succeeds.
+	if (!written)
+		delete published;
+#endif
+	if (written)
+		cb->Flush();
+	return written;
 }
 
 wxTextEntryBase *focused_text_control() {
@@ -217,50 +199,8 @@ bool paste_focused_text_control() {
 	return false;
 }
 
-bool parse_dialogue_clipboard_data(std::string const& data, EntryList<AssDialogue> &parsed) {
-	auto trimmed = agi::util::strings::trim_copy(data);
-	if (!is_dialogue_clipboard_line(trimmed))
-		return false;
-
-	try {
-		agi::util::strings::for_each_split_any(trimmed, "\r\n", [&](agi::util::strings::view line) {
-			auto curdata = agi::util::strings::trim_copy(line);
-			if (curdata.empty())
-				return;
-			parsed.push_back(*new AssDialogue(curdata));
-		});
-	}
-	catch (...) {
-		parsed.clear_and_dispose([](AssDialogue *e) { delete e; });
-		return false;
-	}
-
-	return !parsed.empty();
-}
-
-size_t count_dialogue_lines(EntryList<AssDialogue> const& lines) {
-	size_t count = 0;
-	for (auto const& line : lines) {
-		(void)line;
-		++count;
-	}
-	return count;
-}
-
 size_t count_clipboard_paste_lines() {
-	EntryList<AssDialogue> parsed;
-	auto exact_data = get_exact_dialogue_clipboard_payload();
-	if (!exact_data.empty() && parse_dialogue_clipboard_data(exact_data, parsed)) {
-		auto count = count_dialogue_lines(parsed);
-		parsed.clear_and_dispose([](AssDialogue *e) { delete e; });
-		return count;
-	}
-
-	size_t count = 0;
-	agi::util::strings::for_each_split_any(GetClipboard(), "\r\n", [&](agi::util::strings::view) {
-		++count;
-	});
-	return count;
+	return clipboard::CountPasteLines(get_dialogue_clipboard());
 }
 
 template<typename It>
@@ -308,69 +248,23 @@ struct validate_sel_multiple : public Command {
 	}
 };
 
-template<typename String>
-AssDialogue *get_dialogue(String data) {
-	agi::util::strings::trim_inplace(data);
-	try {
-		// Try to interpret the line as an ASS line
-		return new AssDialogue(data);
-	}
-	catch (...) {
-		// Line didn't parse correctly, assume it's plain text that
-		// should be pasted in the Text field only
-		auto d = new AssDialogue;
-		d->End = 0;
-		d->Text = data;
-		return d;
-	}
-}
-
 template<typename Paster>
 void paste_lines(agi::Context *c, bool paste_over, Paster&& paste_line) {
 	auto core = c->GetCore();
-
+	auto prepared = clipboard::PreparePaste(*core.ass, get_dialogue_clipboard(), !paste_over);
+	clipboard::RestoreFoldGroups(*core.ass, prepared);
 	AssDialogue *first = nullptr;
 	Selection newsel;
-
-	auto handle_line = [&](std::unique_ptr<AssDialogue> new_line) {
+	for (auto& new_line : prepared.lines) {
 		AssDialogue *inserted = paste_line(new_line.get());
 		if (!inserted)
-			return false;
+			break;
 
 		newsel.insert(inserted);
 		if (!first)
 			first = inserted;
 		if (inserted == new_line.get())
 			new_line.release();
-		return true;
-	};
-
-	EntryList<AssDialogue> exact_lines;
-	std::string fold_data;
-	auto exact_data = get_exact_dialogue_clipboard_payload(&fold_data);
-	if (!exact_data.empty() && parse_dialogue_clipboard_data(exact_data, exact_lines)) {
-		if (!paste_over)
-			restore_copied_fold_groups(*core.ass, exact_lines, fold_data);
-		for (auto const& line : exact_lines) {
-			if (!handle_line(agi::make_unique<AssDialogue>(line)))
-				break;
-		}
-		exact_lines.clear_and_dispose([](AssDialogue *e) { delete e; });
-	}
-	else {
-		std::string data = GetClipboard();
-		if (data.empty()) return;
-
-		bool stop = false;
-		agi::util::strings::for_each_split_any(data, "\r\n", [&](agi::util::strings::view line) {
-			if (stop)
-				return;
-
-			std::unique_ptr<AssDialogue> new_line(get_dialogue(std::string(line)));
-			SubtitleGridFolding::StripMarkers(*core.ass, *new_line);
-			if (!handle_line(std::move(new_line)))
-				stop = true;
-		});
 	}
 
 	if (first) {
@@ -1700,23 +1594,9 @@ struct edit_find_replace final : public Command {
 	}
 };
 
-static void copy_lines(agi::Context *c) {
+static bool copy_lines(agi::Context *c) {
 	auto core = c->GetCore();
-	auto selection = c->GetCore().selectionController->GetSortedSelection();
-	std::vector<std::string> text_lines;
-	std::vector<std::string> exact_lines;
-	text_lines.reserve(selection.size());
-	exact_lines.reserve(selection.size());
-	for (auto* dialogue : selection) {
-		AssDialogue copy(*dialogue);
-		SubtitleGridFolding::StripMarkers(*core.ass, copy);
-		text_lines.push_back(SerializeAssDialogueForOutput(copy, AssTimeOutputMode::LegacyRounding, &core.project->Timecodes()));
-		exact_lines.push_back(serialize_dialogue_for_exact_clipboard(copy));
-	}
-	set_dialogue_clipboard(
-		agi::util::strings::join(text_lines, "\r\n"),
-		agi::util::strings::join(exact_lines, "\r\n"),
-		serialize_copied_fold_groups(aegisub::subtitle_editor_ops::CaptureCopiedFoldGroups(*core.ass, selection)));
+	return set_dialogue_clipboard(clipboard::Copy(*core.ass, core.selectionController->GetSortedSelection(), core.project->Timecodes()));
 }
 
 static void delete_lines(agi::Context *c, std::string const& commit_message) {
@@ -1758,8 +1638,7 @@ struct edit_line_cut: public validate_sel_nonempty {
 	STR_HELP("Cut subtitles")
 
 	void operator()(agi::Context *c) override {
-		if (!cut_focused_text_control()) {
-			copy_lines(c);
+		if (!cut_focused_text_control() && copy_lines(c)) {
 			delete_lines(c, from_wx(_("cut lines")));
 		}
 	}
@@ -1900,21 +1779,21 @@ struct edit_line_join_keep_first final : public validate_sel_multiple {
 
 static bool try_paste_lines(agi::Context *c) {
 	auto core = c->GetCore();
-	EntryList<AssDialogue> parsed;
-	std::string fold_data;
-	auto exact_data = get_exact_dialogue_clipboard_payload(&fold_data);
-	bool exact_parsed = !exact_data.empty() && parse_dialogue_clipboard_data(exact_data, parsed);
-	if (!exact_parsed && !parse_dialogue_clipboard_data(GetClipboard(), parsed))
+	auto prepared = clipboard::PreparePaste(*core.ass, get_dialogue_clipboard(), true, true);
+	if (prepared.lines.empty())
 		return false;
-	restore_copied_fold_groups(*core.ass, parsed, exact_parsed ? fold_data : std::string{});
 
-	AssDialogue *new_active = &*parsed.begin();
+	AssDialogue *new_active = prepared.lines.front().get();
 	Selection new_selection;
-	for (auto& line : parsed)
-		new_selection.insert(&line);
+	for (auto const& line : prepared.lines)
+		new_selection.insert(line.get());
+	clipboard::RestoreFoldGroups(*core.ass, prepared);
 
 	auto pos = core.ass->iterator_to(*core.selectionController->GetActiveLine());
-	core.ass->Events.splice(pos, parsed, parsed.begin(), parsed.end());
+	for (auto& line : prepared.lines) {
+		core.ass->Events.insert(pos, *line);
+		line.release();
+	}
 	core.ass->Commit(from_wx(_("paste")), AssFile::COMMIT_DIAG_ADDREM);
 	core.selectionController->SetSelectionAndActive(std::move(new_selection), new_active);
 

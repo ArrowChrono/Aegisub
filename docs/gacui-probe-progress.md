@@ -21,11 +21,14 @@ section below and `gacui-waveform.md`; these close only that narrow mono workflo
 The `a6e0543ec` document increment adds guarded New and initial row insertion/deletion,
 including shared wx deletion ownership and native row-count refresh. Its 17/17
 CTest and complete C++ results are recorded below and in
-`gacui-document-operations.md`. The subsequent duplicate/move/sort increment now
+`gacui-document-operations.md`. The `3e9156999` duplicate/move/sort increment
 has shared mutation and guarded Rows-menu integration, with its own fourteen
 document checks, final 17/17 selected CTests and full C++ results recorded below.
-Clipboard/script workflows and the broader gates remain open. Historical
-results are kept separate from this increment's current-source acceptance.
+The next explicit row-clipboard increment has shared codec/model integration,
+an injectable native service and guarded menu actions. Core and injected-host
+checks passed narrowly, but native acceptance remains open after private-station
+creation failed its environment prerequisite. Paste-over, row hotkeys, script
+workflows and the broader gates remain open. Historical results remain separate.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -148,9 +151,16 @@ including platform and release obligations, remain unchecked.
   selected CTests and full C++ regression recorded below. Selected-only sorting
   acts on contiguous blocks. Live reorders preserve Shift-anchor identity;
   historical Undo/Redo retains the existing active-row anchor fallback.
-- [ ] Connect row clipboard operations and script mutations to the same
-  history/selection/dirty contract. Structural operations and preservation of
-  copied fold metadata do not establish these workflows or folding UI parity.
+- [ ] Accept explicit row Copy/Cut/Paste through shared parsing/history and
+  guarded host clipboard transport. Shared core and six injected-host groups
+  passed; native private-window-station creation failed before the probe could
+  launch, leaving this gate partial. The native test remains enabled and failing,
+  not silently skipped. V1 unrelated extradata carries IDs only, not portable
+  definitions.
+- [ ] Connect paste-over UI, row-command hotkeys and script mutations to the
+  same history/selection/dirty contract. Ordinary text-box clipboard shortcuts
+  are not row commands. Structural operations and copied fold metadata do not
+  establish these workflows or folding UI parity.
 - [ ] Accept real IME composition: start/update/commit/cancel, candidate placement,
   selection replacement, CJK and non-BMP input, focus transitions and shortcuts.
   Current tests call text/control APIs; correct Unicode text replacement does
@@ -673,7 +683,7 @@ These records establish the narrow New/Insert/Delete workflow, not the remaining
 row operations, actual-host wx parity, either reported video defect, real IME,
 platform/recovery obligations or complete host migration.
 
-### Established duplicate, move and sort increment
+### Established duplicate, move and sort increment (`3e9156999`)
 
 The existing document adapter now delegates duplication to the same extracted
 `subtitle_editor_ops::DuplicateLines` used by wx duplication/frame splitting.
@@ -744,6 +754,90 @@ native popup checks and retained GL readback do not establish physical input or
 scan-out. Clipboard/script operations, historical range-anchor parity, actual-host
 wx parity, real IME/accessibility, both reported seek defects, platform/recovery
 obligations and the complete migration goal remain open.
+
+### Explicit row clipboard increment: partial, native prerequisite unmet
+
+The Rows menu now offers Copy selected lines, Cut selected lines and Paste lines
+through an injected `RowClipboard` transport. Shared `subtitle_clipboard` codec
+logic is extracted from wx: ordinary ASS output keeps legacy projected times;
+the existing private exact payload retains milliseconds and separate fold data
+describes complete copied groups. Exact parsing falls back to the existing
+explicit-row ASS/plain-text behavior. Paste prepares fresh-ID owned rows before
+history, then inserts before active (or into an empty loaded event list), restores
+valid complete groups with fresh IDs, and publishes coherent rows/selection.
+
+GacUI opts into preserving empty event baselines in shared history so first
+Paste/Undo does not synthesize a row. Existing wx callers retain default-row
+normalization. Cut writes successfully before shared deletion. Draft/loading
+guards and post-native-call revision checks prevent stale-intent mutation.
+Multi-format clipboard publication is not atomic, so partial native publication
+still reports failure and leaves cut rows intact. Refresh does not poll the
+clipboard, and ordinary text-box shortcuts remain separate.
+
+Clipboard V1 retains unrelated **numeric extradata references only**, not source
+definitions or an ID remapping table. Destination collisions and unknown IDs
+retain existing behavior; successful row transfer is not cross-document metadata
+equivalence. The format does not import style/font/attachment resources. Paste-over
+UI, row hotkeys, script mutations and folding UI parity remain open.
+
+Host workflow tests inject an in-memory clipboard. The native probe is a separate
+plain Win32 process on a fresh private window station/desktop, independently
+rejecting `WinSta0` and mismatched identities before any clipboard access. Its
+lock-holder child repeats that verification. The supervisor performs no clipboard
+operations, keeps the private object handles alive through cleanup and starts
+the probe suspended before assigning its kill-on-close job. It never switches
+the visible desktop or injects global input; every process wait is bounded.
+
+The initial native CTest failed before launching its executable: uniquely named
+station creation returned **`ERROR_ACCESS_DENIED` (5)** under this non-elevated
+token. Named station creation requires authority documented by
+[CreateWindowStationW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-createwindowstationw).
+A clipboard-free same-token automatic-name `CWF_CREATE_ONLY` diagnostic found
+an existing station and returned **`ERROR_ALREADY_EXISTS` (183)**; it was not
+reopened or reused. The supervisor keeps named `CWF_CREATE_ONLY`, rich native
+error diagnostics, and the same isolation contract. No elevation, alternate
+token, shared-station or interactive-clipboard fallback is attempted.
+
+Current narrow evidence, `RelWithDebInfo`, under
+`build-dir/artifacts/gacui-clipboard`:
+
+- `build-all-final.log`: both GacUI entries, all thirteen GacUI smoke executables,
+  five core smoke targets and the whole-archive audit target built.
+- `tests-all-final.log`: **18/19 passed; 1 failed**, **31.89 seconds**, CTest exit
+  **8**. The enabled native test failed station creation in 1.36 seconds; all
+  other selected cases passed. Injected clipboard passed six groups in
+  **2.16 seconds**; document operations passed fourteen groups in **2.71 seconds**.
+  The failing case was not disabled, removed or converted to a skip.
+- `test-first.log`: the injected GUI clipboard smoke passed **six named groups**
+  in **2.31 seconds**, while the native supervisor failed its prerequisite.
+  This paired run was **1 passed / 1 failed**, not complete clipboard acceptance.
+- `full-cpp-final.log` / `full-cpp-final.result.txt`: wx `Aegisub` built and
+  `test-aegisub` completed **2,663 tests / 270 suites; 2,627 passed, 36 existing
+  skips, zero failures**, exit zero in **77.873 seconds** under the 300-second
+  supervisor deadline. This includes eleven shared-codec regressions and the
+  new opt-in empty-baseline history case.
+- `focused.stdout.log`: the codec/history tests and fixture passed **13/13** in
+  **3.73 seconds**.
+- `core-link-audit.log`: the whole-archive core audit was executed, exit zero.
+- `main-process/final-run/lifecycle.txt`: latest main discovery after 201 ms,
+  responsiveness in 7.5478 ms and normal close with exit zero, with no global
+  input or desktop switch. Lifecycle does not establish native clipboard use.
+
+The native clipboard test **body has not run**; its enabled CTest remains a
+visible environment-prerequisite failure, not a pass or skip. The final inner
+exception is retained in
+`build-gacui/artifacts/gacui-native-clipboard-af3911be6598479c808de16c36352b77/native-supervisor-error.txt`.
+A separate bounded invocation verified only the early refusal of explicit
+`WinSta0`, with expected exit 1 before clipboard APIs; see
+`native-guard/guard-result.txt`. This is safety-gate evidence, not adapter
+acceptance. An all-smokes-passing result is not claimed. A
+supported environment able to create a fresh private station is still needed.
+GUI tests do not read/write interactive clipboard contents; ordinary GacUI
+format/listener registration is not claimed absent. Details and the six named
+GUI checks are in [Document and Row Operations](gacui-document-operations.md).
+This partial evidence does not close actual cross-application wx/GacUI clipboard
+parity, broader editing/media gates, real IME/accessibility, reported seek defects,
+platform/recovery or migration.
 
 ### Completion checklist
 

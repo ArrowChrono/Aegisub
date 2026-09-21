@@ -46,6 +46,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -378,7 +379,14 @@ class DocumentOpsSmoke {
 		OpenRowsMenu();
 		auto *root = workspace->Editor().GetRowsMenuButton();
 		auto& children = root->GetToolstripSubMenu()->GetToolstripItems();
-		Require(children.Count() == 5, "Rows popup has an unexpected command hierarchy");
+		Require(children.Count() == 8, "Rows popup has an unexpected command hierarchy");
+		for (auto const& [index, action, label] : std::array{
+				 std::tuple{5, EditorAction::CopyLines, L"Copy selected lines"},
+				 std::tuple{6, EditorAction::CutLines, L"Cut selected lines"},
+				 std::tuple{7, EditorAction::PasteLines, L"Paste lines"}}) {
+			auto *item = workspace->Editor().GetButton(action);
+			Require(children[index] == item && item->GetText() == label, "Rows popup appended the wrong clipboard command identity or label");
+		}
 		auto *parent = dynamic_cast<GuiToolstripButton *>(children[selected_only ? 4 : 3]);
 		Require(parent && parent->GetEnabled() && parent->GetText() == (selected_only ? L"Sort selected blocks" : L"Sort all lines"), "Sort scope is wired to the wrong actual submenu");
 		parent->SetSubMenuOpening(true);

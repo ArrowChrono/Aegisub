@@ -250,7 +250,7 @@ void SubtitleDocument::EnsureHistory() {
 	auto prepared = std::make_unique<SubtitleHistory>();
 	file->Commit("", AssFile::COMMIT_NEW);
 	int commit = -1;
-	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
+	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
 	prepared->MarkSaved(prepared->CurrentRevision());
 	history = std::move(prepared);
 }
@@ -303,7 +303,7 @@ void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& chan
 	auto *single = changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr;
 	file->Commit(description, type, -1, single, changed);
 	int commit = -1;
-	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries);
+	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
 	++revision;
 	content_changed();
 }
@@ -417,6 +417,50 @@ bool SubtitleDocument::DuplicateSelectedLines() {
 	text_selection = {};
 	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, "duplicate lines");
 	if (previous_active_id != duplicated.active_line->Id)
+		active_line_changed();
+	return true;
+}
+
+subtitle_clipboard::Data SubtitleDocument::CopySelectedLines(agi::vfr::Framerate const& fps) {
+	if (selected_rows.empty())
+		return {};
+	std::vector<AssDialogue *> selection;
+	selection.reserve(selected_rows.size());
+	for (int row : selected_rows)
+		selection.push_back(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
+	return subtitle_clipboard::Copy(*file, selection, fps);
+}
+
+bool SubtitleDocument::PasteLines(subtitle_clipboard::Data const& data) {
+	if (!file)
+		return false;
+	auto prepared = subtitle_clipboard::PreparePaste(*file, data);
+	if (prepared.lines.empty())
+		return false;
+	if (prepared.lines.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size())
+		throw std::length_error("Subtitle document has too many rows");
+	rows.reserve(rows.size() + prepared.lines.size());
+	selected_rows.reserve(prepared.lines.size());
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	int const previous_active_id = active ? active->Id : -1;
+	auto *first = prepared.lines.front().get();
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	subtitle_clipboard::RestoreFoldGroups(*file, prepared);
+	auto position = active ? file->Events.iterator_to(*active) : file->Events.end();
+	for (auto& line : prepared.lines) {
+		file->Events.insert(position, *line);
+		line.release();
+	}
+	RebuildRows();
+	active_row = first->Row;
+	anchor_row = active_row;
+	selected_rows.clear();
+	for (std::size_t index = 0; index < prepared.lines.size(); ++index)
+		selected_rows.push_back(active_row + static_cast<int>(index));
+	text_selection = {};
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, "paste lines");
+	if (previous_active_id != first->Id)
 		active_line_changed();
 	return true;
 }

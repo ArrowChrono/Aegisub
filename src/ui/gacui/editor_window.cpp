@@ -2,6 +2,7 @@
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
+#include "row_clipboard.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
 #include "ui_services.h"
@@ -45,9 +46,12 @@ int ParseEditorTime(vl::WString const& value) {
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
-						   std::function<void(std::exception_ptr)> report_error, GuiControl *container)
+						   std::function<void(std::exception_ptr)> report_error, GuiControl *container,
+						   std::shared_ptr<RowClipboard> clipboard)
 	: window(window), container(container ? *container : window), document(document), loader(loader), files(std::move(files)),
-	  interactions(std::move(interactions)), report_error(std::move(report_error)) {
+	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), report_error(std::move(report_error)) {
+	if (!this->clipboard)
+		this->clipboard = CreateRowClipboard(window, activation.GetLifetime());
 	struct ButtonSpec {
 		EditorAction action;
 		wchar_t const *text;
@@ -120,6 +124,15 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			});
 		}
 	}
+	for (auto const& [action, label] : std::array{
+			 std::pair{EditorAction::CopyLines, L"Copy selected lines"},
+			 std::pair{EditorAction::CutLines, L"Cut selected lines"},
+			 std::pair{EditorAction::PasteLines, L"Paste lines"}}) {
+		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+		item->SetText(label);
+		row_items->GetToolstripItems().Add(item);
+		buttons.at(static_cast<std::size_t>(action)) = item;
+	}
 	status = new GuiLabel(theme::ThemeName::Label);
 	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 54, 12, -1));
 	this->container.AddChild(status);
@@ -156,6 +169,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(GetButton(EditorAction::Duplicate)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DuplicateSelectedLines(); }); });
 	Listen(GetButton(EditorAction::MoveUp)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { MoveSelectedLines(true); }); });
 	Listen(GetButton(EditorAction::MoveDown)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { MoveSelectedLines(false); }); });
+	Listen(GetButton(EditorAction::CopyLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyLines(); }); });
+	Listen(GetButton(EditorAction::CutLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CutLines(); }); });
+	Listen(GetButton(EditorAction::PasteLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { PasteLines(); }); });
 	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });
 	Listen(GetButton(EditorAction::SaveAs)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(true); }); });
 	Listen(GetButton(EditorAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { ApplyText(); }); });
@@ -223,6 +239,11 @@ void EditorWindow::RefreshState() {
 	if (!row_operations)
 		rows_menu->SetSubMenuOpening(false);
 	GetButton(EditorAction::Duplicate)->SetEnabled(row_operations && !selected.empty());
+	GetButton(EditorAction::CopyLines)->SetEnabled(row_operations && !selected.empty());
+	GetButton(EditorAction::CutLines)->SetEnabled(row_operations && !selected.empty());
+	// Do not read the clipboard on refresh. The actual command handles an empty
+	// or unavailable clipboard without modifying the document.
+	GetButton(EditorAction::PasteLines)->SetEnabled(row_operations);
 	// A selection filling the leading/trailing edge cannot move past that edge.
 	GetButton(EditorAction::MoveUp)->SetEnabled(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
 	GetButton(EditorAction::MoveDown)->SetEnabled(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
@@ -489,6 +510,47 @@ bool EditorWindow::DuplicateSelectedLines() {
 	if (loader.IsLoading() || draft || !document.DuplicateSelectedLines())
 		return false;
 	activity = L"Duplicated selected lines. Undo restores the previous selection.";
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::CopyLines() {
+	if (loader.IsLoading() || draft || document.SelectedRows().empty())
+		return false;
+	auto frame = displayed_video ? displayed_video() : std::nullopt;
+	clipboard->Write(document.CopySelectedLines(frame && frame->timecodes ? *frame->timecodes : agi::vfr::Framerate{}));
+	activity = L"Copied selected rows, including exact millisecond timing.";
+	RefreshState();
+	return true;
+}
+
+bool EditorWindow::CutLines() {
+	if (loader.IsLoading() || draft || document.SelectedRows().empty())
+		return false;
+	auto revision = document.Revision();
+	auto frame = displayed_video ? displayed_video() : std::nullopt;
+	clipboard->Write(document.CopySelectedLines(frame && frame->timecodes ? *frame->timecodes : agi::vfr::Framerate{}));
+	// Native clipboard calls may dispatch messages. Never delete a newer
+	// selection/document if the captured copy intent lost its authority.
+	if (document.Revision() != revision || loader.IsLoading() || draft)
+		throw agi::InvalidInputException("Subtitle state changed while copying; no rows were cut");
+	if (!document.DeleteSelectedLines())
+		return false;
+	activity = L"Cut selected lines after copying successfully. Undo restores them.";
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::PasteLines() {
+	if (loader.IsLoading() || draft || !document.HasDocument())
+		return false;
+	auto revision = document.Revision();
+	auto data = clipboard->Read();
+	if (document.Revision() != revision || loader.IsLoading() || draft)
+		throw agi::InvalidInputException("Subtitle state changed while reading the clipboard; no rows were pasted");
+	if (!document.PasteLines(data))
+		return false;
+	activity = L"Pasted rows before the active line. Undo restores the previous selection.";
 	RefreshRows(true);
 	return true;
 }

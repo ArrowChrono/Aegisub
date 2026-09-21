@@ -22,6 +22,7 @@ namespace aegisub::gacui {
 
 class SubtitleGrid;
 class SubtitleLoader;
+class RowClipboard;
 
 enum class EditorAction : std::uint8_t { Open,
 										 Save,
@@ -40,7 +41,10 @@ enum class EditorAction : std::uint8_t { Open,
 										 Rows,
 										 Duplicate,
 										 MoveUp,
-										 MoveDown };
+										 MoveDown,
+										 CopyLines,
+										 CutLines,
+										 PasteLines };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -57,10 +61,11 @@ class EditorWindow {
 	SubtitleLoader& loader;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::shared_ptr<agi::InteractionSink> interactions;
+	std::shared_ptr<RowClipboard> clipboard;
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 18> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 21> buttons{};
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
@@ -104,7 +109,8 @@ class EditorWindow {
 				 SubtitleLoader& loader, std::shared_ptr<agi::FileDialogService> files,
 				 std::shared_ptr<agi::InteractionSink> interactions,
 				 std::function<void(std::exception_ptr)> report_error,
-				 vl::presentation::controls::GuiControl *container = nullptr);
+				 vl::presentation::controls::GuiControl *container = nullptr,
+				 std::shared_ptr<RowClipboard> clipboard = {});
 	~EditorWindow();
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;
@@ -115,6 +121,9 @@ class EditorWindow {
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
+	bool CopyLines();
+	bool CutLines();
+	bool PasteLines();
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool Save(bool save_as = false);
