@@ -11,6 +11,8 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/video_session.h"
+#include "ui/gacui/workspace_layout.h"
+#include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/workspace_window.h"
 
 #include <libaegisub/audio/provider.h>
@@ -42,6 +44,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -640,7 +643,7 @@ void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
 	now = Clock::now();
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	window->SetClientSize(Size(1100, 1000));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(1040, 740));
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, [audio_samples](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(audio_samples); }, [control = player](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source, control); }, [control = decode](MediaOpenRequest const& request, auto, auto const&) {
             if (request.path == "replacement.video") {
                 auto replacement = std::make_shared<DecodeControl>(); replacement->identity = 165; replacement->ui_thread = control->ui_thread;
@@ -724,6 +727,37 @@ void PlaybackSmoke::AudioClockAndStop() {
 	auto id = workspace->Audio().Snapshot().playback_id;
 	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock && id != 0,
 			"Coordinated playback did not select its acknowledged audio clock");
+	auto audio_generation = workspace->Audio().Snapshot().source_generation;
+	auto video_generation = workspace->Video().Snapshot().source_generation;
+	auto require_playing_identity = [&](char const *message) {
+		timers->Fire();
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock &&
+					workspace->Audio().Snapshot().playing && workspace->Audio().Snapshot().playback_id == id &&
+					workspace->Audio().Snapshot().source_generation == audio_generation && workspace->Video().Snapshot().source_generation == video_generation,
+				message);
+	};
+	auto initial_client = window->GetClientSize();
+	window->SetClientSize(Size(1200, 960));
+	window->ForceCalculateSizeImmediately();
+	Draw(0);
+	Require(window->GetClientSize() != initial_client, "Playback resize test did not change the client size");
+	require_playing_identity("Resizing the workspace stopped playback or replaced its audio/source identity");
+	auto *layout = dynamic_cast<WorkspaceLayout *>(workspace->Editor().GetTextEditor()->GetParent()->GetParent());
+	Require(layout != nullptr, "Playback workspace lost its compiled layout ancestor");
+	auto *work_table = layout->GetWorkTable();
+	auto split_height = work_table->GetRowOption(0).absolute + 32;
+	work_table->SetRowOption(0, GuiCellOption::AbsoluteOption(split_height));
+	window->ForceCalculateSizeImmediately();
+	Draw(0);
+	Require(work_table->GetRowOption(0).absolute == split_height, "Playback layout did not accept the main divider adjustment");
+	require_playing_identity("Changing the main divider stopped playback or replaced its audio/source identity");
+	workspace->SetDisplayMode(workspace->IsVideoVisible(), workspace->IsAudioVisible());
+	require_playing_identity("Repeating the current display mode stopped playback or replaced its audio/source identity");
+	// Keep the later source-frame pixel comparison at the original geometry.
+	window->SetClientSize(initial_client);
+	work_table->SetRowOption(0, GuiCellOption::AbsoluteOption(split_height - 32));
+	window->ForceCalculateSizeImmediately();
+	Draw(0);
 	player->position = 150;
 	queue.Until([&] { return workspace->Audio().Snapshot().current_sample == 150; });
 	now = workspace->Audio().Snapshot().position_sampled_at;
@@ -747,6 +781,49 @@ void PlaybackSmoke::AudioClockAndStop() {
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
 	now = workspace->Audio().Snapshot().position_sampled_at;
 	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing, "Display-mode test did not enter actual coordinated playback");
+	auto *body = workspace->Editor().GetTextEditor();
+	body->LoadTextAndClearUndoRedo(L"Retained visibility draft");
+	body->SetCaret(TextPos(0, 2), TextPos(0, 8));
+	Require(workspace->Editor().HasDraft(), "Display-mode test did not stage an unapplied draft");
+	auto revision = document.Revision();
+	auto applied = document.ActiveText();
+	auto selected = document.SelectedRows();
+	auto video = workspace->Video().Snapshot();
+	auto audio = workspace->Audio().Snapshot();
+	workspace->SetDisplayMode(false, false);
+	window->ForceCalculateSizeImmediately();
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	queue.Until([&] { auto const& state = workspace->Audio().Snapshot(); return !state.starting && !state.stopping && !state.playing; });
+	Require(!workspace->IsVideoVisible() && !workspace->IsAudioVisible() && !workspace->Video().DebugSurfaceSnapshot().visible &&
+				workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && workspace->Audio().Snapshot().playback_id == 0,
+			"Switching to subtitle-only mode did not stop coordinated audio and hide its video surface");
+	auto require_retained_state = [&] {
+		Require(document.Revision() == revision && document.ActiveText() == applied && document.SelectedRows() == selected &&
+					workspace->Editor().HasDraft() && body->GetText() == L"Retained visibility draft" &&
+					body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 8) &&
+					workspace->Video().Snapshot().loaded && workspace->Video().Snapshot().source_generation == video.source_generation &&
+					workspace->Video().Snapshot().path == video.path && workspace->Video().Snapshot().displayed_frame == video.displayed_frame &&
+					workspace->Audio().Snapshot().loaded && workspace->Audio().Snapshot().source_generation == audio.source_generation && workspace->Audio().Snapshot().path == audio.path,
+				"Changing media visibility replaced a loaded source, retained frame, document selection or unapplied draft");
+	};
+	require_retained_state();
+	auto starts = player->Starts();
+	Require(workspace->MediaCommands().Execute("video/play") && workspace->IsVideoVisible() && !workspace->IsAudioVisible() &&
+				workspace->Playback().Snapshot().phase == PlaybackPhase::WaitingForVideo && player->Starts() == starts,
+			"Video menu playback did not reveal hidden video and enter the first-draw gate before audio output");
+	window->ForceCalculateSizeImmediately();
+	WaitFrame(video.displayed_frame);
+	Draw(video.displayed_frame);
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock &&
+				workspace->Audio().Snapshot().playback_id != 0 && workspace->Audio().Snapshot().playback_id != audio.playback_id && player->Starts() == starts + 1,
+			"Revealed video did not resume through the draw/audio gates with a fresh playback identity");
+	require_retained_state();
+	workspace->Editor().DiscardDraft();
 	player->finish = true;
 	queue.Until([&] { return workspace->Audio().Snapshot().completed; });
 	now = workspace->Audio().Snapshot().position_sampled_at;
@@ -861,7 +938,7 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 			"Stopped transport advanced through a stale timer or retained desired target");
 	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-size-check\n";
 	// Match main's logical minimum and let GacUI apply DPI/nonclient limits.
-	window->SetBounds(window->GetLocation(), Size(820, 840));
+	window->SetBounds(window->GetLocation(), Size(1040, 740));
 	auto native_minimum = window->GetNativeWindow()->GetBounds().GetSize();
 	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-native=" << native_minimum.x.value << 'x' << native_minimum.y.value << '\n';
 	window->ForceCalculateSizeImmediately();
@@ -879,19 +956,38 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 		controls.push_back(workspace->Editor().GetButton(action));
 	}
 	auto client = window->GetContainerComposition()->GetGlobalBounds();
-	std::vector<Rect> rectangles;
+	std::ofstream layout_log("playback-layout.txt");
+	layout_log << "client=" << client.x1 << ',' << client.y1 << ',' << client.x2 << ',' << client.y2 << '\n';
+	std::vector<std::pair<Rect, std::string>> rectangles;
 	for (auto *control : controls) {
-		if (!control->GetVisible()) {
+		// A collapsed media mount hides descendants without changing each control's flag.
+		if (!control->GetBoundsComposition()->GetEventuallyVisible()) {
 			continue;
 		}
 		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		auto text = vl::wtou8(control->GetText());
+		auto label = std::to_string(rectangles.size()) + " " + typeid(*control).name() + " text=" +
+					 std::string(reinterpret_cast<char const *>(text.Buffer()), static_cast<std::size_t>(text.Length()));
+		layout_log << label << " bounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n'
+				   << std::flush;
+		rectangles.emplace_back(bounds, std::move(label));
+	}
+	for (std::size_t current = 0; current < rectangles.size(); ++current) {
+		auto const& [bounds, label] = rectangles[current];
 		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2,
 				"A playback control was clipped outside the minimum-size client layout");
-		for (auto const& previous : rectangles) {
-			Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2),
-					"Interactive controls overlapped at minimum playback window size");
+		for (std::size_t index = 0; index < current; ++index) {
+			auto const& [previous, previous_label] = rectangles[index];
+			bool const separated = std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) ||
+								   std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2);
+			if (!separated) {
+				layout_log << "OVERLAP " << previous_label << " WITH " << label << '\n'
+						   << std::flush;
+				std::string message = "Interactive controls overlapped at minimum playback window size: ";
+				message.append(previous_label).append(" WITH ").append(label);
+				throw std::runtime_error(message);
+			}
 		}
-		rectangles.push_back(bounds);
 	}
 
 	ResetHost(true);

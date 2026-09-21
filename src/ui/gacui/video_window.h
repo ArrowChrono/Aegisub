@@ -32,6 +32,7 @@ class VideoWindow {
 	vl::presentation::controls::GuiWindow& window;
 	vl::presentation::controls::GuiControl& container;
 	bool manages_title;
+	bool compact_layout;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
@@ -80,7 +81,7 @@ class VideoWindow {
 				std::shared_ptr<agi::FileDialogService> files,
 				std::function<void(std::exception_ptr)> report_error,
 				vl::presentation::controls::GuiControl *container = nullptr,
-				VideoSessionSourceFactory source_factory = {});
+				VideoSessionSourceFactory source_factory = {}, bool compact_layout = false);
 	~VideoWindow();
 	VideoWindow(VideoWindow const&) = delete;
 	VideoWindow& operator=(VideoWindow const&) = delete;

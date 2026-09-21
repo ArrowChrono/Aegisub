@@ -25,8 +25,8 @@ vl::WString ToGac(std::string const& text) {
 
 VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						 VideoSessionSourceFactory source_factory)
-	: window(window), container(container ? *container : window), manages_title(!container), files(std::move(files)), report_error(std::move(report_error)) {
+						 VideoSessionSourceFactory source_factory, bool compact_layout)
+	: window(window), container(container ? *container : window), manages_title(!container), compact_layout(compact_layout), files(std::move(files)), report_error(std::move(report_error)) {
 	struct ButtonSpec {
 		VideoAction action;
 		wchar_t const *text;
@@ -97,6 +97,37 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	display->SetAlignmentToParent(Margin(12, 92, 12, 116));
 	pane->SetFocusableComposition(display);
 	this->container.AddChild(pane);
+	if (compact_layout) {
+		// Reuse the same controls and events in the workspace's narrow video pane.
+		auto place = [](GuiControl *control, Size size, Margin alignment) {
+			auto *bounds = control->GetBoundsComposition();
+			bounds->SetExpectedBounds(Rect(Point(0, 0), size));
+			bounds->SetPreferredMinSize(size);
+			bounds->SetAlignmentToParent(alignment);
+		};
+		place(GetButton(VideoAction::Open), Size(112, 28), Margin(8, 8, -1, -1));
+		providers->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		place(providers, Size(0, 28), Margin(126, 8, 8, -1));
+		GetButton(VideoAction::Previous)->SetText(L"Prev");
+		GetButton(VideoAction::Close)->SetText(L"Close");
+		place(GetButton(VideoAction::Previous), Size(60, 28), Margin(8, 42, -1, -1));
+		place(GetButton(VideoAction::Next), Size(60, 28), Margin(74, 42, -1, -1));
+		place(GetButton(VideoAction::Close), Size(74, 28), Margin(140, 42, -1, -1));
+		place(GetButton(VideoAction::CancelOpen), Size(100, 28), Margin(220, 42, -1, -1));
+		tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		place(tracks, Size(0, 28), Margin(8, 76, 100, -1));
+		place(GetButton(VideoAction::ChooseTrack), Size(86, 28), Margin(-1, 76, 8, -1));
+		for (auto *label : {activity, status, transport_status})
+			label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		place(activity, Size(0, 20), Margin(8, 80, 8, -1));
+		place(status, Size(0, 18), Margin(8, -1, 8, 6));
+		place(transport_status, Size(0, 18), Margin(8, -1, 8, 54));
+		place(seek, Size(0, 22), Margin(8, -1, 8, 28));
+		place(GetButton(VideoAction::Play), Size(64, 28), Margin(8, -1, -1, 78));
+		place(GetButton(VideoAction::PlayLine), Size(140, 28), Margin(78, -1, -1, 78));
+		place(GetButton(VideoAction::Stop), Size(64, 28), Margin(224, -1, -1, 78));
+		display->SetAlignmentToParent(Margin(8, 110, 8, 114));
+	}
 	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
 												 .on_state_changed = [this](auto const& state) {
@@ -220,12 +251,17 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	if (state.loaded) {
 		if (manages_title)
 			window.SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
-		status->SetText(L"Frame " + vl::itow(state.displayed_frame + 1) + L" / " + vl::itow(state.frame_count) + L" | " + vl::itow(state.width) + L" x " + vl::itow(state.height) + L" | " + ToGac(state.selected_provider) + L" / " + ToGac(state.decoder_name) + (state.requested_frame == state.displayed_frame ? L"" : L" | Seeking " + vl::itow(state.requested_frame + 1)));
+		auto text = L"Frame " + vl::itow(state.displayed_frame + 1) + L" / " + vl::itow(state.frame_count) + L" | " + vl::itow(state.width) + L" x " + vl::itow(state.height);
+		if (!compact_layout)
+			text += L" | " + ToGac(state.selected_provider) + L" / " + ToGac(state.decoder_name);
+		if (state.requested_frame != state.displayed_frame)
+			text += L" | Seeking " + vl::itow(state.requested_frame + 1);
+		status->SetText(text);
 	}
 	else {
 		if (manages_title)
 			window.SetText(L"AegisubGac Video Preview");
-		status->SetText(L"Composited OpenGL | Select a preferred provider, then open a video");
+		status->SetText(compact_layout ? L"No video" : L"Composited OpenGL | Select a preferred provider, then open a video");
 	}
 	std::string message;
 	if (state.opening) {
@@ -248,7 +284,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	else if (!state.last_open.warning.empty())
 		message = state.last_open.warning;
 	else
-		message = "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
+		message = compact_layout ? "Select a provider and open a video." : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
 	activity->SetText(ToGac(message));
 	if (on_state_changed)
 		on_state_changed();

@@ -415,7 +415,7 @@ class WorkflowSmoke {
 void WorkflowSmoke::MakeHost() {
 	document.Load("workflow.ass");
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
-	window->SetClientSize(Size(1100, 1040));
+	window->SetClientSize(Size(1280, 1040));
 	previous = new PreviousManager;
 	window->SetShortcutKeyManager(previous);
 	// These delegates are identical to the session defaults. The only extra
@@ -427,6 +427,7 @@ void WorkflowSmoke::MakeHost() {
             ++control->attempted_video;
             auto provider = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
             control->Prepared(false, runner); return provider; }, [this] { return now; }, std::make_shared<ManualTimers>(), std::make_shared<Clipboard>());
+	workspace->SetDisplayMode(true, true);
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();

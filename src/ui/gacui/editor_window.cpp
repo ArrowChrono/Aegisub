@@ -51,13 +51,43 @@ int ParseEditorTime(vl::WString const& value) {
 		throw agi::InvalidInputException("Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647");
 	return milliseconds;
 }
+
+GuiTableComposition *MakeEditorTable(GuiGraphicsComposition *parent, int rows, int columns) {
+	auto *table = new GuiTableComposition;
+	table->SetAlignmentToParent(Margin(6, 6, 6, 6));
+	table->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+	table->SetBorderVisible(false);
+	table->SetCellPadding(6);
+	table->SetRowsAndColumns(rows, columns);
+	for (int row = 0; row < rows; ++row)
+		table->SetRowOption(row, GuiCellOption::MinSizeOption());
+	for (int column = 0; column < columns; ++column)
+		table->SetColumnOption(column, GuiCellOption::PercentageOption(1));
+	parent->AddChild(table);
+	return table;
+}
+
+GuiCellComposition *AddEditorCell(GuiTableComposition *table, int row, int column) {
+	auto *cell = new GuiCellComposition;
+	cell->SetSite(row, column, 1, 1);
+	table->AddChild(cell);
+	return cell;
+}
+
+void MoveEditorControl(GuiControl *control, GuiGraphicsComposition *parent) {
+	auto *bounds = control->GetBoundsComposition();
+	bounds->GetParent()->RemoveChild(bounds);
+	bounds->SetExpectedBounds({});
+	bounds->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	parent->AddChild(bounds);
+}
 }
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
 						   std::function<void(std::exception_ptr)> report_error, GuiControl *container,
 						   std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
-						   std::shared_ptr<agi::BackgroundRunnerFactory> background_runners)
+						   std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, EditorMounts mounts)
 	: window(window), container(container ? *container : window), document(document), loader(loader), files(std::move(files)),
 	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), hotkeys(std::move(hotkeys)),
 	  background_runners(std::move(background_runners)), report_error(std::move(report_error)) {
@@ -163,8 +193,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
 	this->container.AddChild(editor);
-	auto make_time_editor = [&](wchar_t const *label_text, int x) {
-		auto *label = new GuiLabel(theme::ThemeName::Label);
+	std::array<GuiLabel *, 2> time_labels{};
+	auto make_time_editor = [&](wchar_t const *label_text, int x, GuiLabel *& label) {
+		label = new GuiLabel(theme::ThemeName::Label);
 		label->SetText(label_text);
 		label->GetBoundsComposition()->SetAlignmentToParent(Margin(x, -1, -1, 214));
 		this->container.AddChild(label);
@@ -174,11 +205,13 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		this->container.AddChild(control);
 		return control;
 	};
-	start_editor = make_time_editor(L"Start", 12);
-	end_editor = make_time_editor(L"End", 220);
+	start_editor = make_time_editor(L"Start", 12, time_labels[0]);
+	end_editor = make_time_editor(L"End", 220, time_labels[1]);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 250));
 	this->container.AddChild(grid);
+	if (mounts.grid)
+		MountWorkspaceControls(mounts, time_labels);
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	BindCommand("subtitle/new", GetButton(EditorAction::New), [this] { New(); });
@@ -235,6 +268,61 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   if (CommandsBlocked() || (popup && !IsFocusedComboPopup(this->window, popup)))
 				   args.handled = true;
 		   });
+}
+
+void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array<GuiLabel *, 2> const& time_labels) {
+	// Reuse the controls, event bindings and shared document. Only their visual
+	// parents change, before keyboard routing or editor selection is initialized.
+	int const status_row = mounts.toolbar ? 0 : 1;
+	auto *grid_table = MakeEditorTable(mounts.grid->GetContainerComposition(), status_row + 3, 1);
+	grid_table->SetRowOption(status_row + 1, GuiCellOption::PercentageOption(1));
+	MoveEditorControl(status, AddEditorCell(grid_table, status_row, 0));
+	MoveEditorControl(grid, AddEditorCell(grid_table, status_row + 1, 0));
+	MoveEditorControl(summary, AddEditorCell(grid_table, status_row + 2, 0));
+
+	auto *toolbar = new GuiFlowComposition;
+	toolbar->SetAlignmentToParent(Margin(6, 4, 6, 4));
+	toolbar->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+	toolbar->SetRowPadding(6);
+	toolbar->SetColumnPadding(6);
+	if (mounts.toolbar)
+		mounts.toolbar->GetContainerComposition()->AddChild(toolbar);
+	else
+		AddEditorCell(grid_table, 0, 0)->AddChild(toolbar);
+	for (auto action : {EditorAction::New, EditorAction::Open, EditorAction::Save, EditorAction::SaveAs,
+						EditorAction::Undo, EditorAction::Redo, EditorAction::CancelLoad,
+						EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete, EditorAction::Rows}) {
+		auto *button = GetButton(action);
+		auto *item = new GuiFlowItemComposition;
+		item->SetPreferredMinSize(Size(button->GetBoundsComposition()->GetExpectedBounds().Width(), 32));
+		toolbar->AddChild(item);
+		MoveEditorControl(button, item);
+	}
+
+	// Keep each command pair on its own row: the former 700+ px absolute row
+	// cannot fit beside the video, while these rows fit a roughly 560 px editor.
+	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 4, 1);
+	edit_table->SetRowOption(3, GuiCellOption::PercentageOption(1));
+	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 4);
+	timing->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	timing->SetColumnOption(0, GuiCellOption::MinSizeOption());
+	timing->SetColumnOption(2, GuiCellOption::MinSizeOption());
+	MoveEditorControl(time_labels[0], AddEditorCell(timing, 0, 0));
+	MoveEditorControl(start_editor, AddEditorCell(timing, 0, 1));
+	MoveEditorControl(time_labels[1], AddEditorCell(timing, 0, 2));
+	MoveEditorControl(end_editor, AddEditorCell(timing, 0, 3));
+	int row = 1;
+	for (auto const& actions : std::array{
+			 std::array{EditorAction::Apply, EditorAction::Discard},
+			 std::array{EditorAction::SnapStart, EditorAction::SnapEnd}}) {
+		auto *command_row = MakeEditorTable(AddEditorCell(edit_table, row++, 0), 1, 2);
+		command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
+		for (int column = 0; column < 2; ++column)
+			MoveEditorControl(GetButton(actions[column]), AddEditorCell(command_row, 0, column));
+	}
+	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
+	MoveEditorControl(editor, AddEditorCell(edit_table, 3, 0));
 }
 
 EditorWindow::~EditorWindow() {

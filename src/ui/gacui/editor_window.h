@@ -62,6 +62,12 @@ struct DisplayedVideoFrame {
 	agi::vfr::Framerate const *timecodes;
 };
 
+// Optional workspace mounts; omitted mounts retain the standalone editor.
+struct EditorMounts {
+	vl::presentation::controls::GuiControl *grid = nullptr;
+	vl::presentation::controls::GuiControl *toolbar = nullptr;
+};
+
 // A single-window editor adapter. The native window owns its controls; the
 // controller must be destroyed before the window and after loader shutdown.
 class EditorWindow {
@@ -127,6 +133,8 @@ class EditorWindow {
 	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,
 					 std::function<void()> action, bool grid_only = false);
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
+	void MountWorkspaceControls(EditorMounts const& mounts,
+								std::array<vl::presentation::controls::GuiLabel *, 2> const& time_labels);
 
 	public:
 	EditorWindow(vl::presentation::controls::GuiWindow& window, SubtitleDocument& document,
@@ -136,7 +144,8 @@ class EditorWindow {
 				 vl::presentation::controls::GuiControl *container = nullptr,
 				 std::shared_ptr<RowClipboard> clipboard = {},
 				 std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
-				 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {});
+				 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
+				 EditorMounts mounts = {});
 	~EditorWindow();
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;

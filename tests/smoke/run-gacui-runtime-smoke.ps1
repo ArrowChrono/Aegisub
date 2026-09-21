@@ -195,8 +195,10 @@ try {
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
+        'PASS WorkspaceNativeSplittersResizeIndependentRegions',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
+        'PASS WorkspaceDisplayModesPreserveDocumentDraftAndVideo',
         'PASS WorkspaceRejectsAlreadyQueuedSubtitlePacketAfterNewEdit',
         'PASS WorkspaceClearsRestoresAndPreservesLatestSubtitlePixelsAcrossVideoReopen',
         'PASS WorkspaceApplyUndoRedoUpdatesRealOverlayAndClearsOldGlyphs',

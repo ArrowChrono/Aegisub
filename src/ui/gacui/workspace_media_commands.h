@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace vl::presentation::controls {
 class GuiControl;
@@ -28,7 +29,9 @@ class WorkspaceMediaCommands final {
 	WorkspaceMediaCommands(vl::presentation::controls::GuiWindow& window,
 						   vl::presentation::controls::GuiControl& menu_container, EditorWindow& editor,
 						   AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
-						   std::function<void(std::exception_ptr)> report_error);
+						   std::function<void(std::exception_ptr)> report_error,
+						   std::function<void(bool, bool)> set_display,
+						   std::function<std::pair<bool, bool>()> display_state);
 	~WorkspaceMediaCommands();
 	WorkspaceMediaCommands(WorkspaceMediaCommands const&) = delete;
 	WorkspaceMediaCommands& operator=(WorkspaceMediaCommands const&) = delete;
@@ -37,6 +40,7 @@ class WorkspaceMediaCommands final {
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuButton(bool audio) const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetViewMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuItem(std::string const& name) const;
 };
 

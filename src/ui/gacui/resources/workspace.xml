@@ -12,15 +12,12 @@
     <Instance name="WorkspaceLayoutResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
         <CustomControl>
-          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-          <!-- Keep the existing probe geometry while introducing generated mounts.
-               The wx-aligned split layout is a separate migration step. -->
+          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:1000 y:660"/>
           <Table ref.Name="table" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
             <att.Rows>
               <CellOption>composeType:MinSize</CellOption>
-              <CellOption>composeType:Percentage percentage:0.4</CellOption>
-              <CellOption>composeType:Absolute absolute:210</CellOption>
-              <CellOption>composeType:Percentage percentage:0.6</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:Percentage percentage:1.0</CellOption>
             </att.Rows>
             <att.Columns>
               <CellOption>composeType:Percentage percentage:1.0</CellOption>
@@ -31,19 +28,59 @@
               </CustomControl>
             </Cell>
             <Cell Site="row:1 column:0">
-              <CustomControl ref.Name="videoMount">
+              <CustomControl ref.Name="toolbarMount">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
               </CustomControl>
             </Cell>
             <Cell Site="row:2 column:0">
-              <CustomControl ref.Name="audioMount">
-                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-              </CustomControl>
-            </Cell>
-            <Cell Site="row:3 column:0">
-              <CustomControl ref.Name="editorMount">
-                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-              </CustomControl>
+              <Table ref.Name="workTable" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <att.Rows>
+                  <CellOption>composeType:Absolute absolute:480</CellOption>
+                  <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                </att.Rows>
+                <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                <RowSplitter ref.Name="mainSplitter" RowsToTheTop="1"><SolidBackground Color="#606060"/></RowSplitter>
+                <Cell Site="row:0 column:0">
+                  <Table ref.Name="mediaTable" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                    <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows>
+                    <att.Columns>
+                      <CellOption>composeType:Absolute absolute:400</CellOption>
+                      <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                    </att.Columns>
+                    <ColumnSplitter ref.Name="videoSplitter" ColumnsToTheLeft="1"><SolidBackground Color="#606060"/></ColumnSplitter>
+                    <Cell ref.Name="videoCell" Site="row:0 column:0">
+                      <CustomControl ref.Name="videoMount">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      </CustomControl>
+                    </Cell>
+                    <Cell Site="row:0 column:1">
+                      <Table ref.Name="audioTable" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                        <att.Rows>
+                          <CellOption>composeType:Absolute absolute:210</CellOption>
+                          <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                        </att.Rows>
+                        <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                        <RowSplitter ref.Name="audioSplitter" RowsToTheTop="1"><SolidBackground Color="#606060"/></RowSplitter>
+                        <Cell ref.Name="audioCell" Site="row:0 column:0">
+                          <CustomControl ref.Name="audioMount">
+                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                          </CustomControl>
+                        </Cell>
+                        <Cell Site="row:1 column:0">
+                          <CustomControl ref.Name="editorMount">
+                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                          </CustomControl>
+                        </Cell>
+                      </Table>
+                    </Cell>
+                  </Table>
+                </Cell>
+                <Cell Site="row:1 column:0">
+                  <CustomControl ref.Name="gridMount">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                  </CustomControl>
+                </Cell>
+              </Table>
             </Cell>
           </Table>
         </CustomControl>

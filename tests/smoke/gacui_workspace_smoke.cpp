@@ -1,3 +1,4 @@
+#include "gacui_owned_io.h"
 #include "app_runtime.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/editor_window.h"
@@ -13,6 +14,11 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+
+#include <d2d1_1.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 
 #include <GacUI.h>
 
@@ -233,6 +239,9 @@ class WorkspaceSmoke {
 	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
 	std::unique_ptr<GuiWindow> window;
 	std::unique_ptr<WorkspaceWindow> workspace;
+	std::unique_ptr<aegisub::gacui::smoke::OwnedKeyIo> io;
+	aegisub::gacui::WorkspaceLayout *layout = nullptr;
+	vl::vint subtitle_only_height = 0;
 	std::vector<std::string> errors;
 	std::vector<unsigned char> initial_pixels;
 	std::string failure;
@@ -264,9 +273,183 @@ class WorkspaceSmoke {
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto snapshot = workspace->Video().DebugSurfaceSnapshot();
 		auto pixels = workspace->Video().CaptureRgba();
-		Require(snapshot.width > 0 && snapshot.height > 0 && snapshot.visible && pixels.size() == static_cast<std::size_t>(snapshot.width) * snapshot.height * 4,
+		auto rendered = snapshot.width > 0 && snapshot.height > 0 && snapshot.visible && pixels.size() == static_cast<std::size_t>(snapshot.width) * snapshot.height * 4;
+		if (!rendered) {
+			std::ofstream trace("workspace-layout-trace.txt", std::ios::app);
+			trace << "Capture failed: visible=" << snapshot.visible << " width=" << snapshot.width << " height=" << snapshot.height
+				  << " failed=" << snapshot.failed << " rgba_bytes=" << pixels.size() << " frame=" << snapshot.frame_number
+				  << " drawn_frame=" << snapshot.drawn_frame_number << " upload_revision=" << snapshot.upload_revision
+				  << " drawn_revision=" << snapshot.drawn_revision << " present_count=" << snapshot.present_count
+				  << " viewport=" << snapshot.viewport.x << ',' << snapshot.viewport.y << ',' << snapshot.viewport.width << ',' << snapshot.viewport.height
+				  << " gl_version=" << snapshot.gl_version << '\n';
+			auto const& state = workspace->Video().Snapshot();
+			trace << "Session: loaded=" << state.loaded << " opening=" << state.opening << " subtitles_ready=" << state.subtitles_ready
+				  << " subtitles_pending=" << state.subtitles_pending << " frame_pending=" << state.frame_pending
+				  << " requested=" << state.requested_frame << " displayed=" << state.displayed_frame
+				  << " source_generation=" << state.source_generation << " frame_revision=" << state.frame_revision
+				  << " accepted_frames=" << workspace->Video().DebugAcceptedFrameCount()
+				  << " frame_error=" << state.last_frame_error << " subtitles_error=" << state.subtitles_error << '\n';
+			if (auto *native = window->GetNativeWindow()) {
+				trace << "Native window: visible=" << native->IsVisible() << " actively_refreshing=" << native->IsActivelyRefreshing() << '\n';
+			}
+			else {
+				trace << "Native window: null\n";
+			}
+			auto element = workspace->Video().GetDisplayComposition()->GetOwnedElement();
+			trace << "Display: owned_element=" << (element != nullptr) << " renderer=" << (element && element->GetRenderer()) << '\n';
+			auto describe = [&](std::string_view name, GuiGraphicsComposition *composition) {
+				if (!composition) {
+					trace << name << ": null\n";
+					return;
+				}
+				auto bounds = composition->GetGlobalBounds();
+				trace << name << ": visible=" << composition->GetVisible() << " eventually_visible=" << composition->GetEventuallyVisible()
+					  << " render_target=" << (composition->GetRenderTarget() != nullptr)
+					  << " bounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+				if (auto *target = composition->GetRenderTarget()) {
+					trace << " clipper_covers_target=" << target->IsClipperCoverWholeTarget();
+				}
+				trace << '\n';
+			};
+			std::size_t depth = 0;
+			for (GuiGraphicsComposition *composition = workspace->Video().GetDisplayComposition(); composition; composition = composition->GetParent()) {
+				describe("display_ancestor_" + std::to_string(depth++), composition);
+			}
+			if (layout) {
+				describe("video_mount", layout->GetVideoMount()->GetBoundsComposition());
+				describe("audio_mount", layout->GetAudioMount()->GetBoundsComposition());
+				describe("editor_mount", layout->GetEditorMount()->GetBoundsComposition());
+				describe("grid_mount", layout->GetGridMount()->GetBoundsComposition());
+				describe("layout_table", layout->GetLayoutTable());
+				describe("work_table", layout->GetWorkTable());
+				describe("media_table", layout->GetMediaTable());
+				describe("audio_table", layout->GetAudioTable());
+				trace << "Dividers: main_height=" << layout->GetWorkTable()->GetRowOption(0).absolute
+					  << " video_width=" << layout->GetMediaTable()->GetColumnOption(0).absolute
+					  << " audio_height=" << layout->GetAudioTable()->GetRowOption(0).absolute << '\n';
+			}
+		}
+		Require(rendered,
 				"The combined window did not complete an actual composited video render");
 		return pixels;
+	}
+
+	void CheckOpaqueComposition() {
+		using Microsoft::WRL::ComPtr;
+		auto hr = [](HRESULT result, std::string_view operation) { Require(SUCCEEDED(result), operation); };
+		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+		auto *parent = provider->GetNativeWindowDirect2DRenderTarget(window->GetNativeWindow());
+		Require(parent != nullptr, "Workspace has no actual parent Direct2D render target");
+		float dpi_x = 96, dpi_y = 96;
+		parent->GetDpi(&dpi_x, &dpi_y);
+		auto size = parent->GetPixelSize();
+		ComPtr<ID2D1Device> device2d;
+		ComPtr<ID3D11Device> device3d;
+		{
+			ComPtr<ID2D1DeviceContext> context;
+			hr(parent->QueryInterface(IID_PPV_ARGS(&context)), "Query workspace parent Direct2D context");
+			context->GetDevice(&device2d);
+			ComPtr<ID2D1Image> image;
+			context->GetTarget(&image);
+			Require(image != nullptr, "Workspace parent Direct2D context has no target");
+			ComPtr<ID2D1Bitmap1> bitmap;
+			hr(image.As(&bitmap), "Query workspace parent bitmap");
+			ComPtr<IDXGISurface> surface;
+			hr(bitmap->GetSurface(&surface), "Query workspace parent DXGI surface");
+			hr(surface->GetDevice(IID_PPV_ARGS(&device3d)), "Query workspace parent Direct3D device");
+		}
+		// The parent swapchain uses DISCARD, so post-Present backbuffer contents
+		// are not a valid oracle. Use the real element callback on the same device,
+		// bounds and DPI, preserving the existing frame and parent swapchain.
+		ComPtr<ID2D1DeviceContext> context2d;
+		hr(device2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &context2d), "Create workspace composition test context");
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = size.width;
+		desc.Height = size.height;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		ComPtr<ID3D11Texture2D> texture;
+		hr(device3d->CreateTexture2D(&desc, nullptr, &texture), "Create workspace composition test texture");
+		ComPtr<IDXGISurface> dxgi;
+		hr(texture.As(&dxgi), "Query workspace composition test surface");
+		auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+												  D2D1::PixelFormat(desc.Format, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi_x, dpi_y);
+		ComPtr<ID2D1Bitmap1> target;
+		hr(context2d->CreateBitmapFromDxgiSurface(dxgi.Get(), &properties, &target), "Create workspace composition test bitmap");
+		context2d->SetTarget(target.Get());
+		context2d->SetDpi(dpi_x, dpi_y);
+		context2d->BeginDraw();
+		context2d->Clear(D2D1::ColorF(17.0F / 255, 31.0F / 255, 47.0F / 255, 1));
+		auto *display = workspace->Video().GetDisplayComposition();
+		auto bounds = display->GetGlobalBounds();
+		auto element = display->GetOwnedElement().Cast<elements::GuiDirect2DElement>();
+		Require(element != nullptr, "Workspace video does not own a Direct2D element");
+		auto before = workspace->Video().DebugSurfaceSnapshot();
+		elements::GuiDirect2DElementEventArgs args(element.Obj(), context2d.Get(), provider->GetDirectWriteFactory(), provider->GetDirect2DFactory(), bounds);
+		element->Rendering.Execute(args);
+		hr(context2d->EndDraw(), "Finish actual workspace video composition");
+		context2d->SetTarget(nullptr);
+		auto after = workspace->Video().DebugSurfaceSnapshot();
+		Require(!after.failed && after.present_count == before.present_count + 1 && after.width == before.width && after.height == before.height &&
+					after.upload_revision == before.upload_revision && after.frame_number == before.frame_number,
+				"The real composition callback failed or changed the retained video frame");
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		ComPtr<ID3D11Texture2D> staging;
+		hr(device3d->CreateTexture2D(&desc, nullptr, &staging), "Create workspace composition readback");
+		ComPtr<ID3D11DeviceContext> context3d;
+		device3d->GetImmediateContext(&context3d);
+		context3d->CopyResource(staging.Get(), texture.Get());
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		hr(context3d->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Read actual workspace Direct2D pixels");
+		auto unmap = agi::make_scope_exit([&] { context3d->Unmap(staging.Get(), 0); });
+		auto pixel = [&](int x, int y) {
+			return static_cast<unsigned char const *>(mapped.pData) + static_cast<std::size_t>(y) * mapped.RowPitch + static_cast<std::size_t>(x) * 4;
+		};
+		BITMAPFILEHEADER header{.bfType = 0x4d42, .bfSize = static_cast<DWORD>(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)) + size.width * size.height * 4, .bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
+		BITMAPINFOHEADER info{.biSize = sizeof(BITMAPINFOHEADER), .biWidth = static_cast<LONG>(size.width), .biHeight = -static_cast<LONG>(size.height), .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB};
+		std::ofstream bitmap("workspace-composited-video.bmp", std::ios::binary);
+		bitmap.write(reinterpret_cast<char const *>(&header), sizeof(header));
+		bitmap.write(reinterpret_cast<char const *>(&info), sizeof(info));
+		for (UINT y = 0; y < size.height; ++y) {
+			bitmap.write(reinterpret_cast<char const *>(pixel(0, static_cast<int>(y))), static_cast<std::streamsize>(size.width) * 4);
+		}
+		Require(static_cast<bool>(bitmap), "Could not write actual workspace composition pixels");
+		auto *outside = pixel(0, 0);
+		Require(outside[0] == 47 && outside[1] == 31 && outside[2] == 17 && outside[3] == 255,
+				"Video composition overwrote the distinct background outside its bounds");
+		auto left = static_cast<int>(bounds.x1 * dpi_x / 96.0);
+		auto top = static_cast<int>(bounds.y1 * dpi_y / 96.0);
+		Require(left > 0 && top > 0 && left + after.width <= static_cast<int>(size.width) && top + after.height <= static_cast<int>(size.height),
+				"Composited video bounds do not fit the independent parent-sized target");
+		std::size_t white = 0, letterbox = 0;
+		for (int y = 2; y < after.height - 2; ++y) {
+			for (int x = 2; x < after.width - 2; ++x) {
+				auto *value = pixel(left + x, top + y);
+				// This fixture is black video with white subtitles. Any colored
+				// background contribution exposes transparency, even if alpha is 255.
+				Require(value[0] == value[1] && value[1] == value[2] && value[3] == 255,
+						"Video or letterbox exposed the colored parent background after display restoration");
+				if (value[0] > 160) {
+					++white;
+				}
+				auto const& view = after.viewport;
+				if (x < view.x - 1 || x > view.x + view.width || y < view.y - 1 || y > view.y + view.height) {
+					Require(value[0] == 0, "Restored letterbox did not overwrite its parent background with black");
+					++letterbox;
+				}
+			}
+		}
+		Require(white > 100 && letterbox > 0, "Actual restored composition lost its white subtitle glyphs or black letterbox coverage");
+		auto const& view = after.viewport;
+		auto *source_black = pixel(left + view.x + view.width * 3 / 4, top + view.y + view.height * 3 / 4);
+		Require(source_black[0] == 0 && source_black[1] == 0 && source_black[2] == 0,
+				"Restored source-video black did not overwrite the colored parent background");
 	}
 
 	void WaitFrame(std::uint64_t previous_count, int frame) {
@@ -276,8 +459,49 @@ class WorkspaceSmoke {
 		});
 	}
 
+	[[nodiscard]] std::array<Rect, 4> WorkspaceGeometry() {
+		window->ForceCalculateSizeImmediately();
+		return {layout->GetVideoMount()->GetBoundsComposition()->GetGlobalBounds(),
+				layout->GetAudioMount()->GetBoundsComposition()->GetGlobalBounds(),
+				layout->GetEditorMount()->GetBoundsComposition()->GetGlobalBounds(),
+				layout->GetGridMount()->GetBoundsComposition()->GetGlobalBounds()};
+	}
+
+	void CheckDisplayGeometry(bool video, bool audio) {
+		auto bounds = WorkspaceGeometry();
+		auto upper = layout->GetMediaTable()->GetGlobalBounds();
+		auto work = layout->GetWorkTable()->GetGlobalBounds();
+		Require(workspace->IsVideoVisible() == video && workspace->IsAudioVisible() == audio &&
+					layout->GetVideoMount()->GetVisible() == video && layout->GetAudioMount()->GetVisible() == audio,
+				"Display mode disagrees with the actual media mounts");
+		Require(bounds[2].Width() > 0 && bounds[2].Height() > 0 && bounds[3].Height() > 0 &&
+					bounds[3].x1 == work.x1 && bounds[3].x2 == work.x2 && bounds[3].y1 >= upper.y2 && bounds[3].y2 == work.y2,
+				"Subtitle grid is not a separate full-width region below the media/editor area");
+		Require(bounds[2].x2 == upper.x2 && bounds[2].y2 == upper.y2,
+				"The subtitle editor does not fill the lower right region");
+		if (video) {
+			Require(bounds[0].Width() > 0 && bounds[0].Height() > 0 && bounds[0].x1 == upper.x1 &&
+						bounds[0].y1 == upper.y1 && bounds[0].y2 == upper.y2 && bounds[2].x1 >= bounds[0].x2,
+					"Video is not to the left of the audio/editor column");
+		}
+		else {
+			Require(layout->GetMediaTable()->GetColumnOption(0).absolute == 0 && layout->GetMediaTable()->GetCellPadding() == 0 &&
+						bounds[2].x1 == upper.x1 && !layout->GetVideoSplitter()->GetVisible(),
+					"Hiding video left an empty column or active splitter");
+		}
+		if (audio) {
+			Require(bounds[1].Width() > 0 && bounds[1].Height() > 0 && bounds[1].x1 == bounds[2].x1 &&
+						bounds[1].x2 == bounds[2].x2 && bounds[1].y1 == upper.y1 && bounds[2].y1 >= bounds[1].y2,
+					"Audio is not above the editor in their shared right-hand column");
+		}
+		else {
+			Require(layout->GetAudioTable()->GetRowOption(0).absolute == 0 && layout->GetAudioTable()->GetCellPadding() == 0 &&
+						bounds[2].y1 == upper.y1 && !layout->GetAudioSplitter()->GetVisible(),
+					"Hiding audio left an empty row or active splitter");
+		}
+	}
+
 	void CompiledWorkspaceLayout() {
-		aegisub::gacui::WorkspaceLayout *layout = nullptr;
 		std::vector<GuiControl *> pending{window.get()};
 		while (!pending.empty()) {
 			auto *control = pending.back();
@@ -293,58 +517,121 @@ class WorkspaceSmoke {
 		}
 		Require(layout != nullptr, "The actual workspace did not instantiate its compiled XML layout");
 		auto *table = layout->GetLayoutTable();
-		Require(table != nullptr && table->GetRows() == 4 && table->GetColumns() == 1,
-				"The compiled workspace lost its four-row single-column layout");
+		Require(table != nullptr && table->GetRows() == 3 && table->GetColumns() == 1,
+				"The compiled workspace lost its menu, toolbar and work regions");
 		Require(table->GetRowOption(0).composeType == GuiCellOption::MinSize &&
-					table->GetRowOption(1).composeType == GuiCellOption::Percentage && table->GetRowOption(1).percentage == 0.4 &&
-					table->GetRowOption(2).composeType == GuiCellOption::Absolute && table->GetRowOption(2).absolute == 210 &&
-					table->GetRowOption(3).composeType == GuiCellOption::Percentage && table->GetRowOption(3).percentage == 0.6 &&
-					table->GetColumnOption(0).composeType == GuiCellOption::Percentage && table->GetColumnOption(0).percentage == 1.0,
-				"XML compilation changed the existing menu/video/audio/editor sizing policy");
-		std::array<GuiControl *, 4> mounts{layout->GetMenuMount(), layout->GetVideoMount(), layout->GetAudioMount(), layout->GetEditorMount()};
-		std::array<GuiControl *, 4> controls{workspace->MediaCommands().GetMenuButton(false), workspace->Video().GetButton(VideoAction::Open),
-											 workspace->Audio().GetButton(aegisub::gacui::AudioAction::Open), workspace->Editor().GetTextEditor()};
+					table->GetRowOption(1).composeType == GuiCellOption::MinSize && table->GetRowOption(2).composeType == GuiCellOption::Percentage &&
+					layout->GetWorkTable()->GetRows() == 2 && layout->GetMediaTable()->GetColumns() == 2 && layout->GetAudioTable()->GetRows() == 2,
+				"Compiled workspace did not preserve its independently sized nested regions");
+		std::array<GuiControl *, 6> mounts{layout->GetMenuMount(), layout->GetToolbarMount(), layout->GetVideoMount(),
+										   layout->GetAudioMount(), layout->GetEditorMount(), layout->GetGridMount()};
+		std::array<GuiControl *, 6> controls{workspace->MediaCommands().GetMenuButton(false), workspace->Editor().GetButton(EditorAction::Open),
+											 workspace->Video().GetButton(VideoAction::Open), workspace->Audio().GetButton(aegisub::gacui::AudioAction::Open),
+											 workspace->Editor().GetTextEditor(), workspace->Editor().GetGrid()};
 		for (std::size_t row = 0; row < mounts.size(); ++row) {
 			Require(mounts[row] != nullptr, "A named compiled workspace mount is missing");
 			for (std::size_t previous = 0; previous < row; ++previous) {
 				Require(mounts[row] != mounts[previous], "Compiled workspace names alias the same mount");
 			}
-			auto *cell = dynamic_cast<GuiCellComposition *>(mounts[row]->GetBoundsComposition()->GetParent());
-			Require(cell != nullptr && cell->GetParent() == table && cell->GetRow() == static_cast<vl::vint>(row) &&
-						cell->GetColumn() == 0 && cell->GetRowSpan() == 1 && cell->GetColumnSpan() == 1,
-					"A compiled workspace mount is attached to the wrong table cell");
 			auto *owner = controls[row];
 			while (owner != nullptr && owner != mounts[row]) {
 				owner = owner->GetParent();
 			}
 			Require(owner == mounts[row], "An existing workspace controller bypassed its named XML mount");
 		}
-		auto geometry = [&] {
-			window->ForceCalculateSizeImmediately();
-			std::array<Rect, 4> result;
-			auto extent = table->GetGlobalBounds();
-			for (std::size_t row = 0; row < mounts.size(); ++row) {
-				auto bounds = mounts[row]->GetBoundsComposition()->GetGlobalBounds();
-				Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 == extent.x1 && bounds.x2 == extent.x2 &&
-							bounds.y1 >= extent.y1 && bounds.y2 <= extent.y2 && (row == 0 || bounds.y1 >= result[row - 1].y2),
-						"Compiled workspace mounts became empty, overlapping or detached from their layout bounds");
-				result[row] = bounds;
-			}
-			Require(result[2].Height() == 210, "XML compilation changed the fixed audio panel height");
-			return result;
-		};
-		auto const initial = geometry();
+		CheckDisplayGeometry(false, false);
+		subtitle_only_height = layout->GetWorkTable()->GetRowOption(0).absolute;
+		workspace->SetDisplayMode(true, true);
+		CheckDisplayGeometry(true, true);
+		Require(layout->GetWorkTable()->GetRowOption(0).absolute == 480 && layout->GetMediaTable()->GetColumnOption(0).absolute == 400 &&
+					layout->GetAudioTable()->GetRowOption(0).absolute == 210,
+				"Explicitly showing empty media panes lost their initial split dimensions");
+		auto const initial = WorkspaceGeometry();
 		window->SetClientSize(Size(1200, 1160));
-		auto const enlarged = geometry();
-		Require(enlarged[1].Width() > initial[1].Width() && enlarged[1].Height() > initial[1].Height() &&
-					enlarged[3].Height() > initial[3].Height() && enlarged[0].Height() == initial[0].Height(),
-				"Compiled percentage rows did not grow independently of the intrinsic menu and fixed audio row");
+		CheckDisplayGeometry(true, true);
+		auto const enlarged = WorkspaceGeometry();
+		Require(enlarged[0].GetSize() == initial[0].GetSize() && enlarged[1].Width() > initial[1].Width() &&
+					enlarged[1].Height() == initial[1].Height() && enlarged[3].Height() > initial[3].Height(),
+				"Window resize changed fixed media dimensions instead of growing the editor/grid regions");
 		window->SetClientSize(Size(1100, 1040));
-		Require(geometry() == initial && layout->GetMenuMount() == mounts[0] && layout->GetVideoMount() == mounts[1] &&
-					layout->GetAudioMount() == mounts[2] && layout->GetEditorMount() == mounts[3] &&
-					workspace->Editor().GetTextEditor() == controls[3],
+		Require(WorkspaceGeometry() == initial && layout->GetVideoMount() == mounts[2] && layout->GetAudioMount() == mounts[3] &&
+					workspace->Editor().GetTextEditor() == controls[4] && workspace->Editor().GetGrid() == controls[5],
 				"Resizing the compiled layout recreated controls or failed to restore the original geometry");
 		Pass("WorkspaceCompiledXmlPreservesNamedMountsAndGeometry");
+	}
+
+	void Drag(GuiGraphicsComposition *splitter, vl::vint dx, vl::vint dy) {
+		auto bounds = splitter->GetGlobalBounds();
+		Require(splitter->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+				"Cannot drag an empty or hidden workspace splitter");
+		auto x = (bounds.x1 + bounds.x2) / 2, y = (bounds.y1 + bounds.y2) / 2;
+		auto mouse = [&](wchar_t const *action, vl::vint px, vl::vint py) {
+			io->Run(vl::WString(action) + vl::itow(px) + L"," + vl::itow(py));
+		};
+		mouse(L"!LeftDown:", x, y);
+		Require(window->GetNativeWindow()->IsCapturing(), "Native splitter press did not capture its own window");
+		mouse(L"!MouseMove:", x + dx, y + dy);
+		mouse(L"!LeftUp:", x + dx, y + dy);
+		window->ForceCalculateSizeImmediately();
+		Require(!window->GetNativeWindow()->IsCapturing(), "Native splitter release retained mouse capture");
+	}
+
+	void IndependentNativeSplitters() {
+		auto initial = WorkspaceGeometry();
+		auto main_height = layout->GetWorkTable()->GetRowOption(0).absolute;
+		auto audio_height = layout->GetAudioTable()->GetRowOption(0).absolute;
+		auto video_width = layout->GetMediaTable()->GetColumnOption(0).absolute;
+		Drag(layout->GetAudioSplitter(), 0, 32);
+		auto audio_drag = WorkspaceGeometry();
+		Require(audio_drag[1].Height() > initial[1].Height() && audio_drag[2].Height() < initial[2].Height() &&
+					audio_drag[0] == initial[0] && audio_drag[3] == initial[3] && layout->GetWorkTable()->GetRowOption(0).absolute == main_height,
+				"Dragging audio/editor moved the video or whole-width grid divider");
+		auto audio_after = layout->GetAudioTable()->GetRowOption(0).absolute;
+		Drag(layout->GetMainSplitter(), 0, 36);
+		auto main_drag = WorkspaceGeometry();
+		Require(main_drag[0].Height() > audio_drag[0].Height() && main_drag[2].Height() > audio_drag[2].Height() &&
+					main_drag[3].Height() < audio_drag[3].Height() && main_drag[1].Height() == audio_drag[1].Height() &&
+					layout->GetAudioTable()->GetRowOption(0).absolute == audio_after,
+				"Dragging upper/grid changed the independent audio height or failed to resize the upper region");
+		Drag(layout->GetVideoSplitter(), 24, 0);
+		auto width_drag = WorkspaceGeometry();
+		Require(width_drag[0].Width() > main_drag[0].Width() && width_drag[2].Width() < main_drag[2].Width() &&
+					width_drag[3] == main_drag[3] && width_drag[1].Height() == main_drag[1].Height(),
+				"The video width splitter changed independent vertical partitions");
+		window->SetClientSize(Size(1200, 1160));
+		CheckDisplayGeometry(true, true);
+		auto before_resize_drag = WorkspaceGeometry();
+		Drag(layout->GetAudioSplitter(), 0, -16);
+		Require(WorkspaceGeometry()[1].Height() < before_resize_drag[1].Height() && WorkspaceGeometry()[3] == before_resize_drag[3],
+				"The independent audio splitter stopped responding after window resize");
+		Drag(layout->GetAudioSplitter(), 0, 10000);
+		auto editor_bounds = WorkspaceGeometry()[2];
+		auto *body_bounds = workspace->Editor().GetTextEditor()->GetBoundsComposition();
+		auto body = body_bounds->GetGlobalBounds();
+		Require(editor_bounds.Height() >= 200 && body.Height() >= body_bounds->GetPreferredMinSize().y &&
+					body.y1 >= editor_bounds.y1 && body.y2 <= editor_bounds.y2,
+				"Extreme audio dragging collapsed the subtitle input below its declared minimum");
+		Drag(layout->GetAudioSplitter(), 0, -10000);
+		Require(WorkspaceGeometry()[1].Height() >= 180, "Extreme audio dragging collapsed the waveform panel");
+		Drag(layout->GetMainSplitter(), 0, 10000);
+		Require(WorkspaceGeometry()[3].Height() >= 140, "Extreme upper/grid dragging collapsed the full-width grid");
+		Drag(layout->GetMainSplitter(), 0, -10000);
+		CheckDisplayGeometry(true, true);
+		auto minimum = WorkspaceGeometry();
+		Require(minimum[0].Height() >= 320 && minimum[1].Height() >= 180 && minimum[2].Height() >= 200,
+				"Extreme upper/grid dragging collapsed a media or subtitle-editing pane");
+		window->SetClientSize(Size(1100, 1040));
+		window->ForceCalculateSizeImmediately();
+		Drag(layout->GetMainSplitter(), 0, main_height - layout->GetWorkTable()->GetRowOption(0).absolute);
+		Drag(layout->GetAudioSplitter(), 0, audio_height - layout->GetAudioTable()->GetRowOption(0).absolute);
+		Drag(layout->GetVideoSplitter(), video_width - layout->GetMediaTable()->GetColumnOption(0).absolute, 0);
+		CheckDisplayGeometry(true, true);
+		Require(document.RowCount() == 0 && !document.IsModified() && !document.CanUndo() &&
+					!workspace->Video().Snapshot().loaded && !workspace->Audio().Snapshot().loaded && errors.empty(),
+				"Layout input changed document history or created media sources");
+		workspace->SetDisplayMode(false, false);
+		CheckDisplayGeometry(false, false);
+		Pass("WorkspaceNativeSplittersResizeIndependentRegions");
 	}
 
 	void OpenCombinedDocuments() {
@@ -364,6 +651,8 @@ class WorkspaceSmoke {
 		WaitFrame(before, 0);
 		initial_pixels = Capture();
 		Require(LitPixels(initial_pixels) > 100, "The real libass renderer did not draw the initial white glyphs over black video");
+		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible(),
+				"Opening video did not reveal only its previously hidden media pane");
 		Require(workspace->Video().Snapshot().selected_provider == "YUV4MPEG" && dialogs->open_requests == 2 && errors.empty(), "The combined controls lost video factory selection or reported an error");
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
 	}
@@ -379,6 +668,160 @@ class WorkspaceSmoke {
 					workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == initial_pixels && errors.empty(),
 				"The audio control in its XML mount lost its chooser event or changed the accepted workspace on cancellation");
 		Pass("WorkspaceCompiledAudioMountKeepsExistingControlEvents");
+	}
+
+	void NativeDisplayMode(bool video, bool audio) {
+		auto click = [](aegisub::gacui::smoke::OwnedKeyIo& target, GuiControl *control) {
+			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && bounds.Width() > 0 && bounds.Height() > 0,
+					"A native display-mode control is not actionable");
+			target.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto *button = workspace->MediaCommands().GetViewMenuButton();
+		Require(button != nullptr, "The workspace did not expose its View menu");
+		click(*io, button);
+		Require(button->GetSubMenuOpening(), "Native View-menu input did not open its popup");
+		auto *popup = button->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		auto const *command = video ? (audio ? "app/display/full" : "app/display/video_subs")
+									: (audio ? "app/display/audio_subs" : "app/display/subs");
+		auto *item = workspace->MediaCommands().GetMenuItem(command);
+		Require(item != nullptr, "The View popup is missing a display-mode command");
+		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+		click(popup_io, item);
+		if (auto *native = popup->GetNativeWindow(); native != nullptr) {
+			auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			MSG message{};
+			// Only this owned popup's pending close is drained, never user input.
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count) {
+				DispatchMessageW(&message);
+			}
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "View-popup close exceeded its finite bound");
+		}
+		Require(!button->GetSubMenuOpening() && workspace->IsVideoVisible() == video && workspace->IsAudioVisible() == audio && item->GetSelected(),
+				"Native View selection did not close its popup and select the requested display mode");
+	}
+
+	void DisplayModesPreserveWorkspace() {
+		SetDraft("Keep this layout-only draft \xE6\x96\x87\xF0\xA0\x80\x80");
+		auto *body = workspace->Editor().GetTextEditor();
+		body->SetCaret(TextPos(0, 2), TextPos(0, 7));
+		auto text = body->GetText();
+		auto caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
+		auto revision = document.Revision();
+		auto selected = document.SelectedRows();
+		auto video = workspace->Video().Snapshot();
+		auto audio = workspace->Audio().Snapshot();
+		auto accepted = workspace->Video().DebugAcceptedFrameCount();
+		auto can_undo = document.CanUndo(), can_redo = document.CanRedo(), modified = document.IsModified();
+		workspace->SetDisplayMode(true, true);
+		auto full = WorkspaceGeometry();
+		auto main_height = layout->GetWorkTable()->GetRowOption(0).absolute;
+		auto audio_height = layout->GetAudioTable()->GetRowOption(0).absolute;
+		auto video_width = layout->GetMediaTable()->GetColumnOption(0).absolute;
+		for (auto [show_video, show_audio] : std::array{std::pair{false, false}, std::pair{false, true}, std::pair{true, false}, std::pair{true, true}}) {
+			NativeDisplayMode(show_video, show_audio);
+			CheckDisplayGeometry(show_video, show_audio);
+			auto once = WorkspaceGeometry();
+			workspace->SetDisplayMode(show_video, show_audio);
+			Require(WorkspaceGeometry() == once, "Repeating the same display mode reset the user's splitter geometry");
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto const& current_video = workspace->Video().Snapshot();
+			auto const& current_audio = workspace->Audio().Snapshot();
+			Require(document.Revision() == revision && document.RowCount() == 2 && document.ActiveRow() == 0 &&
+						document.SelectedRows() == selected && document.ActiveText() == InitialText && document.IsModified() == modified &&
+						document.CanUndo() == can_undo && document.CanRedo() == can_redo && workspace->Editor().HasDraft() &&
+						workspace->Editor().GetTextEditor() == body && body->GetText() == text &&
+						body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end,
+					"Display changes modified committed subtitles, draft, caret, selection or shared history");
+			Require(current_video.loaded && current_video.path == video.path && current_video.source_generation == video.source_generation &&
+						current_video.requested_frame == video.requested_frame && current_video.displayed_frame == video.displayed_frame &&
+						current_video.frame_revision == video.frame_revision && workspace->Video().DebugAcceptedFrameCount() == accepted &&
+						current_audio.loaded == audio.loaded && current_audio.source_generation == audio.source_generation &&
+						current_audio.path == audio.path && current_audio.playback_id == audio.playback_id &&
+						current_audio.current_sample == audio.current_sample && errors.empty(),
+					"Display changes reopened media, issued a seek or changed existing source/position authority");
+			auto surface = workspace->Video().DebugSurfaceSnapshot();
+			Require(surface.visible == show_video && !surface.failed, "Composited video visibility disagrees with its display mode");
+			if (show_video) {
+				auto pixels = Capture();
+				Require(pixels == initial_pixels && workspace->Video().IsCurrentFrameDrawn(),
+						"Showing video did not redraw the retained subtitle frame without a new seek");
+				CheckOpaqueComposition();
+			}
+			Require(layout->GetWorkTable()->GetRowOption(0).absolute == (show_video || show_audio ? main_height : subtitle_only_height) &&
+						(!show_video || layout->GetMediaTable()->GetColumnOption(0).absolute == video_width) &&
+						(!show_audio || layout->GetAudioTable()->GetRowOption(0).absolute == audio_height),
+					"Restoring media visibility lost an independently dragged divider size");
+		}
+		Require(WorkspaceGeometry() == full, "All-pane restoration did not recover its saved geometry");
+		workspace->SetDisplayMode(true, false);
+		CheckDisplayGeometry(true, false);
+		auto require_draft = [&] {
+			Require(document.Revision() == revision && document.SelectedRows() == selected && document.ActiveText() == InitialText &&
+						document.IsModified() == modified && document.CanUndo() == can_undo && document.CanRedo() == can_redo &&
+						workspace->Editor().HasDraft() && workspace->Editor().GetTextEditor() == body && body->GetText() == text &&
+						body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end,
+					"Opening video changed the existing document, history, selection or unapplied draft");
+		};
+		workspace->SetDisplayMode(false, false);
+		Require(!workspace->IsVideoVisible() && workspace->Video().Snapshot().loaded &&
+					workspace->Video().Snapshot().source_generation == video.source_generation,
+				"Hiding loaded video lost its source before replacement");
+		dialogs->open_path = "workspace.y4m";
+		Require(workspace->MediaCommands().Execute("video/open"), "The workspace could not open video while its pane was hidden");
+		Require(workspace->Video().Snapshot().opening && workspace->Video().Snapshot().loaded &&
+					workspace->Video().Snapshot().source_generation == video.source_generation &&
+					workspace->IsVideoVisible() && !workspace->IsAudioVisible(),
+				"Replacing hidden loaded video did not immediately reveal its opening pane while retaining the accepted source");
+		require_draft();
+		queue.Until([&] {
+			auto const& state = workspace->Video().Snapshot();
+			return !state.opening && state.subtitles_ready && !state.subtitles_pending;
+		});
+		Require(workspace->Video().Snapshot().loaded && workspace->Video().Snapshot().last_open.opened &&
+					workspace->Video().Snapshot().source_generation != video.source_generation,
+				"Replacing hidden loaded video did not accept a new source generation");
+		auto before = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before, 0);
+		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible() && Capture() == initial_pixels &&
+					workspace->Video().IsCurrentFrameDrawn() && errors.empty(),
+				"The replacement video pane did not render the unchanged committed subtitle frame");
+		require_draft();
+
+		Click(VideoAction::Close);
+		Require(!workspace->Video().Snapshot().loaded && !workspace->IsVideoVisible(), "Closing video did not hide the unloaded pane");
+		dialogs->open_path = "missing-workspace-video.y4m";
+		Require(workspace->MediaCommands().Execute("video/open"), "The workspace rejected its first video open command");
+		Require(workspace->Video().Snapshot().opening && !workspace->Video().Snapshot().loaded && workspace->IsVideoVisible(),
+				"Opening video without a current source did not immediately reveal its activity pane");
+		queue.Until([&] { return !workspace->Video().Snapshot().opening; });
+		auto const& failed = workspace->Video().Snapshot();
+		Require(!failed.loaded && !failed.last_open.opened && !failed.last_open.error.empty() && failed.path.empty() &&
+					failed.displayed_frame == -1 && workspace->IsVideoVisible() && !workspace->IsAudioVisible(),
+				"A failed first video open hid its error pane or retained a nonexistent source");
+		require_draft();
+		dialogs->open_path = "workspace.y4m";
+		Click(VideoAction::Open);
+		queue.Until([&] {
+			auto const& state = workspace->Video().Snapshot();
+			return !state.opening && state.subtitles_ready && !state.subtitles_pending;
+		});
+		Require(workspace->Video().Snapshot().loaded && workspace->Video().Snapshot().last_open.opened &&
+					workspace->Video().Snapshot().last_open.error.empty() && workspace->Video().Snapshot().path == "workspace.y4m",
+				"Opening valid video after a failed first open did not clear the failure and restore its source");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before, 0);
+		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible() && Capture() == initial_pixels &&
+					workspace->Video().IsCurrentFrameDrawn() && errors.empty(),
+				"Opening valid video after a failed first open did not restore the original composited frame");
+		require_draft();
+		Click(EditorAction::Discard);
+		Require(!workspace->Editor().HasDraft() && document.Revision() == revision && Capture() == initial_pixels,
+				"Layout-only draft cleanup unexpectedly changed the document or displayed subtitle");
+		Pass("WorkspaceDisplayModesPreserveDocumentDraftAndVideo");
 	}
 
 	void RejectQueuedOldOverlay() {
@@ -426,7 +869,7 @@ class WorkspaceSmoke {
 		WaitFrame(before, 0);
 		Require(Capture() == latest_pixels, "Restoring the subtitle snapshot did not restore the latest glyph pixels");
 		Click(VideoAction::Close);
-		Require(!workspace->Video().Snapshot().loaded && document.ActiveText() == replacement,
+		Require(!workspace->Video().Snapshot().loaded && !workspace->IsVideoVisible() && document.ActiveText() == replacement,
 				"Closing the video lost the current subtitle document");
 		dialogs->open_path = "workspace.y4m";
 		Click(VideoAction::Open);
@@ -437,7 +880,7 @@ class WorkspaceSmoke {
 		before = workspace->Video().DebugAcceptedFrameCount();
 		workspace->Video().Seek(0);
 		WaitFrame(before, 0);
-		Require(document.ActiveText() == replacement && Capture() == latest_pixels,
+		Require(workspace->IsVideoVisible() && document.ActiveText() == replacement && Capture() == latest_pixels,
 				"Reopening video restored an obsolete subtitle snapshot instead of the latest edited glyphs");
 		before = workspace->Video().DebugAcceptedFrameCount();
 		Click(EditorAction::Undo);
@@ -554,6 +997,7 @@ class WorkspaceSmoke {
 	public:
 	~WorkspaceSmoke() {
 		loader.CancelAndWait();
+		io.reset();
 		workspace.reset();
 		queue.Flush();
 		window.reset();
@@ -562,6 +1006,7 @@ class WorkspaceSmoke {
 
 	void Run() {
 		Require(static_cast<bool>(report), "Could not create the workspace smoke report");
+		aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
 		WriteFixtures();
 		auto profile = std::filesystem::current_path() / "profile";
 		std::filesystem::create_directories(profile / "user");
@@ -581,17 +1026,20 @@ class WorkspaceSmoke {
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the workspace runtime: " + error);
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
-		// Match main's startup viewport for raster assertions. The document-ops
-		// smoke independently checks the existing 820x840 minimum control layout.
+		// Use a deterministic test viewport for raster and splitter assertions,
+		// independently of the main application's startup size.
 		window->SetClientSize(Size(1100, 1040));
 		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs,
 													  [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); });
+		io = std::make_unique<aegisub::gacui::smoke::OwnedKeyIo>(*window);
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				window->ForceCalculateSizeImmediately();
 				CompiledWorkspaceLayout();
+				IndependentNativeSplitters();
 				OpenCombinedDocuments();
 				AudioMountEvent();
+				DisplayModesPreserveWorkspace();
 				RejectQueuedOldOverlay();
 				ClearRestoreAndReopenOverlay();
 				LiveEditHistory();

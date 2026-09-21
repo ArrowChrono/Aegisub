@@ -44,8 +44,8 @@ std::int64_t SampleTime(std::int64_t samples, int rate, bool round_up) {
 
 AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory, AudioDisplayBackend backend)
-	: container(container ? *container : window), files(std::move(files)), report_error(std::move(report_error)) {
+						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory, AudioDisplayBackend backend, bool compact_layout)
+	: container(container ? *container : window), compact_layout(compact_layout), files(std::move(files)), report_error(std::move(report_error)) {
 	bool use_skia = false;
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	use_skia = backend == AudioDisplayBackend::Configured;
@@ -166,6 +166,46 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	waveform_help->SetText(L"Drag: timing draft | Apply to commit");
 	waveform_help->GetBoundsComposition()->SetAlignmentToParent(Margin(use_skia ? 670 : 560, -1, 12, 15));
 	this->container.AddChild(waveform_help);
+	if (compact_layout) {
+		// Keep the waveform usable at the workspace's 210-pixel audio height.
+		auto place = [](GuiControl *control, Size size, Margin alignment) {
+			auto *bounds = control->GetBoundsComposition();
+			bounds->SetExpectedBounds(Rect(Point(0, 0), size));
+			bounds->SetPreferredMinSize(size);
+			bounds->SetAlignmentToParent(alignment);
+		};
+		GetButton(AudioAction::Open)->SetText(L"Open audio");
+		GetButton(AudioAction::Close)->SetText(L"Close");
+		place(GetButton(AudioAction::Open), Size(86, 28), Margin(8, 6, -1, -1));
+		providers->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		place(providers, Size(150, 28), Margin(100, 6, -1, -1));
+		place(GetButton(AudioAction::Close), Size(62, 28), Margin(256, 6, -1, -1));
+		place(GetButton(AudioAction::CancelOpen), Size(64, 28), Margin(324, 6, -1, -1));
+		place(GetButton(AudioAction::PlayLine), Size(132, 28), Margin(394, 6, -1, -1));
+		place(GetButton(AudioAction::Stop), Size(56, 28), Margin(532, 6, -1, -1));
+		for (auto *label : {status, activity, volume_label, waveform_help})
+			label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		place(status, Size(0, 18), Margin(8, 38, 8, -1));
+		place(activity, Size(0, 20), Margin(8, 62, 8, -1));
+		tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		place(tracks, Size(0, 28), Margin(8, 58, 104, -1));
+		place(GetButton(AudioAction::ChooseTrack), Size(90, 28), Margin(-1, 58, 8, -1));
+		place(GetButton(AudioAction::ZoomIn), Size(64, 28), Margin(8, -1, -1, 6));
+		place(GetButton(AudioAction::ZoomOut), Size(64, 28), Margin(76, -1, -1, 6));
+		GetButton(AudioAction::FitLine)->SetText(L"Fit");
+		place(GetButton(AudioAction::FitLine), Size(44, 28), Margin(144, -1, -1, 6));
+		GetButton(AudioAction::PlaySelection)->SetText(L"Play range");
+		place(GetButton(AudioAction::PlaySelection), Size(88, 28), Margin(192, -1, -1, 6));
+		place(GetButton(AudioAction::PanLeft), Size(56, 28), Margin(284, -1, -1, 6));
+		place(GetButton(AudioAction::PanRight), Size(56, 28), Margin(344, -1, -1, 6));
+		place(GetButton(AudioAction::ToggleSpectrum), Size(90, 28), Margin(404, -1, -1, 6));
+		volume_label->SetText(L"Vol");
+		place(volume_label, Size(30, 18), Margin(502, -1, -1, 11));
+		place(volume, Size(70, 24), Margin(536, -1, -1, 8));
+		waveform_help->SetVisible(false);
+		place(waveform_help, Size(0, 0), Margin(0, 0, 0, 0));
+		waveform->GetComposition()->SetAlignmentToParent(Margin(8, 92, 8, 40));
+	}
 	auto button_action = [this](AudioAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
 	};
@@ -270,14 +310,18 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 											   : state.playing    ? "Playing"
 											   : state.completed  ? "Finished"
 																  : "Stopped";
-		status->SetText(ToGac(std::format("Audio: {} | {} | {:.3f} / {:.3f} s | {} Hz | {} / {}",
-										  agi::fs::PathToString(state.path.filename()), phase,
-										  state.sample_rate > 0 ? static_cast<double>(state.current_sample) / state.sample_rate : 0.0,
-										  state.sample_rate > 0 ? static_cast<double>(state.total_samples) / state.sample_rate : 0.0,
-										  state.sample_rate, state.selected_provider, state.storage_kind)));
+		status->SetText(ToGac(compact_layout ? std::format("{} | {:.3f} / {:.3f} s | {} Hz | {}", phase,
+														   state.sample_rate > 0 ? static_cast<double>(state.current_sample) / state.sample_rate : 0.0,
+														   state.sample_rate > 0 ? static_cast<double>(state.total_samples) / state.sample_rate : 0.0,
+														   state.sample_rate, state.selected_provider)
+											 : std::format("Audio: {} | {} | {:.3f} / {:.3f} s | {} Hz | {} / {}",
+														   agi::fs::PathToString(state.path.filename()), phase,
+														   state.sample_rate > 0 ? static_cast<double>(state.current_sample) / state.sample_rate : 0.0,
+														   state.sample_rate > 0 ? static_cast<double>(state.total_samples) / state.sample_rate : 0.0,
+														   state.sample_rate, state.selected_provider, state.storage_kind)));
 	}
 	else {
-		status->SetText(L"Audio: no source | Open audio or a video containing an audio track");
+		status->SetText(compact_layout ? L"No audio" : L"Audio: no source | Open audio or a video containing an audio track");
 	}
 	std::string message;
 	if (state.opening) {
@@ -309,9 +353,11 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 							  state.total_samples > 0 ? 100.0 * static_cast<double>(state.decoded_samples) / static_cast<double>(state.total_samples) : 0.0);
 	}
 	else {
-		message = "Play applied line uses committed timing. Play selection auditions the timing draft without applying it.";
+		message = compact_layout ? "Drag: timing draft | Apply to commit" : "Play applied line uses committed timing. Play selection auditions the timing draft without applying it.";
 	}
 	activity->SetText(ToGac(message));
+	if (on_state_changed)
+		on_state_changed();
 }
 
 void AudioWindow::Open() {
@@ -364,6 +410,7 @@ void AudioWindow::Stop() {
 std::uint64_t AudioWindow::PlayRangeForVideo(int start_ms, int end_ms) { return session->PlayRange(start_ms, end_ms); }
 void AudioWindow::StopForVideo() { session->Stop(); }
 void AudioWindow::SetBeforeCommandCallback(std::function<void()> callback) { before_command = std::move(callback); }
+void AudioWindow::SetStateChangedCallback(std::function<void()> callback) { on_state_changed = std::move(callback); }
 
 void AudioWindow::SetRangeCallback(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> callback) {
 	line_range = std::move(callback);

@@ -665,6 +665,7 @@ void PanelSmoke::DraftInput() {
 	auto dialogs = std::make_shared<Dialogs>();
 	auto player = std::make_shared<PlayerControl>();
 	WorkspaceWindow workspace(window, document, loader, dialogs, dialogs, Handler(), {}, PlayerFactory(player));
+	workspace.SetDisplayMode(false, true);
 	window.ShowDeactivated();
 	window.ForceCalculateSizeImmediately();
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();

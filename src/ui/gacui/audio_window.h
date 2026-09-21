@@ -41,6 +41,7 @@ enum class AudioAction { Open,
 // shutting down AppRuntime; the session never uses the UI thread for playback.
 class AudioWindow {
 	vl::presentation::controls::GuiControl& container;
+	bool compact_layout;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<AudioSession> session;
@@ -60,6 +61,7 @@ class AudioWindow {
 	std::function<void(std::optional<int>)> choice_reply;
 	std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> line_range;
 	std::function<void()> before_command;
+	std::function<void()> on_state_changed;
 	std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> timing_range;
 	std::function<bool(std::int64_t, std::int64_t)> stage_timing;
 	std::uint64_t waveform_source = 0;
@@ -87,7 +89,7 @@ class AudioWindow {
 				std::function<void(std::exception_ptr)> report_error,
 				vl::presentation::controls::GuiControl *container = nullptr,
 				AudioSessionSourceFactory source_factory = {}, AudioSessionPlayerFactory player_factory = {},
-				AudioDisplayBackend backend = AudioDisplayBackend::Configured);
+				AudioDisplayBackend backend = AudioDisplayBackend::Configured, bool compact_layout = false);
 	~AudioWindow();
 	AudioWindow(AudioWindow const&) = delete;
 	AudioWindow& operator=(AudioWindow const&) = delete;
@@ -111,6 +113,7 @@ class AudioWindow {
 	std::uint64_t PlayRangeForVideo(int start_ms, int end_ms);
 	void StopForVideo();
 	void SetBeforeCommandCallback(std::function<void()> callback);
+	void SetStateChangedCallback(std::function<void()> callback);
 	void SetRangeCallback(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> callback);
 	void RefreshRangeState();
 	[[nodiscard]] AudioSessionSnapshot const& Snapshot() const;

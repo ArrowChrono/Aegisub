@@ -15,10 +15,13 @@
 namespace aegisub::gacui {
 
 class WorkspaceMediaCommands;
+class WorkspaceLayout;
 
 // A single native host for the existing document/history and media adapters.
 // The document, loader, GuiWindow and AppRuntime outlive this controller.
 class WorkspaceWindow {
+	vl::presentation::controls::GuiWindow& window;
+	WorkspaceLayout *layout;
 	SubtitleDocument& document;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<VideoWindow> video;
@@ -27,9 +30,14 @@ class WorkspaceWindow {
 	std::unique_ptr<PlaybackController> playback;
 	std::unique_ptr<WorkspaceMediaCommands> media_commands;
 	std::vector<agi::signal::Connection> connections;
+	bool video_available = false;
+	bool audio_available = false;
+	bool video_opening = false;
+	bool audio_opening = false;
 
 	void UpdateSubtitles();
 	void SeekActiveLine();
+	void RefreshMediaVisibility();
 
 	public:
 	WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
@@ -45,6 +53,10 @@ class WorkspaceWindow {
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
+	// Display modes change only the visual layout, never media ownership.
+	void SetDisplayMode(bool video, bool audio);
+	[[nodiscard]] bool IsVideoVisible() const;
+	[[nodiscard]] bool IsAudioVisible() const;
 
 	[[nodiscard]] EditorWindow& Editor() const { return *editor; }
 	[[nodiscard]] VideoWindow& Video() const { return *video; }
