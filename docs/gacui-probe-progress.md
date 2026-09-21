@@ -84,6 +84,60 @@ including platform and release obligations, remain unchecked.
 
 ## Detailed gates
 
+### Integration priorities and branch ownership
+
+The next work follows a reuse-first integration pass, not further expansion of
+ordinary tools or a redesign of shared media behavior:
+
+1. **Reuse the existing Skia + GL audio-display backend.** The current GacUI
+   mono Direct2D waveform is an intermediate host slice, not a reason to build
+   another spectrum renderer. Reuse `skia/audio` content analysis, worker,
+   immutable tiles, upload payloads, frame model and `Presenter`. The presenter
+   already accepts an external GL context token and an explicit framebuffer.
+   Replace the wxGLCanvas/event/timer wrapper with a GacUI adapter, feeding its
+   output into the same host-owned composited presentation design as video.
+   Do not embed wx, add a visible independently-swapped GL child, or route the
+   normal output through GPU readback. Reusing this audio path does not revive
+   the separately deferred Skia video visual-tools work.
+2. **Use the pinned framework's own GUI automation.** Prefer the available
+   GacUI automation service, control/window inspection and native IO commands
+   for complete keyboard, popup and modal scenarios. Existing owned key IO
+   already delegates to the framework; extend those scenarios instead of
+   introducing a competing input or event-pump framework. The pinned native
+   `WindowsAutomationService` and `RunIOCommandOnWindowsNativeWindow` are
+   available for this path; enable the service explicitly for development.
+   Keep the native controller for GL surface acceptance rather than substituting
+   a remote renderer. The full upstream unit-test harness has reflection and
+   entry-point requirements and cannot simply be added to the production Lite
+   target. Automation setup must match the pinned release's actual entry points.
+   Native IO can activate its target, so private-desktop isolation and finite
+   supervision remain required; an automation endpoint alone does not remove
+   focus side effects. Do not switch desktops or use the interactive clipboard.
+3. **Treat existing audio/video behavior as the shared baseline.** This worktree
+   validates the GacUI integration: scheduling handoff, input, context ownership,
+   composition and resource lifetime. It does not make a new audio clock,
+   decoder, FFT implementation or a general playback redesign a prerequisite
+   for the host probe. The existing XAudio2 estimated clock is a baseline
+   observation, not by itself a reproduced GacUI regression.
+
+Classify failures before changing code:
+
+| Finding | Owning work |
+| --- | --- |
+| GacUI-only input, popup, dispatch, composition or lifetime defect | Fix in `exp-probe-gac`, with a host-level regression. |
+| Confirmed shared provider, playback, analysis or rendering-logic defect | Retain a bounded reproduction; fix on `exp`, then merge the verified change into the probe. Do not repair the shared behavior opportunistically here. |
+| Behavior-preserving build or adapter boundary required to reuse existing code | Integrate in the probe without moving source files, leaking GUI dependencies into core, or changing media semantics. |
+| Cause not yet classified | Compare the existing host/backend and GacUI on equivalent input before assigning ownership; a missing test is not itself a shared-logic bug. |
+
+The Skia backend is not yet wired into the GacUI audio panel. Its wx-free sources
+need reusable build ownership separate from the wx widget option; enabling wx
+just to satisfy the current Skia option is not acceptable. The adapter must also
+respect `ContentWorker`'s borrowed-provider lifetime: stop/join it before source
+retirement, without exposing a raw provider to UI paint or input callbacks.
+These are host-integration tasks, not reasons to duplicate the backend. Preserve
+read-only shared dependencies and `VCPKG_MANIFEST_INSTALL=OFF`; use a separate
+dependency install tree if different Skia package features are needed.
+
 ### Build, dependency and runtime boundaries
 
 - [x] Keep new GacUI code under `src/ui/gacui`; do not move existing source files,
