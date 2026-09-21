@@ -202,6 +202,142 @@ class RuntimeSmoke {
 		worker.join();
 	}
 
+	void CheckNativeAsyncNestedDrains() {
+		using vl::presentation::INativeDelay;
+		using vl::presentation::SharedAsyncService;
+		VerifyMainThread();
+		{
+			SharedAsyncService service;
+			std::vector<int> order;
+			int ordinary_calls = 0;
+			int delayed_calls = 0;
+			auto delayed = service.DelayExecuteInMainThread([&] {
+				Require(++delayed_calls == 1, "A due timer was claimed more than once by nested drains");
+				order.push_back(2);
+			},
+															0);
+			service.InvokeInMainThread(nullptr, [&] {
+				Require(++ordinary_calls == 1, "The ordinary callback reentered itself during a nested drain");
+				order.push_back(1);
+				Require(delayed->GetStatus() == INativeDelay::Pending, "Snapshotting a due timer prematurely claimed it before an ordinary callback");
+				service.ExecuteAsyncTasks();
+				Require(delayed_calls == 1, "An ordinary callback's nested drain could not execute an already-due timer");
+				Require(delayed->GetStatus() == INativeDelay::Executed, "The nested drain left its completed timer pending or executing");
+				order.push_back(3);
+			});
+			service.ExecuteAsyncTasks();
+			Require(order == std::vector<int>({1, 2, 3}), "An already-due timer was postponed until after its nested ordinary caller returned");
+			service.ExecuteAsyncTasks();
+			Require(ordinary_calls == 1 && delayed_calls == 1 && order == std::vector<int>({1, 2, 3}),
+					"An outer or later drain repeated work already completed by the nested drain");
+		}
+		{
+			SharedAsyncService service;
+			std::vector<int> order;
+			int first_calls = 0;
+			int second_calls = 0;
+			auto first = service.DelayExecuteInMainThread([&] {
+				Require(++first_calls == 1, "The first due timer ran more than once");
+				order.push_back(2);
+			},
+														  0);
+			vl::Ptr<INativeDelay> second;
+			second = service.DelayExecuteInMainThread([&] {
+				Require(++second_calls == 1, "A delayed callback's nested drain reentered the currently executing timer");
+				order.push_back(1);
+				Require(second->GetStatus() == INativeDelay::Executing, "A running delayed callback was not marked executing");
+				Require(first->GetStatus() == INativeDelay::Pending, "Another due timer was removed before the current delayed callback could drain it");
+				service.ExecuteAsyncTasks();
+				Require(first_calls == 1 && first->GetStatus() == INativeDelay::Executed,
+						"A delayed callback's nested drain could not claim another already-due timer");
+				order.push_back(3);
+			},
+													  0);
+			service.ExecuteAsyncTasks();
+			Require(order == std::vector<int>({1, 2, 3}), "Due timers lost their reverse-registration order or nested execution order");
+			Require(first->GetStatus() == INativeDelay::Executed && second->GetStatus() == INativeDelay::Executed,
+					"Nested delayed callbacks did not both reach the executed state");
+			service.ExecuteAsyncTasks();
+			Require(first_calls == 1 && second_calls == 1 && order == std::vector<int>({1, 2, 3}),
+					"A previously claimed due timer survived into a later drain");
+		}
+		Pass("NativeAsyncNestedDrainsExecuteDueTimersExactlyOnce");
+	}
+
+	void CheckNativeAsyncPendingDelays() {
+		using vl::presentation::INativeDelay;
+		using vl::presentation::SharedAsyncService;
+		{
+			SharedAsyncService service;
+			int ordinary_calls = 0;
+			int cancelled_calls = 0;
+			int postponed_calls = 0;
+			auto cancelled = service.DelayExecuteInMainThread([&] { ++cancelled_calls; }, 0);
+			auto postponed = service.DelayExecuteInMainThread([&] { ++postponed_calls; }, 0);
+			service.InvokeInMainThread(nullptr, [&] {
+				++ordinary_calls;
+				Require(cancelled->Cancel(), "An ordinary callback could not cancel a due timer before its actual claim");
+				Require(postponed->Delay(60000), "An ordinary callback could not postpone a due timer before its actual claim");
+			});
+			service.ExecuteAsyncTasks();
+			Require(ordinary_calls == 1 && cancelled_calls == 0 && postponed_calls == 0,
+					"A cancelled or postponed timer still ran from the outer due snapshot");
+			Require(cancelled->GetStatus() == INativeDelay::Canceled && postponed->GetStatus() == INativeDelay::Pending,
+					"Cancellation or postponement did not preserve the correct timer status");
+			service.ExecuteAsyncTasks();
+			Require(cancelled_calls == 0 && postponed_calls == 0, "A later immediate drain ignored the new future deadline");
+			Require(postponed->Cancel(), "The postponed pending timer could not be cancelled for cleanup");
+			Require(postponed->GetStatus() == INativeDelay::Canceled, "The postponed timer remained pending after cancellation");
+			service.ExecuteAsyncTasks();
+			Require(cancelled_calls == 0 && postponed_calls == 0, "A cancelled timer was delivered during final cleanup");
+		}
+		// Cover successors posted from both ordinary and delayed callbacks. A
+		// newly due timer belongs to the next entry snapshot unless the callback
+		// explicitly enters a nested drain; no wall-clock waiting is required.
+		for (bool ordinary_parent : {false, true}) {
+			for (bool nested : {false, true}) {
+				SharedAsyncService service;
+				std::vector<int> order;
+				int parent_calls = 0;
+				int child_calls = 0;
+				vl::Ptr<INativeDelay> child;
+				auto create_child = [&] {
+					Require(++parent_calls == 1, "A timer-producing callback reentered or repeated");
+					order.push_back(1);
+					child = service.DelayExecuteInMainThread([&] {
+						Require(++child_calls == 1, "A newly-created due timer ran more than once");
+						order.push_back(2);
+					},
+															 0);
+					if (nested)
+						service.ExecuteAsyncTasks();
+					Require(child_calls == (nested ? 1 : 0), "A new due timer did not follow explicit nested-drain semantics");
+					order.push_back(3);
+				};
+				vl::Ptr<INativeDelay> parent;
+				if (ordinary_parent)
+					service.InvokeInMainThread(nullptr, create_child);
+				else
+					parent = service.DelayExecuteInMainThread(create_child, 0);
+				service.ExecuteAsyncTasks();
+				Require(parent_calls == 1, "The timer-producing callback did not execute");
+				Require(child_calls == (nested ? 1 : 0), "The outer drain chased a newly-created timer beyond its entry snapshot");
+				Require(order == (nested ? std::vector<int>({1, 2, 3}) : std::vector<int>({1, 3})),
+						"The new timer executed on the wrong side of its parent's return");
+				Require(child->GetStatus() == (nested ? INativeDelay::Executed : INativeDelay::Pending),
+						"The newly-created timer has an incorrect state after the outer drain");
+				service.ExecuteAsyncTasks();
+				Require(parent_calls == 1 && child_calls == 1 && child->GetStatus() == INativeDelay::Executed,
+						"The next drain failed to execute the pending child exactly once");
+				Require(order == (nested ? std::vector<int>({1, 2, 3}) : std::vector<int>({1, 3, 2})),
+						"The next drain lost or repeated a new timer callback");
+				service.ExecuteAsyncTasks();
+				Require(parent_calls == 1 && child_calls == 1, "Completed successor work remained queued after two drains");
+			}
+		}
+		Pass("NativeAsyncPendingDelaysRespectCancellationRescheduleAndEntrySnapshot");
+	}
+
 	void ScheduleTimers() {
 		stopped_timer = timer_host->CreateTimer([this] { ++stopped_calls; });
 		restarted_timer = timer_host->CreateTimer([this] {
@@ -216,10 +352,9 @@ class RuntimeSmoke {
 		restarted_timer->StartOnce(0);
 		destroyed_timer->StartOnce(0);
 
-		// GacUI snapshots expired delays before ordinary main jobs, then runs the
-		// jobs before the expired callbacks. These zero-delay callbacks are already
-		// executable when cancellation runs; the host's lifetime/generation guard,
-		// not successful cancellation of the native delay, must suppress them.
+		// These zero-delay callbacks are already due when the main job cancels
+		// them. Native pending-state checks and the host's generation/lifetime
+		// guards must both prevent delivery of the old callbacks.
 		queue.Hooks().invoke_main([this] {
 			stopped_timer->Stop();
 			Require(!stopped_timer->IsRunning(), "Stop did not disarm the timer");
@@ -358,6 +493,8 @@ class RuntimeSmoke {
 		window->SetText(L"AegisubGac runtime smoke");
 		window->SetClientSize(vl::presentation::Size(480, 320));
 		InitializeRuntime();
+		CheckNativeAsyncNestedDrains();
+		CheckNativeAsyncPendingDelays();
 		QueueCallbacks();
 		ScheduleTimers();
 		vl::presentation::controls::GetApplication()->Run(window.get());

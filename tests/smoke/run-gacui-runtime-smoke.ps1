@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -122,6 +122,8 @@ try {
         'PASS RuntimeFailureRollsBackAndReinitializes',
         'PASS RuntimeUsesIsolatedProfile',
         'PASS RuntimeRejectsDuplicateInitializationAndRestartsAfterShutdown',
+        'PASS NativeAsyncNestedDrainsExecuteDueTimersExactlyOnce',
+        'PASS NativeAsyncPendingDelaysRespectCancellationRescheduleAndEntrySnapshot',
         'PASS MainQueueDispatchesAndContainsExceptions',
         'PASS UiTimersRunOnMainThreadAndContainExceptions',
         'PASS UiTimerStopRestartAndDestructionRejectExpiredCallbacks',
@@ -181,6 +183,16 @@ try {
         'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
         'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
         'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'progress') { @(
+        'PASS ProgressRunsWorkerAndDisplaysNativeStateThroughRuntime',
+        'PASS ProgressRetainsCompletedLogsUntilAcknowledgedAndResetsReuse',
+        'PASS ProgressCancelAndWindowCloseWaitForWorkerExit',
+        'PASS ProgressPreservesWorkerErrorsAndErrorWinsCancellation',
+        'PASS ProgressFactoryMarshalsWorkerCallersAndRejectsUnavailableOwners',
+        'PASS ProgressRejectsReentrancyAndDrainsLifetimeCallbacks',
+        'PASS ProgressDefaultEditorFactoryRunsReadOnlyFontConsumer',
+        'PASS ProgressShutdownDrainsAcceptedCallbacksAndRepostsQuit',
         'STATUS passed'
     ) } elseif ($Suite -eq 'hotkey') { @(
         'PASS HotkeysLoadAuthoritativeConfigAndDispatchKeyDownOnlyOnce',

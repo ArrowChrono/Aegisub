@@ -380,12 +380,13 @@ class DocumentOpsSmoke {
 		OpenRowsMenu();
 		auto *root = workspace->Editor().GetRowsMenuButton();
 		auto& children = root->GetToolstripSubMenu()->GetToolstripItems();
-		Require(children.Count() == 9, "Rows popup has an unexpected command hierarchy");
+		Require(children.Count() == 10, "Rows popup has an unexpected command hierarchy");
 		for (auto const& [index, action, label] : std::array{
 				 std::tuple{5, EditorAction::CopyLines, L"Copy selected lines"},
 				 std::tuple{6, EditorAction::CutLines, L"Cut selected lines"},
 				 std::tuple{7, EditorAction::PasteLines, L"Paste lines"},
-				 std::tuple{8, EditorAction::PasteOver, L"Paste lines over..."}}) {
+				 std::tuple{8, EditorAction::PasteOver, L"Paste lines over..."},
+				 std::tuple{9, EditorAction::CheckFonts, L"Check fonts..."}}) {
 			auto *item = workspace->Editor().GetButton(action);
 			Require(children[index] == item && item->GetText() == label, "Rows popup appended the wrong clipboard command identity or label");
 		}

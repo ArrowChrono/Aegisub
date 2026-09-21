@@ -16,6 +16,9 @@ endif()
 # The upstream WinMain registers the default theme and owns the Direct2D
 # renderer's initialization and shutdown. No generated upstream file is edited.
 set(_gacui_import "${_gacui_source}/Import")
+include("${CMAKE_CURRENT_LIST_DIR}/GacuiAsyncDelay.cmake")
+set(_gacui_runtime_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.cpp")
+aegisub_prepare_gacui_async_delay("${_gacui_import}/GacUI.cpp" "${_gacui_runtime_source}")
 add_library(aegisub_gacui_runtime STATIC
     "${_gacui_import}/Vlpp.cpp"
     "${_gacui_import}/Vlpp.Windows.cpp"
@@ -25,7 +28,7 @@ add_library(aegisub_gacui_runtime STATIC
     "${_gacui_import}/VlppReflection.cpp"
     "${_gacui_import}/VlppGlrParser.cpp"
     "${_gacui_import}/VlppWorkflowLibrary.cpp"
-    "${_gacui_import}/GacUI.cpp"
+    "${_gacui_runtime_source}"
     "${_gacui_import}/GacUI.Windows.cpp"
     "${_gacui_import}/Skins/DarkSkin/DarkSkin.cpp"
     "${_gacui_source}/Tutorial/Lib/GacUILite/WinMain.cpp"
@@ -45,3 +48,4 @@ set_target_properties(aegisub_gacui_runtime PROPERTIES
 )
 unset(_gacui_import)
 unset(_gacui_source)
+unset(_gacui_runtime_source)

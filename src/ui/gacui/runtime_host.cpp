@@ -39,7 +39,7 @@ class GacUiTimer final : public UiTimer {
 			++generation;
 			running = false;
 			if (delay) {
-				// Cancel can fail after GacUI snapshots due timers. The generation
+				// Cancel can fail once GacUI claims a due callback. The generation
 				// check below also invalidates those already-scheduled callbacks.
 				delay->Cancel();
 				delay = {};

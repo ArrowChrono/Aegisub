@@ -423,7 +423,7 @@ class PasteOverSmoke {
 		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
 		auto& items = root->GetToolstripSubMenu()->GetToolstripItems();
 		auto *action = workspace->Editor().GetButton(EditorAction::PasteOver);
-		Require(root->GetSubMenuOpening() && root->GetToolstripSubMenu()->GetOpening() && items.Count() == 9 && items[8] == action, "Paste Over is not the ninth actual Rows menu entry");
+		Require(root->GetSubMenuOpening() && root->GetToolstripSubMenu()->GetOpening() && items.Count() == 10 && items[8] == action && items[9] == workspace->Editor().GetButton(EditorAction::CheckFonts) && workspace->Editor().GetButton(EditorAction::CheckFonts)->GetText() == L"Check fonts...", "Paste Over is not the ninth actual Rows menu entry");
 		Click(action);
 		root->SetSubMenuOpening(false);
 		DrainPopupCloses(root);

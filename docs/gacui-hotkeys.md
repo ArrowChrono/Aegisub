@@ -48,6 +48,11 @@ Only actual implemented actions are registered:
 - `time/snap/start_video`, `time/snap/end_video`;
 - `gacui/edit/apply`, `gacui/edit/discard`, `gacui/subtitle/cancel-load`.
 
+The subsequent background-task increment adds `gacui/tool/check-fonts`, with
+no default shortcut. Its read-only snapshot action uses the same guards. The
+dropdown is now labelled Tools; existing row entries keep their positions.
+See [Background Tasks and Font Checking](gacui-background-tasks.md).
+
 Recognized but disabled, modal-blocked or repeated commands are consumed without
 mutation. Unknown commands remain unhandled, with no successful stub. File,
 history and structural actions do not autorepeat. Ordinary grid navigation

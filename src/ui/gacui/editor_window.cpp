@@ -2,9 +2,12 @@
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
+#include "ass_file.h"
+#include "font_check.h"
 #include "keyboard_shortcuts.h"
 #include "options.h"
 #include "paste_over_dialog.h"
+#include "progress_dialog.h"
 #include "row_clipboard.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
@@ -53,9 +56,11 @@ int ParseEditorTime(vl::WString const& value) {
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
 						   std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						   std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys)
+						   std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
+						   std::shared_ptr<agi::BackgroundRunnerFactory> background_runners)
 	: window(window), container(container ? *container : window), document(document), loader(loader), files(std::move(files)),
-	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), hotkeys(std::move(hotkeys)), report_error(std::move(report_error)) {
+	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), hotkeys(std::move(hotkeys)),
+	  background_runners(std::move(background_runners)), report_error(std::move(report_error)) {
 	if (!this->hotkeys) {
 		if (!config::path || !config::opt)
 			throw std::logic_error("The editor needs runtime configuration or an injected hotkey map");
@@ -63,6 +68,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	}
 	if (!this->clipboard)
 		this->clipboard = CreateRowClipboard(window, activation.GetLifetime());
+	if (!this->background_runners)
+		this->background_runners = CreateBackgroundRunnerFactory(window, activation.GetLifetime());
 	struct ButtonSpec {
 		EditorAction action;
 		wchar_t const *text;
@@ -98,7 +105,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
 	rows_menu = new GuiToolstripButton(theme::ThemeName::ToolstripDropdownButton);
-	rows_menu->SetText(L"Rows");
+	rows_menu->SetText(L"Tools");
 	rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
 	this->container.AddChild(rows_menu);
 	buttons.at(static_cast<std::size_t>(EditorAction::Rows)) = rows_menu;
@@ -138,7 +145,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 std::pair{EditorAction::CopyLines, L"Copy selected lines"},
 			 std::pair{EditorAction::CutLines, L"Cut selected lines"},
 			 std::pair{EditorAction::PasteLines, L"Paste lines"},
-			 std::pair{EditorAction::PasteOver, L"Paste lines over..."}}) {
+			 std::pair{EditorAction::PasteOver, L"Paste lines over..."},
+			 std::pair{EditorAction::CheckFonts, L"Check fonts..."}}) {
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(label);
 		row_items->GetToolstripItems().Add(item);
@@ -193,6 +201,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("gacui/subtitle/cancel-load", GetButton(EditorAction::CancelLoad), [this] { CancelLoad(); });
 	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
+	BindCommand("gacui/tool/check-fonts", GetButton(EditorAction::CheckFonts), [this] { CheckFonts(); });
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
 	Listen(editor->TextChanged, changed);
 	Listen(start_editor->TextChanged, changed);
@@ -260,6 +269,7 @@ void EditorWindow::RefreshState() {
 	// or unavailable clipboard without modifying the document.
 	GetButton(EditorAction::PasteLines)->SetEnabled(row_operations);
 	GetButton(EditorAction::PasteOver)->SetEnabled(row_operations && !selected.empty());
+	GetButton(EditorAction::CheckFonts)->SetEnabled(row_operations);
 	// A selection filling the leading/trailing edge cannot move past that edge.
 	GetButton(EditorAction::MoveUp)->SetEnabled(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
 	GetButton(EditorAction::MoveDown)->SetEnabled(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
@@ -287,7 +297,7 @@ void EditorWindow::RefreshState() {
 	if (loading)
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
 	else if (draft)
-		status->SetText(L"Unapplied draft: Apply or Discard before navigating, editing rows, or using Undo/Redo.");
+		status->SetText(L"Unapplied draft: Apply or Discard before navigating, editing rows, running tools, or using Undo/Redo.");
 	else
 		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply. Undo/Redo use document history.");
 	auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
@@ -634,6 +644,26 @@ bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
 	return true;
 }
 
+bool EditorWindow::CheckFonts() {
+	if (!activation.IsActive() || !window.GetEnabled() || loader.IsLoading() || draft || !document.HasDocument())
+		return false;
+	// Core font resolution may be slow. It receives only a detached snapshot;
+	// the worker never borrows the live document, selection, editor or history.
+	auto snapshot = std::make_shared<AssFile>(*document.ReadOnlyFile());
+	auto runner = background_runners->Create("Check fonts", "Checking fonts used by the applied document.");
+	try {
+		runner->Run([snapshot = std::move(snapshot)](agi::ProgressSink *sink) { RunFontCheck(*snapshot, *sink); });
+	}
+	catch (agi::UserCancelException const&) {
+		activity = L"Font check cancelled; subtitles are unchanged.";
+		RefreshState();
+		return false;
+	}
+	activity = L"Font check finished; subtitles are unchanged. No fonts were copied.";
+	RefreshState();
+	return true;
+}
+
 void EditorWindow::Open() {
 	if (loader.IsLoading())
 		return;
@@ -675,7 +705,9 @@ void EditorWindow::CancelLoad() {
 }
 
 bool EditorWindow::RequestClose() {
-	if (paste_over_dialog && paste_over_dialog->IsOpen())
+	// A posted close is possible even when a modal dialog disables this owner.
+	// Do not join producers which could be waiting for the modal UI to finish.
+	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()))
 		return false;
 	// Native prompts pump messages. Stop the reader first so no successful
 	// completion can replace the document while the close prompt is visible.

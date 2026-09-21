@@ -33,8 +33,10 @@ field dialog. Its seven injected-clipboard/model/host groups, selected 19/19
 non-native-clipboard CTests and complete C++ regression passed narrowly; the
 native clipboard prerequisite stays open. The subsequent shared-hotkey increment
 adds key-down-only routing for implemented editor commands, without enabling the
-wx registry or closing remaining command/script workflows. Historical results
-remain separate from current acceptance.
+wx registry or closing remaining command/script workflows. The background-task
+increment adds the existing runner/progress contracts, cooperative cancellation
+and a read-only font-check consumer. Its scope and timer-reentrancy adaptation
+are recorded below; historical results remain separate from current acceptance.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -74,11 +76,11 @@ including platform and release obligations, remain unchecked.
 | Increment | Current evidence | Remaining acceptance gate |
 | --- | --- | --- |
 | 1. Build and empty host | Independent `AegisubGac`, host switches, pinned Lite runtime, native entry and skin; prior wx-free/core link-audit checks. | Repeat clean-dependency and dual-host audits when the dependency graph changes; actual non-Windows builds remain open. |
-| 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, bounded runtime smoke. | Positive native-dialog interactions, shared cancellable background-runner service, locale/language behavior, and enabled optional runtime facilities. |
+| 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, and contextual cancellable background-runner service with a real read-only font-check consumer. | Positive native-dialog interactions, remaining consumers, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
 | 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition passed seven dedicated checks and final 16/16 selected CTests. | Spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
-| 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration and guarded implemented editor-command routing. | Ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
+| 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor-command routing and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
 
@@ -112,9 +114,14 @@ including platform and release obligations, remain unchecked.
   Preserve `VCPKG_MANIFEST_INSTALL=OFF` when reconfiguring an existing build that
   shares an installed dependency tree; use a separate install tree for changes
   to manifest features/triplets rather than modifying another build's packages.
-- [ ] Finish shared background progress/cancellation facilities. Video and audio
-  opening currently have dedicated runners and asynchronous track choice; these
-  are not a general `BackgroundRunnerFactory` implementation for all tools.
+- [x] Implement the existing `BackgroundRunnerFactory`/`ProgressSink` contracts
+  as a contextual GacUI service, with worker callers, progress/log display,
+  cooperative cancellation, original exceptions and shutdown/lifetime draining.
+  Eight progress-smoke groups cover the real editor Check fonts consumer and
+  native main queue/timers; the increment evidence is recorded below. Existing
+  audio/video session-owned inline runners remain deliberately separate, rather
+  than introducing modal waits into their asynchronous join paths. This does
+  not establish every future tool consumer or bounded task cancellation.
 - [ ] Validate affirmative/cancel/save-overwrite/directory native-dialog flows
   and locale selection. Invalid-lifetime tests and fake dialogs do not cover
   those native interactions.
@@ -1010,6 +1017,126 @@ remain. The native clipboard station-creation prerequisite, both deferred seek
 issues, real IME/accessibility/non-US input, remaining command/media/mouse
 bindings and preference UI, scripts and wider migration gates remain open.
 The goal is not complete on the strength of this editor-command increment.
+
+### Cancellable background tasks and read-only font checking
+
+The editor now supplies the existing `BackgroundRunnerFactory`,
+`BackgroundRunner` and `ProgressSink` interfaces through a contextual GacUI
+service. UI and worker callers use the real main queue; work runs on a joined
+background thread. The dialog coalesces progress, retains selectable Unicode
+logs, closes successful no-log work automatically, and requires acknowledgement
+for completed reports. Cancel, Escape and native close request cooperative
+cancellation without destroying an active worker's sink. Original exceptions
+survive cleanup and take precedence over a simultaneous cancel.
+
+The modal uses the framework's `ShowModal`/`RunOneCycle` pattern. Task captures
+are released before publishing completion because their finalizers can invoke
+the UI. Disabled owners reject close before joining loaders. Expired lifetimes
+and native quit drain already accepted callbacks while joining, finish owned
+modal cleanup and preserve outer-loop shutdown. Cancellation is cooperative,
+not a claim that arbitrary native work finishes within a deadline. Existing
+audio/video opening runners keep their separate asynchronous ownership contract.
+
+The real consumer is **Tools > Check fonts...**, using the host-only command
+`gacui/tool/check-fonts`, not the full wx font-collector command. It resolves
+fonts from a detached applied `AssFile` snapshot with a per-run platform
+`FontCollectorSession`, preserving document/history/selection/caret/file state.
+The report includes missing styles/fonts, usage, synthetic styling and missing
+glyph codepoints. No fonts are copied or packaged; neither the full collector
+UI nor other tools/scripts become implemented merely by adding this consumer.
+See [Background Tasks and Font Checking](gacui-background-tasks.md).
+
+The new progress smoke requires eight groups:
+
+1. `ProgressRunsWorkerAndDisplaysNativeStateThroughRuntime`
+2. `ProgressRetainsCompletedLogsUntilAcknowledgedAndResetsReuse`
+3. `ProgressCancelAndWindowCloseWaitForWorkerExit`
+4. `ProgressPreservesWorkerErrorsAndErrorWinsCancellation`
+5. `ProgressFactoryMarshalsWorkerCallersAndRejectsUnavailableOwners`
+6. `ProgressRejectsReentrancyAndDrainsLifetimeCallbacks`
+7. `ProgressDefaultEditorFactoryRunsReadOnlyFontConsumer`
+8. `ProgressShutdownDrainsAcceptedCallbacksAndRepostsQuit`
+
+The factory test exposed a real pinned-runtime defect: `ExecuteAsyncTasks`
+removed due timers into an outer stack-local list before ordinary callbacks.
+A callback entering a modal loop stranded those timers until the worker's gate
+expired. `cmake/GacuiAsyncDelay.cmake` now produces a fingerprint-checked
+build-local source copy that leaves due timers pending until each actual claim.
+Claims recheck cancellation, rescheduling and nested execution, while preserving
+bounded entry snapshots and reverse-registration order. The vendor submodule
+and gitlink remain unchanged. Two runtime-smoke groups cover seven finite,
+sleep-free native-service scenarios:
+
+- `NativeAsyncNestedDrainsExecuteDueTimersExactlyOnce`
+- `NativeAsyncPendingDelaysRespectCancellationRescheduleAndEntrySnapshot`
+
+Evidence is retained under `build-dir/artifacts/gacui-progress`, preserving the
+existing `RelWithDebInfo` configurations and `VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-regression-final.log`: both GacUI entry targets, all sixteen GacUI
+  smoke targets (including the registered native-clipboard binary), the five
+  core/facade/provider smoke targets and whole-archive audit target built.
+- `build-ack-final.log` and `test-ack-final.log`: the final progress smoke was
+  rebuilt, then passed **five consecutive executions in 15.47 seconds** with
+  `until-fail:5`, not retry-until-pass. Each requires all eight groups and
+  `STATUS passed`, with a 120-second supervisor/135-second CTest bound.
+- `tests-regression-final.log`: the final explicitly selected non-native-
+  clipboard GacUI/core subset passed **21/21 in 39.17 seconds**, exit zero.
+  Progress passed in **3.28 seconds** and runtime in **1.79 seconds**. The
+  native-clipboard test remains registered/enabled but is explicitly excluded;
+  this total does not claim all native acceptance passed.
+- `wx-regression-summary.json` and `wx-regression-full.out.log`: wx `Aegisub`
+  and `test-aegisub` built; the full C++ suite ran **2,682 tests in 272 suites,
+  2,646 passed, 36 existing skips, zero failed**, exit zero. The suite took
+  **31.260 seconds**; the command finished in **60.800 seconds** under its
+  300-second supervisor. Later corrections touched only GacUI adaptation and
+  host tests, not the shared/wx sources exercised by this run.
+- `core-link-audit-final.summary.json`: the actual whole-archive executable
+  ran successfully, exit zero in **128 ms**, under a 30-second bound.
+- `build-boundary-audit.json`: each new production source has only a host
+  compile entry; the adapted runtime has one generated-source entry and no
+  direct original-source entry. The 188 core, 64 libaegisub, 10 AppRuntime and
+  one font-collector entries have no GacUI/wx usage flags. The submodule and
+  gitlink retain `3f8b914a8f23d316314522871fa52cb532144e05` unchanged. This is
+  a compile-boundary check, not a clean dependency installation.
+- `main-process/run-39af9ff23a7a4ddc8ffad5c65a42a04e`: the actual main window
+  was identified after **208 ms**, resized to verified **1000 x 900** and
+  **1200 x 1060** bounds, responded in **0.3503/0.3129 ms**, and exited zero
+  through normal close. Its isolated supervisor finished in **1.855 seconds**
+  under a 90-second bound. This is lifecycle, not full interaction evidence.
+
+Changed handwritten C++ files completed clang-tidy against `build-tidy`, with
+no new modernize/performance diagnostics. The generated amalgamation's default
+full-check pass exceeded its 180-second bound and was terminated; it is **not**
+reported as passed. A separate explicit compiler/modernize/performance check
+finished in **4.66 seconds**, exit zero, with no such warning in added statements;
+the original upstream range-copy warning remains on an unchanged context line.
+The default timeout and scoped result are both retained in
+`gacui-async-delay-tidy.log` and `gacui-async-delay-scoped-tidy.log`.
+
+The intermediate failures remain in the artifacts rather than being erased:
+
+- `test-factory-diagnostic.log` and its `progress-factory-diagnostic.txt` show
+  the original ten-second delayed observer, before the native-service fix.
+- `test-patched.log` preserves the subsequent font-fixture failure. Changing
+  an `AssStyle` field did not update its cached serialized entry; the fixture
+  now calls `UpdateData()` and asserts both the serialized missing family and
+  the loaded active-line style before requiring the exact missing-font report.
+- `tests-regression-before-ack-fix.log` records a 20/21 run: a repeating test
+  observer reused its pre-acknowledgement invariant after requesting Close.
+  The framework dispatches close and restores the owner before draining due
+  observers in the same native cycle. The diagnostic-only bounded five-run
+  experiment in `test-ack-diagnostic.log` did not reproduce that intermittent
+  failure; it does not replace the source-order finding. Final observers use
+  a one-shot acknowledgement phase. The retained-log case verifies its completed
+  modal/log state on two separate timer ticks before its single Close action;
+  no original pre-acknowledgement assertion or failure scenario was removed.
+
+The native clipboard environment prerequisite remains open and was not retried
+or bypassed. Isolated test surfaces, framework events and owned native messages
+do not touch global input or the interactive clipboard. This increment does not
+close the deferred seek defects, actual IME/accessibility, full tool/script UI,
+font copying/packaging, wider media/device/platform/recovery or release gates.
 
 ### Completion checklist
 

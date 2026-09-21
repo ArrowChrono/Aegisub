@@ -8,6 +8,8 @@ add_library(aegisub_gacui_host STATIC
     subtitle_grid.cpp
     editor_window.cpp
     keyboard_shortcuts.cpp
+    progress_dialog.cpp
+    font_check.cpp
     video_session.cpp
     audio_session.cpp
     audio_window.cpp

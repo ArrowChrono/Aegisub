@@ -18,6 +18,7 @@
 namespace agi {
 class FileDialogService;
 class InteractionSink;
+class BackgroundRunnerFactory;
 namespace hotkey {
 class Hotkey;
 }
@@ -52,7 +53,8 @@ enum class EditorAction : std::uint8_t { Open,
 										 CopyLines,
 										 CutLines,
 										 PasteLines,
-										 PasteOver };
+										 PasteOver,
+										 CheckFonts };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -71,6 +73,7 @@ class EditorWindow {
 	std::shared_ptr<agi::InteractionSink> interactions;
 	std::shared_ptr<RowClipboard> clipboard;
 	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
+	std::shared_ptr<agi::BackgroundRunnerFactory> background_runners;
 	std::unique_ptr<KeyboardShortcuts> keyboard;
 	struct Command {
 		vl::presentation::controls::GuiButton *button;
@@ -81,7 +84,7 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 22> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 23> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
@@ -130,7 +133,8 @@ class EditorWindow {
 				 std::function<void(std::exception_ptr)> report_error,
 				 vl::presentation::controls::GuiControl *container = nullptr,
 				 std::shared_ptr<RowClipboard> clipboard = {},
-				 std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {});
+				 std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
+				 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {});
 	~EditorWindow();
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;
@@ -149,6 +153,8 @@ class EditorWindow {
 	bool PasteOverLines();
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
+	// Inspect a detached snapshot; no subtitle mutation or font collection.
+	bool CheckFonts();
 	bool Save(bool save_as = false);
 	// Apply the active text and selected-row timing drafts as one history step.
 	bool ApplyText();
