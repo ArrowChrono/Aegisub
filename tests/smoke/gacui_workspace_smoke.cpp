@@ -260,13 +260,13 @@ class WorkspaceSmoke {
 	void Click(EditorAction action) { Click(workspace->Editor().GetButton(action)); }
 	void Click(VideoAction action) { Click(workspace->Video().GetButton(action)); }
 
-	void SetDraft(std::string const& text) {
+	void SetLiveText(std::string const& text) {
 		auto *editor = workspace->Editor().GetTextEditor();
 		Require(editor->GetEnabled(), "The workspace text editor is disabled");
 		editor->SelectAll();
 		editor->SetSelectionText(ToGac(text));
-		Require(workspace->Editor().HasDraft() && FromGac(editor->GetText()) == text,
-				"The actual workspace text editor lost the draft");
+		Require(!workspace->Editor().HasDraft() && document.ActiveText() == text && FromGac(editor->GetText()) == text,
+				"The actual workspace text editor did not write live text");
 	}
 
 	std::vector<unsigned char> Capture() {
@@ -703,7 +703,7 @@ class WorkspaceSmoke {
 	}
 
 	void DisplayModesPreserveWorkspace() {
-		SetDraft("Keep this layout-only draft \xE6\x96\x87\xF0\xA0\x80\x80");
+		Require(workspace->Editor().SetTimingDraft(0, 1500), "Could not stage layout-preservation timing");
 		auto *body = workspace->Editor().GetTextEditor();
 		body->SetCaret(TextPos(0, 2), TextPos(0, 7));
 		auto text = body->GetText();
@@ -831,8 +831,7 @@ class WorkspaceSmoke {
 		queue.WaitForPost();
 		Require(workspace->Video().DebugAcceptedFrameCount() == before && workspace->Video().Snapshot().displayed_frame == 0,
 				"The old subtitle packet was not held at the UI dispatch boundary");
-		SetDraft("");
-		Click(EditorAction::Apply);
+		SetLiveText("");
 		queue.RunOne();
 		Require(workspace->Video().DebugAcceptedFrameCount() == before && workspace->Video().Snapshot().displayed_frame == 0,
 				"An already queued packet with obsolete glyphs was accepted after a newer subtitle edit");
@@ -852,9 +851,8 @@ class WorkspaceSmoke {
 
 	void ClearRestoreAndReopenOverlay() {
 		constexpr auto replacement = R"({\an7\pos(220,35)\fs40}II)";
-		SetDraft(replacement);
+		SetLiveText(replacement);
 		auto before = workspace->Video().DebugAcceptedFrameCount();
-		Click(EditorAction::Apply);
 		WaitFrame(before, 0);
 		auto latest_pixels = Capture();
 		Require(LitPixels(latest_pixels) > 25 && latest_pixels != initial_pixels,
@@ -891,15 +889,12 @@ class WorkspaceSmoke {
 	}
 
 	void LiveEditHistory() {
-		SetDraft("");
-		Require(document.ActiveText() == InitialText && Capture() == initial_pixels,
-				"Unapplied text changed the committed document or video overlay");
 		auto before = workspace->Video().DebugAcceptedFrameCount();
-		Click(EditorAction::Apply);
+		SetLiveText("");
 		WaitFrame(before, 0);
 		Require(document.ActiveText().empty() && document.CanUndo() && !workspace->Editor().HasDraft(),
-				"Applying empty text did not commit the edit through shared history");
-		RequireBlack(Capture(), "Applying empty text retained pixels of the previous subtitle overlay");
+				"Live empty text did not commit the edit through shared history");
+		RequireBlack(Capture(), "Live empty text retained pixels of the previous subtitle overlay");
 		before = workspace->Video().DebugAcceptedFrameCount();
 		Click(EditorAction::Undo);
 		WaitFrame(before, 0);
@@ -910,7 +905,7 @@ class WorkspaceSmoke {
 		WaitFrame(before, 0);
 		Require(document.ActiveText().empty(), "Shared Redo did not restore empty subtitle text");
 		RequireBlack(Capture(), "Shared Redo retained stale libass glyphs instead of restoring the empty overlay");
-		Pass("WorkspaceApplyUndoRedoUpdatesRealOverlayAndClearsOldGlyphs");
+		Pass("WorkspaceLiveUndoRedoUpdatesRealOverlayAndClearsOldGlyphs");
 	}
 
 	void ActiveLineSeeking() {
@@ -942,13 +937,15 @@ class WorkspaceSmoke {
 	}
 
 	void FailedAndCancelledLoad() {
-		SetDraft("Keep this unapplied workspace draft");
+		auto before_edit = workspace->Video().DebugAcceptedFrameCount();
+		SetLiveText("Keep this live workspace text");
+		WaitFrame(before_edit, 0);
 		auto draft = FromGac(workspace->Editor().GetTextEditor()->GetText());
 		auto revision = document.Revision();
 		auto accepted = workspace->Video().DebugAcceptedFrameCount();
 		auto pixels = Capture();
 		auto assert_retained = [&] {
-			Require(document.Path() == "workspace.ass" && document.Revision() == revision && document.ActiveText().empty() && workspace->Editor().HasDraft() && FromGac(workspace->Editor().GetTextEditor()->GetText()) == draft,
+			Require(document.Path() == "workspace.ass" && document.Revision() == revision && document.ActiveText() == draft && !workspace->Editor().HasDraft() && FromGac(workspace->Editor().GetTextEditor()->GetText()) == draft,
 					"An unsuccessful subtitle replacement lost the document or unapplied draft");
 			Require(workspace->Video().Snapshot().path == "workspace.y4m" && workspace->Video().Snapshot().displayed_frame == 0 && workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels,
 					"An unsuccessful subtitle replacement changed the accepted media or rendered pixels");
@@ -982,10 +979,11 @@ class WorkspaceSmoke {
 		Click(EditorAction::Open);
 		loader.CancelAndWait();
 		auto revision = document.Revision();
+		auto text = document.ActiveText();
 		auto error_count = errors.size();
 		workspace.reset();
 		queue.Flush();
-		Require(document.Path() == "workspace.ass" && document.Revision() == revision && document.ActiveText().empty() && errors.size() == error_count,
+		Require(document.Path() == "workspace.ass" && document.Revision() == revision && document.ActiveText() == text && errors.size() == error_count,
 				"Destroying the workspace delivered queued video or subtitle work into the former host");
 		Require(document.ApplyText("Edit after workspace destruction"), "The borrowed document did not survive workspace destruction");
 		queue.Flush();

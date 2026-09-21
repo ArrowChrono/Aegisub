@@ -34,10 +34,13 @@ class WorkspaceWindow {
 	bool audio_available = false;
 	bool video_opening = false;
 	bool audio_opening = false;
+	std::vector<int> audio_marker_rows;
+	std::uint64_t marker_video_generation = 0;
 
 	void UpdateSubtitles();
 	void SeekActiveLine();
 	void RefreshMediaVisibility();
+	void RefreshAudioMarkers();
 
 	public:
 	WorkspaceWindow(vl::presentation::controls::GuiWindow& window,

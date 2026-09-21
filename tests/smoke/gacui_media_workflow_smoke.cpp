@@ -415,7 +415,7 @@ class WorkflowSmoke {
 void WorkflowSmoke::MakeHost() {
 	document.Load("workflow.ass");
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
-	window->SetClientSize(Size(1280, 1040));
+	window->SetClientSize(Size(1400, 1040));
 	previous = new PreviousManager;
 	window->SetShortcutKeyManager(previous);
 	// These delegates are identical to the session defaults. The only extra
@@ -679,10 +679,9 @@ void WorkflowSmoke::RowAndEdit() {
 	Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.Revision() == original.revision + 3 && State().rows == original.rows && document.CanUndo() == original.undo && document.CanRedo() == original.redo && document.IsModified() == original.modified, "Native grid Up failed to reverse selection without changing content/history");
 	initial = Draw(10);
 	auto before = State();
-	Editor().GetTextEditor()->SetText(EditedShape);
-	Require(Editor().HasDraft() && document.ActiveText() == before.rows[1].text && Draw(10) == initial, "Unapplied body draft changed real rendered subtitles");
 	auto accepted = Video().DebugAcceptedFrameCount();
-	Click(Editor().GetButton(EditorAction::Apply));
+	Editor().GetTextEditor()->SetText(EditedShape);
+	Require(!Editor().HasDraft() && document.ActiveText() != before.rows[1].text && document.CanUndo(), "Live body input did not update shared history immediately");
 	WaitFrame(10, accepted);
 	auto edited = Draw(10);
 	Pixel(edited, 50, 40, Color(10, false));
@@ -704,6 +703,11 @@ void WorkflowSmoke::RowAndEdit() {
 	Pass("RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels");
 }
 void WorkflowSmoke::NativeRange() {
+	// This scenario checks exact pointer-to-time/sample conversion. Snapping is
+	// exercised separately with explicit keyframe and coincident-marker oracles.
+	bool const snapping = OPT_GET("Audio/Snap/Enable")->GetBool();
+	OPT_SET("Audio/Snap/Enable")->SetBool(false);
+	auto restore_snap = agi::make_scope_exit([&] { OPT_SET("Audio/Snap/Enable")->SetBool(snapping); });
 	auto& wave = Audio().Waveform();
 	wave.SetViewport(0, 2000);
 	queue.Until([&] { return !Audio().ContentData().pending; });
@@ -722,6 +726,14 @@ void WorkflowSmoke::NativeRange() {
 	Mouse(wave.GetComposition(), L"!MouseMove:", x2, 35);
 	Require(wave.Snapshot().dragging && window->GetNativeWindow()->IsCapturing() && Editor().GetTimingRange() == WaveformRange(400, 800) && State() == before, "Native range preview committed real-media timing or changed the body draft");
 	Mouse(wave.GetComposition(), L"!LeftUp:", x2, 35);
+	{
+		auto range = Editor().GetTimingRange();
+		std::ofstream trace("native-range-trace.txt");
+		trace << "expected=" << first << ',' << last << " actual=" << (range ? range->first : -1) << ',' << (range ? range->second : -1)
+			  << " revision=" << document.Revision() << '/' << before.revision << " rows=" << (State().rows == before.rows)
+			  << " text=" << (body->GetText() == before.body) << " caret=" << (body->GetCaretBegin() == before.begin && body->GetCaretEnd() == before.end)
+			  << " dragging=" << wave.Snapshot().dragging << " capture=" << window->GetNativeWindow()->IsCapturing() << '\n';
+	}
 	Require(!wave.Snapshot().dragging && !window->GetNativeWindow()->IsCapturing() && Editor().GetTimingRange() == WaveformRange(first, last) && State().rows == before.rows && document.Revision() == before.revision && body->GetText() == before.body && body->GetCaretBegin() == before.begin && body->GetCaretEnd() == before.end, "Native range release failed exact draft coordinates or changed history/caret");
 	auto staged = State();
 	auto count = pcm->Ranges().size();
@@ -730,17 +742,17 @@ void WorkflowSmoke::NativeRange() {
 	Stop();
 	count = pcm->Ranges().size();
 	Click(Audio().GetButton(AudioAction::PlayLine));
-	CheckPcm(count, 19200, 19200);
+	CheckPcm(count, first * 48, (last - first) * 48);
 	Stop();
 	Require(State() == staged, "Real PCM audition applied/discarded the timing/body draft");
 	auto accepted = Video().DebugAcceptedFrameCount();
-	Click(Editor().GetButton(EditorAction::Apply));
+	Require(Editor().CommitTiming(), "Audio timing commit did not change history");
 	WaitFrame(10, accepted);
 	Require(document.Revision() == before.revision + 1 && document.ActiveLine()->Start.GetMillisecond() == first && document.ActiveLine()->End.GetMillisecond() == last && !Editor().HasDraft(), "Native timing/body Apply was not one shared-history transaction");
 	accepted = Video().DebugAcceptedFrameCount();
 	Click(Editor().GetButton(EditorAction::Undo));
 	WaitFrame(10, accepted);
-	Require(State().rows == before.rows && document.Revision() == before.revision + 2, "One Undo did not restore both body and timing after native range edit");
+	Require(State().rows == before.rows && document.Revision() == before.revision + 2, "One Undo did not restore timing while preserving live body after native range edit");
 	auto original = Draw(10);
 	PlayLine();
 	Advance(600, 15);

@@ -23,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -233,6 +234,7 @@ struct PlayerRecord {
 	std::mutex mutex;
 	std::condition_variable changed;
 	std::vector<Playback> plays;
+	std::vector<std::int64_t> end_updates;
 	std::shared_ptr<Gate> gate;
 	std::thread::id ui_thread = std::this_thread::get_id();
 	std::atomic<bool> finish = false;
@@ -362,6 +364,8 @@ class SilentPlayer final : public AudioPlayer {
 	void SetEndPosition(int64_t value) override {
 		CheckThread();
 		end = value;
+		std::scoped_lock lock(record->mutex);
+		record->end_updates.push_back(value);
 	}
 	void CheckPlaybackError() override {
 		CheckThread();
@@ -452,9 +456,9 @@ class AudioSmoke {
 		queue.Until([&] { auto const& state = session.Snapshot(); return !state.playing && !state.starting && !state.stopping; });
 	}
 	void Play(AudioSession& session, std::int64_t begin, std::int64_t end) {
-		session.PlayRange(begin, end);
-		queue.Until([&] { return session.Snapshot().playing || (!session.Snapshot().starting && !session.Snapshot().error.empty()); });
-		Require(session.Snapshot().playing, "Audio playback was rejected unexpectedly: " + session.Snapshot().error);
+		auto id = session.PlayRange(begin, end);
+		queue.Until([&] { return !session.Snapshot().starting && (session.Snapshot().playing || !session.Snapshot().error.empty()); });
+		Require(session.Snapshot().playing && session.Snapshot().playback_id == id, "Audio playback was rejected unexpectedly: " + session.Snapshot().error);
 	}
 	static void CheckPlayback(Playback const& play, std::int64_t start, std::int64_t count) {
 		Require(play.start == start && play.count == count && play.first == Sample(start) && play.last == Sample(start + count - 1),
@@ -466,6 +470,7 @@ class AudioSmoke {
 	void ChoiceCancellation();
 	void RangesAndCacheReadiness();
 	void PendingStarts();
+	void DynamicSelectionEnd();
 	void Lifetime();
 	void WindowControls();
 
@@ -500,6 +505,7 @@ class AudioSmoke {
 		OpenTransitions();
 		ChoiceCancellation();
 		RangesAndCacheReadiness();
+		DynamicSelectionEnd();
 		PendingStarts();
 		Lifetime();
 		WindowControls();
@@ -682,7 +688,7 @@ void AudioSmoke::RangesAndCacheReadiness() {
 		RequireInvalid([&] { session.PlayRange(range.first, range.second); });
 		Require(!session.Snapshot().playing && record->Plays().size() == 1, "An empty, reversed or beyond-source audio range started output");
 	}
-	for (double volume : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN()}) {
+	for (double volume : {-0.1, 8.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
 		RequireInvalid([&] { session.SetVolume(volume); });
 	}
 	session.SetVolume(0.37);
@@ -738,6 +744,82 @@ void AudioSmoke::RangesAndCacheReadiness() {
 		fractional_record->CheckComplete();
 	}
 	Pass("AudioSessionClampsRangesRejectsUnreadyCacheAndTracksCompletion");
+}
+
+void AudioSmoke::DynamicSelectionEnd() {
+	Observer observer;
+	auto record = std::make_shared<PlayerRecord>();
+	auto source = std::make_shared<SourceState>();
+	AudioSession session(observer.Callbacks(), [source](auto const&, auto, auto&, auto const&) { return std::make_unique<ScriptedSource>(source, 1000, 800); }, PlayerFactory(record));
+	Require(!session.UpdatePlaybackEnd(1, 400), "An absent audition accepted an endpoint update");
+	session.Open("dynamic.audio");
+	WaitOpened(session, "dynamic.audio");
+	session.SetVolume(8.0);
+	Play(session, 100, 400);
+	auto id = session.Snapshot().playback_id;
+	Require(session.UpdatePlaybackEnd(id, 650), "The active audition refused an endpoint extension");
+	queue.Until([&] { return session.Snapshot().range_end_sample == 650; });
+	Require(session.Snapshot().playing && session.Snapshot().playback_id == id && session.Snapshot().current_sample == 100 && record->Plays().size() == 1,
+			"Changing a selection endpoint restarted playback or replaced its clock authority");
+	RequireInvalid([&] { session.UpdatePlaybackEnd(id, 900); });
+	RequireInvalid([&] { session.UpdatePlaybackEnd(id, -1); });
+	Require(session.UpdatePlaybackEnd(id, 250), "The active audition refused an endpoint shortening");
+	queue.Until([&] { return session.Snapshot().range_end_sample == 250; });
+	{
+		std::scoped_lock lock(record->mutex);
+		Require(record->end_updates == std::vector<std::int64_t>{650, 250} && record->volume == 8.0 && !record->wrong_thread,
+				"Endpoint updates or amplified gain did not reach the existing worker-owned player");
+	}
+	Play(session, 300, 500);
+	auto replacement = session.Snapshot().playback_id;
+	Require(replacement != id && !session.UpdatePlaybackEnd(id, 700) && session.Snapshot().range_end_sample == 500,
+			"An old audition changed a replacement playback endpoint");
+	Require(session.UpdatePlaybackEnd(replacement, 200), "Moving the endpoint before playback start did not retire output");
+	queue.Until([&] { return !session.Snapshot().playing && !session.Snapshot().stopping; });
+	Require(session.Snapshot().playback_id == 0 && !session.UpdatePlaybackEnd(replacement, 600), "A retired audition was resurrected by an endpoint change");
+	session.Shutdown();
+	record->CheckComplete();
+	Require(observer.errors.empty(), "Dynamic selection endpoint updates emitted an unexpected worker error");
+	for (int retirement = 0; retirement < 4; ++retirement) {
+		auto pending_record = std::make_shared<PlayerRecord>();
+		auto gate = std::make_shared<Gate>();
+		pending_record->SetGate(gate);
+		AudioSession pending(observer.Callbacks(), [](auto const&, auto, auto&, auto const&) { return std::make_unique<ScriptedSource>(std::make_shared<SourceState>()); }, PlayerFactory(pending_record));
+		pending.Open("pending-end.audio");
+		WaitOpened(pending, "pending-end.audio");
+		auto pending_id = pending.PlayRange(100, 400);
+		gate->WaitEntered();
+		Require(pending.Snapshot().starting && !pending.Snapshot().playing && pending.UpdatePlaybackEnd(pending_id, 650),
+				"An endpoint update could not be queued while output was awaiting its start acknowledgement");
+		if (retirement == 1)
+			pending.Stop();
+		else if (retirement == 2)
+			pending.Close();
+		else if (retirement == 3)
+			pending.PlayRange(200, 300);
+		gate->Release();
+		if (retirement == 0) {
+			queue.Until([&] { return pending.Snapshot().playing && pending.Snapshot().range_end_sample == 650; });
+			Require(pending.Snapshot().playback_id == pending_id && pending_record->Plays().size() == 1,
+					"Updating a pending audition restarted output or changed its command identity");
+		}
+		else if (retirement == 3) {
+			queue.Until([&] { return pending.Snapshot().playing && !pending.Snapshot().starting; });
+			Require(pending.Snapshot().playback_id != pending_id && pending.Snapshot().range_end_sample == 300,
+					"A retired pending endpoint changed the replacement audition");
+		}
+		else {
+			queue.Until([&] { return !pending.Snapshot().starting && !pending.Snapshot().stopping && !pending.Snapshot().playing; });
+			Require(pending.Snapshot().playback_id == 0 && pending_record->Plays().empty(),
+					"A retired pending audition reached physical output");
+		}
+		pending.Shutdown();
+		pending_record->CheckComplete();
+		std::scoped_lock lock(pending_record->mutex);
+		Require(pending_record->end_updates == (retirement == 0 ? std::vector<std::int64_t>{650} : std::vector<std::int64_t>{}),
+				"A stale queued endpoint reached the worker after cancellation, close or replacement");
+	}
+	Pass("AudioSessionUpdatesAuditionEndWithoutRestartOrStaleAuthority");
 }
 
 void AudioSmoke::PendingStarts() {
@@ -836,15 +918,16 @@ void AudioSmoke::WindowControls() {
 	queue.Until([&] { return workspace->Audio().Snapshot().loaded && !workspace->Audio().Snapshot().opening; });
 	Require(workspace->Audio().Snapshot().selected_provider == "PCM" && workspace->Audio().GetButton(AudioAction::PlayLine)->GetEnabled(),
 			"The actual audio controls did not open the PCM provider or enable the applied line");
-	workspace->Audio().GetVolumeBar()->SetPosition(37);
-	workspace->Editor().GetStartEditor()->SetText(L"0:00:00.100");
+	workspace->Audio().SetVolumeLinked(false);
+	workspace->Audio().GetVolumeBar()->SetPosition(63);
+	Require(workspace->Editor().SetTimingDraft(100, 150), "Could not stage the current-line audition");
 	click(workspace->Audio().GetButton(AudioAction::PlayLine));
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
-	CheckPlayback(record->Plays().back(), 960, 2400);
+	CheckPlayback(record->Plays().back(), 4800, 2400);
 	Require(workspace->Editor().HasDraft(), "Auditioning the applied line implicitly committed or discarded a timing draft");
 	{
 		std::scoped_lock lock(record->mutex);
-		Require(record->volume == 0.37, "The real audio volume control did not reach its worker player");
+		Require(std::abs(record->volume - std::pow(37.0 / 50.0, 3)) < 1e-12, "The real audio volume control did not reach its worker player");
 	}
 	click(workspace->Audio().GetButton(AudioAction::Stop));
 	queue.Until([&] { return !workspace->Audio().Snapshot().playing && !workspace->Audio().Snapshot().stopping; });

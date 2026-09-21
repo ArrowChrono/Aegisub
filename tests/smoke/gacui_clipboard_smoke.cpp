@@ -605,11 +605,16 @@ void ClipboardSmoke::PasteAndReentrancy() {
 	WaitFrame(before, 75);
 	Require(errors.size() == errors_before + 1, "Reentrant Paste did not report its rejected stale intent once");
 	Require(Lines(document) == original && document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.Revision() == revision + 1 && !document.CanUndo(), "Reentrant clipboard Read pasted at a changed selection");
-	clipboard->on_write = [&] { workspace->Editor().GetTextEditor()->SetText(L"draft created while clipboard write pumps messages"); };
+	clipboard->on_write = [&] { workspace->Editor().GetTextEditor()->SetText(L"live edit while clipboard write pumps messages"); };
 	errors_before = errors.size();
+	revision = document.Revision();
+	before = workspace->Video().DebugAcceptedFrameCount();
 	Menu(EditorAction::CutLines);
-	Require(errors.size() == errors_before + 1, "Reentrant draft Cut did not report its rejected stale intent once");
-	Require(Lines(document) == original && workspace->Editor().HasDraft() && workspace->Editor().GetTextEditor()->GetText() == L"draft created while clipboard write pumps messages" && !document.CanUndo(), "Reentrant draft creation failed to cancel destructive Cut");
+	WaitFrame(before, 75);
+	auto live = original;
+	live[1].text = "live edit while clipboard write pumps messages";
+	Require(errors.size() == errors_before + 1, "Reentrant live Cut did not report its rejected stale intent once");
+	Require(Lines(document) == live && document.Revision() == revision + 1 && !workspace->Editor().HasDraft() && workspace->Editor().GetTextEditor()->GetText() == L"live edit while clipboard write pumps messages" && document.CanUndo(), "Reentrant live edit was lost or destructive Cut acted on stale intent");
 	Pass("ClipboardPasteRefreshesNativeMediaAndRejectsReentrantSelections");
 }
 void ClipboardSmoke::GuardsAndTextKeys() {
@@ -634,7 +639,11 @@ void ClipboardSmoke::GuardsAndTextKeys() {
 	};
 	body->SetCaret(TextPos(0, 2), TextPos(0, 7));
 	check_keys();
-	body->SetText(L"clipboard guard body draft");
+	auto before = workspace->Video().DebugAcceptedFrameCount();
+	body->SetText(L"clipboard guard live body");
+	WaitFrame(before, 25);
+	Require(!editor.HasDraft() && document.ActiveText() == "clipboard guard live body" && editor.GetButton(EditorAction::CopyLines)->GetEnabled() && editor.CopyLines(), "Live body still required Apply before copying rows");
+	editor.GetStartEditor()->SetText(L"invalid clipboard timing");
 	body->SetCaret(TextPos(0, 2), TextPos(0, 7));
 	auto original = Lines(document);
 	auto revision = document.Revision();
@@ -645,12 +654,10 @@ void ClipboardSmoke::GuardsAndTextKeys() {
 		for (auto action : {EditorAction::CopyLines, EditorAction::CutLines, EditorAction::PasteLines})
 			Require(!editor.GetButton(action)->GetEnabled(), "Draft/loading left clipboard menu command enabled");
 		Require(!editor.CopyLines() && !editor.CutLines() && !editor.PasteLines() && clipboard->reads == reads && clipboard->writes == writes, "Draft/loading clipboard methods accessed transport");
-		Require(Lines(document) == original && document.Revision() == revision && editor.HasDraft() && body->GetText() == L"clipboard guard body draft" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Blocked clipboard command changed draft/caret/history");
+		Require(Lines(document) == original && document.Revision() == revision && editor.HasDraft() && body->GetText() == L"clipboard guard live body" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Blocked clipboard command changed draft/caret/history");
 		Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels, "Blocked clipboard command changed media");
 		check_keys();
 	};
-	guard();
-	editor.GetStartEditor()->SetText(L"invalid clipboard timing");
 	guard();
 	dialogs->open_path = "clipboard-empty.ass";
 	dialogs->decisions.push_back(agi::InteractionResult::No);
@@ -662,7 +669,8 @@ void ClipboardSmoke::GuardsAndTextKeys() {
 	queue.Until([&] { return !loader.IsLoading(); });
 	guard();
 	Require(editor.GetStartEditor()->GetText() == L"invalid clipboard timing", "Cancelled clipboard load lost invalid timing draft");
-	Click(EditorAction::Discard);
+	editor.DiscardTiming();
+	dialogs->decisions.push_back(agi::InteractionResult::No);
 	dialogs->open_path = "clipboard-empty.ass";
 	Click(EditorAction::Open);
 	queue.Until([&] { return !loader.IsLoading(); });

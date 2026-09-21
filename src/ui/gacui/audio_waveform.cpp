@@ -1,6 +1,10 @@
 #include "audio_waveform.h"
 
 #include "ui_dispatch.h"
+#include "options.h"
+#include "audio_marker_drag_dead_zone.h"
+#include "threaded_ui_timer.h"
+#include "ui_timer.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -37,7 +41,10 @@ class AudioWaveform::Impl {
 	enum class Drag : std::uint8_t { None,
 									 Start,
 									 End,
-									 NewRange };
+									 NewRange,
+									 Translate,
+									 Timeline,
+									 Seek };
 	enum class CancelFocus : std::uint8_t { Preserve,
 											Changing,
 											Release };
@@ -54,6 +61,19 @@ class AudioWaveform::Impl {
 	Drag drag = Drag::None;
 	std::optional<WaveformRange> original_range;
 	std::int64_t anchor_ms = 0;
+	vl::vint anchor_x = 0;
+	std::int64_t anchor_viewport = 0;
+	NativeMouseButton drag_button = NativeMouseButton::Left;
+	vl::vint wheel_zoom_accumulator = 0;
+	bool pointer_moved = false;
+	std::vector<std::int64_t> snap_points;
+	AudioTimingEdit timing_edit;
+	AudioMarkerDragDeadZone marker_drag;
+	bool auto_commit_gesture = false;
+	std::vector<AudioWaveformContextRange> original_context;
+	std::unique_ptr<UiTimer> edge_timer;
+	vl::vint pointer_x = 0;
+	bool pointer_shift = false;
 	ComPtr<ID2D1SolidColorBrush> brush;
 	ComPtr<IDWriteTextFormat> text_format;
 	ID2D1RenderTarget *brush_target = nullptr;
@@ -116,7 +136,7 @@ class AudioWaveform::Impl {
 		}
 		// GacUI releases native capture before delivering the routed mouseUp.
 		// That nested notification is completion, not unexpected capture loss.
-		if (message == WM_LBUTTONUP) {
+		if ((message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP)) {
 			self->releasing_mouse = true;
 		}
 		if (message == WM_CANCELMODE) {
@@ -142,7 +162,7 @@ class AudioWaveform::Impl {
 		DWORD_PTR current = 0;
 		// Routed callbacks can destroy the adapter. Do not touch it after the
 		// framework returns unless this exact subclass is still installed.
-		if (message == WM_LBUTTONUP && GetWindowSubclass(hwnd, CaptureProc, id, &current) && current == data) {
+		if ((message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP) && GetWindowSubclass(hwnd, CaptureProc, id, &current) && current == data) {
 			self->releasing_mouse = false;
 		}
 		return result;
@@ -170,7 +190,7 @@ class AudioWaveform::Impl {
 	}
 
 	[[nodiscard]] std::int64_t TimeAt(vl::vint x) const {
-		auto fraction = std::clamp(static_cast<long double>(x) / std::max(1, snapshot.width), 0.0L, 1.0L);
+		auto fraction = static_cast<long double>(x) / std::max(1, snapshot.width);
 		auto time = static_cast<long double>(snapshot.viewport_start_ms) + fraction * static_cast<long double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms);
 		auto rounded = std::max(0.0L, std::round(time));
 		return rounded >= static_cast<long double>(snapshot.duration_ms) ? snapshot.duration_ms : static_cast<std::int64_t>(rounded);
@@ -181,82 +201,285 @@ class AudioWaveform::Impl {
 								  static_cast<long double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms));
 	}
 
-	void Preview(vl::vint x) {
-		auto time = TimeAt(x);
-		if (drag == Drag::Start) {
-			snapshot.range->first = std::min(time, snapshot.range->second);
+	[[nodiscard]] AudioTimingEdit CurrentEdit(bool finish) const {
+		auto edit = timing_edit;
+		if (drag == Drag::NewRange && pointer_moved)
+			edit.kind = AudioTimingEditKind::Range;
+		if (snapshot.range) {
+			edit.start = snapshot.range->first;
+			edit.end = snapshot.range->second;
 		}
-		else if (drag == Drag::End) {
-			snapshot.range->second = std::max(time, snapshot.range->first);
+		edit.finish = finish;
+		return edit;
+	}
+	void PublishTiming(bool finish) {
+		if (!snapshot.range || !callbacks.on_timing_edit)
+			return;
+		snapshot.publishing_timing = true;
+		auto reset = agi::make_scope_exit([&] { snapshot.publishing_timing = false; });
+		callbacks.on_timing_edit(CurrentEdit(finish));
+		timing_edit.begin = false;
+	}
+	[[nodiscard]] std::int64_t SnapOffset(std::int64_t time, bool translating) const {
+		auto const edit = CurrentEdit(false);
+		auto candidates = snap_points; // External markers, including coincident keyframes.
+		std::vector<std::int64_t> moving;
+		auto add = [&](WaveformRange range, bool active, bool selected) {
+			auto grabbed = [&](bool start) {
+				if (edit.coincident)
+					return (start ? range.first : range.second) ==
+						   (edit.kind == AudioTimingEditKind::End ? edit.original_end : edit.original_start);
+				if (!active && !(edit.selected && selected))
+					return false;
+				return edit.kind == AudioTimingEditKind::Translate || edit.kind == AudioTimingEditKind::Range ||
+					   (edit.kind == AudioTimingEditKind::Start) == start;
+			};
+			(grabbed(true) ? moving : candidates).push_back(range.first);
+			(grabbed(false) ? moving : candidates).push_back(range.second);
+		};
+		if (original_range)
+			add(*original_range, true, true);
+		for (auto const& range : original_context)
+			add(range.range, false, range.selected);
+		if (snapshot.video_position_ms && OPT_GET("Audio/Display/Draw/Video Position")->GetBool())
+			candidates.push_back(*snapshot.video_position_ms);
+		if (candidates.empty())
+			return 0;
+		std::ranges::sort(candidates);
+		auto sensitivity = static_cast<std::int64_t>(std::llround(OPT_GET("Audio/Snap/Distance")->GetInt() *
+																  static_cast<double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms) / std::max(1, snapshot.width)));
+		auto distance = sensitivity + 1;
+		std::int64_t offset = 0;
+		auto inspect = [&](std::int64_t position) {
+			auto next = std::ranges::lower_bound(candidates, position);
+			auto target = next == candidates.end() ? candidates.back() : *next;
+			if (next != candidates.begin() && position - *std::prev(next) <= std::abs(target - position))
+				target = *std::prev(next);
+			if (std::abs(target - position) < distance) {
+				distance = std::abs(target - position);
+				offset = target - position;
+			}
+		};
+		if (translating) {
+			for (auto endpoint : moving)
+				inspect(endpoint + time - anchor_ms);
+		}
+		else
+			inspect(time);
+		return distance <= sensitivity ? offset : 0;
+	}
+
+	[[nodiscard]] bool ShouldEdgeScroll() const {
+		return snapshot.dragging && snapshot.enabled && pointer_moved && drag != Drag::Timeline && drag != Drag::Seek &&
+			   (pointer_x < 0 || pointer_x >= snapshot.width) && OPT_GET("Audio/Auto/Scroll")->GetBool();
+	}
+	void UpdateEdgeTimer() {
+		if (ShouldEdgeScroll()) {
+			if (!edge_timer->IsRunning())
+				edge_timer->StartRepeating(50);
+		}
+		else
+			edge_timer->Stop();
+	}
+	void ScrollEdge() {
+		if (!ShouldEdgeScroll()) {
+			edge_timer->Stop();
+			return;
+		}
+		auto span = snapshot.viewport_end_ms - snapshot.viewport_start_ms;
+		auto amount = std::max<std::int64_t>(1, span / 20) * (pointer_x < 0 ? -1 : 1);
+		auto first = std::clamp(snapshot.viewport_start_ms + amount, std::int64_t{0}, std::max<std::int64_t>(0, snapshot.duration_ms - span));
+		if (first == snapshot.viewport_start_ms) {
+			edge_timer->Stop();
+			return;
+		}
+		SetViewport(first, first + span, false, true);
+		Preview(pointer_x, pointer_shift);
+	}
+
+	void Preview(vl::vint x, bool shift = false) {
+		if (drag == Drag::Seek) {
+			if (callbacks.on_video_seek)
+				callbacks.on_video_seek(TimeAt(x));
+			return;
+		}
+		if (drag == Drag::Timeline) {
+			auto span = snapshot.viewport_end_ms - snapshot.viewport_start_ms;
+			auto start = anchor_viewport + static_cast<std::int64_t>(std::llround(
+											   static_cast<double>(anchor_x - x) * span / std::max(1, snapshot.width)));
+			SetViewport(std::max<std::int64_t>(0, start), std::max<std::int64_t>(0, start) + span, false, true);
+			return;
+		}
+		auto time = TimeAt(x);
+		if (OPT_GET("Audio/Snap/Enable")->GetBool() != shift)
+			time += SnapOffset(time, drag == Drag::Translate);
+		timing_edit.target_ms = time;
+		if (drag == Drag::Translate) {
+			auto delta = time - anchor_ms;
+			auto first = original_range->first, last = original_range->second;
+			for (auto const& context : original_context)
+				if (context.selected) {
+					first = std::min(first, context.range.first);
+					last = std::max(last, context.range.second);
+				}
+			delta = std::clamp(delta, -first, std::max<std::int64_t>(0, snapshot.duration_ms - last));
+			snapshot.range = WaveformRange{original_range->first + delta, original_range->second + delta};
+		}
+		else if (drag == Drag::Start || drag == Drag::End) {
+			// wx swaps the endpoint roles when a boundary crosses the other one.
+			auto other = drag == Drag::Start ? snapshot.range->second : snapshot.range->first;
+			snapshot.range = std::minmax(time, other);
+			drag = time <= other ? Drag::Start : Drag::End;
 		}
 		else if (drag == Drag::NewRange) {
-			snapshot.range = std::minmax(anchor_ms, time);
+			if (pointer_moved)
+				snapshot.range = std::minmax(anchor_ms, time);
+			else {
+				anchor_ms = time;
+				snapshot.range = original_range ? WaveformRange{std::min(time, original_range->second), std::max(time, original_range->second)} : WaveformRange{time, time};
+			}
 		}
 		RequestRender();
-		if (callbacks.on_range_preview) {
+		if (callbacks.on_range_preview && snapshot.range)
 			callbacks.on_range_preview(snapshot.range->first, snapshot.range->second);
-		}
+		if (auto_commit_gesture)
+			PublishTiming(false);
 	}
 
 	void MouseDown(GuiMouseEventArgs& args) {
-		if (args.button != NativeMouseButton::Left || !snapshot.enabled || snapshot.duration_ms <= 0 || snapshot.width <= 0) {
+		if ((args.button != NativeMouseButton::Left && args.button != NativeMouseButton::Right && args.button != NativeMouseButton::Middle) ||
+			!snapshot.enabled || snapshot.duration_ms <= 0 || snapshot.width <= 0)
 			return;
-		}
 		CancelInteraction();
-		if (auto *host = composition->GetRelatedGraphicsHost()) {
+		if (auto *host = composition->GetRelatedGraphicsHost())
 			host->SetFocus(composition);
-		}
 		original_range = snapshot.range;
+		original_context = snapshot.context_ranges;
+		auto_commit_gesture = OPT_GET("Audio/Auto/Commit")->GetBool();
 		anchor_ms = TimeAt(args.x);
-		drag = Drag::NewRange;
-		if (snapshot.range) {
+		anchor_x = args.x;
+		pointer_x = args.x;
+		pointer_shift = args.shift;
+		marker_drag.Reset(static_cast<int>(args.x), static_cast<int>(OPT_GET("Audio/Drag Dead Zone")->GetInt()));
+		anchor_viewport = snapshot.viewport_start_ms;
+		drag_button = args.button;
+		pointer_moved = false;
+		timing_edit = {};
+		timing_edit.begin = true;
+		timing_edit.original_start = snapshot.range ? snapshot.range->first : anchor_ms;
+		timing_edit.original_end = snapshot.range ? snapshot.range->second : anchor_ms;
+		if (args.button == NativeMouseButton::Middle) {
+			if (!callbacks.on_video_seek)
+				return;
+			drag = Drag::Seek;
+		}
+		else if (args.y < ruler_height) {
+			if (args.button != NativeMouseButton::Left)
+				return;
+			drag = Drag::Timeline;
+		}
+		else if (args.button == NativeMouseButton::Right) {
+			if (!snapshot.range)
+				snapshot.range = WaveformRange{anchor_ms, anchor_ms};
+			drag = Drag::End;
+			timing_edit.kind = AudioTimingEditKind::End;
+			timing_edit.selected = true;
+		}
+		else if (args.alt && snapshot.range) {
+			drag = Drag::Translate;
+			timing_edit.kind = AudioTimingEditKind::Translate;
+			timing_edit.selected = true;
+		}
+		else if (snapshot.range) {
 			auto start_distance = std::abs(XAt(static_cast<long double>(snapshot.range->first)) - static_cast<float>(args.x));
 			auto end_distance = std::abs(XAt(static_cast<long double>(snapshot.range->second)) - static_cast<float>(args.x));
-			if (std::min(start_distance, end_distance) <= 6.0f) {
+			auto sensitivity = static_cast<float>(OPT_GET("Audio/Start Drag Sensitivity")->GetInt());
+			if (std::min(start_distance, end_distance) <= sensitivity) {
 				drag = start_distance <= end_distance ? Drag::Start : Drag::End;
+				timing_edit.kind = drag == Drag::Start ? AudioTimingEditKind::Start : AudioTimingEditKind::End;
+				timing_edit.coincident = args.ctrl;
+				timing_edit.target_ms = drag == Drag::Start ? snapshot.range->first : snapshot.range->second;
+			}
+			else {
+				timing_edit.kind = AudioTimingEditKind::Start;
+				timing_edit.selected = true;
+				// A click sets start without destroying end. Only an actual drag
+				// begins a fresh range when wx's Drag Timing preference is enabled.
+				snapshot.range = std::minmax(anchor_ms, snapshot.range->second);
+				drag = OPT_GET("Audio/Drag Timing")->GetBool() ? Drag::NewRange : (anchor_ms <= original_range->second ? Drag::Start : Drag::End);
 			}
 		}
+		else {
+			snapshot.range = WaveformRange{anchor_ms, anchor_ms};
+			drag = Drag::NewRange;
+			timing_edit.kind = AudioTimingEditKind::Range;
+			timing_edit.selected = true;
+		}
 		snapshot.dragging = true;
+		if (!snapshot.playback_cursor)
+			SetCursor({});
 		args.handled = true;
-		Preview(args.x);
+		// wx does not jump an end marker merely because left-down is nearby.
+		if (drag == Drag::Translate) {
+			if (auto_commit_gesture)
+				PublishTiming(false);
+		}
+		else if (drag != Drag::End || args.button == NativeMouseButton::Right)
+			Preview(args.x, args.shift);
 	}
 
 	void MouseUp(GuiMouseEventArgs& args) {
-		if (!snapshot.dragging || args.button != NativeMouseButton::Left) {
+		if (!snapshot.dragging || args.button != drag_button)
 			return;
-		}
 		ClearPendingCaptureLoss();
+		edge_timer->Stop();
 		args.handled = true;
-		Preview(args.x);
-		// A preview callback can cancel/rebind this interaction.
-		if (!snapshot.dragging) {
+		bool const timing = drag != Drag::Timeline && drag != Drag::Seek;
+		if (pointer_moved || drag_button == NativeMouseButton::Right)
+			Preview(args.x, args.shift);
+		if (!snapshot.dragging)
 			return;
-		}
-		auto range = *snapshot.range;
+		auto range = snapshot.range;
+		auto edit = CurrentEdit(true);
 		snapshot.dragging = false;
 		drag = Drag::None;
 		original_range.reset();
-		if (callbacks.on_range_commit) {
-			callbacks.on_range_commit(range.first, range.second);
+		original_context.clear();
+		if (timing && range) {
+			if (callbacks.on_timing_edit)
+				callbacks.on_timing_edit(edit);
+			else if (callbacks.on_range_commit)
+				callbacks.on_range_commit(range->first, range->second);
+		}
+		if (timing && OPT_GET("Audio/Auto/Scroll")->GetBool()) {
+			int direction = args.x < snapshot.width / 20 ? -1 : snapshot.width - args.x < snapshot.width / 20 ? 1
+																											  : 0;
+			if (direction) {
+				auto span = snapshot.viewport_end_ms - snapshot.viewport_start_ms;
+				auto first = std::max<std::int64_t>(0, snapshot.viewport_start_ms + direction * span / 3);
+				SetViewport(first, first + span);
+			}
 		}
 	}
 
-	void Wheel(GuiMouseEventArgs& args) {
-		if (!snapshot.enabled || snapshot.duration_ms <= 0 || args.wheel == 0) {
+	void Wheel(GuiMouseEventArgs& args, bool horizontal) {
+		if (!snapshot.enabled || snapshot.duration_ms <= 0 || args.wheel == 0)
 			return;
-		}
 		CancelInteraction();
 		auto span = static_cast<long double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms);
 		auto start = static_cast<long double>(snapshot.viewport_start_ms);
-		if (args.shift) {
-			start -= span * args.wheel / 1200.0L;
+		bool const zoom = args.ctrl != OPT_GET("Audio/Wheel Default to Zoom")->GetBool();
+		if (!zoom) {
+			wheel_zoom_accumulator = 0;
+			start += (horizontal ? 1 : -1) * args.wheel * span / std::max(1, snapshot.width);
 		}
-		else {
-			auto fraction = std::clamp(static_cast<long double>(args.x) / std::max(1, snapshot.width), 0.0L, 1.0L);
-			auto next = std::clamp(span * std::pow(1.25L, -static_cast<long double>(args.wheel) / 120.0L),
-								   1.0L, static_cast<long double>(snapshot.duration_ms));
-			start += fraction * (span - next);
-			span = std::round(next);
+		else if (!horizontal) {
+			wheel_zoom_accumulator += args.wheel;
+			auto ticks = wheel_zoom_accumulator / 120;
+			wheel_zoom_accumulator %= 120;
+			SetZoomLevel(snapshot.zoom_level + static_cast<int>(std::clamp<vl::vint>(ticks, -80, 80)), static_cast<long double>(args.x) / std::max(1, snapshot.width));
+			args.handled = true;
+			return;
 		}
 		start = std::clamp(std::round(start), 0.0L, static_cast<long double>(snapshot.duration_ms) - span);
 		SetViewport(static_cast<std::int64_t>(start), static_cast<std::int64_t>(start + span));
@@ -323,7 +546,8 @@ class AudioWaveform::Impl {
 			args.rt->FillRectangle(D2D1::RectF(left + x, body_top, left + x + 1.0f, bottom), brush.Get());
 			Color(0.18f, 0.25f, 0.27f);
 			args.rt->DrawLine(D2D1::Point2F(left + x, mid), D2D1::Point2F(left + x + 1.0f, mid), brush.Get());
-			auto y = [&](float sample) { return mid - std::clamp(sample, -1.0f, 1.0f) * amplitude; };
+			auto gain = static_cast<float>(std::pow(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Vertical")->GetInt(), 1, 100) / 50.0, 3));
+			auto y = [&](float sample) { return mid - std::clamp(sample * gain, -1.0f, 1.0f) * amplitude; };
 			Color(0.19f, 0.65f, 0.48f);
 			args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.peak_max)),
 							  D2D1::Point2F(left + x + 0.5f, y(value.peak_min)), brush.Get());
@@ -340,6 +564,12 @@ class AudioWaveform::Impl {
 			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), 2.0f);
 			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), 2.0f);
 		}
+		if (snapshot.video_position_ms && OPT_GET("Audio/Display/Draw/Video Position")->GetBool()) {
+			auto x = left + XAt(static_cast<long double>(*snapshot.video_position_ms));
+			Color(1.f, 1.f, 1.f);
+			args.rt->DrawLine(D2D1::Point2F(x, body_top), D2D1::Point2F(x, bottom), brush.Get());
+		}
+
 		if (snapshot.cursor_ms) {
 			auto x = left + XAt(static_cast<long double>(*snapshot.cursor_ms));
 			Color(1.0f, 0.91f, 0.39f);
@@ -369,9 +599,26 @@ class AudioWaveform::Impl {
 
 	public:
 	Impl(GuiWindow& window, GuiControl& container, AudioWaveformCallbacks callbacks,
-		 std::function<void(std::exception_ptr)> report_error, bool external_rendering)
+		 std::function<void(std::exception_ptr)> report_error, bool external_rendering, std::shared_ptr<UiTimerHost> timers)
 		: control(new GuiCustomControl(theme::ThemeName::CustomControl)),
 		  composition(control->GetBoundsComposition()), callbacks(std::move(callbacks)), report_error(std::move(report_error)) {
+		snapshot.zoom_level = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Horizontal")->GetInt(), -30, 50));
+		if (!timers)
+			timers = GetUiTimerHost();
+		if (!timers)
+			timers = CreateThreadedUiTimerHost();
+		edge_timer = timers->CreateTimer([this, weak = agi::ui::WeakLifetime(lifetime)] {
+			if (weak.expired())
+				return;
+			try {
+				ScrollEdge();
+			}
+			catch (...) {
+				edge_timer->Stop();
+				if (this->report_error)
+					this->report_error(std::current_exception());
+			}
+		});
 		container.AddChild(control);
 		control->SetFocusableComposition(composition);
 		if (!external_rendering) {
@@ -405,16 +652,33 @@ class AudioWaveform::Impl {
 		Listen(events->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { MouseDown(args); });
 		Listen(events->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { MouseUp(args); });
 		Listen(events->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+			pointer_x = args.x;
+			pointer_shift = args.shift;
 			if (snapshot.dragging) {
-				if (!args.left || capture_loss_pending)
+				if (!(drag_button == NativeMouseButton::Right ? args.right : drag_button == NativeMouseButton::Middle ? args.middle
+																													  : args.left) ||
+					capture_loss_pending)
 					CancelInteraction();
 				else {
 					args.handled = true;
-					Preview(args.x);
+					if (drag == Drag::Timeline || drag == Drag::Seek || marker_drag.ShouldDrag(static_cast<int>(args.x))) {
+						pointer_moved = true;
+						Preview(args.x, args.shift);
+						UpdateEdgeTimer();
+					}
 				}
 			}
+			else if (!snapshot.playback_cursor)
+				SetCursor(TimeAt(args.x));
 		});
-		Listen(events->verticalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { Wheel(args); });
+		Listen(events->mouseEnter, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (snapshot.enabled && OPT_GET("Audio/Auto/Focus")->GetBool())
+				if (auto *host = composition->GetRelatedGraphicsHost())
+					host->SetFocus(composition);
+		});
+		Listen(events->mouseLeave, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!snapshot.playback_cursor) SetCursor({}); });
+		Listen(events->verticalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { Wheel(args, false); });
+		Listen(events->horizontalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { Wheel(args, true); });
 		Listen(events->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 			if (args.code == VKEY::KEY_ESCAPE && snapshot.dragging) {
 				args.handled = true;
@@ -456,13 +720,20 @@ class AudioWaveform::Impl {
 	}
 
 	void CancelInteraction(CancelFocus focus = CancelFocus::Preserve) {
+		edge_timer->Stop();
 		ClearPendingCaptureLoss();
 		if (!snapshot.dragging) {
 			return;
 		}
+		bool const retain = auto_commit_gesture && !timing_edit.begin && drag != Drag::Timeline && drag != Drag::Seek;
+		auto edit = CurrentEdit(true);
 		snapshot.dragging = false;
 		drag = Drag::None;
-		snapshot.range = original_range;
+		if (!retain)
+			snapshot.range = original_range;
+		original_context.clear();
+		if (retain && callbacks.on_timing_edit)
+			callbacks.on_timing_edit(edit);
 		original_range.reset();
 		if (auto *host = composition->GetRelatedGraphicsHost()) {
 			bool const focused_here = host->GetFocusedComposition() == composition;
@@ -509,7 +780,22 @@ class AudioWaveform::Impl {
 		SetViewport(snapshot.viewport_start_ms, snapshot.viewport_end_ms, true);
 	}
 
-	void SetViewport(std::int64_t start, std::int64_t end, bool publish_unchanged = false) {
+	void SetZoomLevel(int level, long double anchor = .5L) {
+		level = std::clamp(level, -30, 50);
+		snapshot.zoom_level = level;
+		OPT_SET("Audio/Zoom/Horizontal")->SetInt(level);
+		// wx AudioDisplay::GetZoomLevelFactor: +25 above unity, then -10/-5/-1.
+		int const factor = level > 0 ? 100 + 25 * level : level >= -5 ? 100 + 10 * level
+													  : level >= -11  ? 50 + (level + 5) * 5
+																	  : std::max(1, 31 + level);
+		auto span = std::max<std::int64_t>(1, std::llround(2000.0 * std::max(1, snapshot.width) / factor));
+		auto const point = std::clamp(anchor, 0.0L, 1.0L);
+		auto first = std::max<std::int64_t>(0, std::llround(snapshot.viewport_start_ms +
+															point * (snapshot.viewport_end_ms - snapshot.viewport_start_ms - span)));
+		SetViewport(first, first + span, true);
+	}
+
+	void SetViewport(std::int64_t start, std::int64_t end, bool publish_unchanged = false, bool preserve_drag = false) {
 		if (start < 0 || end <= start) {
 			throw std::invalid_argument("Waveform viewport must have positive ordered bounds");
 		}
@@ -526,7 +812,7 @@ class AudioWaveform::Impl {
 				return;
 			}
 		}
-		else {
+		else if (!preserve_drag) {
 			CancelInteraction();
 		}
 		snapshot.viewport_start_ms = start;
@@ -538,7 +824,7 @@ class AudioWaveform::Impl {
 		if (value && (value->first < 0 || value->second < value->first)) {
 			throw std::invalid_argument("Waveform timing range must be nonnegative and ordered");
 		}
-		if (snapshot.dragging && value == original_range) {
+		if (snapshot.dragging && (value == original_range || (snapshot.publishing_timing && value == snapshot.range))) {
 			return;
 		}
 		CancelInteraction();
@@ -546,7 +832,35 @@ class AudioWaveform::Impl {
 		RequestRender();
 	}
 
-	void SetCursor(std::optional<std::int64_t> value) {
+	void SetVideoPosition(std::optional<std::int64_t> position) {
+		if (snapshot.video_position_ms == position)
+			return;
+		snapshot.video_position_ms = position;
+		RequestRender();
+	}
+	void SetKeyframes(std::vector<std::int64_t> positions) {
+		if (snapshot.keyframes == positions)
+			return;
+		snapshot.keyframes = std::move(positions);
+		RequestRender();
+	}
+	void SetContextRanges(std::vector<AudioWaveformContextRange> ranges) {
+		if (snapshot.context_ranges == ranges)
+			return;
+		snapshot.context_ranges = std::move(ranges);
+		RequestRender();
+	}
+
+	void SetSnapPoints(std::vector<std::int64_t> points) {
+		std::erase_if(points, [](auto time) { return time < 0; });
+		std::ranges::sort(points);
+		auto unique = std::ranges::unique(points);
+		points.erase(unique.begin(), unique.end());
+		snap_points = std::move(points);
+	}
+
+	void SetCursor(std::optional<std::int64_t> value, bool playback = false) {
+		snapshot.playback_cursor = playback;
 		if (value == snapshot.cursor_ms) {
 			return;
 		}
@@ -569,14 +883,19 @@ class AudioWaveform::Impl {
 };
 
 AudioWaveform::AudioWaveform(GuiWindow& window, GuiControl& container, AudioWaveformCallbacks callbacks,
-							 std::function<void(std::exception_ptr)> report_error, bool external_rendering)
-	: impl(std::make_unique<Impl>(window, container, std::move(callbacks), std::move(report_error), external_rendering)) {}
+							 std::function<void(std::exception_ptr)> report_error, bool external_rendering, std::shared_ptr<UiTimerHost> timers)
+	: impl(std::make_unique<Impl>(window, container, std::move(callbacks), std::move(report_error), external_rendering, std::move(timers))) {}
 AudioWaveform::~AudioWaveform() = default;
 void AudioWaveform::SetData(std::shared_ptr<std::vector<AudioWaveformSummary> const> columns, double first, double step) { impl->SetData(std::move(columns), first, step); }
 void AudioWaveform::SetDuration(std::int64_t duration) { impl->SetDuration(duration); }
+void AudioWaveform::SetZoomLevel(int level) { impl->SetZoomLevel(level); }
 void AudioWaveform::SetViewport(std::int64_t start, std::int64_t end) { impl->SetViewport(start, end); }
 void AudioWaveform::SetRange(std::optional<WaveformRange> range) { impl->SetRange(range); }
-void AudioWaveform::SetCursor(std::optional<std::int64_t> value) { impl->SetCursor(value); }
+void AudioWaveform::SetVideoPosition(std::optional<std::int64_t> position) { impl->SetVideoPosition(position); }
+void AudioWaveform::SetKeyframes(std::vector<std::int64_t> positions) { impl->SetKeyframes(std::move(positions)); }
+void AudioWaveform::SetContextRanges(std::vector<AudioWaveformContextRange> ranges) { impl->SetContextRanges(std::move(ranges)); }
+void AudioWaveform::SetSnapPoints(std::vector<std::int64_t> points) { impl->SetSnapPoints(std::move(points)); }
+void AudioWaveform::SetCursor(std::optional<std::int64_t> value, bool playback) { impl->SetCursor(value, playback); }
 void AudioWaveform::SetEnabled(bool enabled) { impl->SetEnabled(enabled); }
 void AudioWaveform::CancelInteraction() { impl->CancelInteraction(); }
 AudioWaveformSnapshot const& AudioWaveform::Snapshot() const { return impl->Snapshot(); }

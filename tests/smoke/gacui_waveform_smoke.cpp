@@ -3,9 +3,12 @@
 #endif
 
 #include "app_runtime.h"
+#include "gacui_owned_io.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "audio_waveform_summary_cache.h"
+#include "options.h"
+#include "ui_timer.h"
 #include "include/aegisub/audio_player.h"
 #include "ui/gacui/audio_session.h"
 #include "ui/gacui/audio_waveform.h"
@@ -489,6 +492,38 @@ Pixels Capture(AudioWaveform& wave, GuiWindow& window) {
 	return pixels;
 }
 
+struct EdgeTimerState {
+	std::function<void()> callback;
+	bool running = false;
+};
+class EdgeTimer final : public UiTimer {
+	std::shared_ptr<EdgeTimerState> state;
+
+	public:
+	explicit EdgeTimer(std::shared_ptr<EdgeTimerState> value) : state(std::move(value)) {}
+	~EdgeTimer() override { state->running = false; }
+	void StartOnce(int delay) override {
+		Require(delay > 0, "Invalid edge timer delay");
+		state->running = true;
+	}
+	void StartRepeating(int delay) override {
+		Require(delay == 50, "Unexpected edge scroll cadence");
+		state->running = true;
+	}
+	void Stop() override { state->running = false; }
+	[[nodiscard]] bool IsRunning() const override { return state->running; }
+};
+class EdgeTimers final : public UiTimerHost {
+	public:
+	std::vector<std::shared_ptr<EdgeTimerState>> states;
+	std::unique_ptr<UiTimer> CreateTimer(std::function<void()> callback) override {
+		auto state = std::make_shared<EdgeTimerState>();
+		state->callback = std::move(callback);
+		states.push_back(state);
+		return std::make_unique<EdgeTimer>(state);
+	}
+};
+
 class WaveformSmoke {
 	std::ofstream report{"waveform-result.txt"};
 	MainQueue queue;
@@ -718,7 +753,7 @@ void WaveformSmoke::WindowNumericLimits() {
 	files->path = "long-undecoded.audio";
 	{
 		GuiWindow visual(theme::ThemeName::Window);
-		visual.SetClientSize(Size(1000, 400));
+		visual.SetClientSize(Size(1100, 400));
 		AudioWindow audio(visual, files, on_error, nullptr, [source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(source); }, PlayerFactory(player), AudioDisplayBackend::Legacy);
 		visual.ShowDeactivated();
 		visual.ForceCalculateSizeImmediately();
@@ -742,9 +777,10 @@ void WaveformSmoke::WindowNumericLimits() {
 		Require(activity && activity->GetVisible() && activity->GetBoundsComposition()->GetGlobalBounds().Height() > 0 &&
 					audio.WaveformData().request_id == 0 && !audio.WaveformData().pending && !audio.WaveformData().columns && wave.Snapshot().ready_columns == 0,
 				"Unrepresentable long-recording viewport was not visibly rejected and cleared");
+		audio.SetVolumeLinked(false);
 		for (auto volume : {25, 50, 75}) {
-			audio.GetVolumeBar()->SetPosition(volume);
-			Require(audio.Snapshot().volume == static_cast<double>(volume) / 100.0 && audio.WaveformData().request_id == 0 && activity->GetText() == message,
+			audio.GetVolumeBar()->SetPosition(100 - volume);
+			Require(std::abs(audio.Snapshot().volume - std::pow(volume / 50.0, 3)) < .000001 && audio.WaveformData().request_id == 0 && activity->GetText() == message,
 					"Volume refresh recursively retried an unsupported waveform viewport");
 		}
 		audio.Stop();
@@ -775,8 +811,8 @@ void WaveformSmoke::ControlPixelsAndInput() {
 	visual.SetClientSize(Size(352, 208));
 	int previews = 0, commits = 0, cancels = 0;
 	std::optional<WaveformRange> last;
-	AudioWaveform wave(visual, visual, {.on_viewport_changed = {}, .on_range_preview = [&](auto, auto) { ++previews; }, .on_range_commit = [&](auto first, auto end) { ++commits; last=WaveformRange{first,end}; }, .on_range_cancel = [&] { ++cancels; }},
-					   [&](std::exception_ptr const& error) { errors.push_back(Describe(error)); });
+	auto edge_timers = std::make_shared<EdgeTimers>();
+	AudioWaveform wave(visual, visual, {.on_viewport_changed = {}, .on_range_preview = [&](auto, auto) { ++previews; }, .on_range_commit = [&](auto first, auto end) { ++commits; last=WaveformRange{first,end}; }, .on_range_cancel = [&] { ++cancels; }}, [&](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, false, edge_timers);
 	wave.GetComposition()->SetExpectedBounds(Rect(0, 0, 320, 160));
 	wave.SetDuration(1300);
 	wave.SetViewport(0, 960);
@@ -890,18 +926,131 @@ void WaveformSmoke::ControlPixelsAndInput() {
 	Require(commits == 2 && cancels == before_loss_cancels + 1 && wave.Snapshot().range == before_loss_range,
 			"Queued capture cancellation ran twice or changed the restored range");
 	wave.SetViewport(0, 1000);
+	wave.SetZoomLevel(20);
 	GuiMouseEventArgs wheel(wave.GetComposition());
 	wheel.x = 160;
 	wheel.wheel = 120;
+	wheel.ctrl = true;
 	wave.GetComposition()->GetEventReceiver()->verticalWheel.Execute(wheel);
-	Require(wave.Snapshot().viewport_start_ms == 100 && wave.Snapshot().viewport_end_ms == 900, "Pointer-centered wheel zoom lost its time anchor");
+	Require(wave.Snapshot().viewport_start_ms == 22 && wave.Snapshot().viewport_end_ms == 1046, "Pointer-centered wheel zoom lost its time anchor");
+	wheel.ctrl = false;
 	wheel.shift = true;
 	wheel.wheel = -120;
 	wave.GetComposition()->GetEventReceiver()->verticalWheel.Execute(wheel);
-	Require(wave.Snapshot().viewport_start_ms == 180 && wave.Snapshot().viewport_end_ms == 980, "Shift-wheel did not pan the visible timeline by the declared fraction");
+	Require(wave.Snapshot().viewport_start_ms == 276 && wave.Snapshot().viewport_end_ms == 1300, "Plain wheel did not scroll by native wheel pixels independently of Shift");
 	wave.SetEnabled(false);
 	Mouse(wave, 0, 30);
 	Require(!wave.Snapshot().dragging && commits == 2, "Disabled waveform accepted a timing drag");
+	wave.SetEnabled(true);
+	wave.SetViewport(0, 320);
+	wave.SetRange(WaveformRange{100, 200});
+	wave.SetContextRanges({{.range = {200, 300}, .selected = false}});
+	wave.SetSnapPoints({});
+	OPT_SET("Audio/Snap/Enable")->SetBool(true);
+	smoke::OwnedKeyIo owned(visual);
+	auto owned_mouse = [&](wchar_t const *action, int x, wchar_t const *modifier) {
+		auto origin = wave.GetComposition()->GetGlobalBounds().LeftTop();
+		owned.Run(vl::WString(action) + vl::itow(origin.x + x) + L"," + vl::itow(origin.y + 40) + L"," + modifier);
+		queue.Flush();
+	};
+	auto routed = [&](int x) {
+		auto origin = wave.GetComposition()->GetGlobalBounds().LeftTop();
+		return visual.GetNativeWindow()->Convert(visual.GetNativeWindow()->Convert(Point(origin.x + x, origin.y + 40))).x - origin.x;
+	};
+	owned_mouse(L"!LeftDown:", 200, L"Ctrl");
+	owned_mouse(L"!MouseMove:", 206, L"Ctrl");
+	owned_mouse(L"!LeftUp:", 206, L"Ctrl");
+	Require(wave.Snapshot().range == WaveformRange{100, routed(206)}, "Ctrl coincidence group snapped back to one of its own moving endpoints");
+	wave.SetRange(WaveformRange{100, 200});
+	wave.SetContextRanges({{.range = {300, 400}, .selected = true}});
+	wave.SetSnapPoints({409});
+	owned_mouse(L"!LeftDown:", 150, L"Alt");
+	owned_mouse(L"!MouseMove:", 156, L"Alt");
+	owned_mouse(L"!LeftUp:", 156, L"Alt");
+	Require(wave.Snapshot().range == WaveformRange{109, 209}, "Alt group snap used pointer time instead of the translated selected endpoint");
+	wave.SetContextRanges({});
+	wave.SetSnapPoints({});
+	OPT_SET("Audio/Snap/Enable")->SetBool(false);
+	OPT_SET("Audio/Auto/Scroll")->SetBool(true);
+	wave.SetDuration(5000);
+	auto edge_state = edge_timers->states.at(0);
+	auto begin_edge = [&] {
+		wave.SetViewport(0, 320);
+		wave.SetRange(WaveformRange{100, 200});
+		owned_mouse(L"!RightDown:", 200, L"Ctrl");
+		owned_mouse(L"!MouseMove:", 350, L"Ctrl");
+		Require(edge_state->running && wave.Snapshot().dragging && wave.Snapshot().range->second > 320,
+				"Captured pointer outside the waveform was clamped to the visible range or did not arm auto scroll");
+	};
+	begin_edge();
+	for (int tick = 0; tick < 3; ++tick)
+		edge_state->callback();
+	Require(wave.Snapshot().viewport_start_ms == 48 && wave.Snapshot().viewport_end_ms == 368 && wave.Snapshot().range->second == 48 + routed(350),
+			"Stationary captured pointer did not scroll/extend timing through the existing UI timer");
+	owned_mouse(L"!RightUp:", 350, L"Ctrl");
+	Require(!edge_state->running && !wave.Snapshot().dragging && wave.Snapshot().viewport_start_ms == 154,
+			"Release failed to stop the timer or apply wx outer-five-percent one-third-page pan");
+	auto stopped_view = wave.Snapshot().viewport_start_ms;
+	edge_state->callback();
+	Require(wave.Snapshot().viewport_start_ms == stopped_view, "A queued edge tick scrolled after release");
+	begin_edge();
+	owned.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	Require(!edge_state->running && !wave.Snapshot().dragging && wave.Snapshot().range == WaveformRange{100, 200}, "Escape left an armed edge timer or committed manual preview");
+	owned_mouse(L"!RightUp:", 350, L"Ctrl");
+	begin_edge();
+	Require(visual.GetNativeWindow()->ReleaseCapture(), "Could not revoke captured edge-scroll gesture");
+	queue.Flush();
+	Require(!edge_state->running && !wave.Snapshot().dragging, "Capture loss left the edge timer alive");
+	owned_mouse(L"!RightUp:", 350, L"Ctrl");
+	begin_edge();
+	wave.SetDuration(6000);
+	Require(!edge_state->running && !wave.Snapshot().dragging, "Source-duration replacement retained an old edge-scroll gesture");
+	owned_mouse(L"!RightUp:", 350, L"Ctrl");
+	begin_edge();
+	wave.SetEnabled(false);
+	Require(!edge_state->running && !wave.Snapshot().dragging, "Disabled display retained edge-scroll input authority");
+	owned_mouse(L"!RightUp:", 350, L"Ctrl");
+	wave.SetEnabled(true);
+	sibling->SetFocusableComposition(sibling->GetBoundsComposition());
+	auto *host = wave.GetComposition()->GetRelatedGraphicsHost();
+	auto leave = [&] {
+		auto point = sibling->GetBoundsComposition()->GetGlobalBounds().LeftTop() + Size(20, 10);
+		owned.Run(vl::WString(L"!MouseMove:") + vl::itow(point.x) + L"," + vl::itow(point.y));
+	};
+	OPT_SET("Audio/Auto/Focus")->SetBool(false);
+	host->SetFocus(sibling->GetBoundsComposition());
+	leave();
+	owned_mouse(L"!MouseMove:", 120, L"Ctrl");
+	Require(host->GetFocusedComposition() == sibling->GetBoundsComposition(), "Audio hover stole focus with Auto Focus disabled");
+	OPT_SET("Audio/Auto/Focus")->SetBool(true);
+	leave();
+	owned_mouse(L"!MouseMove:", 120, L"Ctrl");
+	Require(host->GetFocusedComposition() == wave.GetComposition(), "Enabled Auto Focus did not focus the waveform on native mouse entry");
+	OPT_SET("Audio/Auto/Focus")->SetBool(false);
+	{
+		GuiWindow dying_window(theme::ThemeName::Window);
+		dying_window.SetClientSize(Size(360, 180));
+		auto dying = std::make_unique<AudioWaveform>(dying_window, dying_window, AudioWaveformCallbacks{},
+													 std::function<void(std::exception_ptr)>{}, false, edge_timers);
+		dying->GetComposition()->SetExpectedBounds(Rect(0, 0, 320, 160));
+		dying->SetDuration(5000);
+		dying->SetViewport(0, 320);
+		dying->SetRange(WaveformRange{100, 200});
+		dying_window.ShowDeactivated();
+		dying_window.ForceCalculateSizeImmediately();
+		smoke::OwnedKeyIo dying_io(dying_window);
+		auto origin = dying->GetComposition()->GetGlobalBounds().LeftTop();
+		dying_io.Run(vl::WString(L"!RightDown:") + vl::itow(origin.x + 200) + L"," + vl::itow(origin.y + 40));
+		dying_io.Run(vl::WString(L"!MouseMove:") + vl::itow(origin.x + 350) + L"," + vl::itow(origin.y + 40));
+		auto retired = edge_timers->states.back();
+		Require(retired->running, "Destruction fixture never armed its edge timer");
+		dying.reset();
+		Require(!retired->running, "Destroyed waveform kept its UI timer running");
+		retired->callback(); // Already posted native callbacks must observe expired lifetime.
+		queue.Flush();
+		dying_io.Run(vl::WString(L"!RightUp:") + vl::itow(origin.x + 350) + L"," + vl::itow(origin.y + 40));
+	}
+
 	session.Shutdown();
 	visual.Hide();
 	Require(errors.empty() && !source->wrong_thread, "Waveform D2D/input path failed or read audio on UI thread");
@@ -966,13 +1115,13 @@ void WaveformSmoke::DraftHistoryAndAudition() {
 	queue.Until([&] { return !workspace->Audio().Snapshot().stopping; });
 	Click(workspace->Audio().GetButton(AudioAction::PlayLine));
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
-	Require(player->Starts().back() == std::pair<int64_t, int64_t>{100, 100}, "Applied-line audition silently used the waveform draft");
+	Require(player->Starts().back() == std::pair<int64_t, int64_t>{250, 400}, "Current-line R audition ignored the staged timing");
 	Click(workspace->Audio().GetButton(AudioAction::Stop));
 	queue.Until([&] { return !workspace->Audio().Snapshot().stopping; });
-	Click(editor.GetButton(EditorAction::Apply));
+	editor.CommitTiming(false);
 	Require(document.Revision() == revision + 1 && document.ActiveLine()->Start.GetMillisecond() == 250 && document.ActiveLine()->End.GetMillisecond() == 650 && document.ActiveText() == "unapplied body text" && !editor.HasDraft(), "Apply did not record text and waveform timing as one history transaction");
 	Click(editor.GetButton(EditorAction::Undo));
-	Require(document.ActiveText() == "committed" && document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && !document.IsModified() && wave.Snapshot().range == WaveformRange{100, 200}, "One shared Undo did not restore text, timing and waveform markers");
+	Require(document.ActiveText() == "unapplied body text" && document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && document.IsModified() && wave.Snapshot().range == WaveformRange{100, 200}, "Timing Undo did not preserve the independently committed live body");
 	Click(editor.GetButton(EditorAction::Redo));
 	Require(document.ActiveText() == "unapplied body text" && wave.Snapshot().range == WaveformRange{250, 650}, "Shared Redo did not restore waveform edit markers");
 	body->SetText(L"new unsaved body");
@@ -1005,7 +1154,7 @@ void WaveformSmoke::DraftHistoryAndAudition() {
 	editor.GetStartEditor()->SetText(L"0:00:00.300");
 	editor.GetEndEditor()->SetText(L"0:00:00.700");
 	Require(wave.Snapshot().range == WaveformRange{300, 700}, "Typed valid timing did not update waveform markers");
-	Click(editor.GetButton(EditorAction::Discard));
+	editor.DiscardTiming();
 	Require(!editor.HasDraft() && wave.Snapshot().range == WaveformRange{250, 650} && document.Revision() == revision, "Discard did not restore committed waveform timing without new history");
 	Require(!editor.GetStartEditor()->CanUndo() && !editor.GetTextEditor()->CanUndo(), "Waveform staging created a second native undo authority");
 	Pass("WaveformPointerStagesPreservedDraftAndCommitsOneSharedHistoryEntry");

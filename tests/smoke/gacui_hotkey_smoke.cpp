@@ -323,6 +323,7 @@ void HotkeySmoke::ConfigAndOnce() {
 	Load();
 	Focus(editor->GetTextEditor());
 	editor->GetTextEditor()->SetText(L"Committed hotkey body");
+	Require(document.ActiveText() == "Committed hotkey body" && document.CanUndo() && !editor->HasDraft(), "Body did not reach shared history before CtrlEnter");
 	Key(L"!KeyDown:Ctrl+Enter");
 	auto committed = Rows(document);
 	auto committed_revision = document.Revision();
@@ -390,11 +391,13 @@ void HotkeySmoke::DisabledAndFocus() {
 	Require(Direct(VKEY::KEY_F7) && Rows(document) == original, "Grid-only command executed without focus");
 	GridFocus();
 	Require(Direct(VKEY::KEY_Z, true) && !document.CanUndo() && Rows(document) == original && document.Revision() == revision, "Disabled Undo added effects or was not consumed");
-	editor->GetTextEditor()->SetText(L"uncommitted 字幕");
-	editor->GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
-	Require(!editor->GetButton(EditorAction::Duplicate)->GetEnabled() && Direct(VKEY::KEY_F7) && Rows(document) == original && document.Revision() == revision && editor->HasDraft() && FromGac(editor->GetTextEditor()->GetText()) == "uncommitted 字幕", "Disabled draft shortcut lost draft or edited rows");
-	Require(Direct(VKEY::KEY_V, true) && clipboard->reads == reads && clipboard->writes == writes, "Disabled Paste read clipboard");
-	Require(editor->ExecuteCommand("gacui/edit/discard"), "Shared discard command unknown");
+	editor->GetTextEditor()->SetText(L"live 字幕");
+	Require(document.ActiveText() == "live 字幕" && !editor->HasDraft() && editor->GetButton(EditorAction::Duplicate)->GetEnabled(), "Live body left row commands blocked behind an Apply action");
+	Require(Direct(VKEY::KEY_F7) && document.RowCount() == 4 && Rows(document)[0].text == "live 字幕" && Rows(document)[1].text == "live 字幕", "Live body did not permit the shared duplicate command");
+	Load();
+	original = Rows(document);
+	revision = document.Revision();
+	GridFocus();
 	editor->GetStartEditor()->SetText(L"invalid hotkey time");
 	Require(Direct(VKEY::KEY_F7) && Rows(document) == original && document.Revision() == revision && clipboard->reads == reads, "Timing-only draft allowed destructive shortcut");
 	editor->ExecuteCommand("gacui/edit/discard");

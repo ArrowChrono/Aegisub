@@ -1,13 +1,18 @@
 #include "workspace_window.h"
 
 #include "workspace_layout.h"
+#include "options.h"
 #include "workspace_media_commands.h"
 
 #include "ass_dialogue.h"
+#include "ass_file.h"
+#include "audio_waveform.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace aegisub::gacui {
+
 
 WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 SubtitleDocument& document, SubtitleLoader& loader,
@@ -26,7 +31,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), EditorMounts{.grid = layout->GetGridMount(), .toolbar = layout->GetToolbarMount()});
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
-	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); });
+	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); RefreshAudioMarkers(); });
+	audio->SetTimingEditCallback([this](AudioTimingEdit const& edit) { return editor->SetAudioTimingDraft(edit, audio_marker_rows); });
 	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
 	playback->SetRangeCallback([this]() -> std::optional<std::pair<int, int>> {
 		if (auto const *line = this->document.ActiveLine())
@@ -38,37 +44,56 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	video->SetSeekCallback([this](int frame) { playback->Seek(frame); });
 	video->SetBeforeSourceChangeCallback([this] { playback->Stop(); });
 	audio->SetBeforeCommandCallback([this] { playback->Stop(); });
+	audio->SetSeekCallback([this](std::int64_t milliseconds) {
+		auto const& state = video->Snapshot();
+		if (state.loaded && !state.opening) {
+			SetDisplayMode(true, IsAudioVisible());
+			playback->Seek(state.summary.timecodes.FrameAtTime(static_cast<int>(milliseconds), agi::vfr::START));
+		}
+	});
 	audio->SetRangeCallback([this]() -> std::optional<std::pair<std::int64_t, std::int64_t>> {
 		if (auto const *line = this->document.ActiveLine())
 			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
 		return std::nullopt;
 	});
-	connections.emplace_back(document.AddContentChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); }));
-	connections.emplace_back(document.AddActiveLineChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); }));
+	connections.emplace_back(document.AddContentChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); RefreshAudioMarkers(); }));
+	connections.emplace_back(document.AddActiveLineChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); RefreshAudioMarkers(); }));
 	editor->SetDisplayedVideoCallback([this]() -> std::optional<DisplayedVideoFrame> {
 		auto const& state = video->Snapshot();
 		if (!state.loaded || state.displayed_frame < 0)
 			return std::nullopt;
 		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes};
 	});
-	video->SetStateChangedCallback([this] { editor->RefreshVideoState(); playback->RefreshRangeState(); RefreshMediaVisibility(); });
+	video->SetStateChangedCallback([this] {
+		auto const& state = video->Snapshot();
+		audio->SetVideoPosition(state.loaded && state.displayed_frame >= 0 ? std::optional<std::int64_t>(state.summary.timecodes.TimeAtFrame(state.displayed_frame)) : std::nullopt);
+		editor->RefreshVideoState();
+		playback->RefreshRangeState();
+		RefreshMediaVisibility();
+	});
 	audio->SetStateChangedCallback([this] { RefreshMediaVisibility(); });
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
-	video->SetOpenedCallback([this] { SeekActiveLine(); });
+	video->SetOpenedCallback([this] { RefreshAudioMarkers(); SeekActiveLine(); });
+	RefreshAudioMarkers();
+	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
+		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));
 	UpdateSubtitles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, *menu_panel, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
+	audio->SetCommandCallback([this](std::string_view name) { media_commands->Execute(std::string(name)); });
 	SetDisplayMode(false, false);
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
 	editor->SetWorkspaceCommands({}, {});
+	audio->SetCommandCallback({});
 	media_commands.reset();
 	connections.clear();
 	editor->SetTimingStateChangedCallback({});
 	audio->SetTimingCallbacks({}, {});
+	audio->SetTimingEditCallback({});
 	audio->SetStateChangedCallback({});
 	video->SetOpenedCallback({});
 	video->SetStateChangedCallback({});
@@ -76,6 +101,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	video->SetBeforeSourceChangeCallback({});
 	video->SetTransportCallbacks({}, {}, {});
 	audio->SetBeforeCommandCallback({});
+	audio->SetSeekCallback({});
 	playback.reset();
 	// Stop media producers before destroying editor callbacks; AppRuntime remains
 	// installed until the owner has joined the subtitle loader and drained jobs.
@@ -108,6 +134,8 @@ bool WorkspaceWindow::IsVideoVisible() const { return layout->IsVideoVisible(); 
 bool WorkspaceWindow::IsAudioVisible() const { return layout->IsAudioVisible(); }
 
 void WorkspaceWindow::RefreshMediaVisibility() {
+	if (marker_video_generation != video->Snapshot().source_generation)
+		RefreshAudioMarkers();
 	auto needs_view = [](auto const& state) {
 		auto const result = state.last_open.status;
 		return state.loaded || state.opening ||
@@ -126,6 +154,53 @@ void WorkspaceWindow::RefreshMediaVisibility() {
 	video_opening = video->Snapshot().opening;
 	audio_opening = audio->Snapshot().opening;
 	SetDisplayMode(show_video, show_audio);
+}
+
+void WorkspaceWindow::RefreshAudioMarkers() {
+	std::vector<AudioWaveformContextRange> ranges;
+	std::vector<std::int64_t> points;
+	audio_marker_rows.clear();
+	auto const active = document.ActiveRow();
+	auto const mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
+	bool const comments = OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool();
+	std::vector<AssDialogue const *> rows;
+	if (auto const *file = document.ReadOnlyFile())
+		for (auto const& row : file->Events)
+			rows.push_back(&row);
+	int previous = -1, next = -1;
+	for (int index = 0; std::cmp_less(index, rows.size()); ++index) {
+		if (!comments && rows[index]->Comment)
+			continue;
+		if (index < active)
+			previous = index;
+		else if (index > active && next < 0)
+			next = index;
+	}
+	for (int index = 0; std::cmp_less(index, rows.size()); ++index) {
+		if (index == active)
+			continue;
+		bool const selected = std::ranges::find(document.SelectedRows(), index) != document.SelectedRows().end();
+		bool const inactive = (comments || !rows[index]->Comment) &&
+							  (mode == 3 || (mode >= 1 && index == previous) || (mode == 2 && index == next));
+		if (!selected && !inactive)
+			continue;
+		if (auto range = editor->GetTimingRange(index)) {
+			ranges.push_back({.range = *range, .selected = selected});
+			audio_marker_rows.push_back(index);
+		}
+	}
+	auto const& state = video->Snapshot();
+	marker_video_generation = state.source_generation;
+	std::vector<std::int64_t> keyframes;
+	if (state.loaded && OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool())
+		for (auto frame : state.summary.keyframes) {
+			auto time = state.summary.timecodes.TimeAtFrame(frame);
+			points.push_back(time);
+			keyframes.push_back(time);
+		}
+	audio->SetKeyframes(std::move(keyframes));
+	audio->SetContextRanges(std::move(ranges));
+	audio->SetSnapPoints(std::move(points));
 }
 
 void WorkspaceWindow::UpdateSubtitles() {

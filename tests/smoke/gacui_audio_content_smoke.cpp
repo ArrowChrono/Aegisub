@@ -176,6 +176,26 @@ class SignalSource final : public agi::AudioProvider {
 	}
 	std::shared_ptr<SourceControl> Control() const { return control; }
 };
+class AntiPhaseSource final : public agi::AudioProvider {
+	void FillBuffer(void *target, int64_t start, int64_t count) const override {
+		auto *samples = static_cast<std::int16_t *>(target);
+		for (int64_t i = 0; i < count; ++i) {
+			auto value = static_cast<std::int16_t>(std::lround(24576 * std::sin(2 * std::numbers::pi * 512 * (start + i) / SampleRate)));
+			samples[i * 2] = value;
+			samples[i * 2 + 1] = static_cast<std::int16_t>(-value);
+		}
+	}
+
+	public:
+	AntiPhaseSource() {
+		channels = 2;
+		sample_rate = SampleRate;
+		num_samples = SampleRate;
+		decoded_samples = SampleRate;
+		bytes_per_sample = 2;
+	}
+};
+
 struct PlayerControl {
 	std::thread::id ui_thread = std::this_thread::get_id();
 	std::atomic<int> created = 0;
@@ -450,8 +470,35 @@ class ContentSmoke {
 		diagnostic.close();
 		Require(static_cast<bool>(diagnostic), "Could not retain actual PCM metadata and spectrum powers");
 		Require(powers[0] > 1.2f && powers[1] < 0.01f && powers[2] > 1.2f && powers[3] < 0.01f, "Real PCM spectrum payload did not locate 512/2048-Hz bands");
+		auto mono_request = Spectrum(0, 128, rate);
+		mono_request.analysis.source_mode = ContentSourceMode::FloatInterleaved;
+		auto mono = Ready(session, session.RequestContent(mono_request));
+		for (auto mode : {SpectrumChannelMode::PerBinMaxPower, SpectrumChannelMode::PerBinAveragePower}) {
+			mono_request.analysis.spectrum_channel_mode = mode;
+			auto reduced = Ready(session, session.RequestContent(mono_request));
+			Require(reduced.viewport.generation == mono.viewport.generation && reduced.tiles.size() == mono.tiles.size(), "Single-channel reduction changed effective analysis identity");
+			for (std::size_t i = 0; i < mono.tiles.size(); ++i)
+				Require(reduced.tiles[i]->primary == mono.tiles[i]->primary, "Single-channel per-bin reduction differs from ordinary mono spectrum");
+		}
 		Require(observer.errors.empty(), "Successful PCM content reported a playback/session error");
 		Finish(session, observer, *player);
+		Observer stereo_observer;
+		auto stereo_player = std::make_shared<PlayerControl>();
+		AudioSession stereo(stereo_observer.Callbacks(), [](auto const&, auto, auto&, auto const&) { return std::make_unique<AntiPhaseSource>(); }, PlayerFactory(stereo_player));
+		Open(stereo, "anti-phase.audio");
+		auto stereo_request = Spectrum();
+		stereo_request.analysis.source_mode = ContentSourceMode::FloatInterleaved;
+		auto cancelled = Ready(stereo, stereo.RequestContent(stereo_request));
+		constexpr int tone_band = (512 * 256 / SampleRate) * 96 / 128;
+		Require(SpectrumPower(cancelled, 24, tone_band) < .001f, "Opposite-phase stereo did not cancel in time-domain mono downmix");
+		stereo_request.analysis.spectrum_channel_mode = SpectrumChannelMode::PerBinMaxPower;
+		auto maximum = Ready(stereo, stereo.RequestContent(stereo_request));
+		stereo_request.analysis.spectrum_channel_mode = SpectrumChannelMode::PerBinAveragePower;
+		auto average = Ready(stereo, stereo.RequestContent(stereo_request));
+		Require(SpectrumPower(maximum, 24, tone_band) > 1.2f && std::abs(SpectrumPower(maximum, 24, tone_band) - SpectrumPower(average, 24, tone_band)) < .00001f,
+				"Real stereo per-bin reduction was normalized to mono or lost opposite-phase channel energy");
+		Require(maximum.viewport.generation != cancelled.viewport.generation && average.viewport.generation != maximum.viewport.generation, "Distinct stereo channel analysis modes shared a stale generation");
+		Finish(stereo, stereo_observer, *stereo_player);
 		Pass("AudioContentRealPcmPublishesWaveformAndSpectrumPayloads");
 	}
 	void Invalid() {

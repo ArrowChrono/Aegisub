@@ -29,6 +29,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -163,6 +164,14 @@ class NoDialogs final : public agi::FileDialogService, public agi::InteractionSi
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Font check attempted copy destination"); }
 	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Unexpected font check prompt"); }
 };
+class TooltipTestWindow final : public GuiWindow {
+	public:
+	TooltipTestWindow() : GuiWindow(theme::ThemeName::Window) {}
+	void MoveTooltip(GuiControl *control, Point location) { MoveIntoTooltipControl(control, location); }
+	[[nodiscard]] vl::Ptr<INativeDelay> OpenDelay() const { return tooltipOpenDelay; }
+	[[nodiscard]] vl::Ptr<INativeDelay> CloseDelay() const { return tooltipCloseDelay; }
+};
+
 class ProgressSmoke {
 	std::ofstream report{"progress-result.txt"};
 	std::thread::id ui_thread = std::this_thread::get_id();
@@ -196,6 +205,7 @@ class ProgressSmoke {
 			seen.push_back(box);
 		}
 	}
+	void TooltipLifetime();
 	void WorkerState();
 	void RetainedLogs();
 	void CancelAndClose();
@@ -215,6 +225,150 @@ class ProgressSmoke {
 	}
 	void Run();
 };
+void ProgressSmoke::TooltipLifetime() {
+	auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
+	Require(service != nullptr, "Tooltip regression requires the native framework scheduler");
+	auto shown = [](GuiControl *owner) -> GuiTooltip * {
+		for (auto *candidate : GetApplication()->GetWindows()) {
+			auto *popup = dynamic_cast<GuiTooltip *>(candidate);
+			if (popup && popup->GetTemporaryContentControl() == owner->GetTooltipControl()) {
+				Require(popup->GetNativeWindow() && popup->GetOpening() && popup->GetNativeWindow()->GetParent() == owner->GetRelatedControlHost()->GetNativeWindow(),
+						"Tooltip logical content was not displayed in a live popup owned by the current host");
+				return popup;
+			}
+		}
+		throw std::runtime_error("Displayed tooltip had no registered native popup");
+	};
+	for (int scenario = 0; scenario < 5; ++scenario) {
+		auto host = std::make_unique<TooltipTestWindow>();
+		host->SetClientSize(Size(320, 180));
+		auto *button = new GuiButton(theme::ThemeName::Button);
+		button->SetText(L"Tooltip lifetime");
+		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 12), Size(180, 32)));
+		auto *tooltip = new GuiLabel(theme::ThemeName::Label);
+		tooltip->SetText(L"Retained tooltip text");
+		button->SetTooltipControl(tooltip);
+		host->AddChild(button);
+		host->ShowDeactivated();
+		host->ForceCalculateSizeImmediately();
+		auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+		host->MoveTooltip(button, Point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2));
+		auto open = host->OpenDelay();
+		Require(open && open->GetStatus() == INativeDelay::Pending && open->Delay(0), "Real tooltip entry did not arm a controllable pending open");
+		if (scenario == 0) {
+			// ExecuteAsyncTasks snapshots due delays before ordinary tasks. Delete
+			// the host from such a task, then let that same snapshot drain.
+			GetApplication()->InvokeInMainThread(host.get(), [&] { host.reset(); });
+			service->ExecuteAsyncTasks();
+			Require(!host && open->GetStatus() == INativeDelay::Canceled && GetApplication()->GetTooltipOwner() == nullptr,
+					"Destroying the tooltip host did not cancel its already-due open callback");
+			continue;
+		}
+		service->ExecuteAsyncTasks();
+		Require(open->GetStatus() == INativeDelay::Executed && GetApplication()->GetTooltipOwner() == button,
+				"Tooltip lifetime regression did not actually display the control tooltip");
+		shown(button);
+		auto close = host->CloseDelay();
+		Require(close && close->GetStatus() == INativeDelay::Pending, "Displayed tooltip did not arm its lifetime close");
+		if (scenario == 2) {
+			host->MoveTooltip(nullptr, Point(-1, -1));
+			auto leave_close = host->CloseDelay();
+			Require(close->GetStatus() == INativeDelay::Canceled && leave_close && leave_close != close && leave_close->GetStatus() == INativeDelay::Pending,
+					"Leaving a tooltip did not retain a cancellable replacement close timer");
+			close = leave_close;
+		}
+		if (scenario == 4) {
+			auto content_alive = tooltip->GetDisposedFlag();
+			TooltipTestWindow replacement;
+			replacement.SetClientSize(Size(320, 180));
+			auto *other = new GuiButton(theme::ThemeName::Button);
+			other->SetText(L"Other tooltip owner");
+			other->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 12), Size(180, 32)));
+			auto *other_tooltip = new GuiLabel(theme::ThemeName::Label);
+			other_tooltip->SetText(L"Other tooltip");
+			other->SetTooltipControl(other_tooltip);
+			replacement.AddChild(other);
+			replacement.ShowDeactivated();
+			replacement.ForceCalculateSizeImmediately();
+			Require(other->DisplayTooltip(Point(10, 10)) && GetApplication()->GetTooltipOwner() == other,
+					"Cross-window tooltip replacement did not change the actual shared owner");
+			shown(other);
+			Require(!content_alive->IsDisposed() && button->GetTooltipControl() == tooltip && tooltip->GetParent() == nullptr,
+					"Replacing the shared popup destroyed content still owned by another live control");
+			Require(close->Delay(0), "Cross-window replacement lost the old pending closer");
+			service->ExecuteAsyncTasks();
+			Require(close->GetStatus() == INativeDelay::Executed && GetApplication()->GetTooltipOwner() == other,
+					"The previous control's closer dismissed the replacement tooltip");
+			continue;
+		}
+		if (scenario == 3) {
+			// A child can be removed while its host stays alive. The delayed
+			// closer must not dereference that independently disposed control.
+			button->GetBoundsComposition()->GetParent()->RemoveChild(button->GetBoundsComposition());
+			delete button;
+			Require(GetApplication()->GetTooltipOwner() == nullptr, "The shared tooltip retained a deleted control/content pointer");
+			Require(close->Delay(0), "Deleted-child check did not retain the pending lifetime callback");
+			service->ExecuteAsyncTasks();
+			Require(close->GetStatus() == INativeDelay::Executed && host->GetNativeWindow() != nullptr,
+					"A retired child callback damaged its still-live native host");
+		}
+		else {
+			host.reset();
+			Require(close->GetStatus() == INativeDelay::Canceled && GetApplication()->GetTooltipOwner() == nullptr,
+					"Host destruction retained its tooltip close timer or shared owner");
+			service->ExecuteAsyncTasks();
+		}
+	}
+	// Reconstruct a native host at exactly the same C++ address: allocator
+	// coincidence must not decide whether the cached tooltip is recreated.
+	std::optional<TooltipTestWindow> recycled;
+	GuiWindow *address = nullptr;
+	vl::Ptr<GuiDisposedFlag> previous_popup;
+	for (int generation = 0; generation < 3; ++generation) {
+		recycled.emplace();
+		recycled->SetClientSize(Size(320, 180));
+		if (address)
+			Require(&*recycled == address, "Tooltip address-reuse fixture changed storage");
+		address = &*recycled;
+		auto *button = new GuiButton(theme::ThemeName::Button);
+		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 12), Size(180, 32)));
+		auto *tooltip = new GuiLabel(theme::ThemeName::Label);
+		tooltip->SetText(L"Reconstructed owner tooltip");
+		button->SetTooltipControl(tooltip);
+		recycled->AddChild(button);
+		recycled->ShowDeactivated();
+		recycled->ForceCalculateSizeImmediately();
+		Require(button->DisplayTooltip(Point(10, 10)), "Reconstructed owner refused its tooltip");
+		auto *popup = shown(button);
+		if (previous_popup) {
+			if (generation == 1)
+				Require(!previous_popup->IsDisposed() && popup->GetDisposedFlag() == previous_popup,
+						"Same-address owner replacement needlessly retired its still-live native tooltip");
+			else
+				Require(previous_popup->IsDisposed(), "Reused owner address retained the genuinely retired native tooltip host");
+		}
+		previous_popup = popup->GetDisposedFlag();
+		if (generation == 1) {
+			// Ordinary WindowsForm destruction reparents owned popup HWNDs.
+			// Explicitly retire this one to exercise the distinct dead-native
+			// cache branch rather than relying on incidental Win32 ownership.
+			auto handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+			GetCurrentController()->WindowService()->DestroyNativeWindow(popup->GetNativeWindow());
+			Require(!IsWindow(handle) && popup->GetNativeWindow() == nullptr && !previous_popup->IsDisposed(),
+					"Native tooltip retirement did not leave a live cached object without an HWND");
+		}
+		recycled.reset();
+		Require(!previous_popup->IsDisposed() && GetApplication()->GetTooltipOwner() == nullptr,
+				"Owner destruction retained its borrowed tooltip content or unexpectedly deleted the cached object");
+		if (generation == 1)
+			Require(popup->GetNativeWindow() == nullptr, "Owner destruction recreated a retired native tooltip");
+		else
+			Require(popup->GetNativeWindow() && popup->GetNativeWindow()->GetParent() == nullptr,
+					"Surviving tooltip kept a dangling native owner instead of being reparented");
+	}
+	Pass("ProgressTooltipDelaysRespectHostAndIndependentControlLifetimes");
+}
+
 void ProgressSmoke::WorkerState() {
 	ProgressDialog dialog(*owner, activation.GetLifetime(), "Initial progress", "Initial message");
 	std::array<Gate, 5> gates;
@@ -543,9 +697,10 @@ void ProgressSmoke::FontConsumer() {
 			DispatchMessageW(&message);
 	}
 	Require(observed && acknowledgement_count == 1 && owner->GetEnabled() && errors.empty() && Bytes("progress-font.ass") == source && document.Path() == path && document.Revision() == revision && document.ActiveLine()->Id == id && document.ActiveText() == original_text && document.SelectedRows() == selected && !document.IsModified() && !document.CanUndo() && editor->GetTextEditor()->GetCaretBegin() == begin && editor->GetTextEditor()->GetCaretEnd() == end, "Installed read-only font action changed file/document/history/selection/caret or acknowledgement count");
-	editor->GetTextEditor()->SetText(L"Unapplied font draft");
-	Require(!editor->GetButton(EditorAction::CheckFonts)->GetEnabled() && !editor->CheckFonts() && document.Revision() == revision && FindWindow(L"Check fonts") == nullptr, "Font action ignored body draft guard");
-	editor->DiscardDraft();
+	editor->GetTextEditor()->SetText(L"Committed font body");
+	Require(editor->GetButton(EditorAction::CheckFonts)->GetEnabled() && !editor->HasDraft() && document.ActiveText() == "Committed font body" && document.CanUndo() && document.Revision() == revision + 1, "Live body did not enable the read-only font action without Apply");
+	editor->Undo();
+	revision = document.Revision();
 	Require(!editor->HasDraft() && document.ActiveText() == original_text, "Timing-only font guard did not start from committed text");
 	editor->GetStartEditor()->SetText(L"Invalid font-check timing");
 	Require(editor->HasDraft() && !editor->GetButton(EditorAction::CheckFonts)->GetEnabled() && !editor->CheckFonts() && document.Revision() == revision && document.ActiveText() == original_text && FindWindow(L"Check fonts") == nullptr, "Font action ignored independent timing-only draft");
@@ -616,7 +771,7 @@ void ProgressSmoke::Run() {
 	owner->ShowDeactivated();
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
-	GetApplication()->DelayExecuteInMainThread([&] {try{WorkerState();RetainedLogs();CancelAndClose();Errors();Factory();ReentrantAndLifetime();FontConsumer();Shutdown();Require(errors.empty(),"Progress runtime reported unexpected callback error");completed=true;}catch(...){failure=Describe(std::current_exception());}driver.Close(); }, 0);
+	GetApplication()->DelayExecuteInMainThread([&] {try{TooltipLifetime();WorkerState();RetainedLogs();CancelAndClose();Errors();Factory();ReentrantAndLifetime();FontConsumer();Shutdown();Require(errors.empty(),"Progress runtime reported unexpected callback error");completed=true;}catch(...){failure=Describe(std::current_exception());}driver.Close(); }, 0);
 	GetApplication()->Run(&driver);
 	Require(failure.empty(), failure);
 	Require(completed, "Progress smoke event loop ended before completion");

@@ -15,6 +15,7 @@ add_library(aegisub_gacui_host STATIC
     audio_content.cpp
     audio_window.cpp
     audio_waveform.cpp
+    audio_spectrum_options.cpp
     ../../audio_player.cpp
 )
 target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)

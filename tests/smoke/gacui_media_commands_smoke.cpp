@@ -408,6 +408,7 @@ class MediaSmoke {
 	void ContextAndRemapping();
 	void FocusAndText();
 	void RangesAndSteps();
+	void DefaultDialogueKeys();
 	void NativeMenus();
 	void PopupKeyboard();
 	void Guards();
@@ -505,13 +506,13 @@ std::vector<unsigned char> MediaSmoke::Draw(int frame) {
 	return pixels;
 }
 void MediaSmoke::Draft() {
-	Editor().GetTextEditor()->SetText(L"draft body");
+	Editor().GetTextEditor()->SetText(LR"({\alpha&HFF&}draft body)");
 	Editor().GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
 	Require(Editor().SetTimingDraft(120, 200), "Could not establish a timing draft");
 	Require(Audio().Waveform().Snapshot().range == WaveformRange(120, 200), "Draft did not reach current audio range");
 }
 void MediaSmoke::CheckDraft(DocumentState const& before) {
-	Require(State() == before && !document.CanUndo() && Editor().HasDraft() && Editor().GetTextEditor()->GetText() == L"draft body" && Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 1) && Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 4) && Editor().GetTimingRange() == WaveformRange(120, 200), "Media command mutated subtitle history, draft body, timing or caret");
+	Require(State() == before && document.CanUndo() && Editor().HasDraft() && Editor().GetTextEditor()->GetText() == LR"({\alpha&HFF&}draft body)" && Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 1) && Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 4) && Editor().GetTimingRange() == WaveformRange(120, 200), "Media command mutated subtitle history, draft body, timing or caret");
 }
 GuiToolstripMenu *MediaSmoke::OpenMenu(bool audio) {
 	auto *button = Commands().GetMenuButton(audio);
@@ -554,6 +555,7 @@ void MediaSmoke::ContextAndRemapping() {
 	Require(Commands().KeyboardContext() == "Audio", "Native waveform click did not focus its Audio context");
 	Editor().ExecuteCommand("gacui/edit/discard");
 	Draft();
+	before = State();
 	AudioFocus();
 	Key(L"!KeyPress:F6");
 	WaitStart(0, {120, 80});
@@ -628,8 +630,9 @@ void MediaSmoke::FocusAndText() {
 		Require(!Direct(key), "IME packet or bare modifier became an application command");
 	Focus(Editor().GetTextEditor());
 	Key(L"!Type:typed");
-	Require(Editor().GetTextEditor()->GetText() == L"typed" && Editor().HasDraft() && State() == before && Audio().Snapshot().loaded, "Native text insertion was swallowed or committed by media routing");
-	Editor().ExecuteCommand("gacui/edit/discard");
+	Require(Editor().GetTextEditor()->GetText() == L"typed" && !Editor().HasDraft() && document.ActiveText() == "typed" && document.CanUndo() && Audio().Snapshot().loaded, "Native text insertion was swallowed or failed live body commit");
+	Editor().Undo();
+	before = State();
 	auto *zoom = Audio().GetButton(AudioAction::ZoomIn);
 	Audio().Waveform().SetViewport(0, 1000);
 	Focus(zoom);
@@ -659,11 +662,12 @@ void MediaSmoke::FocusAndText() {
 	DrainClose(*combo->GetSubMenu());
 	Require(combo->GetSelectedIndex() == 1 && !combo->GetSubMenuOpening() && Audio().Snapshot().loaded, "Native combo Enter failed to accept selection without a media action");
 	combo->SetSelectedIndex(0);
+	Audio().SetVolumeLinked(false);
 	auto *volume = Audio().GetVolumeBar();
 	Focus(volume);
 	auto old_volume = volume->GetPosition();
-	Key(L"!KeyPress:Left");
-	Require(volume->GetPosition() == old_volume - volume->GetSmallMove() && Audio().Snapshot().loaded, "Native volume Left did not move its slider or leaked into Default close");
+	Key(L"!KeyPress:Up");
+	Require(volume->GetPosition() == old_volume - volume->GetSmallMove() && Audio().Snapshot().loaded, "Native volume Up did not move its slider or leaked into Default close");
 	Video().Seek(3);
 	WaitFrame(3);
 	Focus(Video().GetSeekBar());
@@ -673,10 +677,92 @@ void MediaSmoke::FocusAndText() {
 	Require(Audio().Snapshot().loaded && player->Starts().empty() && State() == before, "Native seek navigation leaked media action or mutated subtitles");
 	Pass("MediaCommandsPreserveTextAndNativeControlFocus");
 }
+void MediaSmoke::DefaultDialogueKeys() {
+	Reset();
+	auto defaults = LoadEditorHotkeys("default-dialogue-hotkeys.json", *config::opt);
+	hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
+	Audio().SetAutoCommit(false);
+	Audio().SetAutoNext(false);
+	Audio().SetAutoScroll(false);
+	OPT_SET("Audio/Play/Section/Before")->SetInt(75);
+	OPT_SET("Audio/Play/Section/After")->SetInt(90);
+	OPT_SET("Audio/Play/Section/Begin")->SetInt(60);
+	OPT_SET("Audio/Play/Section/End")->SetInt(70);
+	Require(Editor().SetTimingDraft(600, 1000), "Cannot stage default Audio keyboard range");
+	AudioFocus();
+	Key(L"!KeyPress:S");
+	WaitStart(0, {600, 400});
+	auto id = Audio().Snapshot().playback_id;
+	Require(Editor().SetTimingDraft(600, 1200), "Cannot extend a playing audio selection");
+	queue.Until([&] { return Audio().Snapshot().range_end_sample == 1200; });
+	Require(Audio().Snapshot().playback_id == id && player->Starts().size() == 1 && Audio().Snapshot().playing,
+			"Live selection endpoint changed playback identity or restarted the player");
+	Key(L"!KeyPress:H");
+	queue.Until([&] { return !Audio().Snapshot().playing && !Audio().Snapshot().stopping; });
+	Key(L"!KeyPress:R");
+	WaitStart(1, {600, 600});
+	Require(Editor().SetTimingDraft(600, 1000), "Cannot shorten frozen line audition markers");
+	auto sampled = Audio().Snapshot().position_sampled_at;
+	queue.Until([&] { return Audio().Snapshot().position_sampled_at != sampled; });
+	Require(Audio().Snapshot().range_end_sample == 1200 && player->Starts().size() == 2,
+			"Frozen current-line audition followed a subsequently moved end marker");
+	StopAudio();
+	for (auto const& [key, range] : std::array{
+			 std::pair{L"!KeyPress:Q", std::pair<int64_t, int64_t>{525, 75}},
+			 std::pair{L"!KeyPress:W", std::pair<int64_t, int64_t>{1000, 90}},
+			 std::pair{L"!KeyPress:E", std::pair<int64_t, int64_t>{600, 60}},
+			 std::pair{L"!KeyPress:D", std::pair<int64_t, int64_t>{930, 70}},
+			 std::pair{L"!KeyPress:T", std::pair<int64_t, int64_t>{600, 1400}}}) {
+		auto count = player->Starts().size();
+		Key(key);
+		WaitStart(count, range);
+		StopAudio();
+	}
+	Focus(Editor().GetTextEditor());
+	auto const keypad = GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_NUMPAD1);
+	auto keypad_one = [&] {
+		Key(vl::WString(L"!KeyDown:") + keypad);
+		Key(L"!Type:1");
+		Key(vl::WString(L"!KeyUp:") + keypad);
+	};
+	auto starts = player->Starts().size();
+	keypad_one();
+	Require(document.ActiveText() == "1" && player->Starts().size() == starts,
+			"Disabled timing hotkeys stole ordinary keypad text input");
+	Require(Commands().Execute("app/toggle/global_hotkeys"), "The timing hotkey toggle command is missing");
+	keypad_one();
+	WaitStart(starts, {525, 75});
+	Require(document.ActiveText() == "1" && Editor().GetTextEditor()->GetText() == L"1",
+			"Enabled Always keypad timing inserted its character into the subtitle body");
+	StopAudio();
+	Commands().Execute("app/toggle/global_hotkeys");
+	AudioFocus();
+	auto before = State();
+	Key(L"!KeyPress:C");
+	Key(L"!KeyPress:V");
+	Require(Editor().GetTimingRange() == WaveformRange(500, 1350) && State() == before && Editor().HasDraft(),
+			"Lead shortcuts changed committed timing with auto commit disabled");
+	Key(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 500 && document.ActiveLine()->End.GetMillisecond() == 1350 &&
+				!Editor().HasDraft() && document.CanUndo() && document.ActiveRow() == before.active,
+			"Default Enter did not commit timing and respect the disabled next-line option");
+	Editor().Undo();
+	Require(document.ActiveLine()->Start.GetMillisecond() == before.start && document.ActiveLine()->End.GetMillisecond() == before.end,
+			"Audio commit was not one independently undoable timing operation");
+	Audio().SetAutoCommit(true);
+	Require(Commands().Execute("time/length/increase") && document.ActiveLine()->End.GetMillisecond() == before.end + 10 && !Editor().HasDraft(),
+			"Auto commit did not write a keyboard length adjustment");
+	Audio().SetAutoCommit(false);
+	Audio().SetAutoNext(true);
+	Audio().SetAutoScroll(true);
+	Pass("MediaCommandsDefaultDialogueKeysDistinguishDynamicAndFrozenAuditions");
+}
+
 void MediaSmoke::RangesAndSteps() {
 	Reset();
 	auto before = State();
 	Draft();
+	before = State();
 	AudioFocus();
 	Key(L"!KeyDown:F6");
 	WaitStart(0, {120, 80});
@@ -691,7 +777,7 @@ void MediaSmoke::RangesAndSteps() {
 	WaitStart(2, {120, 80});
 	StopAudio();
 	CheckDraft(before);
-	Require(!Commands().Execute("audio/play/selection") && !Commands().Execute("audio/play/toggle") && !Commands().Execute("audio/scroll/left") && !Commands().Execute("audio/go_to") && Commands().GetMenuItem("unsupported/media") == nullptr, "Unsupported dynamic/alias command acquired invented semantics");
+	Require(!Commands().Execute("unsupported/media") && Commands().GetMenuItem("unsupported/media") == nullptr, "An unknown media command acquired invented semantics");
 	VideoFocus();
 	auto zero = Draw(0);
 	auto calls = decode->Calls();
@@ -765,6 +851,7 @@ void MediaSmoke::NativeMenus() {
 	Draw(0);
 	auto before = State();
 	Draft();
+	before = State();
 	OpenMenu(true);
 	Require(Commands().GetMenuItem("audio/play/line")->GetEnabled() && Commands().GetMenuItem("gacui/audio/play-applied-line")->GetEnabled() && Commands().GetMenuItem("audio/close")->GetEnabled(), "Loaded audio menu did not refresh executable draft/applied actions");
 	Leaf(true, "audio/play/line");
@@ -825,6 +912,7 @@ void MediaSmoke::PopupKeyboard() {
 	Reset();
 	auto before = State();
 	Draft();
+	before = State();
 	VideoFocus();
 	auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
 	Trace("before first owner Alt+V");
@@ -925,7 +1013,7 @@ void MediaSmoke::Guards() {
 	auto played = player->Starts();
 	Require(!Editor().GetTimingRange() && !Audio().Waveform().Snapshot().range, "Malformed timing draft retained an executable current audio range");
 	Require(Commands().Execute("audio/play/line") && Commands().Execute("audio/play/current") && player->Starts() == played && !Audio().Snapshot().starting, "Malformed timing draft started current-range audio");
-	Require(State() == draft_before && !document.CanUndo() && Editor().HasDraft() && Editor().GetStartEditor()->GetText() == L"invalid timing" && Editor().GetTextEditor()->GetText() == L"draft body" && Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 1) && Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 4), "Rejected malformed draft action discarded edits or changed history");
+	Require(State() == draft_before && document.CanUndo() && Editor().HasDraft() && Editor().GetStartEditor()->GetText() == L"invalid timing" && Editor().GetTextEditor()->GetText() == LR"({\alpha&HFF&}draft body)" && Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 1) && Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 4), "Rejected malformed draft action discarded edits or changed history");
 	Pass("MediaCommandsRejectModalPendingAndOpeningActions");
 }
 void MediaSmoke::Lifetime() {
@@ -985,7 +1073,8 @@ void MediaSmoke::Run() {
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Media-command runtime failed: " + error);
 	// Empty committed text keeps the independent solid-color video oracle clear
-	// of subtitle glyphs. Draft text is deliberately never applied.
+	// of subtitle glyphs. Live text uses transparent ASS glyphs in these transport tests;
+	// the workspace/real-media suites independently assert visible live overlays.
 	std::ofstream("media-commands.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
@@ -997,6 +1086,8 @@ void MediaSmoke::Run() {
 			FocusAndText();
 			phase = "audio ranges/video steps";
 			RangesAndSteps();
+			phase = "default dialogue keys";
+			DefaultDialogueKeys();
 			phase = "native menus/live state";
 			NativeMenus();
 			phase = "owner popup keyboard";

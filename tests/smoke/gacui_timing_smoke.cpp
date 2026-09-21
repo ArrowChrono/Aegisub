@@ -393,14 +393,14 @@ class TimingSmoke {
 			editor.GetStartEditor()->SetText(invalid);
 			Click(EditorAction::Apply);
 			++expected_errors;
-			Require(errors.size() == expected_errors && document.Revision() == revision && document.ActiveText() == GlyphText && editor.HasDraft() && editor.GetStartEditor()->GetText() == invalid,
+			Require(errors.size() == expected_errors && document.Revision() == revision && document.ActiveText() == "Invalid mixed draft" && editor.HasDraft() && editor.GetStartEditor()->GetText() == invalid,
 					"An invalid canonical timestamp partially committed or erased the mixed draft");
 			Times(document, 0, 400, 800);
 		}
 		editor.GetStartEditor()->SetText(L"0:00:00.900");
 		Click(EditorAction::Save);
 		++expected_errors;
-		Require(errors.size() == expected_errors && document.Revision() == revision && document.ActiveText() == GlyphText && editor.HasDraft() && ReadBytes("timing-ui.ass") == original_bytes,
+		Require(errors.size() == expected_errors && document.Revision() == revision && document.ActiveText() == "Invalid mixed draft" && editor.HasDraft() && ReadBytes("timing-ui.ass") == original_bytes,
 				"Save of a reversed canonical range committed text or modified the original subtitle bytes");
 		Times(document, 0, 400, 800);
 		editor.GetStartEditor()->SetText(L"0:00:00.700");
@@ -429,6 +429,10 @@ class TimingSmoke {
 		Times(document, 0, 400, 800);
 		Click(EditorAction::Discard);
 		Require(!editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.400", "Discard did not restore the committed timing fields");
+		auto reset_frame = workspace->Video().DebugAcceptedFrameCount();
+		editor.Undo();
+		WaitFrame(reset_frame, 10);
+		Require(document.ActiveText() == GlyphText && !document.IsModified(), "Undo did not restore live body independently of discarded timing");
 		{
 			SubtitleDocument precise;
 			precise.Load("timing-model.ass");
@@ -453,8 +457,8 @@ class TimingSmoke {
 		SetText(LR"({\an7\pos(30,35)\fs40}NNNN)");
 		editor.GetStartEditor()->SetText(L"0:00:00.600");
 		editor.GetEndEditor()->SetText(L"0:00:00.880");
-		Require(editor.HasDraft() && !editor.GetGrid()->GetEnabled() && !editor.GetButton(EditorAction::SnapStart)->GetEnabled(),
-				"A mixed timing draft did not guard row movement or frame snapping");
+		Require(editor.HasDraft() && editor.GetGrid()->GetEnabled(),
+				"A valid audio timing draft unexpectedly blocked row navigation");
 		Times(document, 0, 400, 800);
 		Pixels(true);
 		auto before = workspace->Video().DebugAcceptedFrameCount();
@@ -467,7 +471,7 @@ class TimingSmoke {
 		Click(EditorAction::Undo);
 		WaitFrame(before, 10);
 		Times(document, 0, 400, 800);
-		Require(document.ActiveText() == GlyphText && !document.IsModified(), "A single Undo did not restore both timing and text at the saved checkpoint");
+		Require(document.ActiveText() == EditedGlyphText && document.IsModified(), "Undo of audio timing unexpectedly reverted the live body edit");
 		Pixels(true);
 		before = workspace->Video().DebugAcceptedFrameCount();
 		Click(EditorAction::Redo);
@@ -478,7 +482,11 @@ class TimingSmoke {
 		before = workspace->Video().DebugAcceptedFrameCount();
 		Click(EditorAction::Undo);
 		WaitFrame(before, 10);
-		Pass("TimingControlsValidateDraftsAndApplyTextAndTimingAsOneHistoryEntry");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		Click(EditorAction::Undo);
+		WaitFrame(before, 10);
+		Require(document.ActiveText() == GlyphText && !document.IsModified(), "Independent body undo did not return to the saved checkpoint");
+		Pass("TimingControlsSeparateLiveBodyFromValidatedTimingTransactions");
 	}
 
 	void ControlsUseDisplayedFrame() {

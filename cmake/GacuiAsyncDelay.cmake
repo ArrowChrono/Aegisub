@@ -4,8 +4,11 @@ include_guard(GLOBAL)
 # callbacks. A callback entering the framework's own ShowModal/RunOneCycle loop
 # then strands those delays on its outer stack. Claim each delay immediately
 # before dispatch instead, just as the pinned runtime already does for tasks.
-# Reference: Import/GacUI.cpp, SharedAsyncService::ExecuteAsyncTasks and
-# FakeDialogServiceBase::ShowModalDialogAndDelete. Keep the submodule untouched.
+# Also retire delayed tooltip callbacks with their host/control lifetime and
+# detach the shared popup's borrowed content before destroying either owner.
+# References: Import/GacUI.cpp, SharedAsyncService::ExecuteAsyncTasks,
+# GuiControlHost, GuiTooltip and FakeDialogServiceBase::ShowModalDialogAndDelete.
+# Keep the submodule untouched; compile only a fingerprint-checked local copy.
 
 function(_aegisub_gacui_replace_once variable before after)
     string(LENGTH "${${variable}}" original_length)
@@ -15,7 +18,7 @@ function(_aegisub_gacui_replace_once variable before after)
     math(EXPR removed_length "${original_length} - ${remaining_length}")
     if(NOT removed_length EQUAL snippet_length)
         message(FATAL_ERROR
-            "The pinned GacUI async-delay snippet did not match exactly once; review the adaptation")
+            "The pinned GacUI adaptation snippet did not match exactly once; review the adaptation")
     endif()
     string(REPLACE "${before}" "${after}" patched "${${variable}}")
     set("${variable}" "${patched}" PARENT_SCOPE)
@@ -66,6 +69,158 @@ function(aegisub_prepare_gacui_async_delay source output)
 				}
 				if (!execute) continue;
 				if(item->executeInMainThread)
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+
+    # Tooltip delays borrow a host/control, but the pinned runtime neither
+    # cancels them on destruction nor retains its mouse-leave close delay.
+    # Preserve the framework's own disposal flags for independently removed
+    # controls and retire all host-owned timers before releasing its tree.
+    set(before [=[
+							GetApplication()->DelayExecuteInMainThread([=]()
+							{
+								currentOwner->CloseTooltip();
+							}, TooltipDelayCloseTime);
+]=])
+    set(after [=[
+							auto flag = currentOwner->GetDisposedFlag();
+							tooltipCloseDelay = GetApplication()->DelayExecuteInMainThread([currentOwner, flag]()
+							{
+								if (!flag->IsDisposed()) currentOwner->CloseTooltip();
+							}, TooltipDelayCloseTime);
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+						tooltipOpenDelay = GetApplication()->DelayExecuteInMainThread([this]()
+						{
+							GuiControl* owner = GetTooltipOwner(tooltipLocation);
+							if (owner)
+							{
+								Point offset = owner->GetBoundsComposition()->GetGlobalBounds().LeftTop();
+								Point p(tooltipLocation.x - offset.x, tooltipLocation.y - offset.y + 24);
+								owner->DisplayTooltip(p);
+								tooltipOpenDelay = 0;
+
+								tooltipCloseDelay = GetApplication()->DelayExecuteInMainThread([this, owner]()
+								{
+									owner->CloseTooltip();
+								}, TooltipDelayLifeTime);
+							}
+						}, TooltipDelayOpenTime);
+]=])
+    set(after [=[
+						tooltipOpenDelay = GetApplication()->DelayExecuteInMainThread([this, flag = GetDisposedFlag()]()
+						{
+							if (flag->IsDisposed()) return;
+							tooltipOpenDelay = 0;
+							GuiControl* owner = GetTooltipOwner(tooltipLocation);
+							if (owner)
+							{
+								auto ownerFlag = owner->GetDisposedFlag();
+								Point offset = owner->GetBoundsComposition()->GetGlobalBounds().LeftTop();
+								Point p(tooltipLocation.x - offset.x, tooltipLocation.y - offset.y + 24);
+								owner->DisplayTooltip(p);
+								if (flag->IsDisposed() || ownerFlag->IsDisposed()) return;
+
+								tooltipCloseDelay = GetApplication()->DelayExecuteInMainThread([owner, ownerFlag]()
+								{
+									if (!ownerFlag->IsDisposed()) owner->CloseTooltip();
+								}, TooltipDelayLifeTime);
+							}
+						}, TooltipDelayOpenTime);
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+			GuiControlHost::~GuiControlHost()
+			{
+				FinalizeInstanceRecursively(this);
+]=])
+    set(after [=[
+			GuiControlHost::~GuiControlHost()
+			{
+				if (tooltipOpenDelay)
+				{
+					tooltipOpenDelay->Cancel();
+					tooltipOpenDelay = 0;
+				}
+				if (tooltipCloseDelay)
+				{
+					tooltipCloseDelay->Cancel();
+					tooltipCloseDelay = 0;
+				}
+				FinalizeInstanceRecursively(this);
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+					// the only legal parent is the GuiApplication::sharedTooltipWindow
+					if (tooltipControl->GetBoundsComposition()->GetParent())
+]=])
+    set(after [=[
+					// Clear the shared popup's borrowed content/owner before deleting
+					// this control's tooltip, not after a queued native close.
+					if (auto tooltipWindow = dynamic_cast<GuiTooltip*>(tooltipControl->GetRelatedControlHost()))
+					{
+						tooltipWindow->SetTemporaryContentControl(nullptr);
+						tooltipWindow->Close();
+					}
+					if (tooltipControl->GetBoundsComposition()->GetParent())
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+			GuiWindow::~GuiWindow()
+			{
+				FinalizeAggregation();
+]=])
+    set(after [=[
+			GuiWindow::~GuiWindow()
+			{
+				// Native teardown precedes the GuiControlHost base destructor.
+				if (tooltipOpenDelay)
+				{
+					tooltipOpenDelay->Cancel();
+					tooltipOpenDelay = 0;
+				}
+				if (tooltipCloseDelay)
+				{
+					tooltipCloseDelay->Cancel();
+					tooltipCloseDelay = 0;
+				}
+				FinalizeAggregation();
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+			GuiTooltip::~GuiTooltip()
+			{
+				GetCurrentController()->CallbackService()->UninstallListener(this);
+]=])
+    set(after [=[
+			GuiTooltip::~GuiTooltip()
+			{
+				// The originating control owns this content even when another
+				// window replaces the application's shared native tooltip.
+				SetTemporaryContentControl(nullptr);
+				GetCurrentController()->CallbackService()->UninstallListener(this);
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+				if (sharedTooltipOwnerWindow != ownerWindow)
+				{
+					delete sharedTooltipControl;
+]=])
+    set(after [=[
+				// A replacement owner can reuse the same C++ address, but must
+				// recreate a cached tooltip whose native window was retired.
+				if (sharedTooltipOwnerWindow != ownerWindow ||
+					(sharedTooltipControl && !sharedTooltipControl->GetNativeWindow()))
+				{
+					delete sharedTooltipControl;
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 

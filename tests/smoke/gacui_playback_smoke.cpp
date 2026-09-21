@@ -1,3 +1,4 @@
+#include "gacui_owned_io.h"
 #include "app_runtime.h"
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/video_provider.h"
@@ -783,9 +784,11 @@ void PlaybackSmoke::AudioClockAndStop() {
 	timers->Fire();
 	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing, "Display-mode test did not enter actual coordinated playback");
 	auto *body = workspace->Editor().GetTextEditor();
-	body->LoadTextAndClearUndoRedo(L"Retained visibility draft");
-	body->SetCaret(TextPos(0, 2), TextPos(0, 8));
-	Require(workspace->Editor().HasDraft(), "Display-mode test did not stage an unapplied draft");
+	Require(workspace->Editor().SetTimingDraft(90, 230), "Display-mode test could not stage timing markers");
+	auto const retained_body = body->GetText();
+	auto const caret_begin = body->GetCaretBegin();
+	auto const caret_end = body->GetCaretEnd();
+	Require(workspace->Editor().HasDraft(), "Display-mode test did not stage unapplied timing");
 	auto revision = document.Revision();
 	auto applied = document.ActiveText();
 	auto selected = document.SelectedRows();
@@ -800,12 +803,12 @@ void PlaybackSmoke::AudioClockAndStop() {
 			"Switching to subtitle-only mode did not stop coordinated audio and hide its video surface");
 	auto require_retained_state = [&] {
 		Require(document.Revision() == revision && document.ActiveText() == applied && document.SelectedRows() == selected &&
-					workspace->Editor().HasDraft() && body->GetText() == L"Retained visibility draft" &&
-					body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 8) &&
+					workspace->Editor().HasDraft() && body->GetText() == retained_body &&
+					body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end &&
 					workspace->Video().Snapshot().loaded && workspace->Video().Snapshot().source_generation == video.source_generation &&
 					workspace->Video().Snapshot().path == video.path && workspace->Video().Snapshot().displayed_frame == video.displayed_frame &&
 					workspace->Audio().Snapshot().loaded && workspace->Audio().Snapshot().source_generation == audio.source_generation && workspace->Audio().Snapshot().path == audio.path,
-				"Changing media visibility replaced a loaded source, retained frame, document selection or unapplied draft");
+				"Changing media visibility replaced a loaded source, retained frame, document selection or unapplied timing");
 	};
 	require_retained_state();
 	auto starts = player->Starts();

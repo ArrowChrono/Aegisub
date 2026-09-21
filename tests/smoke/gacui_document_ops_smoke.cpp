@@ -462,11 +462,15 @@ class DocumentOpsSmoke {
 		if (workspace->Video().Snapshot().loaded)
 			WaitFrame(before, first_frame);
 	}
-	void SetDraft(std::string const& body) {
+	void SetBody(std::string const& body) {
 		auto *control = workspace->Editor().GetTextEditor();
+		auto const accepted = workspace->Video().DebugAcceptedFrameCount();
+		auto const frame = workspace->Video().Snapshot().displayed_frame;
 		control->SetText(ToGac(body));
 		control->SetCaret(TextPos(0, 2), TextPos(0, 7));
-		Require(workspace->Editor().HasDraft() && FromGac(control->GetText()) == body, "Actual editor failed to retain an unapplied draft");
+		Require(!workspace->Editor().HasDraft() && document.ActiveText() == body && FromGac(control->GetText()) == body, "Actual editor failed to publish live body text");
+		if (workspace->Video().Snapshot().loaded)
+			WaitFrame(accepted, frame);
 	}
 	void ModelNew();
 	void ModelInsert();
@@ -744,19 +748,22 @@ void DocumentOpsSmoke::DraftAndLoadingGuards() {
 	OpenDocument("document.ass");
 	auto& editor = workspace->Editor();
 	auto *body = editor.GetTextEditor();
-	SetDraft("Unapplied body for blocked structural commands");
+	SetBody("Live body with invalid pending timing");
+	for (auto action : {EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
+		Require(editor.GetButton(action)->GetEnabled(), "Live body editing still blocks structural commands");
+	editor.GetStartEditor()->SetText(L"invalid timing draft");
 	auto revision = document.Revision();
 	auto original = Lines(document);
 	auto selected = document.SelectedRows();
 	auto pixels = Capture();
 	auto accepted = workspace->Video().DebugAcceptedFrameCount();
 	auto check_preserved = [&] {
-		Require(Lines(document) == original && document.Revision() == revision && document.SelectedRows() == selected && document.Path() == "document.ass" && editor.HasDraft() && body->GetText() == L"Unapplied body for blocked structural commands" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Blocked structural action changed document, draft or exact caret");
+		Require(Lines(document) == original && document.Revision() == revision && document.SelectedRows() == selected && document.Path() == "document.ass" && editor.HasDraft() && body->GetText() == L"Live body with invalid pending timing" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Blocked structural action changed document, draft or exact caret");
 		Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels && workspace->Audio().Snapshot().loaded, "Blocked structural action changed accepted media");
 	};
 	for (auto action : {EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
-		Require(!editor.GetButton(action)->GetEnabled(), "Unapplied body left structural button enabled");
-	Require(!editor.InsertLine(true) && !editor.InsertLine(false) && !editor.DeleteSelectedLines(), "Direct structural method bypassed the unapplied-body guard");
+		Require(!editor.GetButton(action)->GetEnabled(), "Invalid timing left structural button enabled");
+	Require(!editor.InsertLine(true) && !editor.InsertLine(false) && !editor.DeleteSelectedLines(), "Direct structural method bypassed the invalid-timing guard");
 	check_preserved();
 	editor.GetStartEditor()->SetText(L"invalid timing draft");
 	for (auto action : {EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
@@ -783,7 +790,7 @@ void DocumentOpsSmoke::NewGuards() {
 	OpenDocument("document.ass");
 	auto& editor = workspace->Editor();
 	auto *body = editor.GetTextEditor();
-	SetDraft("Keep this draft when New is cancelled");
+	SetBody("Keep this draft when New is cancelled");
 	editor.GetStartEditor()->SetText(L"invalid timing draft");
 	auto old = Lines(document);
 	auto revision = document.Revision();
@@ -811,7 +818,7 @@ void DocumentOpsSmoke::NewGuards() {
 	Black(Capture());
 	Grid(1, 0, {0});
 	Require(document.Path().empty() && !document.CanUndo() && !document.IsModified() && !editor.HasDraft() && workspace->Video().Snapshot().source_generation == video_generation && workspace->Audio().Snapshot().source_generation == audio_generation, "Discard/New did not reset only subtitles while retaining accepted media");
-	SetDraft("Untitled draft with a cancelled SaveAs");
+	SetBody("Untitled draft with a cancelled SaveAs");
 	revision = document.Revision();
 	auto id = document.ActiveLine()->Id;
 	accepted = workspace->Video().DebugAcceptedFrameCount();
@@ -820,7 +827,7 @@ void DocumentOpsSmoke::NewGuards() {
 	dialogs->decisions.push_back(agi::InteractionResult::Yes);
 	auto saves = dialogs->saves;
 	Click(EditorAction::New);
-	Require(dialogs->saves == saves + 1 && dialogs->suggested == "Untitled.ass" && document.ActiveLine()->Id == id && document.Revision() == revision && document.Path().empty() && document.ActiveText().empty() && editor.HasDraft() && body->GetText() == L"Untitled draft with a cancelled SaveAs" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Cancelled untitled SaveAs applied/lost draft or suggested an invalid filename");
+	Require(dialogs->saves == saves + 1 && dialogs->suggested == "Untitled.ass" && document.ActiveLine()->Id == id && document.Revision() == revision && document.Path().empty() && document.ActiveText() == "Untitled draft with a cancelled SaveAs" && document.IsModified() && !editor.HasDraft() && body->GetText() == L"Untitled draft with a cancelled SaveAs" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Cancelled untitled SaveAs applied/lost draft or suggested an invalid filename");
 	Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels && errors.size() == error_count + 1, "Cancelled SaveAs changed media or reported a spurious error");
 	Pass("DocumentNewGuardsCancelInvalidSaveAndRetainsMedia");
 }
@@ -829,7 +836,7 @@ void DocumentOpsSmoke::NewSaveFailure() {
 	auto& editor = workspace->Editor();
 	auto old = Lines(document);
 	auto pixels = Capture();
-	SetDraft("Valid body explicitly applied by failed Save");
+	SetBody("Live body retained after failed Save");
 	Require(editor.SetTimingDraft(1100, 1700), "Could not stage valid timing for failed-save case");
 	std::ofstream("document.ass", std::ios::app) << "; external modification\n";
 	auto external = ReadBytes("document.ass");
@@ -841,18 +848,25 @@ void DocumentOpsSmoke::NewSaveFailure() {
 	WaitFrame(before, 25);
 	// Save deliberately applies a valid draft before I/O, just as Open/Close
 	// already do. Failure must retain that undoable content, not perform New.
-	Require(errors.size() == error_count + 1 && document.Path() == "document.ass" && document.RowCount() == 3 && document.ActiveLine()->Id == old[0].id && document.Revision() == revision + 1 && document.ActiveText() == "Valid body explicitly applied by failed Save" && document.ActiveLine()->Start.GetMillisecond() == 1100 && document.ActiveLine()->End.GetMillisecond() == 1700 && document.IsModified() && document.CanUndo() && !editor.HasDraft(), "Failed Save/New lost applied content/history or replaced the old document");
+	Require(errors.size() == error_count + 1 && document.Path() == "document.ass" && document.RowCount() == 3 && document.ActiveLine()->Id == old[0].id && document.Revision() == revision + 1 && document.ActiveText() == "Live body retained after failed Save" && document.ActiveLine()->Start.GetMillisecond() == 1100 && document.ActiveLine()->End.GetMillisecond() == 1700 && document.IsModified() && document.CanUndo() && !editor.HasDraft(), "Failed Save/New lost applied content/history or replaced the old document");
 	Require(editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Failed Save lost the applied text bookmark");
 	Require(ReadBytes("document.ass") == external, "Failed Save overwrote the externally changed file");
 	Black(Capture());
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
-	Require(Lines(document) == old && Capture() == pixels && ReadBytes("document.ass") == external, "One Undo after failed Save did not restore prior text/timing/media without touching external bytes");
+	Require(document.ActiveText() == "Live body retained after failed Save" && document.ActiveLine()->Start.GetMillisecond() == old[0].start && document.ActiveLine()->End.GetMillisecond() == old[0].end && ReadBytes("document.ass") == external, "Timing Undo crossed the independent live-body history transaction");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	Require(Lines(document) == old && Capture() == pixels, "Body Undo did not restore prior text and media after failed Save");
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Redo);
 	WaitFrame(before, 25);
-	Require(document.ActiveText() == "Valid body explicitly applied by failed Save" && document.IsModified(), "Failed-save draft was not retained by normal shared Redo");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Redo);
+	WaitFrame(before, 25);
+	Require(document.ActiveText() == "Live body retained after failed Save" && document.IsModified(), "Failed-save draft was not retained by normal shared Redo");
 	Require(editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Redo of the failed-save edit lost its applied text bookmark");
 	Pass("DocumentNewFailedSaveRetainsAppliedHistoryAndExternalFile");
 }
@@ -862,7 +876,7 @@ void DocumentOpsSmoke::NewSaveAndDiscard() {
 	auto before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::New);
 	WaitFrame(before, 0);
-	SetDraft("Persist this before starting another document");
+	SetBody("Persist this before starting another document");
 	Require(workspace->Editor().SetTimingDraft(250, 1250), "Could not stage timing before successful New/Save");
 	auto old_id = document.ActiveLine()->Id;
 	dialogs->save_path = "saved-before-new.ass";
@@ -1089,7 +1103,9 @@ void DocumentOpsSmoke::RowMenuAndGuards() {
 	auto& editor = workspace->Editor();
 	Require(!editor.GetButton(EditorAction::MoveUp)->GetEnabled() && editor.GetButton(EditorAction::MoveDown)->GetEnabled(), "Leading singleton move-menu boundary is wrong");
 	OpenRowsMenu();
-	SetDraft("Row menu must not consume this draft");
+	SetBody("Row menu must retain live text during invalid timing");
+	Require(editor.GetButton(EditorAction::Duplicate)->GetEnabled() && editor.GetButton(EditorAction::MoveDown)->GetEnabled(), "Live body editing still disables row commands");
+	editor.GetStartEditor()->SetText(L"invalid timing draft");
 	auto timing_text = editor.GetStartEditor()->GetText();
 	auto revision = document.Revision();
 	auto original = Lines(document);
@@ -1104,7 +1120,7 @@ void DocumentOpsSmoke::RowMenuAndGuards() {
 			for (bool selected_only : {false, true}) {
 				Require(!editor.GetSortButton(key, selected_only)->GetEnabled() && !editor.SortLines(key, selected_only), "Draft/loading left a sort menu or direct method available");
 			}
-		Require(Lines(document) == original && document.Revision() == revision && editor.HasDraft() && editor.GetTextEditor()->GetText() == L"Row menu must not consume this draft" && editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7) && editor.GetStartEditor()->GetText() == timing_text, "Blocked Rows operation changed draft/caret or shared history");
+		Require(Lines(document) == original && document.Revision() == revision && editor.HasDraft() && editor.GetTextEditor()->GetText() == L"Row menu must retain live text during invalid timing" && editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7) && editor.GetStartEditor()->GetText() == timing_text, "Blocked Rows operation changed draft/caret or shared history");
 		Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels, "Blocked Rows operation changed committed media pixels");
 	};
 	guarded();

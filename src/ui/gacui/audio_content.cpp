@@ -110,6 +110,11 @@ class AudioContentSource::Impl final {
 
 	void Request(AudioContentRequest request, std::uint64_t request_id, std::uint64_t source_generation) {
 		ValidateAudioContentRequest(request, provider->GetSampleRate());
+		// Per-bin channel reductions are identical to mono analysis when the
+		// accepted display source has only one channel. Keep the user's saved
+		// preference, but honor ContentAnalyzer's multi-channel-only contract.
+		if (request.analysis.source_mode == audio::ContentSourceMode::Int16Mono || provider->GetChannels() == 1)
+			request.analysis.spectrum_channel_mode = audio::SpectrumChannelMode::MixedMono;
 		if (request_id == 0 || source_generation == 0)
 			throw agi::InvalidInputException("Audio content requires a current source and request identity");
 		request.viewport.generation = worker->SetAnalysis(request.analysis);

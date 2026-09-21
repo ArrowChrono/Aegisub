@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_display_analysis.h"
+#include "audio_timing_edit.h"
 
 #include <cstdint>
 #include <exception>
@@ -9,6 +10,8 @@
 #include <optional>
 #include <utility>
 #include <vector>
+
+class UiTimerHost;
 
 namespace vl::presentation::controls {
 class GuiControl;
@@ -22,15 +25,24 @@ namespace aegisub::gacui {
 
 using WaveformRange = std::pair<std::int64_t, std::int64_t>;
 
+struct AudioWaveformContextRange {
+	WaveformRange range;
+	bool selected = false;
+	friend bool operator==(AudioWaveformContextRange const&, AudioWaveformContextRange const&) = default;
+};
+
 struct AudioWaveformCallbacks {
 	std::function<void(std::int64_t, std::int64_t, int)> on_viewport_changed;
-	// Preview is visual only. Release proposes one timing draft, not history Apply.
+	// Manual preview is visual only; release stages a draft. Automatic timing
+	// publishes each update through on_timing_edit within one begin/finish gesture.
 	std::function<void(std::int64_t, std::int64_t)> on_range_preview;
 	std::function<void(std::int64_t, std::int64_t)> on_range_commit;
 	std::function<void()> on_range_cancel;
 	// Rendering adapters observe the same state as the existing input control.
 	// This does not request content or change timing by itself.
 	std::function<void()> on_visual_changed;
+	std::function<void(std::int64_t)> on_video_seek;
+	std::function<void(AudioTimingEdit const&)> on_timing_edit;
 };
 
 struct AudioWaveformSnapshot {
@@ -39,6 +51,12 @@ struct AudioWaveformSnapshot {
 	std::int64_t viewport_end_ms = 20000;
 	std::optional<WaveformRange> range;
 	std::optional<std::int64_t> cursor_ms;
+	std::vector<AudioWaveformContextRange> context_ranges;
+	std::optional<std::int64_t> video_position_ms;
+	std::vector<std::int64_t> keyframes;
+	int zoom_level = 0;
+	bool playback_cursor = false;
+	bool publishing_timing = false;
 	bool enabled = true;
 	bool dragging = false;
 	int width = 0;
@@ -59,7 +77,7 @@ class AudioWaveform final {
 				  vl::presentation::controls::GuiControl& container,
 				  AudioWaveformCallbacks callbacks = {},
 				  std::function<void(std::exception_ptr)> report_error = {},
-				  bool external_rendering = false);
+				  bool external_rendering = false, std::shared_ptr<UiTimerHost> timers = {});
 	~AudioWaveform();
 	AudioWaveform(AudioWaveform const&) = delete;
 	AudioWaveform& operator=(AudioWaveform const&) = delete;
@@ -69,9 +87,14 @@ class AudioWaveform final {
 	void SetData(std::shared_ptr<std::vector<AudioWaveformSummary> const> columns,
 				 double first_column_time_ms, double milliseconds_per_column);
 	void SetDuration(std::int64_t duration_ms);
+	void SetZoomLevel(int level);
 	void SetViewport(std::int64_t start_ms, std::int64_t end_ms);
 	void SetRange(std::optional<WaveformRange> range);
-	void SetCursor(std::optional<std::int64_t> milliseconds);
+	void SetVideoPosition(std::optional<std::int64_t> position);
+	void SetKeyframes(std::vector<std::int64_t> positions);
+	void SetContextRanges(std::vector<AudioWaveformContextRange> ranges);
+	void SetSnapPoints(std::vector<std::int64_t> points);
+	void SetCursor(std::optional<std::int64_t> milliseconds, bool playback = false);
 	void SetEnabled(bool enabled);
 	void CancelInteraction();
 	[[nodiscard]] AudioWaveformSnapshot const& Snapshot() const;

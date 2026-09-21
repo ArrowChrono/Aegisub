@@ -233,6 +233,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		std::shared_ptr<WaveformOperation> waveform;
 		std::shared_ptr<ContentOperation> content;
 		std::optional<std::uint64_t> accept;
+		std::shared_ptr<PlayOperation> update_end;
+		std::int64_t end_sample = 0;
 		bool close = false;
 		bool stop = false;
 		bool set_volume = false;
@@ -725,7 +727,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 				double volume;
 				{
 					std::unique_lock lock(mutex);
-					auto has_work = [&] { return pending.open || pending.play || pending.accept || pending.close || pending.stop || pending.set_volume || pending.waveform || pending.cancel_waveform || pending.content || pending.cancel_content || content_ready; };
+					auto has_work = [&] { return pending.open || pending.play || pending.accept || pending.update_end || pending.close || pending.stop || pending.set_volume || pending.waveform || pending.cancel_waveform || pending.content || pending.cancel_content || content_ready; };
 					if (source || candidate)
 						changed.wait_for(lock, stop, std::chrono::milliseconds(more_waveform_work ? 0 : 25), has_work);
 					else
@@ -769,6 +771,13 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 						source->player->SetVolume(volume);
 					if (work.play)
 						RunPlay(work.play);
+					if (work.update_end && !work.update_end->cancellation.stop_requested() && source && source->player &&
+						source->generation == work.update_end->generation && playback.id == work.update_end->id && source->player->IsPlaying()) {
+						if (work.end_sample > source->provider->GetDecodedSamples())
+							throw agi::InvalidInputException("Audio cache is not ready for the extended selection");
+						source->player->SetEndPosition(work.end_sample);
+						playback.end = work.end_sample;
+					}
 					PollPlayer();
 				}
 				catch (...) {
@@ -1001,6 +1010,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		current_play = operation;
 		snapshot.playback_id = operation->id;
 		snapshot.starting = true;
+		snapshot.stopping = false;
+		snapshot.playing = false;
 		snapshot.current_sample = start;
 		snapshot.range_start_sample = start;
 		snapshot.range_end_sample = end;
@@ -1014,6 +1025,30 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		NotifyWaveform();
 		Notify();
 		return operation->id;
+	}
+
+	bool UpdatePlaybackEnd(std::uint64_t playback_id, std::int64_t end_ms) {
+		RequireActive();
+		if (!snapshot.loaded || snapshot.opening || !current_play || current_play->id != playback_id ||
+			snapshot.playback_id != playback_id || snapshot.stopping || (!snapshot.starting && !snapshot.playing))
+			return false;
+		if (end_ms < 0 || end_ms > std::numeric_limits<int>::max())
+			throw agi::InvalidInputException("Audio selection end requires nonnegative 32-bit milliseconds");
+		auto end = std::min((end_ms * snapshot.sample_rate + 999) / 1000, snapshot.total_samples);
+		if (end > snapshot.decoded_samples)
+			throw agi::InvalidInputException("Audio cache is not ready for the extended selection");
+		if (end <= snapshot.range_start_sample) {
+			Stop();
+			return true;
+		}
+		{
+			std::scoped_lock lock(mutex);
+			++revision;
+			pending.update_end = current_play;
+			pending.end_sample = end;
+		}
+		changed.notify_one();
+		return true;
 	}
 
 	void Stop() {
@@ -1034,8 +1069,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 
 	void SetVolume(double volume) {
 		RequireActive();
-		if (!std::isfinite(volume) || volume < 0.0 || volume > 1.0)
-			throw agi::InvalidInputException("Audio volume must be between zero and one");
+		if (!std::isfinite(volume) || volume < 0.0 || volume > 8.0)
+			throw agi::InvalidInputException("Audio gain must be between zero and eight");
 		snapshot.volume = volume;
 		{
 			std::scoped_lock lock(mutex);
@@ -1102,6 +1137,11 @@ std::uint64_t AudioSession::PlayRange(std::int64_t start_ms, std::int64_t end_ms
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	return owner->PlayRange(start_ms, end_ms);
+}
+bool AudioSession::UpdatePlaybackEnd(std::uint64_t playback_id, std::int64_t end_ms) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->UpdatePlaybackEnd(playback_id, end_ms);
 }
 void AudioSession::Stop() {
 	agi::ui::VerifyAccess();

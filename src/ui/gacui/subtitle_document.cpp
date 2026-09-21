@@ -165,6 +165,8 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 
 	file = std::move(loaded);
 	history.reset();
+	EndTextEdit();
+	EndTimingEdit();
 	rows.swap(indexed_rows);
 	selected_rows.swap(initial_selection);
 	filename.swap(loaded_path);
@@ -192,6 +194,8 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	std::swap(active_row, loaded.active_row);
 	std::swap(anchor_row, loaded.anchor_row);
 	history.reset();
+	EndTextEdit();
+	EndTimingEdit();
 	selected_rows.swap(initial_selection);
 	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
@@ -259,6 +263,41 @@ bool SubtitleDocument::ApplyText(std::string const& text, SubtitleTextSelection 
 	return ApplyEdit(text, before, after);
 }
 
+bool SubtitleDocument::UpdateText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after) {
+	if (!ActiveLine())
+		return false;
+	auto normalized = NormalizeDialogueText(text);
+	std::vector<AssDialogue const *> changed;
+	for (int row : selected_rows) {
+		auto const *line = rows[static_cast<std::size_t>(row)];
+		if (line->Text.get() != normalized)
+			changed.push_back(line);
+	}
+	// An active row can be outside a Ctrl-selection. The body being edited must
+	// still be written back rather than displaying text absent from the model.
+	if (ActiveText() != normalized && std::ranges::find(changed, ActiveLine()) == changed.end())
+		changed.push_back(ActiveLine());
+	if (changed.empty()) {
+		SetTextSelection(after);
+		return false;
+	}
+	auto const now = std::chrono::steady_clock::now();
+	if (now - last_text_edit >= std::chrono::seconds(30))
+		EndTextEdit();
+	EndTimingEdit();
+	text_selection = before;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	for (auto const *line : changed)
+		const_cast<AssDialogue *>(line)->Text = normalized;
+	text_selection = after;
+	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "edit subtitle text", &text_commit_id);
+	// Keep the final caret bookmark current across coalesced updates.
+	UpdateHistoryBookmark();
+	last_text_edit = now;
+	return true;
+}
+
 bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection const& before,
 								 SubtitleTextSelection const& after, std::optional<std::pair<std::int64_t, std::int64_t>> timing) {
 	if (timing)
@@ -299,11 +338,22 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 	return true;
 }
 
-void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description) {
+void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id) {
+	if (amend_id != &text_commit_id)
+		EndTextEdit();
+	if (amend_id != &timing_commit_id)
+		EndTimingEdit();
 	auto *single = changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr;
 	file->Commit(description, type, -1, single, changed);
-	int commit = -1;
-	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = changed}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+	int commit = amend_id ? *amend_id : -1;
+	// Use the existing full-snapshot path for coalesced input. The exact-
+	// dialogue fast path currently retains the first entry revision, which loses
+	// a saved checkpoint after an amended run is restored by Undo. Keep this
+	// host adapter correct without changing shared history in the UI probe.
+	AssDialogueCommitSpan history_lines = amend_id ? AssDialogueCommitSpan{} : AssDialogueCommitSpan{changed};
+	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = history_lines}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+	if (amend_id)
+		*amend_id = commit;
 	++revision;
 	content_changed();
 }
@@ -326,6 +376,37 @@ bool SubtitleDocument::ApplyTiming(std::int64_t start_ms, std::int64_t end_ms) {
 	UpdateHistoryBookmark();
 	subtitle_timing_ops::ApplyTimeRangeToSelection(selection, static_cast<int>(start_ms), static_cast<int>(end_ms));
 	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing");
+	return true;
+}
+
+std::optional<std::pair<std::int64_t, std::int64_t>> SubtitleDocument::TimingRange(int row) const {
+	if (row < 0 || row >= RowCount())
+		return std::nullopt;
+	auto const *line = rows[static_cast<std::size_t>(row)];
+	return std::pair<std::int64_t, std::int64_t>{line->Start.GetMillisecond(), line->End.GetMillisecond()};
+}
+
+bool SubtitleDocument::ApplyTiming(std::vector<SubtitleTimingEdit> const& edits, bool coalesce) {
+	std::set<int> unique_rows;
+	std::vector<AssDialogue const *> changed;
+	for (auto const& edit : edits) {
+		ValidateTimingRange(edit.start_ms, edit.end_ms);
+		if (edit.row < 0 || edit.row >= RowCount() || !unique_rows.insert(edit.row).second)
+			throw agi::InvalidInputException("Audio timing edits require distinct existing rows");
+		auto const *line = rows[static_cast<std::size_t>(edit.row)];
+		if (line->Start.GetMillisecond() != edit.start_ms || line->End.GetMillisecond() != edit.end_ms)
+			changed.push_back(line);
+	}
+	if (changed.empty())
+		return false;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	for (auto const& edit : edits) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(edit.row)]);
+		line->Start = static_cast<int>(edit.start_ms);
+		line->End = static_cast<int>(edit.end_ms);
+	}
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing", coalesce ? &timing_commit_id : nullptr);
 	return true;
 }
 
@@ -610,6 +691,8 @@ void SubtitleDocument::RestoreBookmark(SubtitleHistoryBookmark const& bookmark) 
 }
 
 bool SubtitleDocument::RestoreHistory(bool redo) {
+	EndTextEdit();
+	EndTimingEdit();
 	if (redo ? !CanRedo() : !CanUndo())
 		return false;
 	UpdateHistoryBookmark();
@@ -647,6 +730,8 @@ void SubtitleDocument::Save() {
 }
 
 void SubtitleDocument::SaveAs(agi::fs::path const& path) {
+	EndTextEdit();
+	EndTimingEdit();
 	if (!file)
 		throw agi::InvalidInputException("No subtitle document is open");
 	if (!agi::fs::HasExtension(path, "ass"))
@@ -718,6 +803,8 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 	if (active_changed)
 		text_selection = {};
 	if (changed) {
+		EndTextEdit();
+		EndTimingEdit();
 		UpdateHistoryBookmark();
 		++revision;
 		if (active_changed)

@@ -107,7 +107,11 @@ class AudioSession {
 	// frontier is rejected rather than played as uncached silence.
 	// Returns the command identity published synchronously before callbacks.
 	std::uint64_t PlayRange(std::int64_t start_ms, std::int64_t end_ms);
+	// Update only the identified audition, without restarting its output clock.
+	// Stale/stopped commands return false; an undecoded extension is rejected.
+	bool UpdatePlaybackEnd(std::uint64_t playback_id, std::int64_t end_ms);
 	void Stop();
+	// wx Audio Box uses cubic gain: slider 50 is unity and 100 is eight.
 	void SetVolume(double volume);
 	// Global column coordinates match the shared waveform cache. Requests use
 	// 1..8192 columns and one sample..1000 ms per column; invalid inputs throw.

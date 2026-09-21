@@ -4,11 +4,14 @@
 #include "audio_window.h"
 #include "editor_window.h"
 #include "playback_controller.h"
+#include "options.h"
 #include "video_window.h"
 
 #include <GacUI.h>
 
 #include <map>
+#include <algorithm>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -88,6 +91,23 @@ class WorkspaceMediaCommands::Impl final {
 		return range && range->first >= 0 && range->second > range->first;
 	}
 
+	void AdjustTiming(std::int64_t start_delta, std::int64_t end_delta) {
+		auto range = editor.GetTimingRange();
+		if (!range)
+			return;
+		auto const start = std::clamp(range->first + start_delta, std::int64_t{0}, range->second);
+		auto const end = std::clamp(range->second + end_delta, start, std::int64_t{std::numeric_limits<int>::max()});
+		AudioTimingEdit edit{.kind = start_delta ? AudioTimingEditKind::Start : AudioTimingEditKind::End,
+							 .original_start = range->first,
+							 .original_end = range->second,
+							 .start = start,
+							 .end = end,
+							 .target_ms = start_delta ? start : end,
+							 .begin = true,
+							 .finish = true};
+		editor.SetAudioTimingDraft(edit);
+	}
+
 	void RefreshMenus() {
 		bool const blocked = editor.CommandsBlocked();
 		for (auto const& [name, command] : commands) {
@@ -106,7 +126,14 @@ class WorkspaceMediaCommands::Impl final {
 		return menu;
 	}
 
-	void Bind(MediaMenuButton *menu, std::string name, wchar_t const *text, wchar_t const *alt,
+	GuiToolstripButton *AddGroup(wchar_t const *label) {
+		auto *group = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+		group->SetText(label);
+		group->CreateToolstripSubMenu({});
+		audio_menu->GetToolstripSubMenu()->GetToolstripItems().Add(group);
+		return group;
+	}
+	void Bind(GuiToolstripButton *menu, std::string name, wchar_t const *text, wchar_t const *alt,
 			  std::function<void()> execute, std::function<bool()> enabled,
 			  bool repeat = false, std::function<bool()> checked = {}) {
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
@@ -146,13 +173,46 @@ class WorkspaceMediaCommands::Impl final {
 			Bind(view_menu, mode.command, mode.label, mode.alt, [this, mode] { this->set_display(mode.video, mode.audio); RefreshMenus(); }, [] { return true; }, false, [this, mode] { return this->display_state() == std::pair{mode.video, mode.audio}; });
 		}
 
+
 		Bind(audio_menu, "audio/open", L"Open audio...", L"O", [this] { this->audio.Open(); }, [] { return true; });
 		Bind(audio_menu, "audio/close", L"Close audio", L"C", [this] { this->audio.Close(); }, [this] { auto const& state = this->audio.Snapshot(); return state.loaded || state.opening; });
 		Bind(audio_menu, "gacui/audio/cancel-open", L"Cancel audio open", L"X", [this] { this->audio.CancelOpen(); }, [this] { return this->audio.Snapshot().opening; });
-		// Both wx commands freeze the current markers in dialogue mode. Dynamic
-		// selection-end tracking and karaoke syllable ranges are not implemented.
-		Bind(audio_menu, "audio/play/line", L"Play draft line", L"L", [this] { this->audio.PlaySelection(); }, [this] { return AudioReady() && HasDraftRange(); });
-		Bind(audio_menu, "audio/play/current", L"Play current range", L"U", [this] { this->audio.PlaySelection(); }, [this] { return AudioReady() && HasDraftRange(); });
+		Bind(audio_menu, "audio/play/line", L"Play current line", L"L", [this] { this->audio.PlaySelection(false); }, [this] { return AudioReady() && HasDraftRange(); });
+		Bind(audio_menu, "audio/play/current", L"Play frozen range", L"U", [this] { this->audio.PlaySelection(false); }, [this] { return AudioReady() && HasDraftRange(); });
+		auto *audition_menu = AddGroup(L"Audition");
+		auto *timing_menu = AddGroup(L"Timing");
+		auto *options_menu = AddGroup(L"Options");
+		Bind(audition_menu, "audio/play/selection", L"Play selection", L"", [this] { this->audio.PlaySelection(); }, [this] { return AudioReady() && HasDraftRange(); });
+		Bind(audition_menu, "audio/play/toggle", L"Play selection or stop", L"", [this] { this->audio.TogglePlayback(); }, [this] { return AudioReady() && HasDraftRange(); });
+		Bind(audition_menu, "audio/play/to_end", L"Play to end of file", L"", [this] { this->audio.PlayToEnd(); }, [this] { return AudioReady() && HasDraftRange(); });
+		for (auto const& [name, section] : {std::pair{"before", AudioPlaybackSection::Before}, {"after", AudioPlaybackSection::After}, {"begin", AudioPlaybackSection::Begin}, {"end", AudioPlaybackSection::End}}) {
+			auto command = std::string("audio/play/selection/") + name;
+			auto label = vl::atow((std::string("Play selection ") + name).c_str());
+			Bind(audition_menu, command, label.Buffer(), L"", [this, section] { this->audio.PlaySection(section); }, [this] { return AudioReady() && HasDraftRange(); });
+		}
+		auto can_time = [this] { return AudioReady() && this->editor.GetTimingRange().has_value(); };
+		Bind(timing_menu, "audio/commit", L"Commit timing", L"", [this] { this->editor.CommitTiming(OPT_GET("Audio/Next Line on Commit")->GetBool()); }, can_time);
+		Bind(timing_menu, "audio/commit/stay", L"Commit and stay", L"", [this] { this->editor.CommitTiming(); }, can_time);
+		Bind(timing_menu, "audio/commit/next", L"Commit and next", L"", [this] { this->editor.CommitTiming(true); }, can_time);
+		Bind(timing_menu, "audio/commit/default", L"Commit and reset next timing", L"", [this] { this->editor.CommitTiming(); this->editor.NavigateTiming(1, true); }, can_time);
+		Bind(timing_menu, "time/next", L"Next line", L"", [this] { this->editor.NavigateTiming(1); }, can_time, true);
+		Bind(timing_menu, "time/prev", L"Previous line", L"", [this] { this->editor.NavigateTiming(-1); }, can_time, true);
+		Bind(timing_menu, "time/lead/in", L"Add lead in", L"", [this] { AdjustTiming(-OPT_GET("Audio/Lead/IN")->GetInt(), 0); }, can_time);
+		Bind(timing_menu, "time/lead/out", L"Add lead out", L"", [this] { AdjustTiming(0, OPT_GET("Audio/Lead/OUT")->GetInt()); }, can_time);
+		for (int direction : {-1, 1}) {
+			auto suffix = direction > 0 ? "increase" : "decrease";
+			Bind(timing_menu, std::string("time/start/") + suffix, direction > 0 ? L"Start +10 ms" : L"Start -10 ms", L"", [this, direction] { AdjustTiming(direction * 10, 0); }, can_time, true);
+			for (auto shift : {"", "/shift"})
+				Bind(timing_menu, std::string("time/length/") + suffix + shift, direction > 0 ? L"Length +10 ms" : L"Length -10 ms", L"", [this, direction] { AdjustTiming(0, direction * 10); }, can_time, true);
+		}
+		Bind(timing_menu, "audio/scroll/left", L"Scroll left", L"", [this] { this->audio.ScrollWaveform(-128); }, [this] { return AudioReady(); }, true);
+		Bind(timing_menu, "audio/scroll/right", L"Scroll right", L"", [this] { this->audio.ScrollWaveform(128); }, [this] { return AudioReady(); }, true);
+		Bind(timing_menu, "audio/go_to", L"Go to selection", L"", [this] { this->audio.ScrollTimingRangeIntoView(); }, can_time);
+		Bind(options_menu, "audio/opt/autocommit", L"Automatically commit timing", L"", [this] { this->audio.SetAutoCommit(!OPT_GET("Audio/Auto/Commit")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Auto/Commit")->GetBool(); });
+		Bind(options_menu, "audio/opt/autonext", L"Next line on commit", L"", [this] { this->audio.SetAutoNext(!OPT_GET("Audio/Next Line on Commit")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Next Line on Commit")->GetBool(); });
+		Bind(options_menu, "audio/opt/autoscroll", L"Auto scroll to selection", L"", [this] { this->audio.SetAutoScroll(!OPT_GET("Audio/Auto/Scroll")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Auto/Scroll")->GetBool(); });
+		Bind(options_menu, "audio/opt/vertical_link", L"Link amplitude and volume", L"", [this] { this->audio.SetVolumeLinked(!OPT_GET("Audio/Link")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Link")->GetBool(); });
+		Bind(options_menu, "app/toggle/global_hotkeys", L"Enable timing hotkeys in other panels", L"", [] { OPT_SET("Audio/Medusa Timing Hotkeys")->SetBool(!OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool(); });
 		Bind(audio_menu, "gacui/audio/play-applied-line", L"Play applied line", L"D", [this] { this->audio.PlayLine(); }, [this] { return this->audio.GetButton(AudioAction::PlayLine)->GetEnabled(); });
 		Bind(audio_menu, "audio/stop", L"Stop playback", L"S", [this] { this->audio.Stop(); }, [this] { auto const& state = this->audio.Snapshot(); return PlayingVideo() || state.starting || state.playing || state.stopping; });
 		Bind(audio_menu, "gacui/audio/pan-left", L"Pan left half a view", L"H", [this] { this->audio.PanWaveform(-1); }, [this] { return AudioReady(); }, true);

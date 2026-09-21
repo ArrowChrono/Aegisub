@@ -9,6 +9,7 @@
 #include <libaegisub/fs_fwd.h>
 #include <libaegisub/signal.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -41,6 +42,12 @@ struct SubtitleTextSelection {
 	int selection_end = 0;
 };
 
+struct SubtitleTimingEdit {
+	int row = -1;
+	std::int64_t start_ms = 0;
+	std::int64_t end_ms = 0;
+};
+
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
 class SubtitleDocument {
@@ -60,6 +67,9 @@ class SubtitleDocument {
 	presentation::Revision revision = 0;
 	int active_row = -1;
 	int anchor_row = -1;
+	int text_commit_id = -1;
+	int timing_commit_id = -1;
+	std::chrono::steady_clock::time_point last_text_edit;
 	agi::signal::Signal<> content_changed;
 	agi::signal::Signal<> active_line_changed;
 
@@ -71,7 +81,7 @@ class SubtitleDocument {
 	void RebuildRows();
 	void RestoreBookmark(SubtitleHistoryBookmark const& bookmark);
 	bool RestoreHistory(bool redo);
-	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description);
+	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id = nullptr);
 	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
 
 	public:
@@ -121,6 +131,11 @@ class SubtitleDocument {
 	// Before/after offsets refer to committed, normalized text (physical line
 	// breaks in the draft count as two UTF-16 units after conversion to ASS \N).
 	bool ApplyText(std::string const& text, SubtitleTextSelection const& before = {}, SubtitleTextSelection const& after = {});
+	// Live body updates follow the selected rows and coalesce until navigation,
+	// another edit kind, Save, or 30 seconds without typing.
+	bool UpdateText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after);
+	void EndTextEdit() { text_commit_id = -1; }
+	void EndTimingEdit() { timing_commit_id = -1; }
 	// One transaction for the active text draft and an optional selected-row
 	// timing draft. Validation of both precedes any document mutation.
 	bool ApplyEdit(std::string const& text, SubtitleTextSelection const& before,
@@ -130,6 +145,8 @@ class SubtitleDocument {
 	// that selection. Invalid inputs throw before changing history or content;
 	// an empty selection or unchanged timing returns false.
 	bool ApplyTiming(std::int64_t start_ms, std::int64_t end_ms);
+	bool ApplyTiming(std::vector<SubtitleTimingEdit> const& edits, bool coalesce = false);
+	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert
 	// requires an active row; delete requires a nonempty row selection.

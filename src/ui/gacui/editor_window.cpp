@@ -41,6 +41,28 @@ std::string ToUtf8(vl::WString const& text) {
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
 
+enum class BodyTextState : std::uint8_t { Ready,
+										  PendingSurrogate,
+										  Invalid };
+
+BodyTextState InspectBodyText(vl::WString const& text) {
+	bool pending = false;
+	for (vl::vint i = 0; i < text.Length(); ++i) {
+		auto const code = static_cast<std::uint32_t>(text[i]);
+		if (code == 0)
+			return BodyTextState::Invalid;
+		if (code >= 0xD800 && code <= 0xDBFF) {
+			if (i + 1 < text.Length() && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF)
+				++i;
+			else
+				pending = true;
+		}
+		else if (code >= 0xDC00 && code <= 0xDFFF)
+			return BodyTextState::Invalid;
+	}
+	return pending ? BodyTextState::PendingSurrogate : BodyTextState::Ready;
+}
+
 int ParseEditorTime(vl::WString const& value) {
 	auto text = ToUtf8(value);
 	int milliseconds = 0;
@@ -115,7 +137,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 ButtonSpec{.action = EditorAction::CancelLoad, .text = L"Cancel load", .x = 457, .width = 115},
 			 ButtonSpec{.action = EditorAction::New, .text = L"New", .x = 580, .width = 70},
 			 ButtonSpec{.action = EditorAction::Apply, .text = L"Apply text + timing", .x = 12, .width = 160},
-			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard draft", .x = 180, .width = 125},
+			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard timing", .x = 180, .width = 125},
 			 ButtonSpec{.action = EditorAction::SnapStart, .text = L"Start = displayed frame", .x = 313, .width = 190},
 			 ButtonSpec{.action = EditorAction::SnapEnd, .text = L"End = displayed frame", .x = 511, .width = 185},
 			 ButtonSpec{.action = EditorAction::InsertBefore, .text = L"Insert before", .x = 430, .width = 110},
@@ -133,6 +155,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		}
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
+		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
+			button->SetVisible(false);
 	}
 	rows_menu = new GuiToolstripButton(theme::ThemeName::ToolstripDropdownButton);
 	rows_menu->SetText(L"Tools");
@@ -236,12 +260,25 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
 	BindCommand("gacui/tool/check-fonts", GetButton(EditorAction::CheckFonts), [this] { CheckFonts(); });
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
-	Listen(editor->TextChanged, changed);
+	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
 	Listen(start_editor->TextChanged, changed);
 	Listen(end_editor->TextChanged, changed);
+	for (auto *control : {start_editor, end_editor}) {
+		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown,
+			   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+				   if (args.code == VKEY::KEY_RETURN && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+					   args.handled = true;
+					   RunAction([this] { CommitTiming(); });
+				   }
+			   });
+	}
 	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-		if (!updating_editor && !draft && !this->loader.IsLoading()) {
-			before_selection = CaptureTextSelection();
+		if (!updating_editor && !this->loader.IsLoading() && InspectBodyText(editor->GetText()) == BodyTextState::Ready) {
+			auto const selection = CaptureTextSelection();
+			if (selection.insertion_point != before_selection.insertion_point ||
+				selection.selection_start != before_selection.selection_start || selection.selection_end != before_selection.selection_end)
+				this->document.EndTextEdit();
+			before_selection = selection;
 			this->document.SetTextSelection(before_selection);
 		}
 	});
@@ -265,6 +302,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   // Native menus are non-activating. Their character phase must not
 			   // leak into the text control that retained the owner's focus.
 			   auto *popup = GetOwnedPopup(this->window);
+			   if (suppress_always_char) {
+				   suppress_always_char = false;
+				   args.handled = true;
+			   }
 			   if (CommandsBlocked() || (popup && !IsFocusedComboPopup(this->window, popup)))
 				   args.handled = true;
 		   });
@@ -301,8 +342,8 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 
 	// Keep each command pair on its own row: the former 700+ px absolute row
 	// cannot fit beside the video, while these rows fit a roughly 560 px editor.
-	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 4, 1);
-	edit_table->SetRowOption(3, GuiCellOption::PercentageOption(1));
+	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 3, 1);
+	edit_table->SetRowOption(2, GuiCellOption::PercentageOption(1));
 	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 4);
 	timing->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	timing->SetColumnOption(0, GuiCellOption::MinSizeOption());
@@ -311,18 +352,13 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 	MoveEditorControl(start_editor, AddEditorCell(timing, 0, 1));
 	MoveEditorControl(time_labels[1], AddEditorCell(timing, 0, 2));
 	MoveEditorControl(end_editor, AddEditorCell(timing, 0, 3));
-	int row = 1;
-	for (auto const& actions : std::array{
-			 std::array{EditorAction::Apply, EditorAction::Discard},
-			 std::array{EditorAction::SnapStart, EditorAction::SnapEnd}}) {
-		auto *command_row = MakeEditorTable(AddEditorCell(edit_table, row++, 0), 1, 2);
-		command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-		command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
-		for (int column = 0; column < 2; ++column)
-			MoveEditorControl(GetButton(actions[column]), AddEditorCell(command_row, 0, column));
-	}
+	auto *command_row = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 2);
+	command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
+	MoveEditorControl(GetButton(EditorAction::SnapStart), AddEditorCell(command_row, 0, 0));
+	MoveEditorControl(GetButton(EditorAction::SnapEnd), AddEditorCell(command_row, 0, 1));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
-	MoveEditorControl(editor, AddEditorCell(edit_table, 3, 0));
+	MoveEditorControl(editor, AddEditorCell(edit_table, 2, 0));
 }
 
 EditorWindow::~EditorWindow() {
@@ -349,12 +385,14 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 void EditorWindow::RefreshState() {
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
+	bool const invalid_timing = HasUncommittableInput();
+	bool const incomplete_body = InspectBodyText(editor->GetText()) != BodyTextState::Ready;
 	GetButton(EditorAction::Open)->SetEnabled(!loading);
 	GetButton(EditorAction::New)->SetEnabled(!loading);
-	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !draft && document.ActiveLine());
-	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !draft && document.ActiveLine());
-	GetButton(EditorAction::Delete)->SetEnabled(!loading && !draft && !document.SelectedRows().empty());
-	bool const row_operations = loaded && !loading && !draft;
+	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
+	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
+	GetButton(EditorAction::Delete)->SetEnabled(!loading && !invalid_timing && !document.SelectedRows().empty());
+	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
 	rows_menu->SetEnabled(row_operations);
 	if (!row_operations)
@@ -379,28 +417,30 @@ void EditorWindow::RefreshState() {
 	}
 	GetButton(EditorAction::Save)->SetEnabled(loaded && !loading);
 	GetButton(EditorAction::SaveAs)->SetEnabled(loaded && !loading);
-	GetButton(EditorAction::Apply)->SetEnabled(draft && !loading);
-	GetButton(EditorAction::Discard)->SetEnabled(draft && !loading);
-	GetButton(EditorAction::Undo)->SetEnabled(!loading && !draft && document.CanUndo());
-	GetButton(EditorAction::Redo)->SetEnabled(!loading && !draft && document.CanRedo());
+	GetButton(EditorAction::Apply)->SetEnabled(timing_draft && !loading);
+	GetButton(EditorAction::Discard)->SetEnabled(timing_draft && !loading);
+	GetButton(EditorAction::Undo)->SetEnabled(!loading && document.CanUndo());
+	GetButton(EditorAction::Redo)->SetEnabled(!loading && document.CanRedo());
 	GetButton(EditorAction::CancelLoad)->SetEnabled(loading && !cancel_requested);
-	grid->SetEnabled(!loading && !draft);
+	grid->SetEnabled(!loading && !invalid_timing);
 	editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
 	auto name = document.Path().empty() ? vl::WString(loaded ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
-	window.SetText(L"AegisubGac | " + name + ((draft || document.IsModified()) ? L" *" : L""));
+	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 	if (loading)
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
-	else if (draft)
-		status->SetText(L"Unapplied draft: Apply or Discard before navigating, editing rows, running tools, or using Undo/Redo.");
+	else if (incomplete_body)
+		status->SetText(L"Waiting for complete Unicode text; the subtitle document has not changed.");
+	else if (timing_draft)
+		status->SetText(L"Audio timing is staged. Commit timing or press Enter in a time field; changing rows resets it.");
 	else
-		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply. Undo/Redo use document history.");
+		status->SetText(activity.Length() ? activity : L"Body edits are live. Audio timing uses Commit; Undo/Redo use document history.");
 	auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
 														   : loaded                              ? L" | Saved"
 																								 : L" | No document";
-	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + save_state + (draft ? L" + draft" : L""));
+	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + save_state + (timing_draft ? L" + timing draft" : L""));
 	if (timing_state_changed)
 		timing_state_changed();
 }
@@ -434,19 +474,58 @@ void EditorWindow::LoadEditor() {
 	auto const *line = document.ActiveLine();
 	start_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)) : vl::WString{});
 	end_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)) : vl::WString{});
-	draft = false;
 	timing_draft = false;
+	audio_timing_drafts.clear();
+	audio_drag_originals.clear();
+	document.EndTimingEdit();
 	before_selection = document.TextSelection();
 	RestoreTextSelection(before_selection);
 }
 
-void EditorWindow::UpdateDraft() {
+void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
 	if (updating_editor)
 		return;
+	if (clear_audio_ranges) {
+		audio_timing_drafts.clear();
+		audio_drag_originals.clear();
+		document.EndTimingEdit();
+	}
 	auto const *line = document.ActiveLine();
 	timing_draft = line && (ToUtf8(start_editor->GetText()) != AssCompat::FormatTime(line->Start.GetMillisecond(), true) ||
 							ToUtf8(end_editor->GetText()) != AssCompat::FormatTime(line->End.GetMillisecond(), true));
-	draft = timing_draft || ToUtf8(editor->GetText()) != document.ActiveText();
+	timing_draft = timing_draft || !audio_timing_drafts.empty();
+	activity = {};
+	RefreshState();
+}
+
+bool EditorWindow::HasUncommittableInput() const {
+	return (timing_draft && !GetTimingRange()) || InspectBodyText(editor->GetText()) != BodyTextState::Ready;
+}
+
+void EditorWindow::UpdateBody() {
+	if (updating_editor || loader.IsLoading())
+		return;
+	auto const text = editor->GetText();
+	auto const state = InspectBodyText(text);
+	if (state == BodyTextState::Invalid)
+		throw agi::InvalidInputException("Subtitle text must contain valid Unicode without NUL characters");
+	if (state == BodyTextState::PendingSurrogate) {
+		// Windows delivers a supplementary character as two native Char events.
+		// Preserve the pre-pair bookmark and complete document until its low
+		// surrogate arrives; never round-trip the half-pair through UTF-8.
+		RefreshState();
+		return;
+	}
+	auto const selection = CaptureTextSelection();
+	if (document.UpdateText(ToUtf8(text), before_selection, selection)) {
+		// TextChanged is inside GacUI's native edit transaction. Reloading text
+		// here invalidates its composition/caret/undo bookkeeping. Refresh only
+		// the grid projection and leave the control's physical newlines intact.
+		refreshing_rows = true;
+		auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+		grid->RefreshRows(false);
+	}
+	before_selection = selection;
 	activity = {};
 	RefreshState();
 }
@@ -458,14 +537,14 @@ void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<Display
 
 void EditorWindow::RefreshVideoState() {
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
-	bool enabled = !loader.IsLoading() && !draft && !document.SelectedRows().empty() &&
+	bool enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
 				   frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
 	GetButton(EditorAction::SnapStart)->SetEnabled(enabled);
 	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled);
 }
 
 bool EditorWindow::SnapTiming(bool set_start) {
-	if (loader.IsLoading() || draft)
+	if (loader.IsLoading() || HasUncommittableInput())
 		return false;
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	if (!frame || !frame->timecodes)
@@ -491,19 +570,72 @@ void EditorWindow::RefreshRows(bool ensure_active_visible) {
 	RefreshState();
 }
 
-bool EditorWindow::ApplyDraft() {
-	if (!draft)
+bool EditorWindow::ApplyDraft(bool coalesce) {
+	if (!timing_draft)
 		return false;
-	std::optional<std::pair<std::int64_t, std::int64_t>> timing;
-	if (timing_draft)
-		timing = {ParseEditorTime(start_editor->GetText()), ParseEditorTime(end_editor->GetText())};
-	auto changed = document.ApplyEdit(ToUtf8(editor->GetText()), before_selection, CaptureTextSelection(), timing);
-	RefreshRows(false);
+	auto const selection = CaptureTextSelection();
+	document.SetTextSelection(selection);
+	bool changed;
+	if (audio_timing_drafts.empty())
+		changed = document.ApplyTiming(ParseEditorTime(start_editor->GetText()), ParseEditorTime(end_editor->GetText()));
+	else {
+		std::vector<SubtitleTimingEdit> edits;
+		edits.reserve(audio_timing_drafts.size());
+		for (auto const& [row, range] : audio_timing_drafts)
+			edits.push_back({.row = row, .start_ms = range.first, .end_ms = range.second});
+		changed = document.ApplyTiming(edits, coalesce);
+	}
+	// Do not reload the body: that would destroy the live multiline/IME editor.
+	updating_editor = true;
+	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+	auto const *line = document.ActiveLine();
+	start_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)));
+	end_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)));
+	timing_draft = false;
+	audio_timing_drafts.clear();
+	refreshing_rows = true;
+	auto reset_rows = agi::make_scope_exit([&] { refreshing_rows = false; });
+	grid->RefreshRows(false);
+	RefreshState();
 	return changed;
 }
 
 bool EditorWindow::ApplyText() {
-	return !loader.IsLoading() && ApplyDraft();
+	return CommitTiming();
+}
+
+bool EditorWindow::CommitTiming(bool next_line, bool coalesce) {
+	if (loader.IsLoading() || !document.ActiveLine())
+		return false;
+	auto const changed = ApplyDraft(coalesce);
+	if (!coalesce) {
+		document.EndTimingEdit();
+		audio_drag_originals.clear();
+	}
+	if (next_line)
+		return NavigateTiming(1, false, true) || changed;
+	return changed;
+}
+
+bool EditorWindow::NavigateTiming(int direction, bool reset_default, bool create) {
+	if (loader.IsLoading() || HasUncommittableInput() || !document.ActiveLine() || direction == 0)
+		return false;
+	auto const old_end = GetTimingRange().value_or(std::pair<std::int64_t, std::int64_t>{0, document.ActiveLine()->End.GetMillisecond()}).second;
+	int const target = document.ActiveRow() + (direction > 0 ? 1 : -1);
+	if (target < 0)
+		return false;
+	if (target >= document.RowCount()) {
+		if ((!reset_default && !create) || !document.InsertLine(false))
+			return false;
+	}
+	else
+		document.SelectKeyboard(target);
+	RefreshRows(true);
+	if (reset_default || (create && document.ActiveLine()->End.GetMillisecond() == 0)) {
+		auto const end = std::min<std::int64_t>(std::numeric_limits<int>::max(), old_end + config::GetIntOptionOrDefault("Timing/Default Duration", 3000));
+		SetTimingDraft(old_end, end);
+	}
+	return true;
 }
 
 bool EditorWindow::SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms) {
@@ -521,8 +653,99 @@ bool EditorWindow::SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms) {
 	return true;
 }
 
+std::optional<std::pair<std::int64_t, std::int64_t>> EditorWindow::GetTimingRange(int row) const {
+	if (row == document.ActiveRow() || (timing_draft && audio_timing_drafts.empty() && std::ranges::binary_search(document.SelectedRows(), row)))
+		return GetTimingRange();
+	auto found = audio_timing_drafts.find(row);
+	if (found != audio_timing_drafts.end())
+		return found->second;
+	return document.TimingRange(row);
+}
+
+bool EditorWindow::SetAudioTimingDraft(AudioTimingEdit const& edit, std::vector<int> const& displayed_rows) {
+	if (loader.IsLoading() || !document.ActiveLine() || HasUncommittableInput())
+		return false;
+	// A row/document reset retires the original endpoints. Late move/finish
+	// callbacks from its native capture must not target the replacement row.
+	if (!edit.begin && audio_drag_originals.empty())
+		return false;
+	if (edit.begin) {
+		document.EndTimingEdit();
+		audio_drag_originals.clear();
+		auto add = [&](int row) {
+			if (auto range = GetTimingRange(row))
+				audio_drag_originals.emplace(row, *range);
+		};
+		add(document.ActiveRow());
+		for (int row : document.SelectedRows())
+			add(row);
+		for (int row : displayed_rows)
+			add(row);
+		// Preserve staged field edits on rows not grabbed by this gesture.
+		for (auto const& [row, range] : audio_drag_originals)
+			if (range != document.TimingRange(row))
+				audio_timing_drafts[row] = range;
+	}
+	auto const original_marker = edit.kind == AudioTimingEditKind::End ? edit.original_end : edit.original_start;
+	for (auto const& [row, original] : audio_drag_originals) {
+		bool const active = row == document.ActiveRow();
+		bool const selected = std::ranges::binary_search(document.SelectedRows(), row);
+		bool start = active || (edit.selected && selected);
+		bool end = start;
+		if (edit.coincident) {
+			start = original.first == original_marker;
+			end = original.second == original_marker;
+		}
+		else if (edit.kind == AudioTimingEditKind::Start)
+			end = false;
+		else if (edit.kind == AudioTimingEditKind::End)
+			start = false;
+		if (!start && !end)
+			continue;
+		auto range = original;
+		if (edit.kind == AudioTimingEditKind::Translate) {
+			auto const delta = edit.start - edit.original_start;
+			range.first += delta;
+			range.second += delta;
+		}
+		else if (edit.kind == AudioTimingEditKind::Range) {
+			range = {edit.start, edit.end};
+		}
+		else {
+			if (start)
+				range.first = edit.target_ms;
+			if (end)
+				range.second = edit.target_ms;
+		}
+		range.first = std::clamp<std::int64_t>(range.first, 0, std::numeric_limits<int>::max());
+		range.second = std::clamp<std::int64_t>(range.second, 0, std::numeric_limits<int>::max());
+		if (range.first > range.second)
+			std::swap(range.first, range.second);
+		if (range == document.TimingRange(row))
+			audio_timing_drafts.erase(row);
+		else
+			audio_timing_drafts[row] = range;
+	}
+	auto const active = audio_timing_drafts.find(document.ActiveRow());
+	auto const range = active == audio_timing_drafts.end() ? *document.TimingRange(document.ActiveRow()) : active->second;
+	{
+		updating_editor = true;
+		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+		start_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(range.first), true)));
+		end_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(range.second), true)));
+	}
+	UpdateDraft(false);
+	if (config::GetBoolOptionOrDefault("Audio/Auto/Commit", false))
+		CommitTiming(false, true);
+	if (edit.finish) {
+		audio_drag_originals.clear();
+		document.EndTimingEdit();
+	}
+	return true;
+}
+
 std::optional<std::pair<std::int64_t, std::int64_t>> EditorWindow::GetTimingRange() const {
-	if (loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty())
+	if (loader.IsLoading() || !document.ActiveLine())
 		return std::nullopt;
 	try {
 		auto first = ParseEditorTime(start_editor->GetText());
@@ -542,24 +765,38 @@ void EditorWindow::SetTimingStateChangedCallback(std::function<void()> callback)
 		timing_state_changed();
 }
 
-void EditorWindow::DiscardDraft() {
+void EditorWindow::DiscardTiming() {
 	if (loader.IsLoading())
 		return;
-	LoadEditor();
+	updating_editor = true;
+	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+	auto const *line = document.ActiveLine();
+	start_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)) : vl::WString{});
+	end_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)) : vl::WString{});
+	timing_draft = false;
+	audio_timing_drafts.clear();
+	audio_drag_originals.clear();
+	document.EndTimingEdit();
 	RefreshState();
 }
 
+void EditorWindow::DiscardDraft() {
+	DiscardTiming();
+}
+
 void EditorWindow::Undo() {
-	if (!loader.IsLoading() && !draft && document.Undo())
+	if (!loader.IsLoading() && document.Undo())
 		RefreshRows(true);
 }
 
 void EditorWindow::Redo() {
-	if (!loader.IsLoading() && !draft && document.Redo())
+	if (!loader.IsLoading() && document.Redo())
 		RefreshRows(true);
 }
 
 bool EditorWindow::SaveDocument(bool save_as) {
+	if (InspectBodyText(editor->GetText()) != BodyTextState::Ready)
+		throw agi::InvalidInputException("Complete or correct the Unicode body text before saving");
 	if (!document.HasDocument())
 		return false;
 	if (save_as || !document.CanSave()) {
@@ -592,10 +829,10 @@ bool EditorWindow::Save(bool save_as) {
 }
 
 bool EditorWindow::ConfirmDiscardChanges(bool allow_save_while_loading) {
-	if (!draft && !document.IsModified())
+	if (!timing_draft && !document.IsModified() && InspectBodyText(editor->GetText()) == BodyTextState::Ready)
 		return true;
 	auto answer = interactions->Request({.title = "Unsaved subtitle changes",
-										 .message = "Save your subtitle changes, including unapplied text and timing?\nYes: Save. No: Discard. Cancel: Keep editing.",
+										 .message = "Save your subtitle changes, including pending audio timing?\nYes: Save. No: Discard. Cancel: Keep editing.",
 										 .buttons = agi::InteractionButtons::YesNoCancel,
 										 .icon = agi::InteractionIcon::Warning});
 	if (answer == agi::InteractionResult::Yes)
@@ -614,7 +851,7 @@ bool EditorWindow::New() {
 }
 
 bool EditorWindow::InsertLine(bool before) {
-	if (loader.IsLoading() || draft || !document.InsertLine(before))
+	if (loader.IsLoading() || HasUncommittableInput() || !document.InsertLine(before))
 		return false;
 	activity = before ? L"Inserted a line before the active line." : L"Inserted a line after the active line.";
 	RefreshRows(true);
@@ -622,7 +859,7 @@ bool EditorWindow::InsertLine(bool before) {
 }
 
 bool EditorWindow::DeleteSelectedLines() {
-	if (loader.IsLoading() || draft || !document.DeleteSelectedLines())
+	if (loader.IsLoading() || HasUncommittableInput() || !document.DeleteSelectedLines())
 		return false;
 	activity = L"Deleted selected lines. Undo restores the lines and selection.";
 	RefreshRows(true);
@@ -630,7 +867,7 @@ bool EditorWindow::DeleteSelectedLines() {
 }
 
 bool EditorWindow::DuplicateSelectedLines() {
-	if (loader.IsLoading() || draft || !document.DuplicateSelectedLines())
+	if (loader.IsLoading() || HasUncommittableInput() || !document.DuplicateSelectedLines())
 		return false;
 	activity = L"Duplicated selected lines. Undo restores the previous selection.";
 	RefreshRows(true);
@@ -638,7 +875,7 @@ bool EditorWindow::DuplicateSelectedLines() {
 }
 
 bool EditorWindow::CopyLines() {
-	if (loader.IsLoading() || draft || document.SelectedRows().empty())
+	if (loader.IsLoading() || HasUncommittableInput() || document.SelectedRows().empty())
 		return false;
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	clipboard->Write(document.CopySelectedLines(frame && frame->timecodes ? *frame->timecodes : agi::vfr::Framerate{}));
@@ -648,14 +885,14 @@ bool EditorWindow::CopyLines() {
 }
 
 bool EditorWindow::CutLines() {
-	if (loader.IsLoading() || draft || document.SelectedRows().empty())
+	if (loader.IsLoading() || HasUncommittableInput() || document.SelectedRows().empty())
 		return false;
 	auto revision = document.Revision();
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	clipboard->Write(document.CopySelectedLines(frame && frame->timecodes ? *frame->timecodes : agi::vfr::Framerate{}));
 	// Native clipboard calls may dispatch messages. Never delete a newer
 	// selection/document if the captured copy intent lost its authority.
-	if (document.Revision() != revision || loader.IsLoading() || draft)
+	if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
 		throw agi::InvalidInputException("Subtitle state changed while copying; no rows were cut");
 	if (!document.DeleteSelectedLines())
 		return false;
@@ -665,11 +902,11 @@ bool EditorWindow::CutLines() {
 }
 
 bool EditorWindow::PasteLines() {
-	if (loader.IsLoading() || draft || !document.HasDocument())
+	if (loader.IsLoading() || HasUncommittableInput() || !document.HasDocument())
 		return false;
 	auto revision = document.Revision();
 	auto data = clipboard->Read();
-	if (document.Revision() != revision || loader.IsLoading() || draft)
+	if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
 		throw agi::InvalidInputException("Subtitle state changed while reading the clipboard; no rows were pasted");
 	if (!document.PasteLines(data))
 		return false;
@@ -679,12 +916,12 @@ bool EditorWindow::PasteLines() {
 }
 
 bool EditorWindow::PasteOverLines() {
-	if (loader.IsLoading() || draft || document.SelectedRows().empty() ||
+	if (loader.IsLoading() || HasUncommittableInput() || document.SelectedRows().empty() ||
 		(paste_over_dialog && paste_over_dialog->IsOpen()))
 		return false;
 	auto const revision = document.Revision();
 	auto require_intent = [this, revision] {
-		if (document.Revision() != revision || loader.IsLoading() || draft)
+		if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
 			throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
 	};
 	auto data = clipboard->Read();
@@ -709,7 +946,7 @@ bool EditorWindow::PasteOverLines() {
 															  if (weak.expired() || !fields)
 																  return;
 															  RunAction([&] {
-																  if (document.Revision() != revision || loader.IsLoading() || draft)
+																  if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
 																	  throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
 																  bool const changed = document.PasteOverLines(data, *fields);
 																  OPT_SET("Tool/Paste Lines Over/Fields")->SetListBool(*fields);
@@ -726,7 +963,7 @@ bool EditorWindow::PasteOverLines() {
 }
 
 bool EditorWindow::MoveSelectedLines(bool up) {
-	if (loader.IsLoading() || draft || !document.MoveSelectedLines(up))
+	if (loader.IsLoading() || HasUncommittableInput() || !document.MoveSelectedLines(up))
 		return false;
 	activity = up ? L"Moved selected lines up." : L"Moved selected lines down.";
 	RefreshRows(true);
@@ -734,7 +971,7 @@ bool EditorWindow::MoveSelectedLines(bool up) {
 }
 
 bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
-	if (loader.IsLoading() || draft || !document.SortLines(key, selected_only))
+	if (loader.IsLoading() || HasUncommittableInput() || !document.SortLines(key, selected_only))
 		return false;
 	activity = selected_only ? L"Sorted each selected block; unselected lines stay in place." : L"Sorted all lines.";
 	RefreshRows(true);
@@ -742,7 +979,7 @@ bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
 }
 
 bool EditorWindow::CheckFonts() {
-	if (!activation.IsActive() || !window.GetEnabled() || loader.IsLoading() || draft || !document.HasDocument())
+	if (!activation.IsActive() || !window.GetEnabled() || loader.IsLoading() || HasUncommittableInput() || !document.HasDocument())
 		return false;
 	// Core font resolution may be slow. It receives only a detached snapshot;
 	// the worker never borrows the live document, selection, editor or history.
@@ -784,7 +1021,7 @@ void EditorWindow::Open() {
 			}
 			else {
 				document.Adopt(std::move(*result.document));
-				activity = L"Loaded. Edit current text, then Apply.";
+				activity = L"Loaded. Body edits are written to the document immediately.";
 				grid->RefreshDocument();
 			}
 			RefreshState();
@@ -841,6 +1078,7 @@ void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context
 }
 
 bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
+	suppress_always_char = false;
 	if (CommandsBlocked())
 		return true;
 	if (auto *popup = GetOwnedPopup(window)) {
@@ -853,8 +1091,18 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		// Combo dropdowns also use GuiMenu; retain their own native navigation.
 		return !IsFocusedComboPopup(window, popup) || !PreserveControlInput(window, info);
 	}
+	// The opt-in global timing map precedes printable text preservation. IME
+	// process/packet keys have no chord; AltGr and OS chords always stay native.
+	if (info.osSuper || (info.ctrl && info.alt))
+		return false;
+	auto chord = KeyChord(info);
+	if (chord.empty())
+		return false;
+	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
+	auto command = always ? hotkeys->ScanExact("Always", chord) : std::string{};
+	bool const explicit_always = !command.empty();
 	auto const focus = GetKeyboardFocus(window, grid);
-	if (focus == KeyboardFocus::Text && PreserveTextInput(info))
+	if (!explicit_always && focus == KeyboardFocus::Text && PreserveTextInput(info))
 		return false;
 	std::string context = focus == KeyboardFocus::Text ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
 																											: "Default";
@@ -862,23 +1110,26 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		auto media_context = workspace_key_context ? workspace_key_context() : std::string{};
 		if (!media_context.empty())
 			context = std::move(media_context);
-		else if (PreserveControlInput(window, info))
+		else if (!explicit_always && PreserveControlInput(window, info))
 			return false;
 	}
-	auto chord = KeyChord(info);
-	if (chord.empty())
-		return false;
-	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
-	auto command = hotkeys->Scan(context, chord, always);
-	// Host-only defaults never replace an explicit shared/unsupported match,
-	// nor get merged into an authoritative user map that omitted this context.
+	if (command.empty())
+		command = hotkeys->Scan(context, chord, false);
+	// Host-only defaults never replace an explicit shared/unsupported match.
 	if (command.empty())
 		command = hotkeys->ScanExact("GacUI", chord);
 	auto found = commands.find(command);
+	bool handled;
 	if (found == commands.end())
-		return workspace_command && workspace_command(command, info.autoRepeatKeyDown);
-	if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid))
-		return true;
-	return ExecuteCommand(command);
+		handled = workspace_command && workspace_command(command, info.autoRepeatKeyDown);
+	else if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid))
+		handled = true;
+	else
+		handled = ExecuteCommand(command);
+	// GacUI dispatches native Char independently of the consumed KeyDown.
+	// Suppress only the printable phase of a recognized Always command.
+	suppress_always_char = handled && explicit_always && !info.ctrl && !info.alt &&
+						   (chord.size() == 1 || chord == "Space" || chord.starts_with("KP_"));
+	return handled;
 }
 }

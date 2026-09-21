@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_timing_edit.h"
 #include "subtitle_document.h"
 #include "ui_dispatch.h"
 
@@ -107,10 +108,12 @@ class EditorWindow {
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
 	bool updating_editor = false;
-	bool draft = false;
 	bool timing_draft = false;
+	std::map<int, std::pair<std::int64_t, std::int64_t>> audio_timing_drafts;
+	std::map<int, std::pair<std::int64_t, std::int64_t>> audio_drag_originals;
 	bool refreshing_rows = false;
 	bool cancel_requested = false;
+	bool suppress_always_char = false;
 	vl::WString activity;
 
 	template <typename Event, typename Callback>
@@ -122,14 +125,16 @@ class EditorWindow {
 	void RunAction(std::function<void()> const& action);
 	void RefreshState();
 	void LoadEditor();
-	void UpdateDraft();
+	void UpdateDraft(bool clear_audio_ranges = true);
+	void UpdateBody();
+	bool HasUncommittableInput() const;
 	void SelectionChanged();
 	void RefreshRows(bool ensure_active_visible);
 	SubtitleTextSelection CaptureTextSelection() const;
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
 	bool SaveDocument(bool save_as);
-	bool ApplyDraft();
+	bool ApplyDraft(bool coalesce = false);
 	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,
 					 std::function<void()> action, bool grid_only = false);
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
@@ -152,7 +157,7 @@ class EditorWindow {
 
 	void Open();
 	bool New();
-	// Structural edits require an applied/discarded draft; never decide for the user.
+	// Body edits are already live; structural edits reset uncommitted audio timing.
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
@@ -167,11 +172,16 @@ class EditorWindow {
 	// Inspect a detached snapshot; no subtitle mutation or font collection.
 	bool CheckFonts();
 	bool Save(bool save_as = false);
-	// Apply the active text and selected-row timing drafts as one history step.
+	// Compatibility command for committing only the audio timing draft.
 	bool ApplyText();
-	// Stage a waveform selection without replacing the body draft or its caret.
-	// Only the existing Apply operation writes this timing into shared history.
+	bool CommitTiming(bool next_line = false, bool coalesce = false);
+	void DiscardTiming();
+	bool NavigateTiming(int direction, bool reset_default = false, bool create = false);
+	// Stage audio timing without changing the committed body or its caret.
+	// CommitTiming (or audio auto-commit) writes it into shared history.
 	bool SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms);
+	bool SetAudioTimingDraft(AudioTimingEdit const& edit, std::vector<int> const& displayed_rows = {});
+	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange(int row) const;
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange() const;
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
@@ -191,7 +201,8 @@ class EditorWindow {
 							  std::function<bool(std::string const&, bool)> execute);
 	[[nodiscard]] bool CommandsBlocked() const;
 
-	[[nodiscard]] bool HasDraft() const { return draft; }
+	[[nodiscard]] std::shared_ptr<agi::hotkey::Hotkey> GetHotkeys() const { return hotkeys; }
+	[[nodiscard]] bool HasDraft() const { return timing_draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRowsMenuButton() const { return rows_menu; }

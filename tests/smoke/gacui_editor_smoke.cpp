@@ -322,6 +322,31 @@ class EditorSmoke {
 		document.Load("empty.ass");
 		Require(!document.ApplyText("Do not synthesize a line") && document.RowCount() == 0 && !document.IsModified() && !document.CanUndo(),
 				"Applying text to an empty document synthesized an event or history");
+		Require(!document.UpdateText("Do not synthesize a line", {}, {}), "Live text synthesized a row in an empty document");
+		document.Load("model.ass");
+		document.SelectMouse(1, {.ctrl = true});
+		auto before = document.QueryRows(0, 2);
+		Require(document.UpdateText("Live", {}, {.insertion_point = 4, .selection_start = 4, .selection_end = 4}) &&
+					document.UpdateText("Live text", {.insertion_point = 4, .selection_start = 4, .selection_end = 4}, {.insertion_point = 9, .selection_start = 9, .selection_end = 9}),
+				"Live model editing ignored changed text");
+		auto rows = document.QueryRows(0, 2).rows;
+		Require(rows[0].text == "Live text" && rows[1].text == "Live text", "Live body did not update every selected row");
+		Require(document.Undo() && document.QueryRows(0, 2).rows[0].text == before.rows[0].text && document.QueryRows(0, 2).rows[1].text == before.rows[1].text && !document.CanUndo(), "Selected-row typing did not coalesce into one reversible transaction");
+		Require(document.Redo() && document.ActiveText() == "Live text", "Selected-row live text Redo lost the body");
+		document.SelectMouse(0);
+		Require(document.UpdateText("Separate row edit", {}, {}) && document.Undo() && document.ActiveText() == "Live text", "Changing row selection failed to split live history transactions");
+		SubtitleDocument saved_history;
+		saved_history.Load("model.ass");
+		saved_history.UpdateText("Saved typing", {}, {});
+		saved_history.UpdateText("Saved typing run", {}, {});
+		saved_history.SaveAs("live-saved.ass");
+		saved_history.UpdateText("Unsaved next run", {}, {});
+		Require(saved_history.Undo() && saved_history.ActiveText() == "Saved typing run" && !saved_history.IsModified(), "Undo after saving an amended typing run lost the clean checkpoint");
+		auto const valid_range = saved_history.TimingRange(0);
+		auto const valid_revision = saved_history.Revision();
+		RequireFailure([&] { saved_history.ApplyTiming(std::vector<aegisub::gacui::SubtitleTimingEdit>{{.row = 0, .start_ms = 300, .end_ms = 700}, {.row = 99, .start_ms = 0, .end_ms = 1}}); }, "Batch timing accepted an absent row");
+		RequireFailure([&] { saved_history.ApplyTiming(std::vector<aegisub::gacui::SubtitleTimingEdit>{{.row = 0, .start_ms = 300, .end_ms = 700}, {.row = 0, .start_ms = 0, .end_ms = 1}}); }, "Batch timing accepted a duplicate row");
+		Require(saved_history.TimingRange(0) == valid_range && saved_history.Revision() == valid_revision && !saved_history.IsModified(), "Invalid timing batch partially mutated content/history");
 		Pass("ModelNormalizesLineBreaksWithoutEditingEmptyDocuments");
 	}
 
@@ -366,12 +391,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		button->Clicked.Execute(event);
 	}
 
-	void SetDraft(std::string const& text) {
+	void SetBody(std::string const& text) {
 		auto *text_box = editor->GetTextEditor();
 		Require(text_box->GetEnabled(), "The text editor was disabled before a draft edit");
 		text_box->SelectAll();
 		text_box->SetSelectionText(ToGac(text));
-		Require(editor->HasDraft() && FromGac(text_box->GetText()) == text, "The real text control lost its draft");
+		Require(!editor->HasDraft() && ui_document.ActiveText() == text && FromGac(text_box->GetText()) == text, "The real text control did not publish its live body");
 		Require(!text_box->CanUndo() && !text_box->CanRedo(), "The native text box retained a second undo authority");
 	}
 
@@ -449,8 +474,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Clicking the realized middle row did not update the current-text editor");
 		auto viewport = grid->GetViewPosition();
 		Require(viewport.y > 0, "The viewport preservation check did not start scrolled");
-		SetDraft("Updated visible row 😀");
-		Click(EditorAction::Apply);
+		SetBody("Updated visible row 😀");
 		auto *row = grid->GetArranger()->GetVisibleStyle(100);
 		Require(grid->GetViewPosition() == viewport && row != nullptr && HasRenderedLabel(row, "Updated visible row 😀") && ui_document.SelectedRows() == std::vector<int>{100},
 				"Apply lost the scrolled viewport, selection, or actual native cell text");
@@ -483,13 +507,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		text_box->SetSelectionText(L"✨🌟");
 		auto edited = original;
 		edited.replace(edited.find("🌏"), std::string("🌏").size(), "✨🌟");
-		Require(editor->HasDraft() && FromGac(text_box->GetText()) == edited && ui_document.ActiveText() == original && !ui_document.CanUndo() && !ui_document.IsModified(),
-				"Typing changed the document before Apply or corrupted a non-BMP draft edit");
+		Require(!editor->HasDraft() && FromGac(text_box->GetText()) == edited && ui_document.ActiveText() == edited && ui_document.CanUndo() && ui_document.IsModified(),
+				"Typing failed to publish the complete non-BMP edit into shared history");
 		Require(!text_box->CanUndo() && !text_box->CanRedo() && !text_box->Undo(),
 				"Native undo remained independently available for an unapplied draft");
-		Require(!editor->GetGrid()->GetEnabled() && !editor->GetButton(EditorAction::Undo)->GetEnabled() && editor->GetButton(EditorAction::Apply)->GetEnabled(),
-				"Draft state did not guard row navigation and shared undo");
-		Click(EditorAction::Apply);
+		Require(editor->GetGrid()->GetEnabled() && editor->GetButton(EditorAction::Undo)->GetEnabled() && !editor->GetButton(EditorAction::Apply)->GetVisible() && !editor->GetButton(EditorAction::Discard)->GetVisible(),
+				"Live editing blocked row navigation/history or exposed generic Apply/Discard");
 		Require(!editor->HasDraft() && ui_document.ActiveText() == edited && ui_document.IsModified(),
 				"Apply did not commit the complete draft through shared history");
 		RequireBookmark(ui_document, {.insertion_point = column + 3, .selection_start = column + 3, .selection_end = column + 3});
@@ -523,11 +546,11 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		text_box->SelectAll();
 		text_box->SetSelectionText(L"A🙂\r\nB🌏\nC");
 		text_box->SetCaret(TextPos(1, 3), TextPos(0, 1));
-		PreviewKey(VKEY::KEY_RETURN);
-		Require(ui_document.ActiveText() == R"(A🙂\NB🌏\NC)" && !editor->HasDraft(), "Ctrl+Enter did not normalize and commit the complete multiline draft");
+		Require(FromGac(text_box->GetText()) != ui_document.ActiveText(), "Live commit unnecessarily rewrote the multiline native editor");
+		Require(ui_document.ActiveText() == R"(A🙂\NB🌏\NC)" && !editor->HasDraft(), "Live editing did not normalize the complete multiline text in the document");
 		RequireBookmark(ui_document, {.insertion_point = 1, .selection_start = 1, .selection_end = 8});
-		Require(text_box->GetCaretBegin() == TextPos(0, 8) && text_box->GetCaretEnd() == TextPos(0, 1),
-				"Apply lost the direction or UTF-16 offsets of the reverse multiline selection");
+		Require(text_box->GetCaretBegin() == TextPos(1, 3) && text_box->GetCaretEnd() == TextPos(0, 1),
+				"Live editing lost the direction or physical rows of the reverse multiline selection");
 		PreviewKey(VKEY::KEY_Z);
 		Require(ui_document.ActiveText() == original && !ui_document.IsModified() && text_box->GetCaretBegin() == TextPos(0, 0) && text_box->GetCaretEnd() == TextPos(0, original_length),
 				"Ctrl+Z did not restore the clean pre-draft text and bookmark");
@@ -537,21 +560,155 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Click(EditorAction::Undo);
 		Require(ui_document.ActiveText() == original && !ui_document.IsModified() && ReadBytes(ui_document.Path()) == bytes,
 				"Multiline history or shortcuts wrote to disk without Save");
+		text_box->SetCaret(TextPos(0, original_length), TextPos(0, original_length));
+		text_box->SetSelectionText(L"a");
+		text_box->SetSelectionText(L"b");
+		text_box->SetSelectionText(L"中");
+		Require(ui_document.ActiveText() == original + "ab中" && !editor->HasDraft(), "Consecutive committed text events were not live");
+		PreviewKey(VKEY::KEY_Z);
+		Require(ui_document.ActiveText() == original && !ui_document.IsModified(), "A typing run required per-character Undo");
+		PreviewKey(VKEY::KEY_Y);
+		Require(ui_document.ActiveText() == original + "ab中", "Redo did not restore the complete typing run");
+		Click(EditorAction::Save);
+		text_box->SetSelectionText(L"d");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == original + "ab中" && !ui_document.IsModified(), "Typing amended through the saved history boundary");
+		// Return to a clean persisted baseline for the failure/close cases.
+		Click(EditorAction::Undo);
+		Click(EditorAction::Save);
+		Require(editor->SetTimingDraft(1700, 2200), "Could not stage independent audio timing");
+		auto const saved_body = ui_document.ActiveText();
+		auto const start = ui_document.ActiveLine()->Start.GetMillisecond();
+		auto const end = ui_document.ActiveLine()->End.GetMillisecond();
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot focus timing input for native Enter");
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(L"!KeyPress:Enter");
+		Require(!editor->HasDraft() && ui_document.ActiveText() == saved_body && ui_document.ActiveLine()->Start.GetMillisecond() == 1700 && ui_document.ActiveLine()->End.GetMillisecond() == 2200, "Enter in the time field did not commit only the staged timing");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == saved_body && ui_document.ActiveLine()->Start.GetMillisecond() == start && ui_document.ActiveLine()->End.GetMillisecond() == end && !ui_document.IsModified(), "Independent timing Undo lost the body or saved boundary");
+		Require(window->GetGraphicsHost()->SetFocus(text_box->GetFocusableComposition()), "Cannot focus the editor for native Unicode input");
+		text_box->SetCaret(TextPos(0, 1), TextPos(0, 4));
+		auto const before_pair = ui_document.TextSelection();
+		auto const before_revision = ui_document.Revision();
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		Require(ui_document.ActiveText() == saved_body && ui_document.Revision() == before_revision && !ui_document.IsModified() && errors.empty(), "A high-surrogate event truncated or committed the body before the low surrogate");
+		RequireBookmark(ui_document, before_pair);
+		auto const before_invalid_save = ReadBytes(ui_document.Path());
+		RequireFailure([&] { editor->Save(); }, "Saving an incomplete native surrogate silently persisted the old model");
+		Require(ReadBytes(ui_document.Path()) == before_invalid_save && !editor->InsertLine(false) && !editor->GetGrid()->GetEnabled(), "Incomplete Unicode input allowed destructive navigation or changed the saved file");
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xDE00)));
+		auto pair_body = saved_body;
+		pair_body.replace(1, 3, "😀");
+		Require(ui_document.ActiveText() == pair_body && ui_document.Revision() == before_revision + 1 && FromGac(text_box->GetText()) == pair_body && !editor->HasDraft() && errors.empty(), "Native surrogate-pair input did not commit the full Unicode body exactly once");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == saved_body && !ui_document.IsModified() && text_box->GetCaretBegin() == TextPos(0, 1) && text_box->GetCaretEnd() == TextPos(0, 4), "Unicode input Undo lost the pre-pair replacement selection");
+		Click(EditorAction::Redo);
+		Require(ui_document.ActiveText() == pair_body && text_box->GetCaretBegin() == TextPos(0, 3) && text_box->GetCaretEnd() == TextPos(0, 3), "Unicode input Redo lost the complete surrogate-pair caret");
+		Click(EditorAction::Undo);
 		Pass("EditorMultilineShortcutsRestoreReverseUtf16Bookmark");
 	}
 
+	void EditorAudioTimingGestures() {
+		using aegisub::gacui::AudioTimingEdit;
+		using aegisub::gacui::AudioTimingEditKind;
+		auto select = [&](int row, bool ctrl = false) {
+			auto *grid = editor->GetGrid();
+			GuiItemMouseEventArgs args(grid->GetBoundsComposition());
+			args.itemIndex = row;
+			args.left = true;
+			args.ctrl = ctrl;
+			grid->ItemLeftButtonDown.Execute(args);
+		};
+		select(1);
+		select(0, true);
+		auto const first = *ui_document.TimingRange(0);
+		auto const second = *ui_document.TimingRange(1);
+		auto const body = ui_document.ActiveText();
+		auto require_range = [&](int row, std::int64_t start, std::int64_t end) {
+			Require(editor->GetTimingRange(row) == std::pair{start, end}, "Audio gesture changed the wrong row or opposite boundary");
+		};
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Start, .original_start = first.first, .original_end = first.second, .target_ms = 1500, .begin = true}), "Active start gesture was rejected");
+		require_range(0, 1500, first.second);
+		require_range(1, second.first, second.second);
+		Require(ui_document.TimingRange(0) == first && !ui_document.IsModified() && editor->HasDraft(), "Audio gesture committed before the timing command");
+		Require(editor->CommitTiming() && ui_document.TimingRange(1) == second, "Active marker commit modified an unrelated selected row");
+		Click(EditorAction::Undo);
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::End, .original_start = first.first, .original_end = first.second, .target_ms = 7000, .selected = true, .begin = true}), "Selected end gesture was rejected");
+		require_range(0, first.first, 7000);
+		require_range(1, second.first, 7000);
+		Require(editor->CommitTiming(), "Selected endpoints were not committed atomically");
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(0) == first && ui_document.TimingRange(1) == second && !ui_document.IsModified(), "One Undo did not restore all selected endpoints");
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Translate, .original_start = first.first, .original_end = first.second, .start = first.first + 500, .end = first.second + 500, .selected = true, .begin = true}), "Selected translation was rejected");
+		require_range(0, first.first + 500, first.second + 500);
+		require_range(1, second.first + 500, second.second + 500);
+		editor->DiscardTiming();
+		Require(ui_document.ActiveText() == body && !ui_document.IsModified() && !editor->HasDraft(), "Cancelling audio timing changed live text or history");
+		// Give the inactive line a start coincident with the active end. Ctrl
+		// must move that physical marker, not the inactive line's other edge.
+		ui_document.ApplyTiming(std::vector<aegisub::gacui::SubtitleTimingEdit>{{.row = 1, .start_ms = first.second, .end_ms = second.second}});
+		editor->GetGrid()->RefreshRows(false);
+		select(0);
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::End, .original_start = first.first, .original_end = first.second, .target_ms = 4800, .coincident = true, .begin = true}, {1}), "Coincident endpoint gesture was rejected");
+		require_range(0, first.first, 4800);
+		require_range(1, 4800, second.second);
+		Require(editor->CommitTiming(), "Coincident active/inactive endpoints were not committed");
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(0) == first && ui_document.TimingRange(1) == std::pair{first.second, second.second}, "Coincident endpoint Undo was not one transaction");
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(1) == second && !ui_document.IsModified() && ui_document.ActiveText() == body, "Timing gesture checks did not restore the clean body baseline");
+		select(0);
+		Require(editor->CommitTiming(true) && ui_document.ActiveRow() == 1 && editor->GetTimingRange() == second && !editor->HasDraft(), "Commit-next reset an already timed next line");
+		Require(!editor->NavigateTiming(1) && ui_document.RowCount() == 2, "Plain next created a line at EOF");
+		Require(editor->NavigateTiming(-1) && editor->NavigateTiming(1, true) && editor->GetTimingRange() == std::pair{first.second, first.second + 3000} && editor->HasDraft() && ui_document.TimingRange(1) == second, "Default-next did not stage its distinct reset range");
+		editor->DiscardTiming();
+		Require(editor->CommitTiming(true) && ui_document.RowCount() == 3 && ui_document.ActiveRow() == 2 && ui_document.ActiveText().empty() && editor->GetTimingRange() == std::pair{second.second, second.second + 3000}, "Commit-next did not create a default line at EOF");
+		Click(EditorAction::Undo);
+		Require(ui_document.RowCount() == 2 && !ui_document.IsModified(), "Undo did not remove exactly the EOF-created line");
+		select(1);
+		Require(editor->NavigateTiming(1, true) && ui_document.RowCount() == 3 && editor->GetTimingRange() == std::pair{second.second, second.second + 3000}, "Default-next did not create a line at EOF");
+		Click(EditorAction::Undo);
+		ui_document.ApplyTiming(std::vector<aegisub::gacui::SubtitleTimingEdit>{{.row = 1, .start_ms = 0, .end_ms = 0}});
+		editor->GetGrid()->RefreshRows(false);
+		select(0);
+		Require(editor->NavigateTiming(1) && editor->GetTimingRange() == std::pair<std::int64_t, std::int64_t>{0, 0} && !editor->HasDraft(), "Plain next reset an untimed line");
+		Require(editor->NavigateTiming(-1), "Plain previous did not return to the active baseline");
+		Require(editor->CommitTiming(true) && ui_document.ActiveRow() == 1 && editor->GetTimingRange() == std::pair{first.second, first.second + 3000} && editor->HasDraft() && ui_document.TimingRange(1) == std::pair<std::int64_t, std::int64_t>{0, 0}, "Commit-next did not stage default timing for an untimed next line");
+		editor->DiscardTiming();
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(1) == second && !ui_document.IsModified(), "Next-mode tests did not restore the saved timing baseline");
+		select(0);
+		select(1);
+		select(0, true);
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Translate, .original_start = first.first, .original_end = first.second, .start = first.first + 100, .end = first.second + 100, .selected = true, .begin = true}) && editor->CommitTiming(false, true), "First automatic drag update did not commit");
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Translate, .original_start = first.first, .original_end = first.second, .start = first.first + 200, .end = first.second + 200, .selected = true}) && editor->CommitTiming(false, true), "Second automatic drag update did not commit");
+		Require(ui_document.TimingRange(0) == std::pair{first.first + 200, first.second + 200} && ui_document.TimingRange(1) == std::pair{second.first + 200, second.second + 200}, "Automatic translation compounded absolute deltas or lost selected offsets");
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Translate, .original_start = first.first, .original_end = first.second, .start = first.first + 200, .end = first.second + 200, .selected = true, .finish = true}), "Automatic gesture finish was rejected");
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(0) == first && ui_document.TimingRange(1) == second && !ui_document.IsModified(), "One Undo did not restore every update of the automatic gesture");
+		Click(EditorAction::Redo);
+		Require(ui_document.TimingRange(1) == std::pair{second.first + 200, second.second + 200}, "Automatic gesture Redo lost its final per-row endpoints");
+		Click(EditorAction::Undo);
+		select(0);
+		Require(editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Start, .original_start = first.first, .original_end = first.second, .target_ms = 1600, .begin = true}), "Could not begin the stale-capture timing check");
+		select(1);
+		auto const after_navigation = ui_document.Revision();
+		Require(!editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Start, .original_start = first.first, .original_end = first.second, .target_ms = 1800}) && !editor->SetAudioTimingDraft({.kind = AudioTimingEditKind::Start, .original_start = first.first, .original_end = first.second, .target_ms = 1800, .finish = true}) && ui_document.TimingRange(1) == second && ui_document.Revision() == after_navigation && !editor->HasDraft(), "Late native drag callbacks retimed a replacement active row");
+		select(0);
+		Pass("EditorAudioTimingGesturesPreserveSelectedAndCoincidentBoundaries");
+	}
+
 	void EditorDraftAndLoadGuards() {
-		SetDraft(LongText("Unapplied"));
+		SetBody(LongText("Live unsaved"));
+		editor->GetStartEditor()->SetText(L"invalid pending timing");
 		auto draft_text = FromGac(editor->GetTextEditor()->GetText());
 		auto committed_text = ui_document.ActiveText();
 		auto path = ui_document.Path();
 		auto revision = ui_document.Revision();
 		auto can_redo = ui_document.CanRedo();
 		auto bytes = ReadBytes(path);
-		PreviewKey(VKEY::KEY_Z);
-		PreviewKey(VKEY::KEY_Y);
 		auto assert_preserved = [&] {
-			Require(ui_document.Path() == path && ui_document.Revision() == revision && ui_document.ActiveText() == committed_text && !ui_document.IsModified() && ui_document.CanUndo() && ui_document.CanRedo() == can_redo && editor->HasDraft() && FromGac(editor->GetTextEditor()->GetText()) == draft_text && ReadBytes(path) == bytes,
+			Require(ui_document.Path() == path && ui_document.Revision() == revision && ui_document.ActiveText() == committed_text && ui_document.IsModified() && ui_document.CanUndo() && ui_document.CanRedo() == can_redo && editor->HasDraft() && FromGac(editor->GetTextEditor()->GetText()) == draft_text && ReadBytes(path) == bytes,
 					"An aborted open lost committed state, draft, history, path, or source bytes");
 		};
 
@@ -600,7 +757,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 	}
 
 	void EditorSaveAndCloseGuards() {
-		SetDraft("Saved before opening 🌏");
+		SetBody("Saved before opening 🌏");
 		dialogs->decisions.push_back(agi::InteractionResult::Yes);
 		Open("empty.ass");
 		Require(loader.IsLoading() && !ui_document.IsModified() && !editor->HasDraft() && ReadAssFileForCore("unicode.ass", "UTF-8").Events.front().Text.get() == "Saved before opening 🌏",
@@ -612,22 +769,20 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 		Open("ui-saved.ass");
 		PumpCompletion();
-		SetDraft("Close guard draft");
+		SetBody("Close guard draft");
 		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
-		Require(!ClosingEvent() && editor->HasDraft() && FromGac(editor->GetTextEditor()->GetText()) == "Close guard draft",
-				"Close Cancel dropped an unapplied draft");
+		Require(!ClosingEvent() && !editor->HasDraft() && ui_document.IsModified() && ui_document.ActiveText() == "Close guard draft" && FromGac(editor->GetTextEditor()->GetText()) == "Close guard draft",
+				"Close Cancel dropped the live unsaved body");
 		auto bytes = ReadBytes("ui-saved.ass");
 		dialogs->decisions.push_back(agi::InteractionResult::No);
 		Require(ClosingEvent() && ReadBytes("ui-saved.ass") == bytes, "Close Discard wrote the draft or blocked closing");
-		Click(EditorAction::Discard);
-		SetDraft("Close saved 😀");
+		SetBody("Close saved 😀");
 		dialogs->decisions.push_back(agi::InteractionResult::Yes);
 		Require(ClosingEvent() && !editor->HasDraft() && !ui_document.IsModified() && ReadAssFileForCore("ui-saved.ass", "UTF-8").Events.front().Text.get() == "Close saved 😀",
 				"Close Save did not persist the draft before allowing close");
 		Pass("EditorCloseSaveDiscardCancelUsesDirtyGuard");
 
-		SetDraft("Keep after failed close");
-		Click(EditorAction::Apply);
+		SetBody("Keep after failed close");
 		std::ofstream("ui-saved.ass", std::ios::binary) << "External bytes must survive\n";
 		auto path = ui_document.Path();
 		auto revision = ui_document.Revision();
@@ -678,6 +833,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorRefreshesRealizedCells();
 				EditorControlsRoundTrip();
 				EditorMultilineReverseBookmark();
+				EditorAudioTimingGestures();
 				EditorDraftAndLoadGuards();
 				EditorSaveAndCloseGuards();
 				completed = true;

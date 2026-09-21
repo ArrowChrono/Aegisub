@@ -343,22 +343,55 @@ class AudioSkiaView::Impl final {
 				style.background_color = style.spectrum_palette->colors.front();
 			frame.styles.push_back(std::move(style));
 		};
-		// This view has one Primary range. Partition it using the same exact
-		// origin as markers, rather than the legacy integer scroll origin.
-		if (view.range) {
-			auto const start = std::clamp(x(view.range->first), 0.f, frame.width);
-			auto const end = std::clamp(x(view.range->second), start, frame.width);
-			append_style(AudioStyle_Normal, 0.f, start);
-			append_style(AudioStyle_Primary, start, end);
-			append_style(AudioStyle_Normal, end, frame.width);
+		// Partition overlaps once, using wx's Normal < Inactive < Selected < Primary priority.
+		struct Boundary {
+			float x;
+			int style;
+			int delta;
+		};
+		std::vector<Boundary> boundaries{{.x = 0, .style = AudioStyle_Normal, .delta = 1},
+										 {.x = frame.width, .style = AudioStyle_Normal, .delta = -1}};
+		auto add_range = [&](WaveformRange range, int style) {
+			auto first = std::clamp(x(range.first), 0.f, frame.width);
+			auto last = std::clamp(x(range.second), first, frame.width);
+			if (last > first) {
+				boundaries.push_back({.x = first, .style = style, .delta = 1});
+				boundaries.push_back({.x = last, .style = style, .delta = -1});
+			}
+		};
+		for (auto const& context : view.context_ranges) {
+			add_range(context.range, context.selected ? AudioStyle_Selected : AudioStyle_Inactive);
+			auto const color = Argb(OPT_GET("Colour/Audio Display/Line Boundary Inactive Line")->GetColor());
+			frame.markers.push_back({.x = x(context.range.first), .color = color});
+			frame.markers.push_back({.x = x(context.range.second), .color = color});
 		}
-		else
-			append_style(AudioStyle_Normal, 0.f, frame.width);
+		if (view.range)
+			add_range(*view.range, AudioStyle_Primary);
+		std::ranges::sort(boundaries, [](auto const& a, auto const& b) { return a.x < b.x; });
+		std::array<int, AudioStyle_MAX> counts{};
+		float previous = 0;
+		for (auto const& boundary : boundaries) {
+			int style = AudioStyle_Primary;
+			while (style > AudioStyle_Normal && counts[style] == 0)
+				--style;
+			append_style(style, previous, boundary.x);
+			counts[boundary.style] += boundary.delta;
+			previous = boundary.x;
+		}
+
 		if (view.range) {
 			auto const width = static_cast<int>(std::clamp(std::round(marker_width * layout.scale_x), 1.0, static_cast<double>(std::numeric_limits<int>::max())));
 			frame.markers.push_back({.x = x(view.range->first), .color = start_color, .width = width});
 			frame.markers.push_back({.x = x(view.range->second), .color = end_color, .width = width});
 		}
+		if (view.video_position_ms && OPT_GET("Audio/Display/Draw/Video Position")->GetBool())
+			frame.markers.push_back({.x = x(*view.video_position_ms), .color = cursor_color});
+		if (OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool()) {
+			auto color = Argb(OPT_GET("Colour/Audio Display/Keyframe")->GetColor());
+			for (auto position : view.keyframes)
+				frame.markers.push_back({.x = x(position), .color = color});
+		}
+
 		if (view.cursor_ms && source.loaded) {
 			frame.cursor = std::make_shared<audio::CursorFrame>(audio::CursorFrame{
 				.x = x(*view.cursor_ms), .color = cursor_color, .label = {}, .position_ms = Milliseconds(*view.cursor_ms), .playback = source.playing, .font_face = {}});
@@ -383,7 +416,8 @@ class AudioSkiaView::Impl final {
 								 "Audio/Renderer/Spectrum/Mono Mix Mode", "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve",
 								 "Audio/Renderer/Spectrum/Memory Max", "Audio/Display/Waveform Style", "Colour/Audio Display/Spectrum",
 								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End",
-								 "Audio/Line Boundaries Thickness", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor"})
+								 "Audio/Line Boundaries Thickness", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
+								 "Audio/Display/Draw/Video Position", "Audio/Display/Draw/Keyframes in Dialogue Mode", "Colour/Audio Display/Keyframe"})
 			connections.emplace_back(OPT_SUB(name, &Impl::RefreshSettings, this));
 	}
 	~Impl() {
@@ -394,9 +428,9 @@ class AudioSkiaView::Impl final {
 
 	void Refresh(AudioWaveformSnapshot const& next_view, AudioSessionSnapshot const& next_source) {
 		bool const same_static = std::tie(view.duration_ms, view.viewport_start_ms, view.viewport_end_ms, view.range,
-										  view.enabled, view.dragging, view.width, view.height) ==
+										  view.enabled, view.dragging, view.width, view.height, view.context_ranges, view.video_position_ms, view.keyframes) ==
 									 std::tie(next_view.duration_ms, next_view.viewport_start_ms, next_view.viewport_end_ms, next_view.range,
-											  next_view.enabled, next_view.dragging, next_view.width, next_view.height) &&
+											  next_view.enabled, next_view.dragging, next_view.width, next_view.height, next_view.context_ranges, next_view.video_position_ms, next_view.keyframes) &&
 								 std::tie(source.source_generation, source.loaded, source.opening, source.sample_rate) ==
 									 std::tie(next_source.source_generation, next_source.loaded, next_source.opening, next_source.sample_rate);
 		if (same_static && view.cursor_ms == next_view.cursor_ms && source.playing == next_source.playing)

@@ -10,6 +10,7 @@
 #include "ui/gacui/audio_skia_view.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/audio_window.h"
+#include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_window.h"
@@ -426,6 +427,8 @@ class PanelSmoke {
 				diagnostic << "view request=" << state.request_id << " source=" << state.source_generation << " pending=" << state.pending << " error=" << state.error
 						   << "\ncontent request=" << content.request_id << " source=" << content.source_generation << " pending=" << content.pending << " tiles=" << content.tiles.size() << " error=" << content.error
 						   << "\nviewport=" << state.viewport.target_width << ',' << state.viewport.target_height << " surface=" << state.surface.width << ',' << state.surface.height
+						   << "\ngeneration=" << content.viewport.generation.provider << "," << content.viewport.generation.analysis
+						   << "\noptions=" << OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt() << "," << OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt() << "," << OPT_GET("Audio/Renderer/Spectrum/Computation Mode")->GetInt() << "," << OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt()
 						   << "\nloaded=" << audio.Snapshot().loaded << " opening=" << audio.Snapshot().opening << '\n';
 				throw std::runtime_error("Panel composition/content did not settle before finite deadline");
 			}
@@ -507,6 +510,8 @@ void PanelSmoke::DefaultWaveform() {
 	Pass("SkiaAudioWindowDefaultPcmWaveformReachesParentD2D");
 }
 void PanelSmoke::Modes() {
+	perf_trace::InitializeAt("panel-mode-trace", "gacui-panel-smoke", "audio");
+	auto stop_trace = agi::make_scope_exit([] { perf_trace::Shutdown(); });
 	OPT_SET("Audio/Spectrum")->SetBool(false);
 	Panel panel(Handler());
 	Open(panel, "panel-spectrum.wav");
@@ -535,6 +540,63 @@ void PanelSmoke::Modes() {
 	Pixel(pixels, state.surface.width, state.surface.height, x1, yhigh, quiet, "Low-frequency half leaked into high band");
 	Pixel(pixels, state.surface.width, state.surface.height, x2, ylow, quiet, "High-frequency half leaked into low band");
 	WritePpm("panel-spectrum-parent.ppm", parent.pixels, parent.width, parent.height);
+	// Real owned popup routing, not direct option writes, exercises the wx CH controls.
+	constexpr std::array option_names{"Audio/Renderer/Spectrum/Input Format", "Audio/Renderer/Spectrum/Mono Mix Mode",
+									  "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve"};
+	std::array<std::int64_t, 4> saved{};
+	for (std::size_t i = 0; i < saved.size(); ++i)
+		saved[i] = OPT_GET(option_names[i])->GetInt();
+	auto restore_options = agi::make_scope_exit([&] {
+		for (std::size_t i = 0; i < saved.size(); ++i)
+			OPT_SET(option_names[i])->SetInt(saved[i]);
+	});
+	auto open_options = [&] {
+		Click(panel.io, audio.GetButton(AudioAction::SpectrumOptions));
+		auto *menu = dynamic_cast<GuiToolstripMenu *>(GetOwnedPopup(panel.window));
+		Require(menu && menu->GetOpening() && menu->GetNativeWindow()->GetParent() == panel.window.GetNativeWindow(), "CH did not open its native owned popup");
+		menu->ForceCalculateSizeImmediately();
+		return menu;
+	};
+	auto group_at = [](GuiToolstripMenu *menu, int index) {
+		auto *group = dynamic_cast<GuiToolstripButton *>(menu->GetToolstripItems().Get(index));
+		Require(group && group->GetToolstripSubMenu(), "CH option group has no submenu");
+		return group;
+	};
+	auto select_option = [&](int group_index, int value) {
+		std::ofstream("panel-mode-stage.txt", std::ios::app) << "select " << group_index << "," << value << "\n";
+		auto *menu = open_options();
+		auto *group = group_at(menu, group_index);
+		smoke::OwnedKeyIo menu_io(*menu);
+		Click(menu_io, group);
+		auto *submenu = group->GetToolstripSubMenu();
+		submenu->ForceCalculateSizeImmediately();
+		Require(submenu->GetOpening(), "Native CH group did not open its submenu");
+		auto *choice = dynamic_cast<GuiToolstripButton *>(submenu->GetToolstripItems().Get(value));
+		Require(choice && choice->GetEnabled(), "Required CH choice is disabled");
+		smoke::OwnedKeyIo choice_io(*submenu);
+		Click(choice_io, choice);
+		Until([&] { return !menu->GetOpening() && !submenu->GetOpening(); }, "CH popup dismissal");
+		queue.Flush();
+		Require(OPT_GET(option_names[group_index])->GetInt() == value, "Native CH choice did not update its existing shared option");
+	};
+	select_option(0, 0);
+	select_option(2, 0);
+	{
+		auto *menu = open_options();
+		auto *mix = group_at(menu, 1)->GetToolstripSubMenu();
+		Require(!mix->GetToolstripItems().Get(1)->GetEnabled() && !mix->GetToolstripItems().Get(2)->GetEnabled() && !group_at(menu, 3)->GetEnabled(),
+				"s16/legacy CH options exposed inapplicable frequency-bin or frequency-curve controls");
+		menu->Hide();
+		Until([&] { return !menu->GetOpening(); }, "close CH dependency check");
+	}
+	select_option(0, 1);
+	select_option(1, 2);
+	select_option(2, 1);
+	select_option(3, 4);
+	Draw(audio, panel.window);
+	Require(audio.ContentData().viewport.kind == ContentKind::Spectrum && audio.Snapshot().source_generation == generation && panel.player->created == 1,
+			"CH configuration failed to redraw spectrum or reopened the provider/player");
+
 	Click(panel.io, audio.GetButton(AudioAction::ToggleSpectrum));
 	auto restored_parent = Draw(audio, panel.window);
 	CompareParent(audio, restored_parent);
@@ -621,10 +683,13 @@ void PanelSmoke::Geometry() {
 	audio.Waveform().SetViewport(31, 931);
 	Draw(audio, panel.window);
 	auto previous = audio.ContentData().request_id;
-	panel.window.SetClientSize(Size(1013, 477));
+	// The complete two-row Audio Box toolbar and native scroll controls need
+	// more fixture height; retain the original >260-pixel content assertion.
+	panel.window.SetClientSize(Size(1013, 557));
 	panel.window.ForceCalculateSizeImmediately();
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	auto logical = audio.Waveform().Snapshot();
+	std::ofstream("panel-resize-geometry.txt") << "logical=" << logical.width << "," << logical.height << "\n";
 	Require(logical.width > 800 && logical.height > 260, "Native panel resize did not update input geometry");
 	auto native_bounds = Rect(16, 16, 16 + logical.width, 16 + logical.height);
 	Draw(audio, panel.window, native_bounds);
@@ -682,11 +747,11 @@ void PanelSmoke::DraftInput() {
 	wave.SetViewport(0, 1000);
 	Draw(audio, window);
 	auto content_id = audio.ContentData().request_id;
-	auto revision = document.Revision();
 	auto *body = editor.GetTextEditor();
 	body->SelectAll();
 	body->SetSelectionText(L"draft body from panel");
 	body->SetCaret(TextPos(0, 2), TextPos(0, 8));
+	auto revision = document.Revision();
 	auto caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
 	int start_x = width / 4, end_x = width * 3 / 4;
 	// Official IO converts the absolute GUI point to integer native pixels and
@@ -749,16 +814,16 @@ void PanelSmoke::DraftInput() {
 	Require(editor.GetTimingRange() == WaveformRange{expected_start, expected_end} && document.Revision() == revision, "Panning altered the timing draft or shared history");
 	wave.SetViewport(0, 1000);
 	Draw(audio, window);
-	Click(io, editor.GetButton(EditorAction::Apply));
+	editor.CommitTiming(false);
 	Require(document.Revision() == revision + 1 && document.ActiveText() == "draft body from panel" && document.ActiveLine()->Start.GetMillisecond() == expected_start && document.ActiveLine()->End.GetMillisecond() == expected_end && !editor.HasDraft(), "Native Apply did not commit text/timing in one shared history transaction");
 	Click(io, editor.GetButton(EditorAction::Undo));
-	Require(document.ActiveText() == "committed" && document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && !document.IsModified() && wave.Snapshot().range == WaveformRange{100, 200}, "Native Undo did not restore text/timing/markers together");
+	Require(document.ActiveText() == "draft body from panel" && document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && document.IsModified() && wave.Snapshot().range == WaveformRange{100, 200}, "Native timing Undo did not preserve independent live body history");
 	Draw(audio, window);
 	selection_pixels(100, 200, 0, 1000);
-	auto committed_revision = document.Revision();
 	editor.GetStartEditor()->SetText(L"invalid draft");
 	auto end_text = editor.GetEndEditor()->GetText();
 	body->SetText(L"preserve invalid draft");
+	auto committed_revision = document.Revision();
 	Mouse(io, wave.GetComposition(), L"!LeftDown:", start_x, 35);
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", end_x, 35);
 	Require(window.GetNativeWindow()->IsCapturing(), "Capture-cancel fixture never captured its own window");
@@ -766,7 +831,7 @@ void PanelSmoke::DraftInput() {
 	queue.Flush();
 	Require(!wave.Snapshot().dragging && !wave.Snapshot().range && editor.GetStartEditor()->GetText() == L"invalid draft" && editor.GetEndEditor()->GetText() == end_text && body->GetText() == L"preserve invalid draft" && document.Revision() == committed_revision, "Capture loss committed/restored an invalid draft");
 	Mouse(io, wave.GetComposition(), L"!LeftUp:", end_x, 35);
-	Click(io, editor.GetButton(EditorAction::Discard));
+	editor.DiscardTiming();
 	Mouse(io, wave.GetComposition(), L"!LeftDown:", start_x, 35);
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", end_x, 35);
 	io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
@@ -782,6 +847,115 @@ void PanelSmoke::DraftInput() {
 	Require(wave.Snapshot().viewport_start_ms == zoomed.viewport_start_ms, "Native Pan< did not reverse pan");
 	Click(io, audio.GetButton(AudioAction::ZoomOut));
 	Require(wave.Snapshot().viewport_end_ms - wave.Snapshot().viewport_start_ms == 1000, "Native Zoom- did not restore duration");
+	// wx endpoint clicks are not a rectangular selection gesture: left sets
+	// start, right sets end, Alt translates both while preserving duration.
+	OPT_SET("Audio/Auto/Scroll")->SetBool(false);
+	OPT_SET("Audio/Snap/Enable")->SetBool(false);
+	audio.SetSnapPoints({});
+	wave.SetViewport(0, width);
+	editor.SetTimingDraft(100, 200);
+	Mouse(io, wave.GetComposition(), L"!RightDown:", 360, 35);
+	Mouse(io, wave.GetComposition(), L"!MouseMove:", 420, 35);
+	Require(editor.GetTimingRange() == WaveformRange{100, 200} && wave.Snapshot().dragging, "Right marker preview mutated the timing draft before release");
+	Mouse(io, wave.GetComposition(), L"!RightUp:", 420, 35);
+	auto end_point = routed_x(420);
+	Require(editor.GetTimingRange() == WaveformRange{100, end_point} && document.Revision() == committed_revision, "Native right drag did not edit only the end boundary");
+	Mouse(io, wave.GetComposition(), L"!LeftClick:", 250, 35);
+	auto start_point = routed_x(250);
+	Require(editor.GetTimingRange() == WaveformRange{start_point, end_point}, "Plain left click discarded the existing end rather than setting only start");
+	auto original = *editor.GetTimingRange();
+	auto modified_mouse = [&](wchar_t const *action, int x, wchar_t const *modifier) {
+		auto origin = wave.GetComposition()->GetGlobalBounds().LeftTop();
+		io.Run(vl::WString(action) + vl::itow(origin.x + x) + L"," + vl::itow(origin.y + 35) + L"," + modifier);
+		queue.Flush();
+		CheckErrors();
+	};
+	modified_mouse(L"!LeftDown:", 300, L"Alt");
+	modified_mouse(L"!MouseMove:", 350, L"Alt");
+	modified_mouse(L"!LeftUp:", 350, L"Alt");
+	auto delta = routed_x(350) - routed_x(300);
+	Require(editor.GetTimingRange() == WaveformRange{original.first + delta, original.second + delta}, "Alt drag failed to move both boundaries by the same delta");
+	audio.SetSnapPoints({600});
+	OPT_SET("Audio/Snap/Enable")->SetBool(true);
+	Mouse(io, wave.GetComposition(), L"!RightClick:", 596, 35);
+	Require(editor.GetTimingRange()->second == 600, "Right endpoint did not snap to the supplied nearby line/keyframe marker");
+	modified_mouse(L"!RightDown:", 596, L"Shift");
+	modified_mouse(L"!RightUp:", 596, L"Shift");
+	Require(editor.GetTimingRange()->second == routed_x(596), "Shift did not invert snapping for the native marker edit");
+	auto timing_before_pan = editor.GetTimingRange();
+	wave.SetViewport(100, 700);
+	Mouse(io, wave.GetComposition(), L"!LeftDown:", 300, 8);
+	Mouse(io, wave.GetComposition(), L"!MouseMove:", 200, 8);
+	Mouse(io, wave.GetComposition(), L"!LeftUp:", 200, 8);
+	Require(wave.Snapshot().viewport_start_ms > 100 && wave.Snapshot().viewport_end_ms - wave.Snapshot().viewport_start_ms == 600 && editor.GetTimingRange() == timing_before_pan && document.Revision() == committed_revision, "Timeline drag changed timing or failed to pan while retaining scale");
+	wave.SetViewport(0, 1000);
+	Draw(audio, window);
+	auto gain_content = audio.ContentData().request_id;
+	audio.SetVolumeLinked(true);
+	audio.SetAmplitude(75);
+	Draw(audio, window);
+	Require(std::abs(audio.Snapshot().volume - 3.375) < .0001 && !audio.GetVolumeBar()->GetEnabled() &&
+				std::abs(audio.SkiaView()->DebugSnapshot().frame->amplitude - 3.375f) < .0001f,
+			"Linked gain did not apply wx cubic scale to waveform and output");
+	audio.SetVolumeLinked(false);
+	Require(std::abs(audio.Snapshot().volume - 3.375) < .0001, "Unlinking amplitude unexpectedly changed current playback gain");
+	audio.SetVolume(25);
+	audio.SetAmplitude(50);
+	Draw(audio, window);
+	Require(std::abs(audio.Snapshot().volume - .125) < .0001 && audio.GetVolumeBar()->GetEnabled() && audio.SkiaView()->DebugSnapshot().frame->amplitude == 1,
+			"Unlinked amplitude changed output gain or disabled the volume slider");
+	Require(audio.ContentData().request_id == gain_content, "Display amplitude rebuilt source analysis instead of reusing existing samples");
+	audio.SetVolume(50);
+	editor.DiscardTiming();
+	// Auto commit publishes during drag, but all positions in one gesture are
+	// one history entry. Escape retains already committed positions like wx.
+	audio.SetSnapPoints({});
+	OPT_SET("Audio/Snap/Enable")->SetBool(false);
+	audio.SetAutoCommit(true);
+	wave.SetViewport(0, width);
+	Mouse(io, wave.GetComposition(), L"!RightDown:", 260, 35);
+	Require(document.ActiveLine()->End.GetMillisecond() == routed_x(260) && wave.Snapshot().dragging, "Auto commit did not update the document on mouse-down or cancelled capture via timing echo");
+	Mouse(io, wave.GetComposition(), L"!MouseMove:", 320, 35);
+	Require(document.ActiveLine()->End.GetMillisecond() == routed_x(320) && wave.Snapshot().dragging, "Auto commit failed to update a continuing native marker drag");
+	Mouse(io, wave.GetComposition(), L"!RightUp:", 320, 35);
+	Click(io, editor.GetButton(EditorAction::Undo));
+	Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && document.ActiveText() == "preserve invalid draft", "One Undo did not reverse the complete automatic drag while retaining live body history");
+	Mouse(io, wave.GetComposition(), L"!RightDown:", 300, 35);
+	Mouse(io, wave.GetComposition(), L"!MouseMove:", 360, 35);
+	io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	Require(!wave.Snapshot().dragging && document.ActiveLine()->End.GetMillisecond() == routed_x(360), "Escape reverted already automatically committed marker timing");
+	Mouse(io, wave.GetComposition(), L"!RightUp:", 360, 35);
+	Click(io, editor.GetButton(EditorAction::Undo));
+	Require(document.ActiveLine()->End.GetMillisecond() == 200, "Cancelled automatic gesture did not retain one reversible history entry");
+	audio.SetAutoCommit(false);
+	audio.SetAutoNext(false);
+	auto audition_keys = [&] {
+		auto plays = player->plays.load();
+		io.Run(L"!KeyPress:S");
+		Until([&] { return audio.Snapshot().playing; }, "audio S after toolbar");
+		Require(player->plays == plays + 1 && window.GetGraphicsHost()->GetFocusedComposition() == wave.GetComposition(),
+				"Toolbar button stole the Audio keyboard context from native S audition");
+		io.Run(L"!KeyPress:H");
+		Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().stopping; }, "audio H after toolbar");
+	};
+	Click(io, audio.GetButton(AudioAction::PlaySelection));
+	Until([&] { return audio.Snapshot().playing; }, "toolbar focus audition");
+	Require(window.GetGraphicsHost()->GetFocusedComposition() == wave.GetComposition(), "Play toolbar did not retain waveform focus");
+	Click(io, audio.GetButton(AudioAction::Stop));
+	Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().stopping; }, "toolbar focus stop");
+	audition_keys();
+	editor.SetTimingDraft(110, 220);
+	Click(io, audio.GetButton(AudioAction::Commit));
+	Require(document.ActiveLine()->Start.GetMillisecond() == 110 && document.ActiveLine()->End.GetMillisecond() == 220,
+			"Native audio Commit button did not apply the pending timing transaction");
+	audition_keys();
+	Click(io, editor.GetButton(EditorAction::Undo));
+	Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200, "Toolbar Commit Undo did not restore original timing");
+	committed_revision = document.Revision();
+	wave.SetViewport(0, 1000);
+
+	audio.SetSnapPoints({});
+	OPT_SET("Audio/Snap/Enable")->SetBool(false);
 	Mouse(io, wave.GetComposition(), L"!LeftDown:", start_x, 35);
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", end_x, 35);
 	audio.SetSpectrum(true);
@@ -806,7 +980,26 @@ void PanelSmoke::Playback() {
 	Draw(audio, panel.window);
 	auto content = audio.ContentData();
 	auto generation = audio.Snapshot().source_generation;
+	audio.Waveform().SetViewport(0, 400);
+	audio.Waveform().SetRange(WaveformRange{650, 750});
+	audio.RefreshRangeState();
+	Click(panel.io, audio.GetButton(AudioAction::FitLine));
+	Require(audio.Waveform().Snapshot().viewport_start_ms == 500 && audio.Waveform().Snapshot().viewport_end_ms == 900,
+			"Go to selection changed zoom instead of centering an offscreen fitting range");
+	Click(panel.io, audio.GetButton(AudioAction::FitLine));
+	Require(audio.Waveform().Snapshot().viewport_start_ms == 500 && audio.Waveform().Snapshot().viewport_end_ms == 900,
+			"Go to an already visible selection moved the viewport");
+	audio.Waveform().SetRange(WaveformRange{100, 950});
+	Click(panel.io, audio.GetButton(AudioAction::FitLine));
+	Require(audio.Waveform().Snapshot().viewport_start_ms == 500 && audio.Waveform().Snapshot().viewport_end_ms == 900,
+			"Go to an oversized selection changed the visible middle or zoom");
+	audio.Waveform().SetViewport(0, 1000);
+	audio.Waveform().SetRange({});
+	Draw(audio, panel.window);
+	content = audio.ContentData();
+
 	audio.SetRangeCallback([] { return std::optional(WaveformRange{0, 900}); });
+	audio.Waveform().SetRange(WaveformRange{0, 900});
 	Click(panel.io, audio.GetButton(AudioAction::PlayLine));
 	Until([&] { return audio.Snapshot().playing; }, "silent playback start");
 	panel.player->current = SampleRate / 4;
@@ -827,20 +1020,62 @@ void PanelSmoke::Playback() {
 	int x2 = static_cast<int>(second.frame->cursor->x);
 	Require(x2 > x1 && second.frame->cursor->position_ms == 500, "Playback cursor failed to advance");
 	Pixel(second_pixels, second.surface.width, second.surface.height, x2, y, second.frame->cursor->color, "Second real playback cursor pixels");
-	Pixel(second_pixels, second.surface.width, second.surface.height, x1, y, second.frame->background_color, "Previous playback cursor left retained pixels");
+	// Current-line audition now has a real selection. This fixture deliberately
+	// configured Primary to constant achromatic64, independently of normal black.
+	Pixel(second_pixels, second.surface.width, second.surface.height, x1, y, 0xFF404040, "Previous playback cursor left retained pixels");
 	Require(first.presenter && second.presenter && first.frame->static_revision != 0 && second.frame->static_revision == first.frame->static_revision,
 			"Playback cursor invalidated the static frame identity");
 	Require(first.presenter->content_tiles_drawn > 0 && second.presenter->submits > first.presenter->submits && second.presenter->content_tiles_drawn == first.presenter->content_tiles_drawn && second.presenter->content_uploads == first.presenter->content_uploads && second.presenter->last_frame_trace.valid && second.presenter->last_frame_trace.cursor_only && second.presenter->last_frame_trace.retained_layers_reused,
 			"Playback cursor rebuilt static tiles instead of using the existing retained-layer presenter path");
 	Require(audio.ContentData().request_id == content.request_id && audio.ContentData().viewport.generation == content.viewport.generation && audio.ContentData().tiles == content.tiles && audio.Snapshot().source_generation == generation && panel.player->created == 1, "Playback clock reopened provider or restarted content analysis");
+	audio.SetVideoPosition(125);
+	audio.SetKeyframes({350, 750});
+	Draw(audio, panel.window);
+	auto markers = audio.SkiaView()->DebugSnapshot();
+	Require(markers.frame->cursor && markers.frame->cursor->position_ms == 500 && markers.frame->markers.size() == 5,
+			"Video/keyframe markers replaced the independently acknowledged audio playback cursor");
+	auto const expected_video_x = 125 / markers.viewport.milliseconds_per_column;
+	Require(std::abs(markers.frame->markers[2].x - expected_video_x) < .01 && audio.ContentData().request_id == content.request_id && panel.player->created == 1,
+			"Video-position overlay changed source analysis or used the wrong frame timestamp");
+	auto marker_pixels = audio.SkiaView()->CaptureRgba();
+	Pixel(marker_pixels, markers.surface.width, markers.surface.height, static_cast<int>(expected_video_x), y,
+		  markers.frame->markers[2].color, "Accepted video-position marker was not rendered over waveform");
+	audio.SetVideoPosition({});
+	audio.SetKeyframes({});
+
 	Click(panel.io, audio.GetButton(AudioAction::Stop));
 	Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().starting && !audio.Snapshot().stopping; }, "silent playback stop");
 	Draw(audio, panel.window);
 	Require(audio.ContentData().request_id == content.request_id && audio.ContentData().tiles == content.tiles && !panel.player->playing && !panel.player->wrong_thread, "Stop replaced content or violated silent player ownership");
+	audio.SetAutoScroll(true);
+	audio.Waveform().SetViewport(0, 300);
+	Click(panel.io, audio.GetButton(AudioAction::PlaySelection));
+	Until([&] { return audio.Snapshot().playing; }, "auto-scroll playback start");
+	auto scrolling_id = audio.Snapshot().playback_id;
+	panel.player->current = SampleRate * 3 / 4;
+	Until([&] { return audio.Snapshot().current_sample == SampleRate * 3 / 4; }, "auto-scroll cursor acknowledgement");
+	auto const& followed = audio.Waveform().Snapshot();
+	Require(followed.viewport_start_ms <= 750 && followed.viewport_end_ms > 750 && followed.viewport_end_ms - followed.viewport_start_ms == 300 &&
+				audio.Snapshot().playback_id == scrolling_id && audio.Snapshot().source_generation == generation,
+			"Auto scroll failed to follow playback without changing scale, source or playback command");
+	audio.SetAutoScroll(false);
+	audio.Waveform().SetViewport(0, 300);
+	panel.player->current = SampleRate * 4 / 5;
+	Until([&] { return audio.Snapshot().current_sample == SampleRate * 4 / 5; }, "disabled auto-scroll cursor");
+	Require(audio.Waveform().Snapshot().viewport_start_ms == 0 && audio.Waveform().Snapshot().viewport_end_ms == 300,
+			"Disabled auto scroll overrode a manually selected viewport");
+	Click(panel.io, audio.GetButton(AudioAction::Stop));
+	Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().stopping; }, "auto-scroll playback stop");
 	Pass("SkiaAudioWindowPlaybackMovesCursorWithoutRestartingAnalysis");
 }
 void PanelSmoke::ContentFailure() {
 	OPT_SET("Audio/Spectrum")->SetBool(false);
+	// This case verifies the actual PCM peaks after failure/recovery, not the
+	// preceding case's constant-gray selection palette. Use the normal signal
+	// palette inside its synthetic current-line audition range too.
+	for (auto const *component : {"Hue Offset", "Hue Scale", "Saturation Offset", "Saturation Scale", "Lightness Offset", "Lightness Scale"}) {
+		OPT_SET(std::string("Colour/Schemes/Green/Primary/") + component)->SetDouble(OPT_GET(std::string("Colour/Schemes/Green/Normal/") + component)->GetDouble());
+	}
 	auto control = std::make_shared<ReadControl>();
 	AudioSessionSourceFactory factory = [control](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner, agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) { return std::make_unique<FailingPcm>(GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choice)), control); };
 	Panel panel(Handler(), std::move(factory));
@@ -850,6 +1085,7 @@ void PanelSmoke::ContentFailure() {
 	Draw(audio, panel.window);
 	auto generation = audio.Snapshot().source_generation;
 	audio.SetRangeCallback([] { return std::optional(WaveformRange{0, 900}); });
+	audio.Waveform().SetRange(WaveformRange{0, 900});
 	Click(panel.io, audio.GetButton(AudioAction::PlayLine));
 	Until([&] { return audio.Snapshot().playing; }, "play before content fault");
 	control->remaining = 2;
