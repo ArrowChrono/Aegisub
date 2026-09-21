@@ -194,7 +194,9 @@ try {
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
+        'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
         'PASS WorkspaceRejectsAlreadyQueuedSubtitlePacketAfterNewEdit',
         'PASS WorkspaceClearsRestoresAndPreservesLatestSubtitlePixelsAcrossVideoReopen',
         'PASS WorkspaceApplyUndoRedoUpdatesRealOverlayAndClearsOldGlyphs',

@@ -1,5 +1,6 @@
 #include "workspace_window.h"
 
+#include "workspace_layout.h"
 #include "workspace_media_commands.h"
 
 #include "ass_dialogue.h"
@@ -18,33 +19,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
 								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend)
 	: document(document), report_error(std::move(report_error)) {
-	using namespace vl::presentation;
-	using namespace vl::presentation::controls;
-	using namespace vl::presentation::compositions;
-	auto *layout = new GuiTableComposition;
-	layout->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	layout->SetRowsAndColumns(4, 1);
-	// Let the skin measure the menu without consuming the minimum-size grid.
-	layout->SetRowOption(0, GuiCellOption::MinSizeOption());
-	layout->SetRowOption(1, GuiCellOption::PercentageOption(0.4));
-	layout->SetRowOption(2, GuiCellOption::AbsoluteOption(210));
-	layout->SetRowOption(3, GuiCellOption::PercentageOption(0.6));
-	layout->SetColumnOption(0, GuiCellOption::PercentageOption(1.0));
-	layout->SetBorderVisible(false);
-	window.GetContainerComposition()->AddChild(layout);
-	auto make_panel = [&](int row) {
-		auto *cell = new GuiCellComposition;
-		layout->AddChild(cell);
-		cell->SetSite(row, 0, 1, 1);
-		auto *panel = new GuiControl(theme::ThemeName::CustomControl);
-		panel->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
-		cell->AddChild(panel->GetBoundsComposition());
-		return panel;
-	};
-	auto *menu_panel = make_panel(0);
-	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(1), std::move(video_source));
-	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(2), std::move(audio_source), std::move(audio_player), audio_backend);
-	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(3), std::move(clipboard), std::move(hotkeys), std::move(background_runners));
+	auto *layout = new WorkspaceLayout;
+	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
+	auto *menu_panel = layout->GetMenuMount();
+	video = std::make_unique<VideoWindow>(window, files, this->report_error, layout->GetVideoMount(), std::move(video_source));
+	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend);
+	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners));
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
 	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); });

@@ -47,6 +47,17 @@ target_compile_options(aegisub_gacui_gl_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_gl_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_core aegisub_gacui_runtime OpenGL::GL d3d11 dxgi d2d1)
 
+add_library(aegisub_gacui_workspace_layout OBJECT)
+target_link_libraries(aegisub_gacui_workspace_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_workspace_layout
+    resources/workspace.xml AegisubWorkspace)
+target_compile_options(aegisub_gacui_workspace_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_workspace_layout PROPERTIES
+    CXX_CLANG_TIDY ""
+    CXX_EXTENSIONS OFF
+    UNITY_BUILD OFF
+)
+
 add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
     video_window.cpp
@@ -60,6 +71,11 @@ target_compile_features(aegisub_gacui_video_surface PUBLIC cxx_std_20)
 target_compile_definitions(aegisub_gacui_video_surface PRIVATE CMAKE_BUILD)
 target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host aegisub_gacui_gl_surface)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout)
+# The resource TU contains plugin registration only. Forward both generated
+# objects to final executables so static-library dead stripping cannot omit it.
+target_sources(aegisub_gacui_video_surface INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_workspace_layout>)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
 
 # Only the opt-in host uses the Skia view; OFF retains the mono waveform view.

@@ -46,6 +46,7 @@ set_target_properties(aegisub_gacui_runtime PROPERTIES
     UNITY_BUILD OFF
     FOLDER "External/GacUI"
 )
+include("${CMAKE_CURRENT_LIST_DIR}/GacuiCodegen.cmake")
 unset(_gacui_import)
 unset(_gacui_source)
 unset(_gacui_runtime_source)

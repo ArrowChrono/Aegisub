@@ -5,6 +5,8 @@
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/video_window.h"
+#include "ui/gacui/workspace_layout.h"
+#include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui_services.h"
 
@@ -14,6 +16,7 @@
 
 #include <GacUI.h>
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -273,6 +276,77 @@ class WorkspaceSmoke {
 		});
 	}
 
+	void CompiledWorkspaceLayout() {
+		aegisub::gacui::WorkspaceLayout *layout = nullptr;
+		std::vector<GuiControl *> pending{window.get()};
+		while (!pending.empty()) {
+			auto *control = pending.back();
+			pending.pop_back();
+			Require(control != nullptr, "The workspace control tree contains a null node");
+			if (auto *generated = dynamic_cast<aegisub::gacui::WorkspaceLayout *>(control); generated != nullptr) {
+				Require(layout == nullptr, "The workspace created duplicate compiled XML layout instances");
+				layout = generated;
+			}
+			for (vl::vint index = 0; index < control->GetChildrenCount(); ++index) {
+				pending.push_back(control->GetChild(index));
+			}
+		}
+		Require(layout != nullptr, "The actual workspace did not instantiate its compiled XML layout");
+		auto *table = layout->GetLayoutTable();
+		Require(table != nullptr && table->GetRows() == 4 && table->GetColumns() == 1,
+				"The compiled workspace lost its four-row single-column layout");
+		Require(table->GetRowOption(0).composeType == GuiCellOption::MinSize &&
+					table->GetRowOption(1).composeType == GuiCellOption::Percentage && table->GetRowOption(1).percentage == 0.4 &&
+					table->GetRowOption(2).composeType == GuiCellOption::Absolute && table->GetRowOption(2).absolute == 210 &&
+					table->GetRowOption(3).composeType == GuiCellOption::Percentage && table->GetRowOption(3).percentage == 0.6 &&
+					table->GetColumnOption(0).composeType == GuiCellOption::Percentage && table->GetColumnOption(0).percentage == 1.0,
+				"XML compilation changed the existing menu/video/audio/editor sizing policy");
+		std::array<GuiControl *, 4> mounts{layout->GetMenuMount(), layout->GetVideoMount(), layout->GetAudioMount(), layout->GetEditorMount()};
+		std::array<GuiControl *, 4> controls{workspace->MediaCommands().GetMenuButton(false), workspace->Video().GetButton(VideoAction::Open),
+											 workspace->Audio().GetButton(aegisub::gacui::AudioAction::Open), workspace->Editor().GetTextEditor()};
+		for (std::size_t row = 0; row < mounts.size(); ++row) {
+			Require(mounts[row] != nullptr, "A named compiled workspace mount is missing");
+			for (std::size_t previous = 0; previous < row; ++previous) {
+				Require(mounts[row] != mounts[previous], "Compiled workspace names alias the same mount");
+			}
+			auto *cell = dynamic_cast<GuiCellComposition *>(mounts[row]->GetBoundsComposition()->GetParent());
+			Require(cell != nullptr && cell->GetParent() == table && cell->GetRow() == static_cast<vl::vint>(row) &&
+						cell->GetColumn() == 0 && cell->GetRowSpan() == 1 && cell->GetColumnSpan() == 1,
+					"A compiled workspace mount is attached to the wrong table cell");
+			auto *owner = controls[row];
+			while (owner != nullptr && owner != mounts[row]) {
+				owner = owner->GetParent();
+			}
+			Require(owner == mounts[row], "An existing workspace controller bypassed its named XML mount");
+		}
+		auto geometry = [&] {
+			window->ForceCalculateSizeImmediately();
+			std::array<Rect, 4> result;
+			auto extent = table->GetGlobalBounds();
+			for (std::size_t row = 0; row < mounts.size(); ++row) {
+				auto bounds = mounts[row]->GetBoundsComposition()->GetGlobalBounds();
+				Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 == extent.x1 && bounds.x2 == extent.x2 &&
+							bounds.y1 >= extent.y1 && bounds.y2 <= extent.y2 && (row == 0 || bounds.y1 >= result[row - 1].y2),
+						"Compiled workspace mounts became empty, overlapping or detached from their layout bounds");
+				result[row] = bounds;
+			}
+			Require(result[2].Height() == 210, "XML compilation changed the fixed audio panel height");
+			return result;
+		};
+		auto const initial = geometry();
+		window->SetClientSize(Size(1200, 1160));
+		auto const enlarged = geometry();
+		Require(enlarged[1].Width() > initial[1].Width() && enlarged[1].Height() > initial[1].Height() &&
+					enlarged[3].Height() > initial[3].Height() && enlarged[0].Height() == initial[0].Height(),
+				"Compiled percentage rows did not grow independently of the intrinsic menu and fixed audio row");
+		window->SetClientSize(Size(1100, 1040));
+		Require(geometry() == initial && layout->GetMenuMount() == mounts[0] && layout->GetVideoMount() == mounts[1] &&
+					layout->GetAudioMount() == mounts[2] && layout->GetEditorMount() == mounts[3] &&
+					workspace->Editor().GetTextEditor() == controls[3],
+				"Resizing the compiled layout recreated controls or failed to restore the original geometry");
+		Pass("WorkspaceCompiledXmlPreservesNamedMountsAndGeometry");
+	}
+
 	void OpenCombinedDocuments() {
 		dialogs->open_path = "workspace.ass";
 		Click(EditorAction::Open);
@@ -292,6 +366,19 @@ class WorkspaceSmoke {
 		Require(LitPixels(initial_pixels) > 100, "The real libass renderer did not draw the initial white glyphs over black video");
 		Require(workspace->Video().Snapshot().selected_provider == "YUV4MPEG" && dialogs->open_requests == 2 && errors.empty(), "The combined controls lost video factory selection or reported an error");
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
+	}
+
+	void AudioMountEvent() {
+		auto requests = dialogs->open_requests;
+		auto revision = document.Revision();
+		auto accepted = workspace->Video().DebugAcceptedFrameCount();
+		dialogs->open_path.clear();
+		Click(workspace->Audio().GetButton(aegisub::gacui::AudioAction::Open));
+		Require(dialogs->open_requests == requests + 1 && !workspace->Audio().Snapshot().opening &&
+					!workspace->Audio().Snapshot().loaded && document.Revision() == revision && document.ActiveText() == InitialText &&
+					workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == initial_pixels && errors.empty(),
+				"The audio control in its XML mount lost its chooser event or changed the accepted workspace on cancellation");
+		Pass("WorkspaceCompiledAudioMountKeepsExistingControlEvents");
 	}
 
 	void RejectQueuedOldOverlay() {
@@ -502,7 +589,9 @@ class WorkspaceSmoke {
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				window->ForceCalculateSizeImmediately();
+				CompiledWorkspaceLayout();
 				OpenCombinedDocuments();
+				AudioMountEvent();
 				RejectQueuedOldOverlay();
 				ClearRestoreAndReopenOverlay();
 				LiveEditHistory();

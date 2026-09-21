@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubWorkspace</Text>
+      <Text name="CppResource">AegisubWorkspaceResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Workspace">
+    <Instance name="WorkspaceLayoutResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
+        <CustomControl>
+          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+          <!-- Keep the existing probe geometry while introducing generated mounts.
+               The wx-aligned split layout is a separate migration step. -->
+          <Table ref.Name="table" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+            <att.Rows>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:Percentage percentage:0.4</CellOption>
+              <CellOption>composeType:Absolute absolute:210</CellOption>
+              <CellOption>composeType:Percentage percentage:0.6</CellOption>
+            </att.Rows>
+            <att.Columns>
+              <CellOption>composeType:Percentage percentage:1.0</CellOption>
+            </att.Columns>
+            <Cell Site="row:0 column:0">
+              <CustomControl ref.Name="menuMount">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              </CustomControl>
+            </Cell>
+            <Cell Site="row:1 column:0">
+              <CustomControl ref.Name="videoMount">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              </CustomControl>
+            </Cell>
+            <Cell Site="row:2 column:0">
+              <CustomControl ref.Name="audioMount">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              </CustomControl>
+            </Cell>
+            <Cell Site="row:3 column:0">
+              <CustomControl ref.Name="editorMount">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              </CustomControl>
+            </Cell>
+          </Table>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>
