@@ -16,8 +16,7 @@
 
 #include "include/aegisub/hotkey.h"
 
-#include "hotkey_migration.h"
-#include "libresrc/libresrc.h"
+#include "hotkey_config.h"
 #include "command/command.h"
 #include "compat.h"
 #include "include/aegisub/context.h"
@@ -27,208 +26,19 @@
 
 #include <libaegisub/path.h>
 
+#include <utility>
+
 #include <wx/intl.h>
-namespace {
-	const char* added_hotkeys_cj[][3] = {
-		{"time/align", "Video", "KP_TAB"},
-		{nullptr}
-	};
-
-	const char *added_hotkeys_7035[][3] = {
-		{"audio/play/line", "Audio", "R"},
-		{nullptr}
-	};
-
-	const char *added_hotkeys_7070[][3] = {
-		{"edit/color/primary", "Subtitle Edit Box", "Alt-1"},
-		{"edit/color/secondary", "Subtitle Edit Box", "Alt-2"},
-		{"edit/color/outline", "Subtitle Edit Box", "Alt-3"},
-		{"edit/color/shadow", "Subtitle Edit Box", "Alt-4"},
-		{nullptr}
-	};
-
-	const char *added_hotkeys_shift_back[][3] = {
-		{"edit/line/duplicate/shift_back", "Default", "Ctrl-Shift-D"},
-		{nullptr}
-	};
-
-	const char *added_hotkeys_selection_history[][3] = {
-		{"grid/selection/back", "Default", "MouseBack"},
-		{"grid/selection/forward", "Default", "MouseForward"},
-		{nullptr}
-	};
-
-	// Large step uses Alt rather than Shift so Shift-Left/Right keep Video
-	// keyframe navigation while a visual tool is active.
-	const char *added_hotkeys_visual_tool_nudge[][3] = {
-		{"video/tool/nudge/left", "Visual Rotate Z", "Left"},
-		{"video/tool/nudge/right", "Visual Rotate Z", "Right"},
-		{"video/tool/nudge/up", "Visual Rotate Z", "Up"},
-		{"video/tool/nudge/down", "Visual Rotate Z", "Down"},
-		{"video/tool/nudge/left/large", "Visual Rotate Z", "Alt-Left"},
-		{"video/tool/nudge/right/large", "Visual Rotate Z", "Alt-Right"},
-		{"video/tool/nudge/up/large", "Visual Rotate Z", "Alt-Up"},
-		{"video/tool/nudge/down/large", "Visual Rotate Z", "Alt-Down"},
-		{"video/tool/nudge/left", "Visual Rotate XY", "Left"},
-		{"video/tool/nudge/right", "Visual Rotate XY", "Right"},
-		{"video/tool/nudge/up", "Visual Rotate XY", "Up"},
-		{"video/tool/nudge/down", "Visual Rotate XY", "Down"},
-		{"video/tool/nudge/left/large", "Visual Rotate XY", "Alt-Left"},
-		{"video/tool/nudge/right/large", "Visual Rotate XY", "Alt-Right"},
-		{"video/tool/nudge/up/large", "Visual Rotate XY", "Alt-Up"},
-		{"video/tool/nudge/down/large", "Visual Rotate XY", "Alt-Down"},
-		{"video/tool/nudge/left", "Visual Scale", "Left"},
-		{"video/tool/nudge/right", "Visual Scale", "Right"},
-		{"video/tool/nudge/up", "Visual Scale", "Up"},
-		{"video/tool/nudge/down", "Visual Scale", "Down"},
-		{"video/tool/nudge/left/large", "Visual Scale", "Alt-Left"},
-		{"video/tool/nudge/right/large", "Visual Scale", "Alt-Right"},
-		{"video/tool/nudge/up/large", "Visual Scale", "Alt-Up"},
-		{"video/tool/nudge/down/large", "Visual Scale", "Alt-Down"},
-		{nullptr}
-	};
-
-#ifdef __WXMAC__
-	const char *added_hotkeys_minimize[][3] = {
-		{"app/minimize", "Default", "Ctrl-M"},
-		{nullptr}
-	};
-#endif
-
-	void migrate_hotkeys(const char *added[][3]) {
-		auto hk_map = hotkey::inst->GetHotkeyMap();
-		bool changed = false;
-
-		for (size_t i = 0; added[i] && added[i][0]; ++i) {
-			agi::hotkey::Combo combo(added[i][1], added[i][0], added[i][2]);
-
-			if (hotkey::inst->HasHotkey(combo.Context(), combo.Str()))
-				continue;
-
-			hk_map.insert(make_pair(std::string(added[i][0]), std::move(combo)));
-			changed = true;
-		}
-
-		if (changed)
-			hotkey::inst->SetHotkeyMap(std::move(hk_map));
-	}
-
-	/// Remap default Shift-* large-nudge bindings to Alt-* so keyframe nav is free.
-	/// Only touches the shipped defaults; user-customized keys are left alone.
-	void migrate_visual_tool_nudge_large_to_alt() {
-		static const char *const large_cmds[] = {
-			"video/tool/nudge/left/large",
-			"video/tool/nudge/right/large",
-			"video/tool/nudge/up/large",
-			"video/tool/nudge/down/large",
-		};
-		static const char *const old_keys[] = {
-			"Shift-Left", "Shift-Right", "Shift-Up", "Shift-Down",
-		};
-		static const char *const new_keys[] = {
-			"Alt-Left", "Alt-Right", "Alt-Up", "Alt-Down",
-		};
-
-		auto hk_map = hotkey::inst->GetHotkeyMap();
-		bool changed = false;
-		agi::hotkey::Hotkey::HotkeyMap rebuilt;
-
-		for (auto const& entry : hk_map) {
-			auto const& cmd = entry.first;
-			auto const& combo = entry.second;
-			bool remapped = false;
-
-			for (size_t i = 0; i < 4; ++i) {
-				if (cmd != large_cmds[i] || combo.Str() != old_keys[i])
-					continue;
-				// Skip if the Alt binding is already taken in this context.
-				if (hotkey::inst->HasHotkey(combo.Context(), new_keys[i]))
-					break;
-				rebuilt.insert({cmd, agi::hotkey::Combo(combo.Context(), cmd, new_keys[i])});
-				changed = true;
-				remapped = true;
-				break;
-			}
-
-			if (!remapped)
-				rebuilt.insert(entry);
-		}
-
-		if (changed)
-			hotkey::inst->SetHotkeyMap(std::move(rebuilt));
-	}
-}
-
 namespace hotkey {
 
 agi::hotkey::Hotkey *inst = nullptr;
 void init() {
-	inst = new agi::hotkey::Hotkey(
-		config::path->Decode("?user/hotkey.json"),
-		libresrc_getconfig(default_hotkey, default_hotkey_size));
-
-	auto migrations = OPT_GET("App/Hotkey Migrations")->GetListString();
-
-	if (std::find(begin(migrations), end(migrations), "cj") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_cj);
-		migrations.emplace_back("cj");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "7035") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_7035);
-		migrations.emplace_back("7035");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "7070") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_7070);
-		migrations.emplace_back("7070");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "edit/line/duplicate/shift_back") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_shift_back);
-		migrations.emplace_back("edit/line/duplicate/shift_back");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "grid/selection/history") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_selection_history);
-		migrations.emplace_back("grid/selection/history");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "visual_tool_nudge") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_visual_tool_nudge);
-		migrations.emplace_back("visual_tool_nudge");
-		// First install already uses Alt large steps; mark remap done.
-		migrations.emplace_back("visual_tool_nudge_alt_large");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "visual_tool_nudge_alt_large") == end(migrations)) {
-		migrate_visual_tool_nudge_large_to_alt();
-		migrations.emplace_back("visual_tool_nudge_alt_large");
-	}
-
-	if (std::find(begin(migrations), end(migrations), "duplicate -> split") == end(migrations)) {
-		auto hk_map = hotkey::inst->GetHotkeyMap();
-		aegisub::hotkey_migration::RenameCommand(
-			hk_map, "edit/line/duplicate/shift", "edit/line/split/before");
-		aegisub::hotkey_migration::RenameCommand(
-			hk_map, "edit/line/duplicate/shift_back", "edit/line/split/after");
-
-		hotkey::inst->SetHotkeyMap(std::move(hk_map));
-		migrations.emplace_back("duplicate -> split");
-	}
-
-#ifdef __WXMAC__
-	if (std::find(begin(migrations), end(migrations), "app/minimize") == end(migrations)) {
-		migrate_hotkeys(added_hotkeys_minimize);
-		migrations.emplace_back("app/minimize");
-	}
-#endif
-
-	OPT_SET("App/Hotkey Migrations")->SetListString(std::move(migrations));
+	auto prepared = aegisub::hotkey_config::Load(config::path->Decode("?user/hotkey.json"), *config::opt);
+	inst = prepared.release();
 }
 
 void clear() {
-	delete inst;
+	delete std::exchange(inst, nullptr);
 }
 
 static const char *keycode_name(int code) {
@@ -322,28 +132,21 @@ static const char *keycode_name(int code) {
 	}
 }
 
-static void append_modifiers(std::string& combo, int modifier) {
-	if ((modifier != wxMOD_NONE)) {
-		if ((modifier & wxMOD_CMD) != 0) combo.append("Ctrl-");
-		if ((modifier & wxMOD_ALT) != 0) combo.append("Alt-");
-		if ((modifier & wxMOD_SHIFT) != 0) combo.append("Shift-");
-	}
+static aegisub::hotkey_config::Modifiers chord_modifiers(int modifier) {
+	return {
+		.primary = (modifier & wxMOD_CMD) != 0,
+		.alt = (modifier & wxMOD_ALT) != 0,
+		.shift = (modifier & wxMOD_SHIFT) != 0};
 }
 
 std::string keypress_to_str(int key_code, int modifier) {
-	std::string combo;
-	append_modifiers(combo, modifier);
-
-	if (key_code > 32 && key_code < 127)
-		combo += (char)key_code;
-	else
-		combo += keycode_name(key_code);
-
-	return combo;
+	auto key_name = key_code > 32 && key_code < 127
+						? std::string(1, static_cast<char>(key_code))
+						: std::string(keycode_name(key_code));
+	return aegisub::hotkey_config::FormatChord(key_name, chord_modifiers(modifier));
 }
 
 std::string mousepress_to_str(wxMouseEvent const& evt) {
-	std::string combo;
 	char const *button_name = nullptr;
 	if (evt.Aux1Down())
 		button_name = "MouseBack";
@@ -351,11 +154,8 @@ std::string mousepress_to_str(wxMouseEvent const& evt) {
 		button_name = "MouseForward";
 
 	if (!button_name)
-		return combo;
-
-	append_modifiers(combo, evt.GetModifiers());
-	combo += button_name;
-	return combo;
+		return {};
+	return aegisub::hotkey_config::FormatChord(button_name, chord_modifiers(evt.GetModifiers()));
 }
 
 static bool check(std::string const& context, agi::Context *c, int key_code, int modifier) {

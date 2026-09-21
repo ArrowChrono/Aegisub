@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 
+#include "gacui_owned_io.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -876,13 +877,20 @@ void DocumentOpsSmoke::NewSaveAndDiscard() {
 	Black(Capture());
 	Require(document.ActiveLine()->Id != old_id && document.Path().empty() && !document.CanUndo() && !document.CanRedo() && !document.IsModified() && !workspace->Editor().HasDraft(), "Successful New/Save retained prior path/history/draft");
 	auto id = document.ActiveLine()->Id;
-	GuiKeyEventArgs key(window->GetBoundsComposition());
-	key.ctrl = true;
-	key.code = VKEY::KEY_N;
+	int propagated = 0;
+	auto *receiver = window->GetBoundsComposition()->GetEventReceiver();
+	auto observer = receiver->keyDown.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& key) {if(key.code==VKEY::KEY_N) ++propagated; });
 	before = workspace->Video().DebugAcceptedFrameCount();
-	window->GetBoundsComposition()->GetEventReceiver()->previewKey.Execute(key);
+	try {
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(L"!KeyPress:Ctrl+N");
+	}
+	catch (...) {
+		receiver->keyDown.Detach(observer);
+		throw;
+	}
+	receiver->keyDown.Detach(observer);
 	WaitFrame(before, 0);
-	Require(key.handled && document.ActiveLine()->Id != id && document.Path().empty() && workspace->Video().Snapshot().loaded && workspace->Audio().Snapshot().loaded, "Routed Ctrl+N failed to invoke New without replacing media");
+	Require(propagated == 0 && document.ActiveLine()->Id != id && document.Path().empty() && workspace->Video().Snapshot().loaded && workspace->Audio().Snapshot().loaded, "Routed Ctrl+N failed to invoke New without replacing media");
 	Pass("DocumentNewSuccessfulSaveAndDiscardStartFreshHistory");
 }
 void DocumentOpsSmoke::ModelDuplicate() {

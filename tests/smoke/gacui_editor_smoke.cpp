@@ -1,3 +1,4 @@
+#include "gacui_owned_io.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_io_core.h"
@@ -11,6 +12,7 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/hotkey.h>
 
 #include <GacUI.h>
 
@@ -406,13 +408,21 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 	void PreviewKey(VKEY key) {
 		auto *source = window->GetBoundsComposition();
-		GuiKeyEventArgs args(source);
-		args.code = key;
-		args.ctrl = true;
-		source->GetEventReceiver()->previewKey.Execute(args);
-		Require(args.handled, "The editor did not intercept its Ctrl command");
+		int propagated = 0;
+		auto handler = source->GetEventReceiver()->keyDown.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& args) {if(args.code==key) ++propagated; });
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetTextEditor()->GetFocusableComposition()), "Cannot set the editor's framework focus");
+		auto command = key == VKEY::KEY_RETURN ? L"!KeyPress:Ctrl+Enter" : key == VKEY::KEY_Z ? L"!KeyPress:Ctrl+Z"
+																							  : L"!KeyPress:Ctrl+Y";
+		try {
+			aegisub::gacui::smoke::OwnedKeyIo(*window).Run(command);
+		}
+		catch (...) {
+			source->GetEventReceiver()->keyDown.Detach(handler);
+			throw;
+		}
+		source->GetEventReceiver()->keyDown.Detach(handler);
+		Require(propagated == 0, "The editor did not intercept its Ctrl command");
 	}
-
 	bool HasRenderedLabel(GuiGraphicsComposition *composition, std::string const& text) const {
 		if (auto *label = dynamic_cast<vl::presentation::elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj())) {
 			if (FromGac(label->GetText()) == text) {
@@ -653,8 +663,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		window->SetText(L"AegisubGac editor smoke");
 		window->SetClientSize(Size(960, 640));
-		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs,
-																[this](std::exception_ptr const& error) {
+		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) {
 																	try {
 																		std::rethrow_exception(error);
 																	}
@@ -663,8 +672,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 																	}
 																	catch (std::exception const& exception) {
 																		errors.emplace_back(exception.what());
-																	}
-																});
+																	} }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				EditorRefreshesRealizedCells();

@@ -7,6 +7,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
+    keyboard_shortcuts.cpp
     video_session.cpp
     audio_session.cpp
     audio_window.cpp
@@ -15,6 +16,7 @@ add_library(aegisub_gacui_host STATIC
 )
 target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)
 target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
+target_include_directories(aegisub_gacui_host PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_app_runtime aegisub_gacui_runtime)
 if(TARGET aegisub_audio_xaudio2)
     target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_xaudio2)

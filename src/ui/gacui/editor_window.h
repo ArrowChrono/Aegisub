@@ -10,12 +10,17 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace agi {
 class FileDialogService;
 class InteractionSink;
+namespace hotkey {
+class Hotkey;
+}
 }
 
 namespace aegisub::gacui {
@@ -24,6 +29,7 @@ class SubtitleGrid;
 class SubtitleLoader;
 class RowClipboard;
 class PasteOverDialog;
+class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
 										 Save,
@@ -64,6 +70,14 @@ class EditorWindow {
 	std::shared_ptr<agi::FileDialogService> files;
 	std::shared_ptr<agi::InteractionSink> interactions;
 	std::shared_ptr<RowClipboard> clipboard;
+	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
+	std::unique_ptr<KeyboardShortcuts> keyboard;
+	struct Command {
+		vl::presentation::controls::GuiButton *button;
+		std::function<void()> execute;
+		bool grid_only;
+	};
+	std::map<std::string, Command, std::less<>> commands;
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
@@ -105,7 +119,9 @@ class EditorWindow {
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
 	bool SaveDocument(bool save_as);
 	bool ApplyDraft();
-	void OnKey(vl::presentation::compositions::GuiKeyEventArgs& args);
+	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,
+					 std::function<void()> action, bool grid_only = false);
+	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
 
 	public:
 	EditorWindow(vl::presentation::controls::GuiWindow& window, SubtitleDocument& document,
@@ -113,7 +129,8 @@ class EditorWindow {
 				 std::shared_ptr<agi::InteractionSink> interactions,
 				 std::function<void(std::exception_ptr)> report_error,
 				 vl::presentation::controls::GuiControl *container = nullptr,
-				 std::shared_ptr<RowClipboard> clipboard = {});
+				 std::shared_ptr<RowClipboard> clipboard = {},
+				 std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {});
 	~EditorWindow();
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;
@@ -148,6 +165,9 @@ class EditorWindow {
 	void Redo();
 	void CancelLoad();
 	bool RequestClose();
+	// Menu and keyboard actions share this guarded dispatcher. Unknown commands
+	// return false; recognized but disabled commands are consumed without mutation.
+	bool ExecuteCommand(std::string const& name);
 
 	[[nodiscard]] bool HasDraft() const { return draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }

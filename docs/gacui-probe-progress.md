@@ -31,8 +31,10 @@ creation failed its environment prerequisite. The subsequent Paste Over incremen
 connects shared field/targeting policy and one history transaction to a native
 field dialog. Its seven injected-clipboard/model/host groups, selected 19/19
 non-native-clipboard CTests and complete C++ regression passed narrowly; the
-native clipboard prerequisite stays open. Row hotkeys, script workflows and the
-broader gates remain open; historical results remain separate from acceptance.
+native clipboard prerequisite stays open. The subsequent shared-hotkey increment
+adds key-down-only routing for implemented editor commands, without enabling the
+wx registry or closing remaining command/script workflows. Historical results
+remain separate from current acceptance.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -76,7 +78,7 @@ including platform and release obligations, remain unchecked.
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
 | 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition passed seven dedicated checks and final 16/16 selected CTests. | Spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
-| 6. Tools and Automation | Existing core facilities and reusable CDB launcher; host snapshot hooks. | Ordinary dialogs, styles, export, script UI, commands/hotkeys, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
+| 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration and guarded implemented editor-command routing. | Ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
 
@@ -167,10 +169,13 @@ including platform and release obligations, remain unchecked.
   identity/metadata preservation, no-ops, captured source and stale intent,
   native labels/pixels, Undo/Redo and queued-close lifetime. This does not close
   the separate native clipboard transport or physical-input parity gates.
-- [ ] Connect row-command hotkeys and script mutations to the same history,
-  selection and dirty contract. Ordinary text-box clipboard shortcuts are not
-  row commands. Structural operations and copied fold metadata do not establish
-  these workflows or folding UI parity.
+- [x] Connect implemented editor/row-command hotkeys to the same menu dispatch,
+  history, selection and dirty contract. Native down/up dispatch executes once;
+  text and timing controls retain clipboard/input keys. Bounded evidence is
+  recorded in the shared-hotkey section below, not native clipboard acceptance.
+- [ ] Connect script mutations and remaining commands to the same contracts.
+  Structural operations and copied fold metadata do not establish script
+  workflows, folding UI or complete wx command parity.
 - [ ] Accept real IME composition: start/update/commit/cancel, candidate placement,
   selection replacement, CJK and non-BMP input, focus transitions and shortcuts.
   Current tests call text/control APIs; correct Unicode text replacement does
@@ -254,9 +259,10 @@ including platform and release obligations, remain unchecked.
 - [ ] Inventory and migrate retained tools: ordinary dialogs, styles, export,
   script dialogs and remaining application behaviors. For each, record its shared
   operation, host UI, failure/cancel handling and acceptance scenario.
-- [ ] Enable real command/hotkey, Automation factory/global script and export
-  hooks for their consumers. These facilities are currently disabled by the
-  probe entry points; core availability and wx/headless tests are not GacUI UI
+- [ ] Enable remaining command/hotkey, Automation factory/global script and export
+  hooks for their consumers. Implemented editor actions now have a thin GacUI
+  dispatcher; the wx command registry and Automation/export facilities remain
+  disabled by probe entry points. Core availability and wx/headless tests are not GacUI UI
   coverage.
 - [ ] Validate script-driven mutation through shared history plus script UI,
   cancellation and errors. Do not create a separate GacUI Automation engine.
@@ -917,6 +923,93 @@ and isolated owned surfaces, not native clipboard contents or global input.
 Actual wx/GacUI interaction parity, row hotkeys, script mutations, portable V1
 extradata, native clipboard acceptance and other migration obligations remain
 open.
+
+### Shared hotkey configuration and editor-command routing
+
+The wx hotkey loader, migration sequence and chord formatter now live in the
+wx-free application runtime. Both hosts retain authoritative user maps, existing
+context/key conflict rules, legacy backups and migration stamps. GacUI constructs
+its own extended default bytes for Apply and the redo alias without adding
+unknown commands to wx defaults or overlaying existing valid user files.
+
+Editor menus/buttons and keyboard now share an actual-command dispatcher. The
+pinned framework runs `previewKey` on both down and up, so host commands instead
+use a key-down-only shortcut manager, with prior-manager delegation/restoration.
+Enabled `Always`, focused context and `Default` matching retain their existing
+priority. The exact host context is used only when no shared command matched;
+unsupported commands are not replaced with approximate operations. In
+particular, default Ctrl-D remains the migrated split-before command rather than
+being relabeled as plain Duplicate.
+
+Recognized disabled/repeated/modal-blocked actions do not mutate state. Keyboard
+row actions require grid focus. Text controls retain ordinary editing, clipboard
+and navigation, including Ctrl-Shift-V and Ctrl+Alt/AltGr ambiguity. Neither an
+active row nor an entire media panel is used to invent a keyboard context.
+The owner rejects chooser-open and queued-completion commands, and editor
+teardown detaches its manager before destroying its callbacks.
+
+The dedicated smoke requires these six groups:
+
+1. `HotkeysLoadAuthoritativeConfigAndDispatchKeyDownOnlyOnce`
+2. `HotkeysRespectSharedContextAlwaysAndLiveRemapping`
+3. `HotkeysConsumeDisabledCommandsAndRestrictRowEditsToGrid`
+4. `HotkeysLeaveNativeTextInputAndClipboardShortcutsUntouched`
+5. `HotkeysRetainGridNavigationAndSharedRowHistory`
+6. `HotkeysRejectModalPendingAndDestroyedEditorCommands`
+
+Native IO is restricted to the supervisor's noninteractive private desktop and
+bounded native async completion. Text clipboard checks stop at a control
+preview sentinel before native content access. The existing editor Unicode/
+reverse-bookmark and document New-key tests now exercise real native down/up
+routing rather than manually executing a single preview event. These checks do
+not establish physical input, real IME, non-US layout or native clipboard parity.
+Detailed configuration, command names and timing/ownership rules are in
+[Shared Hotkeys and Editor Commands](gacui-hotkeys.md).
+
+Final evidence under `build-dir/artifacts/gacui-hotkeys`, using the preserved
+`RelWithDebInfo` configurations and `VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-final.log`, `build-regression.log` and `build-io-correction.log`: both
+  GacUI entries, all fourteen non-native-clipboard GacUI smoke targets, five core
+  smoke targets and the whole-archive audit target built. The audit target also
+  executed its whole-archive binary successfully, not just its linker.
+- `tests-regression-final.log`: **20/20 explicitly selected GacUI/core CTests
+  passed in 35.12 seconds**, exit zero. `gacui_hotkey_smoke` passed its six groups
+  in **1.80 seconds** under the 120-second supervisor/135-second CTest bounds.
+  The native clipboard test was explicitly excluded, remains enabled, and is
+  not included in this total.
+- `test-io-correction.log`: the changed hotkey/editor/document-operation group
+  passed **3/3 in 6.32 seconds**. The preceding integrated attempt was 19/20:
+  the native IO syntax rejected the transport fixture's F24 key name. Its
+  previous-manager sentinel now uses supported F1 while the direct F24
+  conversion assertion remains; the character-phase and state assertions were
+  not removed. Diagnostic output and the earlier failure are retained in
+  `test-io-diagnostic.log` and `tests-regression-before-io-correction.log`.
+- `build-wx-full-tests-final.out.log`: wx `Aegisub` and `test-aegisub` built;
+  the complete suite ran **2,682 tests in 272 suites, 2,646 passed, 36 existing
+  skips, zero failed**, exit zero. The suite itself took **27.748 seconds**.
+  The final tidy/build/focused-test chain finished within its 300-second bound.
+- `ctest-hotkeys-final.out.log`: **26/26** focused factory/chord/existing hotkey
+  and migration CTests passed in **3.11 seconds**, including fixture setup and
+  the twelve newly added tests. Existing skip reasons are retained in the full
+  log; no test was deleted or relaxed to obtain the result.
+- `compile-boundary-audit.json`: the new shared factory has only its runtime
+  entry, the keyboard adapter has only its host entry, and none of the 188 core
+  compilation entries has wx/GacUI usage flags. The executable static-import
+  audit also found no wx imports; this is not a clean dependency installation
+  or proof about arbitrary later dynamic loading.
+- `main-process/final-run/lifecycle.txt` and `supervisor.result.txt`: actual
+  `AegisubGac` discovery after **257 ms**, responsiveness **9.0326 ms** and normal
+  close with exit zero. The isolated supervisor finished in **1.672 seconds**
+  under a 90-second bound, without global input or desktop switching. This
+  remains lifecycle rather than full interaction or presented-pixel evidence.
+
+Changed C++ sources were checked against the separate `build-tidy` database.
+New code has no new modernize/performance warnings; other existing diagnostics
+remain. The native clipboard station-creation prerequisite, both deferred seek
+issues, real IME/accessibility/non-US input, remaining command/media/mouse
+bindings and preference UI, scripts and wider migration gates remain open.
+The goal is not complete on the strength of this editor-command increment.
 
 ### Completion checklist
 

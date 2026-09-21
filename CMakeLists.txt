@@ -1179,6 +1179,7 @@ aegisub_stage_libass_runtime(aegisub_core_c_api)
 add_library(aegisub_app_runtime STATIC
     ${AEGISUB_SHARED_RUNTIME_COMMON_INIT_SOURCES}
     ${AEGISUB_SHARED_RUNTIME_LOCALE_CORE_SOURCES}
+    src/hotkey_config.cpp
     src/perf_trace.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.cpp"
 )

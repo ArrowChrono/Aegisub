@@ -210,6 +210,7 @@ if(GTEST_FOUND)
         tests/tests/fs.cpp
         tests/tests/grid_layout_core.cpp
         tests/tests/hotkey.cpp
+        tests/tests/hotkey_config.cpp
         tests/tests/hotkey_migration.cpp
         tests/tests/host_boundary_policy.cpp
         tests/tests/iconv.cpp

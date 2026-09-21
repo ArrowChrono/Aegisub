@@ -2,6 +2,7 @@
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
+#include "keyboard_shortcuts.h"
 #include "options.h"
 #include "paste_over_dialog.h"
 #include "row_clipboard.h"
@@ -11,11 +12,14 @@
 
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
+#include <libaegisub/hotkey.h>
+#include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -49,9 +53,14 @@ int ParseEditorTime(vl::WString const& value) {
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
 						   std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						   std::shared_ptr<RowClipboard> clipboard)
+						   std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys)
 	: window(window), container(container ? *container : window), document(document), loader(loader), files(std::move(files)),
-	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), report_error(std::move(report_error)) {
+	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), hotkeys(std::move(hotkeys)), report_error(std::move(report_error)) {
+	if (!this->hotkeys) {
+		if (!config::path || !config::opt)
+			throw std::logic_error("The editor needs runtime configuration or an injected hotkey map");
+		this->hotkeys = LoadEditorHotkeys(config::path->Decode("?user/hotkey.json"), *config::opt);
+	}
 	if (!this->clipboard)
 		this->clipboard = CreateRowClipboard(window, activation.GetLifetime());
 	struct ButtonSpec {
@@ -121,9 +130,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			item->SetText(label);
 			sort_menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
 			sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key)) = item;
-			Listen(item->Clicked, [this, key, selected_only](GuiGraphicsComposition *, GuiEventArgs&) {
-				RunAction([&] { SortLines(key, selected_only); });
-			});
+			static constexpr std::array names{"start", "end", "style", "actor", "effect", "layer"};
+			BindCommand(std::string("grid/sort/") + names.at(static_cast<std::size_t>(key)) + (selected_only ? "/selected" : ""), item, [this, key, selected_only] { SortLines(key, selected_only); }, true);
 		}
 	}
 	for (auto const& [action, label] : std::array{
@@ -164,27 +172,27 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 250));
 	this->container.AddChild(grid);
 
-	Listen(GetButton(EditorAction::Open)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Open(); }); });
-	Listen(GetButton(EditorAction::New)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { New(); }); });
-	Listen(GetButton(EditorAction::InsertBefore)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { InsertLine(true); }); });
-	Listen(GetButton(EditorAction::InsertAfter)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { InsertLine(false); }); });
-	Listen(GetButton(EditorAction::Delete)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DeleteSelectedLines(); }); });
-	Listen(GetButton(EditorAction::Duplicate)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DuplicateSelectedLines(); }); });
-	Listen(GetButton(EditorAction::MoveUp)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { MoveSelectedLines(true); }); });
-	Listen(GetButton(EditorAction::MoveDown)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { MoveSelectedLines(false); }); });
-	Listen(GetButton(EditorAction::CopyLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyLines(); }); });
-	Listen(GetButton(EditorAction::CutLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CutLines(); }); });
-	Listen(GetButton(EditorAction::PasteLines)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { PasteLines(); }); });
-	Listen(GetButton(EditorAction::PasteOver)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { PasteOverLines(); }); });
-	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });
-	Listen(GetButton(EditorAction::SaveAs)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(true); }); });
-	Listen(GetButton(EditorAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { ApplyText(); }); });
-	Listen(GetButton(EditorAction::Discard)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DiscardDraft(); }); });
-	Listen(GetButton(EditorAction::Undo)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Undo(); }); });
-	Listen(GetButton(EditorAction::Redo)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Redo(); }); });
-	Listen(GetButton(EditorAction::CancelLoad)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelLoad(); });
-	Listen(GetButton(EditorAction::SnapStart)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SnapTiming(true); }); });
-	Listen(GetButton(EditorAction::SnapEnd)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SnapTiming(false); }); });
+	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
+	BindCommand("subtitle/new", GetButton(EditorAction::New), [this] { New(); });
+	BindCommand("subtitle/insert/before", GetButton(EditorAction::InsertBefore), [this] { InsertLine(true); }, true);
+	BindCommand("subtitle/insert/after", GetButton(EditorAction::InsertAfter), [this] { InsertLine(false); }, true);
+	BindCommand("edit/line/delete", GetButton(EditorAction::Delete), [this] { DeleteSelectedLines(); }, true);
+	BindCommand("edit/line/duplicate", GetButton(EditorAction::Duplicate), [this] { DuplicateSelectedLines(); }, true);
+	BindCommand("grid/move/up", GetButton(EditorAction::MoveUp), [this] { MoveSelectedLines(true); }, true);
+	BindCommand("grid/move/down", GetButton(EditorAction::MoveDown), [this] { MoveSelectedLines(false); }, true);
+	BindCommand("edit/line/copy", GetButton(EditorAction::CopyLines), [this] { CopyLines(); }, true);
+	BindCommand("edit/line/cut", GetButton(EditorAction::CutLines), [this] { CutLines(); }, true);
+	BindCommand("edit/line/paste", GetButton(EditorAction::PasteLines), [this] { PasteLines(); }, true);
+	BindCommand("edit/line/paste/over", GetButton(EditorAction::PasteOver), [this] { PasteOverLines(); }, true);
+	BindCommand("subtitle/save", GetButton(EditorAction::Save), [this] { Save(); });
+	BindCommand("subtitle/save/as", GetButton(EditorAction::SaveAs), [this] { Save(true); });
+	BindCommand("gacui/edit/apply", GetButton(EditorAction::Apply), [this] { ApplyText(); });
+	BindCommand("gacui/edit/discard", GetButton(EditorAction::Discard), [this] { DiscardDraft(); });
+	BindCommand("edit/undo", GetButton(EditorAction::Undo), [this] { Undo(); });
+	BindCommand("edit/redo", GetButton(EditorAction::Redo), [this] { Redo(); });
+	BindCommand("gacui/subtitle/cancel-load", GetButton(EditorAction::CancelLoad), [this] { CancelLoad(); });
+	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
+	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
 	Listen(editor->TextChanged, changed);
 	Listen(start_editor->TextChanged, changed);
@@ -200,8 +208,6 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { editor->ClearUndoRedo(); });
 	Listen(start_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { start_editor->ClearUndoRedo(); });
 	Listen(end_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { end_editor->ClearUndoRedo(); });
-	Listen(window.GetBoundsComposition()->GetEventReceiver()->previewKey,
-		   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) { RunAction([&] { OnKey(args); }); });
 	Listen(window.WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
 		args.cancel = true;
 		RunAction([&] { args.cancel = !RequestClose(); });
@@ -209,10 +215,14 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
 	LoadEditor();
 	RefreshState();
+	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
+	// only, before text controls, so a physical gesture executes at most once.
+	keyboard = std::make_unique<KeyboardShortcuts>(window, [this](NativeWindowKeyInfo const& info) { return OnKey(info); });
 }
 
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
+	keyboard.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
@@ -277,9 +287,9 @@ void EditorWindow::RefreshState() {
 	if (loading)
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
 	else if (draft)
-		status->SetText(L"Unapplied draft: Apply (Ctrl+Enter) or Discard before navigating, editing rows, or using Undo/Redo.");
+		status->SetText(L"Unapplied draft: Apply or Discard before navigating, editing rows, or using Undo/Redo.");
 	else
-		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply (Ctrl+Enter). Undo/Redo use document history.");
+		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply. Undo/Redo use document history.");
 	auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
 														   : loaded                              ? L" | Saved"
 																								 : L" | No document";
@@ -647,7 +657,7 @@ void EditorWindow::Open() {
 			}
 			else {
 				document.Adopt(std::move(*result.document));
-				activity = L"Loaded. Edit current text, then Apply (Ctrl+Enter).";
+				activity = L"Loaded. Edit current text, then Apply.";
 				grid->RefreshDocument();
 			}
 			RefreshState();
@@ -676,39 +686,41 @@ bool EditorWindow::RequestClose() {
 	return ConfirmDiscardChanges(true);
 }
 
-void EditorWindow::OnKey(GuiKeyEventArgs& args) {
-	if (!args.ctrl || args.alt || args.osSuper)
-		return;
-	switch (args.code) {
-		case VKEY::KEY_RETURN:
-			args.handled = true;
-			ApplyText();
-			break;
-		case VKEY::KEY_Z:
-			args.handled = true;
-			if (args.shift)
-				Redo();
-			else
-				Undo();
-			break;
-		case VKEY::KEY_Y:
-			args.handled = true;
-			Redo();
-			break;
-		case VKEY::KEY_S:
-			args.handled = true;
-			Save(args.shift);
-			break;
-		case VKEY::KEY_O:
-			args.handled = true;
-			Open();
-			break;
-		case VKEY::KEY_N:
-			args.handled = true;
-			New();
-			break;
-		default: break;
-	}
+void EditorWindow::BindCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
+	commands.emplace(name, Command{.button = button, .execute = std::move(action), .grid_only = grid_only});
+	Listen(button->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
 }
 
+bool EditorWindow::ExecuteCommand(std::string const& name) {
+	auto found = commands.find(name);
+	if (found == commands.end())
+		return false;
+	if (activation.IsActive() && window.GetEnabled() &&
+		!(paste_over_dialog && paste_over_dialog->IsOpen()) && found->second.button->GetEnabled())
+		RunAction(found->second.execute);
+	return true;
+}
+
+bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
+	auto const focus = GetKeyboardFocus(window, grid);
+	if (focus == KeyboardFocus::Text && PreserveTextInput(info))
+		return false;
+	auto chord = KeyChord(info);
+	if (chord.empty())
+		return false;
+	auto const *context = focus == KeyboardFocus::Text ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
+																											: "Default";
+	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
+	auto command = hotkeys->Scan(context, chord, always);
+	// Host-only defaults never replace an explicit shared/unsupported match,
+	// nor get merged into an authoritative user map that omitted this context.
+	if (command.empty())
+		command = hotkeys->ScanExact("GacUI", chord);
+	auto found = commands.find(command);
+	if (found == commands.end())
+		return false;
+	if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid))
+		return true;
+	return ExecuteCommand(command);
+}
 }
