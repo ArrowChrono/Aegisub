@@ -29,7 +29,7 @@ enum class VideoAction { Open,
 // The window owns controls; this adapter owns the session and graphics resources.
 // Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
 class VideoWindow {
-	vl::presentation::controls::GuiWindow& window;
+	vl::presentation::controls::GuiWindow *window;
 	vl::presentation::controls::GuiControl& container;
 	bool manages_title;
 	bool compact_layout;
@@ -86,6 +86,9 @@ class VideoWindow {
 	VideoWindow(VideoWindow const&) = delete;
 	VideoWindow& operator=(VideoWindow const&) = delete;
 
+	// Reparent the existing controls first; no provider or frame is recreated.
+	void RebindWindow(vl::presentation::controls::GuiWindow& window);
+	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
 	void Close();
 	void CancelOpen();

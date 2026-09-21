@@ -319,6 +319,7 @@ try {
         'PASS AudioPlaybackIdentityRejectsPendingStoppedReentrantAndReplacedClocks',
         'PASS PlaybackWaitsForRealFirstDrawAndAcknowledgedAudioStart',
         'PASS PlaybackUsesOnlyCurrentAudioIdentityAndDrawsNaturalEndFrame',
+        'PASS PlaybackDetachedVideoRetainsSessionRoutesNativeInputAndDocksOnClose',
         'PASS PlaybackSteadyClockHonorsCfrVfrBoundariesAndDistinctFinalPixels',
         'PASS PlaybackControlsBoundSeekBurstsAndInvalidateStopReplacementErrorAndShutdown',
         'STATUS passed'

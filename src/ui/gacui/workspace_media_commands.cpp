@@ -149,7 +149,8 @@ class WorkspaceMediaCommands::Impl final {
 	Impl(GuiWindow& window, GuiControl& menu_container, EditorWindow& editor,
 		 AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 		 std::function<void(std::exception_ptr)> report_error,
-		 std::function<void(bool, bool)> set_display, std::function<std::pair<bool, bool>()> display_state)
+		 std::function<void(bool, bool)> set_display, std::function<std::pair<bool, bool>()> display_state,
+		 std::function<void()> toggle_detached, std::function<bool()> is_detached)
 		: window(window), editor(editor), audio(audio), video(video), playback(playback), report_error(std::move(report_error)),
 		  set_display(std::move(set_display)), display_state(std::move(display_state)),
 		  bar(new GuiToolstripMenuBar(theme::ThemeName::MenuBar)) {
@@ -173,6 +174,8 @@ class WorkspaceMediaCommands::Impl final {
 			Bind(view_menu, mode.command, mode.label, mode.alt, [this, mode] { this->set_display(mode.video, mode.audio); RefreshMenus(); }, [] { return true; }, false, [this, mode] { return this->display_state() == std::pair{mode.video, mode.audio}; });
 		}
 
+		if (toggle_detached)
+			Bind(view_menu, "video/detach", L"Detach video", L"D", std::move(toggle_detached), [] { return true; }, false, std::move(is_detached));
 
 		Bind(audio_menu, "audio/open", L"Open audio...", L"O", [this] { this->audio.Open(); }, [] { return true; });
 		Bind(audio_menu, "audio/close", L"Close audio", L"C", [this] { this->audio.Close(); }, [this] { auto const& state = this->audio.Snapshot(); return state.loaded || state.opening; });
@@ -290,8 +293,9 @@ WorkspaceMediaCommands::WorkspaceMediaCommands(GuiWindow& window, GuiControl& me
 											   EditorWindow& editor, AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 											   std::function<void(std::exception_ptr)> report_error,
 											   std::function<void(bool, bool)> set_display,
-											   std::function<std::pair<bool, bool>()> display_state)
-	: impl(std::make_unique<Impl>(window, menu_container, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state))) {}
+											   std::function<std::pair<bool, bool>()> display_state,
+											   std::function<void()> toggle_detached, std::function<bool()> is_detached)
+	: impl(std::make_unique<Impl>(window, menu_container, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), std::move(is_detached))) {}
 WorkspaceMediaCommands::~WorkspaceMediaCommands() = default;
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }

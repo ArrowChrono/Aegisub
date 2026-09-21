@@ -1,7 +1,10 @@
 #include "workspace_window.h"
 
 #include "workspace_layout.h"
+#include "keyboard_shortcuts.h"
 #include "options.h"
+#include "resize_repaint.h"
+#include <libaegisub/hotkey.h>
 #include "workspace_media_commands.h"
 
 #include "ass_dialogue.h"
@@ -12,7 +15,19 @@
 #include <utility>
 
 namespace aegisub::gacui {
+namespace {
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
 
+void HideVideoHost(GuiWindow& host) {
+	// The pinned Windows backend implements both Hide and Close by posting
+	// WM_CLOSE. That would re-enter docking and can hide a subsequently reopened
+	// host. A synchronous hide keeps the owned HWND and its GacUI show events.
+	if (auto *native = host.GetNativeWindow())
+		ShowWindow(windows::GetWindowsForm(native)->GetWindowHandle(), SW_HIDE);
+}
+}
 
 WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 SubtitleDocument& document, SubtitleLoader& loader,
@@ -26,7 +41,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	: window(window), layout(new WorkspaceLayout), document(document), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	auto *menu_panel = layout->GetMenuMount();
-	video = std::make_unique<VideoWindow>(window, files, this->report_error, layout->GetVideoMount(), std::move(video_source), true);
+	video_content = new GuiCustomControl(theme::ThemeName::CustomControl);
+	video_content->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	layout->GetVideoMount()->AddChild(video_content);
+	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true);
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true);
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), EditorMounts{.grid = layout->GetGridMount(), .toolbar = layout->GetToolbarMount()});
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
@@ -79,14 +97,24 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
 		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));
 	UpdateSubtitles();
-	media_commands = std::make_unique<WorkspaceMediaCommands>(window, *menu_panel, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; });
+	media_commands = std::make_unique<WorkspaceMediaCommands>(window, *menu_panel, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
 	audio->SetCommandCallback([this](std::string_view name) { media_commands->Execute(std::string(name)); });
+	auto closed = window.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
+		playback->Stop();
+		if (detached_video)
+			HideVideoHost(*detached_video);
+	});
+	window_disconnect.emplace_back([this, closed] { this->window.WindowReadyToClose.Detach(closed); });
 	SetDisplayMode(false, false);
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	for (auto const& disconnect : window_disconnect)
+		disconnect();
+	detached_keyboard.reset();
+	docked_repaint.reset();
 	editor->SetWorkspaceCommands({}, {});
 	audio->SetCommandCallback({});
 	media_commands.reset();
@@ -107,6 +135,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	// installed until the owner has joined the subtitle loader and drained jobs.
 	audio.reset();
 	video.reset();
+	detached_video.reset();
 	editor.reset();
 }
 
@@ -121,7 +150,18 @@ void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {
 			break;
 		}
 	}
-	layout->SetMediaVisible(video, audio);
+	layout->SetMediaVisible(video && !video_detached, audio);
+	if (video_detached) {
+		if (video) {
+			detached_video->ShowDeactivated();
+			detached_video->ForceCalculateSizeImmediately();
+		}
+		else {
+			detached_video->GetGraphicsHost()->ClearFocus();
+			window.GetGraphicsHost()->SetFocus(editor->GetTextEditor()->GetFocusableComposition());
+			HideVideoHost(*detached_video);
+		}
+	}
 	window.ForceCalculateSizeImmediately();
 	// Match wx's explicit display-mode change, not ordinary resize/sash events.
 	// Hidden video cannot satisfy the transport's first/final-frame draw gate.
@@ -130,8 +170,109 @@ void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {
 		playback->Stop();
 }
 
-bool WorkspaceWindow::IsVideoVisible() const { return layout->IsVideoVisible(); }
+bool WorkspaceWindow::IsVideoVisible() const { return video_detached ? detached_video->GetOpening() : layout->IsVideoVisible(); }
 bool WorkspaceWindow::IsAudioVisible() const { return layout->IsAudioVisible(); }
+
+void WorkspaceWindow::CreateDetachedVideo() {
+	if (detached_video)
+		return;
+	detached_video = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+	detached_video->SetText(L"AegisubGac | Detached video");
+	detached_video->SetClientSize(Size(800, 600));
+	detached_video->GetBoundsComposition()->SetPreferredMinSize(Size(380, 360));
+	detached_video->SetShowInTaskBar(false);
+	detached_video->GetNativeWindow()->SetParent(window.GetNativeWindow());
+	detached_video->SetEnabled(window.GetEnabled());
+	auto enabled = window.EnabledChanged.AttachLambda([this](auto *, auto&) { detached_video->SetEnabled(window.GetEnabled()); });
+	window_disconnect.emplace_back([this, enabled] { window.EnabledChanged.Detach(enabled); });
+	auto closing = detached_video->WindowClosing.AttachLambda([this](auto *, GuiRequestEventArgs& args) {
+		args.cancel = true;
+		try {
+			SetVideoDetached(false);
+		}
+		catch (...) {
+			report_error(std::current_exception());
+		}
+	});
+	window_disconnect.emplace_back([this, closing] { detached_video->WindowClosing.Detach(closing); });
+	detached_keyboard = std::make_unique<KeyboardShortcuts>(*detached_video, [this](auto const& info) { return DetachedKey(info); });
+}
+
+bool WorkspaceWindow::DetachedKey(NativeWindowKeyInfo const& info) {
+	if (editor->CommandsBlocked())
+		return true;
+	if (auto *popup = GetOwnedPopup(*detached_video)) {
+		if (info.code == VKEY::KEY_ESCAPE && !info.ctrl && !info.alt && !info.shift && !info.osSuper) {
+			popup->Hide();
+			return true;
+		}
+		return !IsFocusedComboPopup(*detached_video, popup) || !PreserveControlInput(*detached_video, info);
+	}
+	bool const display = detached_video->GetGraphicsHost()->GetFocusedComposition() == video->GetDisplayComposition();
+	if (info.osSuper || (info.ctrl && info.alt))
+		return false;
+	auto chord = KeyChord(info);
+	if (chord.empty())
+		return false;
+	auto keys = editor->GetHotkeys();
+	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
+	auto command = always ? keys->ScanExact("Always", chord) : std::string{};
+	if (command.empty()) {
+		if (!display && PreserveControlInput(*detached_video, info))
+			return false;
+		command = keys->Scan(display ? "Video" : "Default", chord, false);
+	}
+	if (command.empty())
+		command = keys->ScanExact("GacUI", chord);
+	return media_commands->Execute(command, info.autoRepeatKeyDown);
+}
+
+void WorkspaceWindow::SetVideoDetached(bool detached) {
+	if (video_detached == detached)
+		return;
+	if (detached)
+		CreateDetachedVideo();
+	auto const phase = playback->Snapshot().phase;
+	if (phase != PlaybackPhase::Stopped && phase != PlaybackPhase::Error)
+		playback->Stop();
+	// A moved composition loses its old host target. Keep the decoder and GL
+	// upload, but require the new parent to submit a real draw before playback.
+	auto& previous = video->GetWindow();
+	if (auto *popup = GetOwnedPopup(previous))
+		popup->Hide();
+	previous.GetGraphicsHost()->ClearFocus();
+	auto *bounds = video_content->GetBoundsComposition();
+	auto *old_parent = bounds->GetParent();
+	auto *destination = detached ? static_cast<GuiControl *>(detached_video.get()) : layout->GetVideoMount();
+	old_parent->RemoveChild(bounds);
+	destination->AddChild(video_content);
+	try {
+		if (detached)
+			docked_repaint = std::make_unique<ResizeRepaint>(window, report_error);
+		video->RebindWindow(detached ? *detached_video : window);
+	}
+	catch (...) {
+		bounds->GetParent()->RemoveChild(bounds);
+		old_parent->AddChild(bounds);
+		if (detached)
+			docked_repaint.reset();
+		throw;
+	}
+	video_detached = detached;
+	if (!detached)
+		docked_repaint.reset();
+	layout->SetMediaVisible(!detached, IsAudioVisible());
+	if (detached) {
+		detached_video->ShowDeactivated();
+		detached_video->ForceCalculateSizeImmediately();
+		detached_video->GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
+	}
+	else {
+		HideVideoHost(*detached_video);
+		window.GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
+	}
+	window.ForceCalculateSizeImmediately();
+}
 
 void WorkspaceWindow::RefreshMediaVisibility() {
 	if (marker_video_generation != video->Snapshot().source_generation)

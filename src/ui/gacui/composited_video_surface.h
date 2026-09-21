@@ -64,6 +64,7 @@ class CompositedVideoSurface final {
 	// clears the previous subtitles. Uploads request, but do not force, a render.
 	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay = nullptr);
 	void Clear();
+	void RebindWindow(vl::presentation::controls::GuiWindow& window);
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const;
 	// Completed GL render/unlock transactions; reused textures do not increment.
 	[[nodiscard]] uint64_t DebugInteropRenderCount() const;

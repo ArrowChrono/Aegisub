@@ -26,7 +26,7 @@ vl::WString ToGac(std::string const& text) {
 VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
 						 VideoSessionSourceFactory source_factory, bool compact_layout)
-	: window(window), container(container ? *container : window), manages_title(!container), compact_layout(compact_layout), files(std::move(files)), report_error(std::move(report_error)) {
+	: window(&window), container(container ? *container : window), manages_title(!container), compact_layout(compact_layout), files(std::move(files)), report_error(std::move(report_error)) {
 	struct ButtonSpec {
 		VideoAction action;
 		wchar_t const *text;
@@ -151,7 +151,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		if (args.button == NativeMouseButton::Left) {
-			this->window.GetGraphicsHost()->SetFocus(display);
+			this->window->GetGraphicsHost()->SetFocus(display);
 			args.handled = true;
 		}
 	});
@@ -206,6 +206,15 @@ VideoWindow::~VideoWindow() {
 	session->Shutdown();
 }
 
+void VideoWindow::RebindWindow(GuiWindow& owner) {
+	if (window == &owner)
+		return;
+	auto next_repaint = std::make_unique<ResizeRepaint>(owner, report_error);
+	surface->RebindWindow(owner);
+	repaint = std::move(next_repaint);
+	window = &owner;
+}
+
 void VideoWindow::RunAction(std::function<void()> const& action) {
 	try {
 		action();
@@ -250,7 +259,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	seek->SetPosition(std::max(0, state.requested_frame));
 	if (state.loaded) {
 		if (manages_title)
-			window.SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
+			window->SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
 		auto text = L"Frame " + vl::itow(state.displayed_frame + 1) + L" / " + vl::itow(state.frame_count) + L" | " + vl::itow(state.width) + L" x " + vl::itow(state.height);
 		if (!compact_layout)
 			text += L" | " + ToGac(state.selected_provider) + L" / " + ToGac(state.decoder_name);
@@ -260,7 +269,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	}
 	else {
 		if (manages_title)
-			window.SetText(L"AegisubGac Video Preview");
+			window->SetText(L"AegisubGac Video Preview");
 		status->SetText(compact_layout ? L"No video" : L"Composited OpenGL | Select a preferred provider, then open a video");
 	}
 	std::string message;

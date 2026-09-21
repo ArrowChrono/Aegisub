@@ -136,6 +136,32 @@ The native clipboard suite is excluded to avoid accessing the user clipboard.
 Complex-media seek/Opus acceptance is excluded because it belongs to the separate
 ongoing core/fixture work, not because its results are assumed to pass.
 
+## Detached video
+
+`video/detach` moves the existing video-control subtree between the dock and an
+owned secondary window. It does not open a second provider/session or duplicate
+the decoder. The GL upload is retained; the Direct2D target and draw
+acknowledgement are rebound to the new parent, which must perform a real draw
+before coordinated playback can start.
+
+Changing the render host stops active coordinated playback, but not independent
+audio audition. Resizing either window does not stop playback. The secondary
+window has its own scoped keyboard routing, mirrors the owner's enabled state
+for modal safety, and closes by docking back. Main-window teardown retires its
+keyboard manager, native callbacks and surfaces before destroying the controls.
+
+The pinned Windows GacUI implementation queues `WM_CLOSE` even for `Hide()`.
+The secondary host therefore uses a scoped native hide operation for display
+mode changes and docking. A queued user close must not be confused with a hide,
+or hide/restore would accidentally dock the video. The original resize-repaint
+bridge stays on both live render hosts while video is detached.
+
+The `gacui_playback_smoke` case
+`PlaybackDetachedVideoRetainsSessionRoutesNativeInputAndDocksOnClose` exercises
+actual owned-window input, pixel changes, retained session/playback identities,
+resize, display-mode hide/reveal, user close/docking and main-window teardown.
+Use **View > Detach video** to toggle the secondary host interactively.
+
 ## Acceptance boundary
 
 Native tests use GacUI-owned IO on isolated desktops. They do not switch the
@@ -143,3 +169,21 @@ user's desktop, inject global mouse/keyboard input or read the real clipboard.
 Pixel checks cover actual composited output where stated, not physical display
 scan-out or all GPU/RDP environments. Interactive IME candidate-window placement
 and all-device rendering still require manual acceptance.
+
+### Validation record (2026-09-22)
+
+- Built `AegisubGac` and all 20 executables used by the selected GacUI process
+  suites in `build-gacui`, RelWithDebInfo/x64. The final 21 selected CTest tests
+  passed, including the detached-window lifecycle case (71.37 seconds total).
+- Built and ran `test-aegisub` in the existing `build-dir`, RelWithDebInfo/x64:
+  2,690 tests from 273 suites, 2,654 passed and 36 existing conditional skips,
+  with no failures. Skipped platform/optional-decoder cases are not counted as
+  acceptance evidence.
+- Changed C++ files were checked against the separate `build-tidy` compilation
+  database. No new modernize-/performance- diagnostics remain in the changes;
+  existing and dependency diagnostics are not treated as clean analysis.
+
+The final process log is `build-gacui/dialogue-detached-final-tests.log`; the
+full C++ log is `build-dir/dialogue-final-unit.log`. This is automated contract
+acceptance, not a replacement for the manual IME/device checks above or the
+separate complex-media/Opus acceptance.

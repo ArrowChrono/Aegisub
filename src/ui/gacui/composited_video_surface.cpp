@@ -74,6 +74,8 @@ class CompositedVideoSurface::Impl final {
 		snapshot.frame_number = frame_number;
 	}
 
+	void RebindWindow(GuiWindow& window) { surface->RebindWindow(window); }
+
 	void Clear() {
 		surface->Invalidate();
 		surface->WithCurrentContext([this] { renderer->Reset(); });
@@ -104,6 +106,7 @@ CompositedVideoSurface::CompositedVideoSurface(GuiWindow& window, GuiBoundsCompo
 	: impl(std::make_unique<Impl>(window, composition, std::move(report_error))) {}
 CompositedVideoSurface::~CompositedVideoSurface() = default;
 void CompositedVideoSurface::Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) { impl->Present(frame, frame_number, overlay); }
+void CompositedVideoSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }
 void CompositedVideoSurface::Clear() { impl->Clear(); }
 CompositedVideoSurfaceSnapshot CompositedVideoSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }
 uint64_t CompositedVideoSurface::DebugInteropRenderCount() const { return impl->DebugInteropRenderCount(); }

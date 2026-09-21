@@ -86,6 +86,9 @@ class CompositedGlSurface final {
 	void WithCurrentContext(std::function<void()> const& action);
 	// Revoke the previous draw acknowledgement and request, but never force, render.
 	void Invalidate();
+	// Reparent the composition first, while both native hosts remain alive.
+	// Keeps the same-device texture/context; revokes the old host draw gate.
+	void RebindWindow(vl::presentation::controls::GuiWindow& window);
 	[[nodiscard]] CompositedGlSurfaceSnapshot DebugSnapshot() const;
 	[[nodiscard]] std::uint64_t DebugInteropRenderCount() const;
 	// Diagnostic only: last completed texture, top-left RGBA8, without rendering.

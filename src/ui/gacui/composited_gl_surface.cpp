@@ -94,7 +94,7 @@ struct Functions {
 }
 
 class CompositedGlSurface::Impl final {
-	GuiWindow& window;
+	GuiWindow *window;
 	GuiBoundsComposition& composition;
 	std::function<void(std::exception_ptr)> report_error;
 	vl::Ptr<elements::GuiDirect2DElement> element;
@@ -126,7 +126,7 @@ class CompositedGlSurface::Impl final {
 	}
 
 	[[nodiscard]] HWND NativeOwner() const {
-		auto native = window.GetNativeWindow();
+		auto native = window->GetNativeWindow();
 		auto form = native ? windows::GetWindowsForm(native) : nullptr;
 		return form ? form->GetWindowHandle() : nullptr;
 	}
@@ -143,9 +143,9 @@ class CompositedGlSurface::Impl final {
 	}
 
 	[[nodiscard]] bool IsVisible() const {
-		auto native = window.GetNativeWindow();
+		auto native = window->GetNativeWindow();
 		if (failed || !native || !IsWindowVisible(NativeOwner()) ||
-			composition.GetRelatedControlHost() != &window || !composition.GetEventuallyVisible() ||
+			composition.GetRelatedControlHost() != window || !composition.GetEventuallyVisible() ||
 			composition.GetOwnedElement().Obj() != element.Obj())
 			return false;
 		auto clip = composition.GetGlobalBounds();
@@ -446,7 +446,7 @@ class CompositedGlSurface::Impl final {
 
 	public:
 	Impl(GuiWindow& window, GuiBoundsComposition& composition, CompositedGlCallbacks callbacks, std::function<void(std::exception_ptr)> report_error)
-		: window(window), composition(composition), report_error(std::move(report_error)), callbacks(std::move(callbacks)) {
+		: window(&window), composition(composition), report_error(std::move(report_error)), callbacks(std::move(callbacks)) {
 		if (!this->callbacks.render)
 			throw std::invalid_argument("Composited GL requires a render callback");
 		if (!IsWindow(NativeOwner()))
@@ -473,7 +473,7 @@ class CompositedGlSurface::Impl final {
 			});
 			disconnect.emplace_back([this, render] { element->Rendering.Detach(render); });
 			composition.SetOwnedElement(element);
-			window.GetGraphicsHost()->RequestRender();
+			this->window->GetGraphicsHost()->RequestRender();
 		}
 		catch (...) {
 			for (auto const& detach : disconnect)
@@ -499,11 +499,27 @@ class CompositedGlSurface::Impl final {
 		mark_failure.release();
 	}
 
+	void RebindWindow(GuiWindow& owner) {
+		RequireUsable();
+		auto *native = owner.GetNativeWindow();
+		auto *form = native ? windows::GetWindowsForm(native) : nullptr;
+		if (!form || !IsWindow(form->GetWindowHandle()) || composition.GetRelatedControlHost() != &owner)
+			throw std::invalid_argument("Rebind requires the composition in a live native Windows host");
+		window = &owner;
+		// The shared GL/D3D texture belongs to the same device, not the HWND.
+		// Only its D2D target view and acknowledgement belong to the old host.
+		bitmap.Reset();
+		bitmap_target = nullptr;
+		snapshot.visible = false;
+		InvalidateDraw();
+		window->GetGraphicsHost()->RequestRender();
+	}
+
 	void Invalidate() {
 		InvalidateDraw();
 		RequireUsable();
 		dirty = true;
-		window.GetGraphicsHost()->RequestRender();
+		this->window->GetGraphicsHost()->RequestRender();
 	}
 
 	[[nodiscard]] CompositedGlSurfaceSnapshot DebugSnapshot() const {
@@ -544,6 +560,7 @@ CompositedGlSurface::CompositedGlSurface(GuiWindow& window, GuiBoundsComposition
 	: impl(std::make_unique<Impl>(window, composition, std::move(callbacks), std::move(report_error))) {}
 CompositedGlSurface::~CompositedGlSurface() = default;
 void CompositedGlSurface::WithCurrentContext(std::function<void()> const& action) { impl->WithCurrentContext(action); }
+void CompositedGlSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }
 void CompositedGlSurface::Invalidate() { impl->Invalidate(); }
 CompositedGlSurfaceSnapshot CompositedGlSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }
 std::uint64_t CompositedGlSurface::DebugInteropRenderCount() const { return impl->DebugInteropRenderCount(); }

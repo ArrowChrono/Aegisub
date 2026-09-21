@@ -447,6 +447,7 @@ class PlaybackSmoke {
 	std::vector<unsigned char> Draw(int frame);
 	void FirstFrameAndAudioStartGate();
 	void AudioClockAndStop();
+	void DetachedVideoLifecycle();
 	void SteadyClockAndBoundaries();
 	void CombinedInvalidationAndErrors();
 
@@ -862,6 +863,126 @@ void PlaybackSmoke::AudioClockAndStop() {
 	Pass("PlaybackUsesOnlyCurrentAudioIdentityAndDrawsNaturalEndFrame");
 }
 
+void PlaybackSmoke::DetachedVideoLifecycle() {
+	ResetHost(true);
+	Draw(0);
+	Click(workspace->Audio().GetButton(AudioAction::PlayLine));
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	auto const audition_id = workspace->Audio().Snapshot().playback_id;
+	auto const source = workspace->Video().Snapshot();
+	auto const audio_source = workspace->Audio().Snapshot().source_generation;
+	auto const accepted = workspace->Video().DebugAcceptedFrameCount();
+	auto const calls = decode->Calls();
+	auto const revision = document.Revision();
+	auto const selected = document.SelectedRows();
+	auto native_click = [](smoke::OwnedKeyIo& io, GuiControl *control) {
+		auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		Require(control->GetVisuallyEnabled() && bounds.Width() > 0 && bounds.Height() > 0, "Detached video native action has no usable bounds");
+		io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+	};
+	smoke::OwnedKeyIo main_io(*window);
+	auto *view = workspace->MediaCommands().GetViewMenuButton();
+	native_click(main_io, view);
+	Require(view->GetSubMenuOpening(), "Native View menu did not open for detach");
+	auto *popup = view->GetToolstripSubMenu();
+	popup->ForceCalculateSizeImmediately();
+	smoke::OwnedKeyIo popup_io(*popup);
+	auto *detach = workspace->MediaCommands().GetMenuItem("video/detach");
+	Require(detach && !detach->GetSelected(), "Docked video command was missing or already checked");
+	native_click(popup_io, detach);
+	auto close_popup = [&] {
+		view->SetSubMenuOpening(false);
+		auto handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Detached View popup close exceeded its finite bound");
+	};
+	close_popup();
+	auto *secondary = workspace->GetDetachedVideoWindow();
+	Require(workspace->IsVideoDetached() && workspace->IsVideoVisible() && secondary && secondary->GetOpening() &&
+				workspace->Video().GetDisplayComposition()->GetRelatedControlHost() == secondary &&
+				secondary->GetNativeWindow()->GetParent() == window->GetNativeWindow(),
+			"Native detach did not move the existing video controls to an owned secondary window");
+	Require(!workspace->Video().IsCurrentFrameDrawn(), "Host migration retained the old D2D draw acknowledgement");
+	Draw(0);
+	Require(workspace->Video().Snapshot().source_generation == source.source_generation &&
+				workspace->Video().Snapshot().path == source.path && workspace->Video().Snapshot().selected_provider == source.selected_provider &&
+				workspace->Video().DebugAcceptedFrameCount() == accepted && decode->Calls() == calls &&
+				workspace->Audio().Snapshot().source_generation == audio_source && document.Revision() == revision && document.SelectedRows() == selected,
+			"Detaching recreated the provider, decoded another frame, or changed document/audio identity");
+	Require(workspace->Audio().Snapshot().playing && workspace->Audio().Snapshot().playback_id == audition_id && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+			"Detaching stopped unrelated audio-only audition");
+	workspace->Audio().Stop();
+	queue.Until([&] { return !workspace->Audio().Snapshot().stopping && !workspace->Audio().Snapshot().playing; });
+	window->SetEnabled(false);
+	Require(!secondary->GetEnabled(), "Detached toolbar remained enabled behind an owner modal operation");
+	window->SetEnabled(true);
+	Require(secondary->GetEnabled(), "Detached toolbar did not recover after its owner was enabled");
+	native_click(main_io, view);
+	Require(view->GetSubMenuOpening() && detach->GetSelected(), "Detached video View command was not checked");
+	close_popup();
+	secondary->SetClientSize(Size(940, 680));
+	secondary->ForceCalculateSizeImmediately();
+	Draw(0);
+	Require(secondary->GetClientSize() == Size(940, 680) && decode->Calls() == calls,
+			"Detached resize changed the source or decoded another frame");
+	smoke::OwnedKeyIo secondary_io(*secondary);
+	auto bounds = workspace->Video().GetDisplayComposition()->GetGlobalBounds();
+	secondary_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+	secondary_io.Run(L"!KeyPress:Right");
+	WaitFrame(1);
+	Draw(1);
+	secondary_io.Run(L"!KeyPress:Ctrl+P");
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	auto const playback_id = workspace->Audio().Snapshot().playback_id;
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && playback_id != 0 && workspace->Playback().Snapshot().audio_clock,
+			"Detached native video shortcut did not use the shared acknowledged audio clock");
+	secondary->SetClientSize(Size(900, 640));
+	secondary->ForceCalculateSizeImmediately();
+	Draw(1);
+	Require(workspace->Audio().Snapshot().playback_id == playback_id && workspace->Playback().Snapshot().phase == PlaybackPhase::Playing,
+			"Resizing detached video interrupted coordinated playback");
+	auto *native = windows::GetWindowsForm(secondary->GetNativeWindow());
+	SendMessageW(native->GetWindowHandle(), WM_CLOSE, 0, 0);
+	queue.Until([&] { return !workspace->Audio().Snapshot().stopping && !workspace->Audio().Snapshot().playing; });
+	std::ofstream("playback-trace.txt", std::ios::app)
+		<< "dock detached=" << workspace->IsVideoDetached() << " visible=" << workspace->IsVideoVisible()
+		<< " secondary=" << secondary->GetOpening()
+		<< " host=" << (workspace->Video().GetDisplayComposition()->GetRelatedControlHost() == window.get())
+		<< " phase=" << static_cast<int>(workspace->Playback().Snapshot().phase)
+		<< " audio_id=" << workspace->Audio().Snapshot().playback_id
+		<< " source=" << workspace->Video().Snapshot().source_generation << " initial=" << source.source_generation
+		<< " frame=" << workspace->Video().Snapshot().displayed_frame << '\n';
+	Require(!workspace->IsVideoDetached() && workspace->IsVideoVisible() && !secondary->GetOpening() &&
+				workspace->Video().GetDisplayComposition()->GetRelatedControlHost() == window.get() &&
+				workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && workspace->Audio().Snapshot().playback_id == 0 &&
+				workspace->Video().Snapshot().source_generation == source.source_generation && workspace->Video().Snapshot().displayed_frame == 1,
+			"Closing detached video did not dock its retained frame and stop transport without closing the source");
+	Require(!workspace->Video().IsCurrentFrameDrawn(), "Docking retained the detached render acknowledgement");
+	Draw(1);
+	workspace->SetVideoDetached(true);
+	workspace->SetDisplayMode(false, true);
+	Require(workspace->IsVideoDetached() && !workspace->IsVideoVisible() && !secondary->GetOpening(), "Hiding detached video changed its host preference or left its window visible");
+	Require(workspace->MediaCommands().Execute("video/play") && secondary->GetOpening() && workspace->IsVideoDetached(), "Playing hidden detached video did not reveal its existing host");
+	WaitFrame(1);
+	Draw(1);
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	auto native_handle = native->GetWindowHandle();
+	auto retained_timers = timers;
+	workspace.reset();
+	queue.Flush();
+	retained_timers->Fire();
+	Require(!IsWindow(native_handle) && std::ranges::all_of(retained_timers->states, [](auto const& state) { return !state->running; }),
+			"Workspace shutdown left its detached native host or playback callback alive");
+	decode->WaitRetired();
+	Pass("PlaybackDetachedVideoRetainsSessionRoutesNativeInputAndDocksOnClose");
+}
+
 void PlaybackSmoke::SteadyClockAndBoundaries() {
 	for (bool vfr : {false, true}) {
 		ResetHost(false, vfr);
@@ -1127,6 +1248,8 @@ void PlaybackSmoke::Run() {
 			FirstFrameAndAudioStartGate();
 			phase = "AudioClockAndStop";
 			AudioClockAndStop();
+			phase = "DetachedVideoLifecycle";
+			DetachedVideoLifecycle();
 			phase = "SteadyClockAndBoundaries";
 			SteadyClockAndBoundaries();
 			phase = "CombinedInvalidationAndErrors";

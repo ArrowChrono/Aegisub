@@ -16,14 +16,23 @@ namespace aegisub::gacui {
 
 class WorkspaceMediaCommands;
 class WorkspaceLayout;
+class KeyboardShortcuts;
+class ResizeRepaint;
 
-// A single native host for the existing document/history and media adapters.
+// A workspace for the existing document/history and media adapters.
+// Video can move to an owned secondary host without replacing its session.
 // The document, loader, GuiWindow and AppRuntime outlive this controller.
 class WorkspaceWindow {
 	vl::presentation::controls::GuiWindow& window;
 	WorkspaceLayout *layout;
 	SubtitleDocument& document;
 	std::function<void(std::exception_ptr)> report_error;
+	vl::presentation::controls::GuiCustomControl *video_content;
+	std::unique_ptr<vl::presentation::controls::GuiWindow> detached_video;
+	std::unique_ptr<KeyboardShortcuts> detached_keyboard;
+	std::unique_ptr<ResizeRepaint> docked_repaint;
+	std::vector<std::function<void()>> window_disconnect;
+	bool video_detached = false;
 	std::unique_ptr<VideoWindow> video;
 	std::unique_ptr<AudioWindow> audio;
 	std::unique_ptr<EditorWindow> editor;
@@ -41,6 +50,8 @@ class WorkspaceWindow {
 	void SeekActiveLine();
 	void RefreshMediaVisibility();
 	void RefreshAudioMarkers();
+	void CreateDetachedVideo();
+	bool DetachedKey(vl::presentation::NativeWindowKeyInfo const& info);
 
 	public:
 	WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
@@ -60,6 +71,9 @@ class WorkspaceWindow {
 	void SetDisplayMode(bool video, bool audio);
 	[[nodiscard]] bool IsVideoVisible() const;
 	[[nodiscard]] bool IsAudioVisible() const;
+	void SetVideoDetached(bool detached);
+	[[nodiscard]] bool IsVideoDetached() const { return video_detached; }
+	[[nodiscard]] vl::presentation::controls::GuiWindow *GetDetachedVideoWindow() const { return detached_video.get(); }
 
 	[[nodiscard]] EditorWindow& Editor() const { return *editor; }
 	[[nodiscard]] VideoWindow& Video() const { return *video; }
