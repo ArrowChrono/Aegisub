@@ -147,6 +147,24 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		if (!updating_seek)
 			RunAction([this] { Seek(static_cast<int>(seek->GetPosition())); });
 	});
+	Listen(seek->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
+		if (args.handled || args.button != NativeMouseButton::Left || !seek->GetVisuallyEnabled())
+			return;
+		// Tracker skins own thumb dragging; a track click instead seeks directly.
+		for (auto *control = args.eventSource ? args.eventSource->GetRelatedControl() : nullptr;
+			 control && control != seek; control = control->GetParent()) {
+			if (dynamic_cast<GuiButton *>(control))
+				return;
+		}
+		auto width = sender->GetCachedBounds().Width();
+		auto maximum = seek->GetTotalSize() - seek->GetPageSize();
+		if (width <= 1 || maximum <= 0)
+			return;
+		auto x = std::clamp<vl::vint>(args.x, 0, width - 1);
+		auto position = (x * maximum + (width - 1) / 2) / (width - 1);
+		args.handled = true;
+		RunAction([this, position] { seek->SetPosition(position); });
+	});
 	DismissChoice();
 	Refresh(session->Snapshot());
 }

@@ -1,5 +1,7 @@
+#include "gacui_owned_io.h"
 #include "app_runtime.h"
 #include "include/aegisub/video_provider.h"
+#include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/video_session.h"
 #include "ui/gacui/video_window.h"
 #include "video_provider_manager.h"
@@ -714,6 +716,40 @@ class SessionSmoke {
 		click(VideoAction::Open);
 		queue.Until([&] { return video.Snapshot().displayed_frame == 0; });
 		Require(dialogs->requests == 1 && video.Snapshot().selected_provider == "FFmpegSource" && !video.GetButton(VideoAction::Previous)->GetEnabled() && video.GetButton(VideoAction::Next)->GetEnabled() && video.GetSeekBar()->GetEnabled(), "Opening through the actual video controls lost provider selection or enabled state");
+		aegisub::gacui::smoke::OwnedKeyIo io(window);
+		auto *seek = video.GetSeekBar();
+		auto track = seek->GetBoundsComposition()->GetGlobalBounds();
+		auto mouse = [&](wchar_t const *action, vl::vint x, vl::vint y) {
+			io.Run(vl::WString(action) + vl::itow(x) + L"," + vl::itow(y));
+			if (error)
+				std::rethrow_exception(error);
+		};
+		auto require_frame = [&](int frame, std::array<int, 3> rgb) {
+			Require(video.Snapshot().requested_frame == frame, "Native seek input did not request the expected frame");
+			queue.Until([&] { return video.Snapshot().displayed_frame == frame; });
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto surface = video.DebugSurfaceSnapshot();
+			auto pixels = video.CaptureRgba();
+			Require(surface.width > 0 && surface.height > 0 && surface.drawn_frame_number == frame &&
+						pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4,
+					"Native seek input did not draw its real decoded frame");
+			auto center = (static_cast<std::size_t>(surface.height / 2) * surface.width + surface.width / 2) * 4;
+			for (std::size_t channel = 0; channel < rgb.size(); ++channel)
+				Require(std::abs(static_cast<int>(pixels[center + channel]) - rgb[channel]) <= 1,
+						"Native seek input displayed pixels from the wrong frame");
+		};
+		Require(track.Width() > 4 && track.Height() > 0, "The native seek track has no clickable bounds");
+		auto middle_y = (track.y1 + track.y2) / 2;
+		mouse(L"!LeftClick:", (track.x1 + track.x2) / 2, middle_y);
+		require_frame(1, {255, 255, 255});
+		io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_HOME));
+		require_frame(0, {0, 0, 0});
+		mouse(L"!LeftClick:", track.x2 - 2, middle_y);
+		require_frame(2, {0, 0, 255});
+		mouse(L"!RightClick:", track.x1 + 1, middle_y);
+		require_frame(2, {0, 0, 255});
+		mouse(L"!LeftClick:", track.x1 + 1, middle_y);
+		require_frame(0, {0, 0, 0});
 		video.GetSeekBar()->SetPosition(2);
 		queue.Until([&] { return video.Snapshot().displayed_frame == 2; });
 		Require(!video.GetButton(VideoAction::Next)->GetEnabled() && video.GetButton(VideoAction::Previous)->GetEnabled(),
@@ -721,6 +757,24 @@ class SessionSmoke {
 		click(VideoAction::Previous);
 		queue.Until([&] { return video.Snapshot().displayed_frame == 1; });
 		Require(video.GetSeekBar()->GetPosition() == 1, "The Previous action did not synchronize the seek bar");
+		std::function<GuiButton *(compositions::GuiGraphicsComposition *)> find_thumb = [&](auto *composition) -> GuiButton * {
+			if (auto *button = dynamic_cast<GuiButton *>(composition->GetAssociatedControl()))
+				return button;
+			for (vl::vint i = 0; i < composition->Children().Count(); ++i) {
+				if (auto *button = find_thumb(composition->Children().Get(i)))
+					return button;
+			}
+			return nullptr;
+		};
+		window.ForceCalculateSizeImmediately();
+		auto *thumb = find_thumb(seek->GetBoundsComposition());
+		Require(thumb, "The native seek tracker did not expose its draggable handle");
+		auto handle = thumb->GetBoundsComposition()->GetGlobalBounds();
+		mouse(L"!LeftDown:", (handle.x1 + handle.x2) / 2, (handle.y1 + handle.y2) / 2);
+		Require(video.Snapshot().requested_frame == 1, "Pressing the native thumb was treated as a track seek");
+		mouse(L"!MouseMove:", track.x2 - 2, middle_y);
+		mouse(L"!LeftUp:", track.x2 - 2, middle_y);
+		require_frame(2, {0, 0, 255});
 		click(VideoAction::Close);
 		Require(!video.Snapshot().loaded && !video.GetSeekBar()->GetEnabled() && !video.GetButton(VideoAction::Close)->GetEnabled(), "Closing through the controls retained an active media session");
 		if (error)
