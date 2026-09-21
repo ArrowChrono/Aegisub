@@ -3,6 +3,7 @@
 #include "media_open_contract.h"
 #include "ui_services.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -29,6 +30,10 @@ struct AudioSessionSnapshot {
 	bool stopping = false;
 	bool playing = false;
 	bool completed = false;
+	std::uint64_t source_generation = 0;
+	// Nonzero only while the current play command may authorize a clock.
+	std::uint64_t playback_id = 0;
+	std::chrono::steady_clock::time_point position_sampled_at{};
 	agi::fs::path path;
 	agi::fs::path opening_path;
 	std::string selected_provider;
@@ -78,7 +83,8 @@ class AudioSession {
 	// Millisecond half-open range; like AudioController, sample start and
 	// duration are rounded up separately. A range beyond the decoded cache
 	// frontier is rejected rather than played as uncached silence.
-	void PlayRange(std::int64_t start_ms, std::int64_t end_ms);
+	// Returns the command identity published synchronously before callbacks.
+	std::uint64_t PlayRange(std::int64_t start_ms, std::int64_t end_ms);
 	void Stop();
 	void SetVolume(double volume);
 	void Close();

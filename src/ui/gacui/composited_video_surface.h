@@ -29,9 +29,14 @@ struct CompositedVideoSurfaceSnapshot {
 	// Last successfully uploaded frame, possibly awaiting the next host render.
 	// Hidden surfaces retain uploads. Clear or failed uploads reset this index.
 	int frame_number = -1;
+	// Upload or target invalidation invalidates the previous draw acknowledgement.
+	std::uint64_t upload_revision = 0;
+	std::uint64_t drawn_revision = 0;
+	int drawn_frame_number = -1;
 	// DrawBitmap submissions, not successful parent swap-chain presentations.
 	uint64_t present_count = 0;
 	bool visible = false;
+	bool failed = false;
 	std::string gl_version;
 };
 

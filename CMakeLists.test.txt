@@ -329,6 +329,7 @@ if(GTEST_FOUND)
         tests/tests/deadline_pacing_policy.cpp
         tests/tests/video_subtitle_update_policy.cpp
         tests/tests/playback_transport_policy.cpp
+        tests/tests/video_playback_policy.cpp
         tests/tests/video_session_ops.cpp
         tests/tests/video_snapshot_ops.cpp
         tests/tests/video_cache.cpp

@@ -44,6 +44,7 @@
 #include "utils.h"
 #include "video_controller_timer.h"
 #include "video_navigation_ops.h"
+#include "video_playback_policy.h"
 #include "video_subtitle_update_policy.h"
 
 #include <libaegisub/ass/time.h>
@@ -695,15 +696,12 @@ bool VideoController::PreparePlayback(PlaybackMode mode, int start_frame, int ra
 	start_ms = TimeAtFrame(start_frame);
 	playback_mode = mode;
 	playback_end_ms = range_end_ms;
-	if (mode == PlaybackMode::LineRange) {
-		end_frame = FrameAtTime(playback_end_ms, agi::vfr::END) + 1;
-		if (start_ms >= playback_end_ms) {
-			ResetPlaybackState();
-			return false;
-		}
-	}
-	else {
-		end_frame = provider->GetFrameCount();
+	end_frame = aegisub::video_playback_policy::CalculatePlaybackEndFrame(
+		core.project->Timecodes(), provider->GetFrameCount(),
+		mode == PlaybackMode::LineRange ? std::optional(playback_end_ms) : std::nullopt);
+	if (mode == PlaybackMode::LineRange && start_ms >= playback_end_ms) {
+		ResetPlaybackState();
+		return false;
 	}
 
 	// Start the new audio clock only after its first video frame arrives. An
@@ -919,12 +917,10 @@ void VideoController::OnPlayTimer() {
 		authority_time_ms = core.audioController->GetPlaybackPosition();
 	}
 
-	int next_frame = FrameAtTime(authority_time_ms);
-	perf_trace::ObserveVideoPlaybackTick(next_frame);
-
-	bool const reached_end = next_frame >= end_frame;
-	if (reached_end)
-		next_frame = end_frame - 1;
+	auto const advance = aegisub::video_playback_policy::AdvancePlaybackFrame(
+		core.project->Timecodes(), authority_time_ms, end_frame);
+	perf_trace::ObserveVideoPlaybackTick(advance.authority_frame);
+	int const next_frame = advance.frame;
 
 	if (next_frame != frame_n) {
 		frame_n = next_frame;
@@ -933,7 +929,7 @@ void VideoController::OnPlayTimer() {
 		PlaybackFrameAdvanced(frame_n);
 	}
 
-	if (reached_end)
+	if (advance.reached_end)
 		StopPlayback(false);
 }
 

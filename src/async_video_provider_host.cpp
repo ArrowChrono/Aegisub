@@ -158,5 +158,23 @@ AsyncVideoProviderEventSink CreateAsyncVideoProviderMainThreadSink(
 			};
 	}
 
+	if (sink.on_video_error_versioned) {
+		main_thread_sink.on_video_error_versioned =
+			[event_lifetime, callback = std::move(sink.on_video_error_versioned)](std::string const& message, VideoRenderDeliveryVersion version) mutable {
+				agi::ui::MainAsyncIfAlive(event_lifetime, [callback, message, version]() mutable {
+					callback(message, version);
+				});
+			};
+	}
+
+	if (sink.on_subtitles_error_versioned) {
+		main_thread_sink.on_subtitles_error_versioned =
+			[event_lifetime, callback = std::move(sink.on_subtitles_error_versioned)](std::string const& message, VideoRenderDeliveryVersion version) mutable {
+				agi::ui::MainAsyncIfAlive(event_lifetime, [callback, message, version]() mutable {
+					callback(message, version);
+				});
+			};
+	}
+
 	return main_thread_sink;
 }

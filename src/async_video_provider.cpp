@@ -1240,13 +1240,17 @@ void AsyncVideoProvider::DeliverFrameReady(VideoRenderPacket packet, double time
 		event_sink.on_frame_ready(std::move(packet), time);
 }
 
-void AsyncVideoProvider::DeliverVideoError(std::string const& message) {
-	if (event_sink.on_video_error)
+void AsyncVideoProvider::DeliverVideoError(std::string const& message, VideoRenderDeliveryVersion version) {
+	if (event_sink.on_video_error_versioned)
+		event_sink.on_video_error_versioned(message, version);
+	else if (event_sink.on_video_error)
 		event_sink.on_video_error(message);
 }
 
-void AsyncVideoProvider::DeliverSubtitlesError(std::string const& message) {
-	if (event_sink.on_subtitles_error)
+void AsyncVideoProvider::DeliverSubtitlesError(std::string const& message, VideoRenderDeliveryVersion version) {
+	if (event_sink.on_subtitles_error_versioned)
+		event_sink.on_subtitles_error_versioned(message, version);
+	else if (event_sink.on_subtitles_error)
 		event_sink.on_subtitles_error(message);
 }
 
@@ -1439,7 +1443,7 @@ bool AsyncVideoProvider::ProcessPending() {
 	catch (AsyncVideoProviderVideoError const& err) {
 		bool should_deliver = IsCurrent(work.delivery_version);
 		if (should_deliver)
-			DeliverVideoError(err.GetMessage());
+			DeliverVideoError(err.GetMessage(), work.delivery_version);
 		else {
 			AdvanceOverlayUploadContinuity();
 		}
@@ -1447,7 +1451,7 @@ bool AsyncVideoProvider::ProcessPending() {
 	catch (AsyncVideoProviderSubtitlesError const& err) {
 		bool should_deliver = IsCurrent(work.delivery_version);
 		if (should_deliver)
-			DeliverSubtitlesError(err.GetMessage());
+			DeliverSubtitlesError(err.GetMessage(), work.delivery_version);
 		else {
 			AdvanceOverlayUploadContinuity();
 		}

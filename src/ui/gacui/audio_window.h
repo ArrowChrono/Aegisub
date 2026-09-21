@@ -40,6 +40,7 @@ class AudioWindow {
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
 	std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> line_range;
+	std::function<void()> before_command;
 	bool updating_volume = false;
 
 	template <typename Event, typename Callback>
@@ -68,6 +69,9 @@ class AudioWindow {
 	void CancelOpen();
 	void PlayLine();
 	void Stop();
+	std::uint64_t PlayRangeForVideo(int start_ms, int end_ms);
+	void StopForVideo();
+	void SetBeforeCommandCallback(std::function<void()> callback);
 	void SetRangeCallback(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> callback);
 	void RefreshRangeState();
 	[[nodiscard]] AudioSessionSnapshot const& Snapshot() const;

@@ -121,7 +121,10 @@ Both entries use isolated temporary runtime profiles, not the wx user's profile.
 
 `VideoSession` is a GacUI host adapter around the existing video-session operations,
 provider factory, and `AsyncVideoProvider`; it does not introduce another decoder
-or frame-request scheduler. Opening/indexing runs on an owned worker and reports
+or worker frame queue. Playback coalesces clock targets before submitting requests
+to that existing provider; paused seeks retain strict latest-only delivery.
+See [GacUI A/V Playback](gacui-playback.md) for the draw/audio-start gates.
+Opening/indexing runs on an owned worker and reports
 coalesced progress. Track selection is a nonmodal UI reply with cancellable worker
 waiting. Cancelled/failed replacement opens keep the accepted source. Seek uses
 the core's latest-only request and delivery versions, checked again on the UI

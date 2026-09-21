@@ -5,6 +5,7 @@
 #include "video_render_packet.h"
 #include "video_session_core_ops.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,6 +28,13 @@ struct VideoOpenProgress {
 struct VideoSessionSnapshot {
 	bool loaded = false;
 	bool opening = false;
+	std::uint64_t source_generation = 0;
+	// Accepted upload identity, not proof that the host has drawn the frame.
+	std::uint64_t frame_revision = 0;
+	bool frame_pending = false;
+	bool playback_request_pending = false;
+	int desired_playback_frame = -1;
+	std::string last_frame_error;
 	agi::fs::path path;
 	agi::fs::path opening_path;
 	int width = 0;
@@ -79,6 +87,10 @@ class VideoSession {
 	// previously accepted provider and image. An empty preference means Auto.
 	void Open(agi::fs::path path, std::string preferred_provider = {});
 	void Seek(int frame);
+	// Playback does not supersede its in-flight decode: intermediate clock
+	// targets coalesce and the latest target is requested after acceptance.
+	void RequestPlaybackFrame(int frame);
+	void CancelPlaybackFrames();
 	// Copies the document before returning; nullptr clears the overlay. The
 	// latest snapshot survives video replacement. Font/renderer initialization
 	// runs on the owned worker, while edits use AsyncVideoProvider's content gate.

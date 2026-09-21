@@ -140,6 +140,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	};
 	struct PlayOperation {
 		std::uint64_t generation = 0;
+		std::uint64_t id = 0;
 		std::int64_t start = 0;
 		std::int64_t end = 0;
 		std::stop_source cancellation;
@@ -164,6 +165,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	struct PlaybackUpdate {
 		std::uint64_t generation = 0;
 		std::uint64_t revision = 0;
+		std::uint64_t id = 0;
+		std::chrono::steady_clock::time_point sampled_at{};
 		std::int64_t decoded = 0;
 		std::int64_t current = 0;
 		std::int64_t start = 0;
@@ -193,6 +196,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<PlayOperation> current_play;
 	std::uint64_t next_generation = 0;
 	std::uint64_t accepted_generation = 0;
+	std::uint64_t next_playback_id = 0;
 	bool shut_down = false;
 
 	std::mutex mutex;
@@ -280,6 +284,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 				return;
 			owner->snapshot.decoded_samples = update.decoded;
 			if (revision == update.revision) {
+				owner->snapshot.playback_id = update.id;
+				owner->snapshot.position_sampled_at = update.sampled_at;
 				owner->snapshot.current_sample = update.current;
 				owner->snapshot.range_start_sample = update.start;
 				owner->snapshot.range_end_sample = update.end;
@@ -319,12 +325,15 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			return;
 		source->player->CheckPlaybackError();
 		bool const playing = source->player->IsPlaying();
-		if (playing)
+		if (playing) {
 			playback.current = std::clamp(source->player->GetCurrentPosition(), std::int64_t{0}, source->provider->GetNumSamples());
+			playback.sampled_at = std::chrono::steady_clock::now();
+		}
 		else {
 			if (playback.playing && !playback.stopping) {
 				playback.completed = true;
 				playback.current = playback.end;
+				playback.sampled_at = std::chrono::steady_clock::now();
 			}
 			playback.stopping = false;
 		}
@@ -391,6 +400,9 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			owner->snapshot.last_open = std::move(info.last_open);
 			if (owner->snapshot.last_open.opened) {
 				owner->accepted_generation = operation->generation;
+				owner->snapshot.source_generation = operation->generation;
+				owner->snapshot.playback_id = 0;
+				owner->snapshot.position_sampled_at = {};
 				owner->snapshot.loaded = true;
 				owner->snapshot.path = operation->request.path;
 				owner->snapshot.selected_provider = owner->snapshot.last_open.selected_provider;
@@ -421,6 +433,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	void RunPlay(std::shared_ptr<PlayOperation> const& operation) {
 		if (!source || source->generation != operation->generation || operation->cancellation.stop_requested())
 			return;
+		playback.id = operation->id;
+		playback.sampled_at = {};
 		StopPlayer();
 		playback.start = operation->start;
 		playback.end = operation->end;
@@ -458,6 +472,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		if (!playback.playing) {
 			playback.completed = true;
 			playback.current = playback.end;
+			playback.sampled_at = std::chrono::steady_clock::now();
 		}
 	}
 
@@ -488,8 +503,11 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 					playback = {.revision = playback.revision};
 				}
 				try {
-					if (work.stop)
+					if (work.stop) {
+						playback.id = 0;
+						playback.sampled_at = {};
 						StopPlayer();
+					}
 					if (work.accept && candidate && candidate->generation == *work.accept) {
 						source = std::move(candidate);
 						candidate_open.reset();
@@ -537,6 +555,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		if (current_play)
 			current_play->cancellation.request_stop();
 		current_play.reset();
+		snapshot.playback_id = 0;
+		snapshot.position_sampled_at = {};
 		snapshot.starting = false;
 		snapshot.stopping = snapshot.loaded;
 		snapshot.completed = false;
@@ -582,7 +602,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
-	void PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
+	std::uint64_t PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
 		RequireActive();
 		if (!snapshot.loaded || snapshot.opening)
 			throw agi::InvalidInputException("Open an audio source before playing a range");
@@ -597,10 +617,13 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		CancelPlayback();
 		auto operation = std::make_shared<PlayOperation>();
 		operation->generation = accepted_generation;
+		operation->id = ++next_playback_id;
 		operation->start = start;
 		operation->end = end;
 		current_play = operation;
+		snapshot.playback_id = operation->id;
 		snapshot.starting = true;
+		snapshot.current_sample = start;
 		snapshot.range_start_sample = start;
 		snapshot.range_end_sample = end;
 		snapshot.error.clear();
@@ -611,6 +634,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		}
 		changed.notify_one();
 		Notify();
+		return operation->id;
 	}
 
 	void Stop() {
@@ -689,10 +713,10 @@ void AudioSession::CancelOpen() {
 	auto owner = impl;
 	owner->CancelOpen();
 }
-void AudioSession::PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
+std::uint64_t AudioSession::PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
-	owner->PlayRange(start_ms, end_ms);
+	return owner->PlayRange(start_ms, end_ms);
 }
 void AudioSession::Stop() {
 	agi::ui::VerifyAccess();

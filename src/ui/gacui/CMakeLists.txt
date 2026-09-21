@@ -35,6 +35,7 @@ add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
     video_window.cpp
     workspace_window.cpp
+    playback_controller.cpp
     ../../video_renderer_opengl.cpp
     ../../video_renderer_opengl_tile.cpp
 )

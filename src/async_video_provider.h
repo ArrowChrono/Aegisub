@@ -258,8 +258,8 @@ class AsyncVideoProvider {
 
 private:
 	void DeliverFrameReady(VideoRenderPacket packet, double time);
-	void DeliverVideoError(std::string const& message);
-	void DeliverSubtitlesError(std::string const& message);
+	void DeliverVideoError(std::string const& message, VideoRenderDeliveryVersion version);
+	void DeliverSubtitlesError(std::string const& message, VideoRenderDeliveryVersion version);
 	void AdvanceOverlayUploadContinuity();
 	void TrimReusablePools();
 	bool ReconfigureSourceOutputMode();

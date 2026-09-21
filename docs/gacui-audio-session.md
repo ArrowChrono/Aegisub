@@ -15,7 +15,9 @@ subtitle edit before auditioning it. Audio audition does not start, seek, or
 synchronize the video session.
 
 This closes only the narrow audition gate described in
-`gacui-probe-progress.md`. Waveform/timing-surface editing, synchronized A/V,
+`gacui-probe-progress.md`. The subsequent [A/V playback increment](gacui-playback.md)
+adds separate coordinated controls in the video panel without changing these
+audio-only audition controls. Waveform/timing-surface editing, perceptual A/V and
 audible media-content acceptance, the two user-reported video defects, platform
 coverage and the complete host-migration goal remain open.
 

@@ -21,7 +21,10 @@ enum class VideoAction { Open,
 						 Next,
 						 Close,
 						 CancelOpen,
-						 ChooseTrack };
+						 ChooseTrack,
+						 Play,
+						 PlayLine,
+						 Stop };
 
 // The window owns controls; this adapter owns the session and graphics resources.
 // Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
@@ -35,13 +38,14 @@ class VideoWindow {
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 6> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
 	vl::presentation::controls::GuiTextList *track_items = nullptr;
 	vl::presentation::controls::GuiScroll *seek = nullptr;
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *activity = nullptr;
+	vl::presentation::controls::GuiLabel *transport_status = nullptr;
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
 	std::string video_error;
@@ -49,6 +53,13 @@ class VideoWindow {
 	bool opening = false;
 	std::function<void()> on_opened;
 	std::function<void()> on_state_changed;
+	std::function<void(int)> on_seek;
+	std::function<void()> before_source_change;
+	std::function<void()> on_play;
+	std::function<void()> on_play_line;
+	std::function<void()> on_stop;
+	bool playback_active = false;
+	bool playback_has_range = false;
 	std::uint64_t accepted_frames = 0;
 
 	template <typename Event, typename Callback>
@@ -58,6 +69,7 @@ class VideoWindow {
 	}
 	void RunAction(std::function<void()> const& action);
 	void Refresh(VideoSessionSnapshot const& snapshot);
+	void RefreshTransport();
 	void DismissChoice();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
@@ -66,7 +78,8 @@ class VideoWindow {
 	VideoWindow(vl::presentation::controls::GuiWindow& window,
 				std::shared_ptr<agi::FileDialogService> files,
 				std::function<void(std::exception_ptr)> report_error,
-				vl::presentation::controls::GuiControl *container = nullptr);
+				vl::presentation::controls::GuiControl *container = nullptr,
+				VideoSessionSourceFactory source_factory = {});
 	~VideoWindow();
 	VideoWindow(VideoWindow const&) = delete;
 	VideoWindow& operator=(VideoWindow const&) = delete;
@@ -75,10 +88,21 @@ class VideoWindow {
 	void Close();
 	void CancelOpen();
 	void Seek(int frame);
+	void SeekForPlayback(int frame);
+	void RequestPlaybackFrame(int frame);
+	void CancelPlaybackFrames();
 	void SeekTime(int milliseconds);
 	void SetSubtitles(AssFile const *file);
 	void SetOpenedCallback(std::function<void()> callback);
 	void SetStateChangedCallback(std::function<void()> callback);
+	void SetSeekCallback(std::function<void(int)> callback);
+	void SetBeforeSourceChangeCallback(std::function<void()> callback);
+	void SetTransportCallbacks(std::function<void()> play, std::function<void()> play_line,
+							   std::function<void()> stop);
+	void SetPlaybackStatus(std::string const& text, bool active, bool has_range);
+	// A DrawBitmap submission for the current upload, not OS scan-out evidence.
+	[[nodiscard]] bool IsCurrentFrameDrawn() const;
+	[[nodiscard]] bool HasPresentationFailed() const;
 	// Diagnostics read the retained surface, without submitting another frame.
 	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;

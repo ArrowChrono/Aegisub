@@ -1299,6 +1299,111 @@ TEST_F(MainThreadDeliveryFixture, queued_packet_is_rejected_after_provider_repla
 	EXPECT_FALSE(version_current);
 }
 
+TEST_F(MainThreadDeliveryFixture, versioned_video_errors_preserve_message_and_request_identity) {
+	auto event_lifetime = agi::ui::MakeLifetime();
+	std::vector<std::string> messages;
+	std::vector<bool> current_versions;
+	int legacy_calls = 0;
+	AsyncVideoProvider *current_provider = nullptr;
+	AsyncVideoProviderEventSink sink;
+	sink.on_video_error = [&](std::string const&) { ++legacy_calls; };
+	sink.on_video_error_versioned = [&](std::string const& message, VideoRenderDeliveryVersion version) {
+		messages.push_back(message);
+		current_versions.push_back(current_provider->IsCurrent(version));
+	};
+	auto source = agi::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>());
+	source->fill_frame = [](int frame, VideoFrame&) {
+		if (frame < 3)
+			throw VideoDecodeError("synthetic video failure");
+	};
+	AsyncVideoProvider provider(std::move(source), nullptr,
+								CreateAsyncVideoProviderMainThreadSink(event_lifetime, std::move(sink)));
+	current_provider = &provider;
+
+	provider.RequestFrame(1, 1000);
+	ASSERT_TRUE(WaitForMainTasks(1));
+	EXPECT_TRUE(messages.empty());
+	ASSERT_EQ(1u, PumpOneMainTask());
+	EXPECT_EQ((std::vector<bool>{true}), current_versions);
+
+	provider.RequestFrame(2, 2000);
+	ASSERT_TRUE(WaitForMainTasks(1));
+	// Supersede the failed request after its error has crossed into the UI queue.
+	provider.RequestFrame(3, 3000);
+	ASSERT_EQ(1u, PumpOneMainTask());
+	EXPECT_EQ((std::vector<bool>{true, false}), current_versions);
+	EXPECT_EQ((std::vector<std::string>{"synthetic video failure", "synthetic video failure"}), messages);
+	EXPECT_EQ(0, legacy_calls);
+}
+
+TEST_F(MainThreadDeliveryFixture, versioned_subtitle_errors_preserve_content_identity_after_reload) {
+	auto event_lifetime = agi::ui::MakeLifetime();
+	std::vector<std::string> messages;
+	std::vector<bool> current_versions;
+	int legacy_calls = 0;
+	AsyncVideoProvider *current_provider = nullptr;
+	AsyncVideoProviderEventSink sink;
+	sink.on_subtitles_error = [&](std::string const&) { ++legacy_calls; };
+	sink.on_subtitles_error_versioned = [&](std::string const& message, VideoRenderDeliveryVersion version) {
+		messages.push_back(message);
+		current_versions.push_back(current_provider->IsCurrent(version));
+	};
+	AsyncVideoProvider provider(
+		agi::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>()),
+		agi::make_unique<ThrowingOverlaySubtitlesProvider>(),
+		CreateAsyncVideoProviderMainThreadSink(event_lifetime, std::move(sink)));
+	current_provider = &provider;
+	auto subtitles = MakeSubtitleFile("before");
+	provider.LoadSubtitles(&subtitles);
+	provider.RequestFrame(1, 1000);
+	ASSERT_TRUE(WaitForMainTasks(1));
+	ASSERT_EQ(1u, PumpOneMainTask());
+	EXPECT_EQ((std::vector<bool>{true}), current_versions);
+
+	provider.RequestFrame(2, 2000);
+	ASSERT_TRUE(WaitForMainTasks(1));
+	auto changed = MakeSubtitleFile("after");
+	provider.LoadSubtitles(&changed);
+	ASSERT_EQ(1u, PumpOneMainTask());
+	EXPECT_EQ((std::vector<bool>{true, false}), current_versions);
+	ASSERT_EQ(2u, messages.size());
+	for (auto const& message : messages)
+		EXPECT_NE(std::string::npos, message.find("synthetic overlay render failure"));
+	EXPECT_EQ(0, legacy_calls);
+}
+
+TEST_F(MainThreadDeliveryFixture, video_error_falls_back_to_legacy_sink) {
+	auto event_lifetime = agi::ui::MakeLifetime();
+	std::vector<std::string> messages;
+	AsyncVideoProviderEventSink sink;
+	sink.on_video_error = [&](std::string const& message) { messages.push_back(message); };
+	auto source = agi::make_unique<FakeVideoProvider>(std::make_shared<VideoProviderState>());
+	source->fill_frame = [](int, VideoFrame&) { throw VideoDecodeError("legacy video failure"); };
+	AsyncVideoProvider provider(std::move(source), nullptr,
+								CreateAsyncVideoProviderMainThreadSink(event_lifetime, std::move(sink)));
+
+	provider.RequestFrame(1, 1000);
+	ASSERT_TRUE(WaitForMainTasks(1));
+	EXPECT_TRUE(messages.empty());
+	ASSERT_EQ(1u, PumpOneMainTask());
+	EXPECT_EQ((std::vector<std::string>{"legacy video failure"}), messages);
+}
+
+TEST_F(MainThreadDeliveryFixture, versioned_errors_stop_when_ui_lifetime_expires) {
+	auto event_lifetime = agi::ui::MakeLifetime();
+	int callback_count = 0;
+	AsyncVideoProviderEventSink sink;
+	sink.on_video_error_versioned = [&](std::string const&, VideoRenderDeliveryVersion) { ++callback_count; };
+	sink.on_subtitles_error_versioned = sink.on_video_error_versioned;
+	auto queued_sink = CreateAsyncVideoProviderMainThreadSink(event_lifetime, std::move(sink));
+	queued_sink.on_video_error_versioned("video failure", {.provider = 1, .content = 2, .request = 3});
+	queued_sink.on_subtitles_error_versioned("subtitle failure", {.provider = 1, .content = 2, .request = 3});
+	ASSERT_TRUE(WaitForMainTasks(2));
+	event_lifetime.reset();
+	EXPECT_EQ(2u, PumpMainTasks());
+	EXPECT_EQ(0, callback_count);
+}
+
 TEST_F(MainThreadDeliveryFixture, visual_subtitle_batches_stop_when_ui_lifetime_expires) {
 	auto event_lifetime = agi::ui::MakeLifetime();
 	int callback_count = 0;

@@ -24,13 +24,15 @@ vl::WString ToGac(std::string const& text) {
 }
 
 VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
-						 std::function<void(std::exception_ptr)> report_error, GuiControl *container)
+						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
+						 VideoSessionSourceFactory source_factory)
 	: window(window), container(container ? *container : window), manages_title(!container), files(std::move(files)), report_error(std::move(report_error)) {
 	struct ButtonSpec {
 		VideoAction action;
 		wchar_t const *text;
 		int x;
 		int width;
+		bool transport = false;
 	};
 	for (auto const& spec : std::array{
 			 ButtonSpec{.action = VideoAction::Open, .text = L"Open video...", .x = 12, .width = 120},
@@ -38,10 +40,19 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			 ButtonSpec{.action = VideoAction::Next, .text = L"Next", .x = 468, .width = 80},
 			 ButtonSpec{.action = VideoAction::Close, .text = L"Close video", .x = 556, .width = 100},
 			 ButtonSpec{.action = VideoAction::CancelOpen, .text = L"Cancel open", .x = 664, .width = 110},
-			 ButtonSpec{.action = VideoAction::ChooseTrack, .text = L"Use track", .x = 664, .width = 110}}) {
+			 ButtonSpec{.action = VideoAction::ChooseTrack, .text = L"Use track", .x = 664, .width = 110},
+			 ButtonSpec{.action = VideoAction::Play, .text = L"Play", .x = 12, .width = 80, .transport = true},
+			 ButtonSpec{.action = VideoAction::PlayLine, .text = L"Play applied line", .x = 100, .width = 145, .transport = true},
+			 ButtonSpec{.action = VideoAction::Stop, .text = L"Stop", .x = 253, .width = 80, .transport = true}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == VideoAction::ChooseTrack ? 52 : 12), Size(spec.width, 32)));
+		if (spec.transport) {
+			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 76));
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 32));
+			button->SetVisible(false);
+			button->SetEnabled(false);
+		}
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
@@ -77,28 +88,33 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	seek->SetPageSize(0);
 	seek->SetSmallMove(1);
 	this->container.AddChild(seek);
+	transport_status = new GuiLabel(theme::ThemeName::Label);
+	transport_status->GetBoundsComposition()->SetAlignmentToParent(Margin(350, -1, 12, 82));
+	transport_status->SetVisible(false);
+	this->container.AddChild(transport_status);
 	auto *pane = new GuiBoundsComposition;
-	pane->SetAlignmentToParent(Margin(12, 92, 12, 76));
+	pane->SetAlignmentToParent(Margin(12, 92, 12, 116));
 	this->container.GetContainerComposition()->AddChild(pane);
 	surface = std::make_unique<CompositedVideoSurface>(window, *pane, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
-		.on_state_changed = [this](auto const& state) {
+												 .on_state_changed = [this](auto const& state) {
 			auto opened = opening && !state.opening && state.last_open.opened;
 			opening = state.opening;
 			Refresh(state);
 			if (opened && on_opened) on_opened(); },
-		.on_frame_ready = [this](VideoRenderPacket packet, double) {
+												 .on_frame_ready = [this](VideoRenderPacket packet, double) {
 			// Packet ownership lasts through the synchronous GL upload. Only this
 			// UI-thread consumer touches graphics; the parent still owns presentation.
 			surface->Present(packet.source_frame, packet.frame_number,
 				packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr);
 			++accepted_frames;
 			video_error.clear(); },
-		.on_error = [this](std::string const& message) {
+												 .on_error = [this](std::string const& message) {
 			video_error = message;
 			Refresh(session->Snapshot()); },
-		.on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
-	});
+												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
+											 },
+											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
 	auto listen_button = [this](VideoAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
@@ -108,6 +124,9 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	listen_button(VideoAction::Next, [this] { Seek(Snapshot().requested_frame + 1); });
 	listen_button(VideoAction::Close, [this] { Close(); });
 	listen_button(VideoAction::CancelOpen, [this] { CancelOpen(); });
+	listen_button(VideoAction::Play, [this] { if (on_play) on_play(); });
+	listen_button(VideoAction::PlayLine, [this] { if (on_play_line) on_play_line(); });
+	listen_button(VideoAction::Stop, [this] { if (on_stop) on_stop(); });
 	listen_button(VideoAction::ChooseTrack, [this] {
 		if (!choice_reply || tracks->GetSelectedIndex() < 0)
 			return;
@@ -165,6 +184,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	GetButton(VideoAction::Next)->SetEnabled(state.loaded && state.requested_frame + 1 < state.frame_count);
 	GetButton(VideoAction::Close)->SetEnabled(state.loaded || state.opening);
 	GetButton(VideoAction::CancelOpen)->SetEnabled(state.opening);
+	RefreshTransport();
 	seek->SetEnabled(state.loaded && state.frame_count > 1);
 	updating_seek = true;
 	auto reset = agi::make_scope_exit([&] { updating_seek = false; });
@@ -216,6 +236,8 @@ void VideoWindow::Open() {
 	auto path = files->RequestOpenFile(request);
 	if (path.empty())
 		return;
+	if (before_source_change)
+		before_source_change();
 	video_error.clear();
 	DismissChoice();
 	auto index = providers->GetSelectedIndex();
@@ -223,6 +245,8 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Close() {
+	if (before_source_change)
+		before_source_change();
 	DismissChoice();
 	video_error.clear();
 	session->Close();
@@ -236,8 +260,19 @@ void VideoWindow::CancelOpen() {
 
 void VideoWindow::Seek(int frame) {
 	video_error.clear();
+	if (on_seek)
+		on_seek(frame);
+	else
+		session->Seek(frame);
+}
+
+void VideoWindow::SeekForPlayback(int frame) {
+	video_error.clear();
 	session->Seek(frame);
 }
+
+void VideoWindow::RequestPlaybackFrame(int frame) { session->RequestPlaybackFrame(frame); }
+void VideoWindow::CancelPlaybackFrames() { session->CancelPlaybackFrames(); }
 
 VideoSessionSnapshot const& VideoWindow::Snapshot() const { return session->Snapshot(); }
 
@@ -246,10 +281,52 @@ void VideoWindow::SeekTime(int milliseconds) {
 		Seek(Snapshot().summary.timecodes.FrameAtTime(milliseconds, agi::vfr::START));
 }
 
-void VideoWindow::SetSubtitles(AssFile const *file) { session->SetSubtitles(file); }
+void VideoWindow::SetSubtitles(AssFile const *file) {
+	if (before_source_change)
+		before_source_change();
+	session->SetSubtitles(file);
+}
 
 void VideoWindow::SetOpenedCallback(std::function<void()> callback) { on_opened = std::move(callback); }
 void VideoWindow::SetStateChangedCallback(std::function<void()> callback) { on_state_changed = std::move(callback); }
+void VideoWindow::SetSeekCallback(std::function<void(int)> callback) { on_seek = std::move(callback); }
+void VideoWindow::SetBeforeSourceChangeCallback(std::function<void()> callback) { before_source_change = std::move(callback); }
+
+void VideoWindow::SetTransportCallbacks(std::function<void()> play, std::function<void()> play_line,
+										std::function<void()> stop) {
+	on_play = std::move(play);
+	on_play_line = std::move(play_line);
+	on_stop = std::move(stop);
+	RefreshTransport();
+}
+
+void VideoWindow::SetPlaybackStatus(std::string const& text, bool active, bool has_range) {
+	transport_status->SetText(ToGac(text));
+	playback_active = active;
+	playback_has_range = has_range;
+	RefreshTransport();
+}
+
+void VideoWindow::RefreshTransport() {
+	auto const& state = Snapshot();
+	GetButton(VideoAction::Play)->SetVisible(static_cast<bool>(on_play));
+	GetButton(VideoAction::PlayLine)->SetVisible(static_cast<bool>(on_play_line));
+	GetButton(VideoAction::Stop)->SetVisible(static_cast<bool>(on_stop));
+	GetButton(VideoAction::Play)->SetEnabled(on_play && state.loaded && !state.opening);
+	GetButton(VideoAction::PlayLine)->SetEnabled(on_play_line && state.loaded && !state.opening && playback_has_range);
+	GetButton(VideoAction::Stop)->SetEnabled(on_stop && playback_active);
+	transport_status->SetVisible(on_play || on_play_line || on_stop);
+}
+
+bool VideoWindow::IsCurrentFrameDrawn() const {
+	auto const& state = Snapshot();
+	auto drawn = surface->DebugSnapshot();
+	return !state.frame_pending && state.displayed_frame >= 0 && drawn.visible &&
+		   drawn.frame_number == state.displayed_frame && drawn.drawn_frame_number == state.displayed_frame &&
+		   drawn.upload_revision == drawn.drawn_revision;
+}
+
+bool VideoWindow::HasPresentationFailed() const { return surface->DebugSnapshot().failed; }
 
 CompositedVideoSurfaceSnapshot VideoWindow::DebugSurfaceSnapshot() const { return surface->DebugSnapshot(); }
 

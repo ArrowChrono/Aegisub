@@ -11,7 +11,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 std::shared_ptr<agi::FileDialogService> files,
 								 std::shared_ptr<agi::InteractionSink> interactions,
 								 std::function<void(std::exception_ptr)> report_error,
-								 AudioSessionSourceFactory audio_source, AudioSessionPlayerFactory audio_player)
+								 AudioSessionSourceFactory audio_source, AudioSessionPlayerFactory audio_player,
+								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers)
 	: document(document), report_error(std::move(report_error)) {
 	using namespace vl::presentation;
 	using namespace vl::presentation::controls;
@@ -34,23 +35,33 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		cell->AddChild(panel->GetBoundsComposition());
 		return panel;
 	};
-	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(0));
+	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(0), std::move(video_source));
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(1), std::move(audio_source), std::move(audio_player));
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(2));
+	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
+	playback->SetRangeCallback([this]() -> std::optional<std::pair<int, int>> {
+		if (auto const *line = this->document.ActiveLine())
+			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
+		return std::nullopt;
+	});
+	video->SetTransportCallbacks([this] { playback->Play(); }, [this] { playback->PlayLine(); }, [this] { playback->Stop(); });
+	video->SetSeekCallback([this](int frame) { playback->Seek(frame); });
+	video->SetBeforeSourceChangeCallback([this] { playback->Stop(); });
+	audio->SetBeforeCommandCallback([this] { playback->Stop(); });
 	audio->SetRangeCallback([this]() -> std::optional<std::pair<std::int64_t, std::int64_t>> {
 		if (auto const *line = this->document.ActiveLine())
 			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
 		return std::nullopt;
 	});
-	connections.emplace_back(document.AddContentChangedListener([this] { audio->RefreshRangeState(); }));
-	connections.emplace_back(document.AddActiveLineChangedListener([this] { audio->RefreshRangeState(); }));
+	connections.emplace_back(document.AddContentChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); }));
+	connections.emplace_back(document.AddActiveLineChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); }));
 	editor->SetDisplayedVideoCallback([this]() -> std::optional<DisplayedVideoFrame> {
 		auto const& state = video->Snapshot();
 		if (!state.loaded || state.displayed_frame < 0)
 			return std::nullopt;
 		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes};
 	});
-	video->SetStateChangedCallback([this] { editor->RefreshVideoState(); });
+	video->SetStateChangedCallback([this] { editor->RefreshVideoState(); playback->RefreshRangeState(); });
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] { SeekActiveLine(); });
@@ -61,6 +72,11 @@ WorkspaceWindow::~WorkspaceWindow() {
 	connections.clear();
 	video->SetOpenedCallback({});
 	video->SetStateChangedCallback({});
+	video->SetSeekCallback({});
+	video->SetBeforeSourceChangeCallback({});
+	video->SetTransportCallbacks({}, {}, {});
+	audio->SetBeforeCommandCallback({});
+	playback.reset();
 	// Stop media producers before destroying editor callbacks; AppRuntime remains
 	// installed until the owner has joined the subtitle loader and drained jobs.
 	audio.reset();
@@ -79,6 +95,7 @@ void WorkspaceWindow::UpdateSubtitles() {
 
 void WorkspaceWindow::SeekActiveLine() {
 	try {
+		playback->Stop();
 		if (auto const *line = document.ActiveLine())
 			video->SeekTime(line->Start);
 	}

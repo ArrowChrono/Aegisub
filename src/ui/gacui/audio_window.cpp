@@ -215,12 +215,18 @@ void AudioWindow::Open() {
 	if (path.empty()) {
 		return;
 	}
+	if (before_command) {
+		before_command();
+	}
 	DismissChoice();
 	auto index = providers->GetSelectedIndex();
 	session->Open(std::move(path), index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index)));
 }
 
 void AudioWindow::Close() {
+	if (before_command) {
+		before_command();
+	}
 	DismissChoice();
 	session->Close();
 }
@@ -231,13 +237,25 @@ void AudioWindow::CancelOpen() {
 }
 
 void AudioWindow::PlayLine() {
+	if (before_command) {
+		before_command();
+	}
 	auto range = line_range ? line_range() : std::nullopt;
 	if (range) {
 		session->PlayRange(range->first, range->second);
 	}
 }
 
-void AudioWindow::Stop() { session->Stop(); }
+void AudioWindow::Stop() {
+	if (before_command) {
+		before_command();
+	}
+	session->Stop();
+}
+
+std::uint64_t AudioWindow::PlayRangeForVideo(int start_ms, int end_ms) { return session->PlayRange(start_ms, end_ms); }
+void AudioWindow::StopForVideo() { session->Stop(); }
+void AudioWindow::SetBeforeCommandCallback(std::function<void()> callback) { before_command = std::move(callback); }
 
 void AudioWindow::SetRangeCallback(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> callback) {
 	line_range = std::move(callback);

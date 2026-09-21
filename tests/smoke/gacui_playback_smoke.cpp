@@ -1,0 +1,1035 @@
+#include "app_runtime.h"
+#include "include/aegisub/audio_player.h"
+#include "include/aegisub/video_provider.h"
+#include "ui/gacui/audio_session.h"
+#include "ui/gacui/composited_video_surface.h"
+#include "ui/gacui/playback_controller.h"
+#include "ui_timer.h"
+#include "ui/gacui/subtitle_document.h"
+#include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/video_session.h"
+#include "ui/gacui/workspace_window.h"
+
+#include <libaegisub/audio/provider.h>
+#include <libaegisub/dispatch.h>
+#include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+#include <GacUI.h>
+#include <GacUI.Windows.h>
+#undef GetMessage
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+using namespace aegisub::gacui;
+using aegisub::media_open::MediaOpenRequest;
+using Clock = std::chrono::steady_clock;
+
+void Require(bool condition, std::string_view message) {
+	if (!condition) {
+		throw std::runtime_error(std::string(message));
+	}
+}
+std::string Describe(std::exception_ptr const& error) {
+	try {
+		std::rethrow_exception(error);
+	}
+	catch (agi::Exception const& exception) {
+		return exception.GetMessage();
+	}
+	catch (std::exception const& exception) {
+		return exception.what();
+	}
+	catch (...) {
+		return "Unexpected coordinated-playback exception";
+	}
+}
+
+class MainQueue {
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::deque<agi::dispatch::Thunk> pending;
+	std::thread::id owner = std::this_thread::get_id();
+
+	public:
+	AppRuntimeMainQueueHooks Hooks() {
+		return {
+			.invoke_main = [this](agi::dispatch::Thunk task) {
+                { std::scoped_lock lock(mutex); pending.push_back(std::move(task)); }
+                changed.notify_all(); },
+			.is_main_thread = [this] { return std::this_thread::get_id() == owner; },
+			.flush_main_jobs = [this] { return Flush(); }};
+	}
+	std::size_t Flush() {
+		std::deque<agi::dispatch::Thunk> ready;
+		{
+			std::scoped_lock lock(mutex);
+			ready.swap(pending);
+		}
+		for (auto& task : ready) {
+			task();
+		}
+		return ready.size();
+	}
+	void WaitForPost() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return !pending.empty(); }), "Playback worker did not post before deadline");
+	}
+	template <class Predicate>
+	void Until(Predicate&& done) {
+		auto deadline = Clock::now() + std::chrono::seconds(15);
+		while (!done()) {
+			agi::dispatch::Thunk task;
+			{
+				std::unique_lock lock(mutex);
+				Require(changed.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Playback state did not settle before deadline");
+				task = std::move(pending.front());
+				pending.pop_front();
+			}
+			task();
+			Require(Clock::now() < deadline, "Playback callbacks exceeded their total deadline");
+		}
+	}
+};
+
+class Gate {
+	std::mutex mutex;
+	std::condition_variable_any changed;
+	bool entered = false;
+	bool released = false;
+
+	public:
+	void Enter(std::stop_token const& stop = {}) {
+		std::unique_lock lock(mutex);
+		entered = true;
+		changed.notify_all();
+		bool ready = changed.wait_until(lock, stop, Clock::now() + std::chrono::seconds(10), [&] { return released; });
+		Require(ready || stop.stop_requested(), "Controlled playback gate exceeded its deadline");
+	}
+	void WaitEntered() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; }), "Playback worker did not enter its controlled gate");
+	}
+	void Release() {
+		{
+			std::scoped_lock lock(mutex);
+			released = true;
+		}
+		changed.notify_all();
+	}
+};
+
+struct DecodeControl {
+	std::mutex mutex;
+	std::condition_variable retired;
+	bool destroyed = false;
+	std::vector<int> calls;
+	std::shared_ptr<Gate> gate;
+	int gated_frame = -1;
+	int failure = -1;
+	bool vfr = false;
+	unsigned char identity = 95;
+	std::thread::id ui_thread = std::this_thread::get_id();
+	std::shared_ptr<Gate> Block(int frame) {
+		std::scoped_lock lock(mutex);
+		gated_frame = frame;
+		gate = std::make_shared<Gate>();
+		return gate;
+	}
+	void WaitRetired() {
+		std::unique_lock lock(mutex);
+		Require(retired.wait_for(lock, std::chrono::seconds(10), [&] { return destroyed; }), "Replaced video provider did not retire before deadline");
+	}
+	std::vector<int> Calls() {
+		std::scoped_lock lock(mutex);
+		return calls;
+	}
+	void Fail(int frame) {
+		std::scoped_lock lock(mutex);
+		failure = frame;
+	}
+};
+
+std::array<unsigned char, 4> Color(int index, unsigned char identity) {
+	return {static_cast<unsigned char>(200 - (index * 5)), identity, static_cast<unsigned char>(20 + (index * 7)), 255};
+}
+class ColoredVideo final : public VideoProvider {
+	std::shared_ptr<DecodeControl> control;
+
+	public:
+	explicit ColoredVideo(std::shared_ptr<DecodeControl> control) : control(std::move(control)) {}
+	~ColoredVideo() override {
+		{
+			std::scoped_lock lock(control->mutex);
+			control->destroyed = true;
+		}
+		control->retired.notify_all();
+	}
+	void GetFrame(int index, VideoFrame& frame) override {
+		Require(std::this_thread::get_id() != control->ui_thread, "Playback decoding ran on UI thread");
+		std::shared_ptr<Gate> gate;
+		bool fail;
+		{
+			std::scoped_lock lock(control->mutex);
+			control->calls.push_back(index);
+			if (index == control->gated_frame) {
+				gate = control->gate;
+			}
+			fail = index == control->failure;
+		}
+		if (gate) {
+			gate->Enter();
+		}
+		if (fail) {
+			throw VideoDecodeError("controlled playback decode failure");
+		}
+		Require(index >= 0 && index < 8, "Playback decoder received out-of-range frame");
+		frame.width = 64;
+		frame.height = 32;
+		frame.pitch = 256;
+		frame.flipped = false;
+		frame.data.resize(frame.pitch * frame.height);
+		auto color = Color(index, control->identity);
+		for (std::size_t i = 0; i < frame.data.size(); i += 4) {
+			frame.data[i] = color[2];
+			frame.data[i + 1] = color[1];
+			frame.data[i + 2] = color[0];
+			frame.data[i + 3] = color[3];
+		}
+	}
+	void SetColorSpace(std::string const&) override {}
+	[[nodiscard]] int GetFrameCount() const override { return 8; }
+	[[nodiscard]] int GetWidth() const override { return 64; }
+	[[nodiscard]] int GetHeight() const override { return 32; }
+	[[nodiscard]] double GetDAR() const override { return 2.0; }
+	[[nodiscard]] agi::vfr::Framerate GetFPS() const override {
+		return control->vfr ? agi::vfr::Framerate({0, 40, 100, 180, 280, 400, 560, 760}) : agi::vfr::Framerate(25.0);
+	}
+	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return {0, 4}; }
+	[[nodiscard]] std::string GetColorSpace() const override { return "None"; }
+	[[nodiscard]] std::string GetDecoderName() const override { return "ControlledPlayback"; }
+	[[nodiscard]] bool HasAudio() const override { return true; }
+};
+
+class SilentSource final : public agi::AudioProvider {
+	void FillBuffer(void *destination, int64_t, int64_t count) const override {
+		std::fill_n(static_cast<int16_t *>(destination), count, int16_t{});
+	}
+
+	public:
+	explicit SilentSource(int64_t count = 2000) {
+		channels = 1;
+		sample_rate = 1000;
+		bytes_per_sample = 2;
+		num_samples = count;
+		decoded_samples = count;
+	}
+};
+struct PlayerControl {
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::shared_ptr<Gate> gate;
+	std::vector<std::pair<int64_t, int64_t>> starts;
+	std::atomic<int64_t> position = 0;
+	std::atomic<bool> finish = false;
+	std::atomic<bool> error = false;
+	int cancellations = 0;
+	int created = 0;
+	int destroyed = 0;
+	bool wrong_thread = false;
+	std::thread::id ui_thread = std::this_thread::get_id();
+	std::shared_ptr<Gate> Block() {
+		std::scoped_lock lock(mutex);
+		gate = std::make_shared<Gate>();
+		return gate;
+	}
+	std::size_t Starts() {
+		std::scoped_lock lock(mutex);
+		return starts.size();
+	}
+};
+class SilentPlayer final : public AudioPlayer {
+	std::shared_ptr<PlayerControl> control;
+	std::thread::id owner = std::this_thread::get_id();
+	bool playing = false;
+	int64_t end = 0;
+	void CheckThread() {
+		std::scoped_lock lock(control->mutex);
+		control->wrong_thread |= std::this_thread::get_id() != owner || std::this_thread::get_id() == control->ui_thread;
+	}
+
+	public:
+	SilentPlayer(agi::AudioProvider *provider, std::shared_ptr<PlayerControl> control) : AudioPlayer(provider), control(std::move(control)) {
+		CheckThread();
+		std::scoped_lock lock(this->control->mutex);
+		++this->control->created;
+	}
+	~SilentPlayer() override {
+		CheckThread();
+		std::scoped_lock lock(control->mutex);
+		++control->destroyed;
+	}
+	void Play(int64_t, int64_t) override { throw std::runtime_error("Playback bypassed cancellable start"); }
+	void PlayWithCancellation(int64_t start, int64_t count, std::stop_token const& stop) override {
+		CheckThread();
+		std::shared_ptr<Gate> gate;
+		{
+			std::scoped_lock lock(control->mutex);
+			gate = control->gate;
+		}
+		if (gate) {
+			gate->Enter(stop);
+		}
+		if (stop.stop_requested()) {
+			std::scoped_lock lock(control->mutex);
+			++control->cancellations;
+			return;
+		}
+		control->position = start;
+		end = start + count;
+		playing = true;
+		{
+			std::scoped_lock lock(control->mutex);
+			control->starts.emplace_back(start, count);
+		}
+		control->changed.notify_all();
+	}
+	void Stop() override {
+		CheckThread();
+		playing = false;
+	}
+	bool IsPlaying() override {
+		CheckThread();
+		if (control->finish.exchange(false)) {
+			playing = false;
+			control->position = end;
+		}
+		return playing;
+	}
+	int64_t GetCurrentPosition() override {
+		CheckThread();
+		return control->position;
+	}
+	int64_t GetEndPosition() override {
+		CheckThread();
+		return end;
+	}
+	void SetEndPosition(int64_t value) override {
+		CheckThread();
+		end = value;
+	}
+	void SetVolume(double) override { CheckThread(); }
+	void CheckPlaybackError() override {
+		CheckThread();
+		if (control->error) {
+			throw AudioPlayerOpenError("controlled playback output failure");
+		}
+	}
+};
+
+class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
+	public:
+	agi::fs::path path;
+	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override { return path; }
+	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected playback multi-open"); }
+	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override { throw std::runtime_error("Unexpected playback save"); }
+	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected playback directory selection"); }
+	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Unexpected playback discard prompt"); }
+};
+
+struct TimerState {
+	std::function<void()> callback;
+	bool running = false;
+};
+class ManualTimer final : public UiTimer {
+	std::shared_ptr<TimerState> state;
+
+	public:
+	explicit ManualTimer(std::shared_ptr<TimerState> state) : state(std::move(state)) {}
+	~ManualTimer() override { state->running = false; }
+	void StartOnce(int delay) override {
+		Require(delay >= 0, "Negative playback timer delay");
+		state->running = true;
+	}
+	void StartRepeating(int interval) override {
+		Require(interval > 0, "Nonpositive playback timer interval");
+		state->running = true;
+	}
+	void Stop() override { state->running = false; }
+	[[nodiscard]] bool IsRunning() const override { return state->running; }
+};
+class ManualTimers final : public UiTimerHost {
+	public:
+	std::vector<std::shared_ptr<TimerState>> states;
+	std::unique_ptr<UiTimer> CreateTimer(std::function<void()> callback) override {
+		auto state = std::make_shared<TimerState>();
+		state->callback = std::move(callback);
+		states.push_back(state);
+		return std::make_unique<ManualTimer>(state);
+	}
+	void Fire() {
+		for (auto const& state : states) {
+			if (state->running) {
+				state->callback();
+			}
+		}
+	}
+};
+
+class PlaybackSmoke {
+	std::ofstream report{"playback-result.txt"};
+	MainQueue queue;
+	AppRuntime runtime;
+	SubtitleDocument document;
+	SubtitleLoader loader;
+	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
+	std::shared_ptr<DecodeControl> decode;
+	std::shared_ptr<PlayerControl> player;
+	std::shared_ptr<ManualTimers> timers;
+	Clock::time_point now = Clock::now();
+	std::unique_ptr<GuiWindow> window;
+	std::unique_ptr<WorkspaceWindow> workspace;
+	std::vector<std::string> errors;
+	std::string failure;
+	bool completed = false;
+
+	void Pass(char const *name) { report << "PASS " << name << '\n'
+										 << std::flush; }
+	void Click(GuiButton *button) {
+		Require(button->GetEnabled(), "Required playback action was disabled");
+		GuiEventArgs args(button->GetBoundsComposition());
+		button->Clicked.Execute(args);
+	}
+	void SessionCoalescing();
+	void SessionInvalidation();
+	void AudioIdentity();
+	void ResetHost(bool with_audio, bool vfr = false, int audio_samples = 2000);
+	void WaitFrame(int frame);
+	std::vector<unsigned char> Draw(int frame);
+	void FirstFrameAndAudioStartGate();
+	void AudioClockAndStop();
+	void SteadyClockAndBoundaries();
+	void CombinedInvalidationAndErrors();
+
+	public:
+	~PlaybackSmoke() {
+		loader.CancelAndWait();
+		workspace.reset();
+		queue.Flush();
+		window.reset();
+		runtime.Shutdown();
+	}
+	void Run();
+};
+
+void PlaybackSmoke::SessionCoalescing() {
+	auto control = std::make_shared<DecodeControl>();
+	std::vector<int> accepted;
+	std::vector<std::string> session_errors;
+	VideoSession session({.on_state_changed = {}, .on_frame_ready = [&](VideoRenderPacket const& packet, double) { accepted.push_back(packet.frame_number); }, .on_error = [&](std::string const& error) { session_errors.push_back(error); }},
+						 [control](auto const&, auto, auto const&) { return std::make_unique<ColoredVideo>(control); });
+	session.Open("coalescing.video");
+	queue.Until([&] { return session.Snapshot().displayed_frame == 0; });
+	auto gate = control->Block(2);
+	auto release = agi::make_scope_exit([&] { gate->Release(); });
+	auto calls = control->Calls().size();
+	auto frames = accepted.size();
+	session.RequestPlaybackFrame(2);
+	gate->WaitEntered();
+	for (int i = 0; i < 200; ++i) {
+		session.RequestPlaybackFrame(3 + (i % 5));
+	}
+	session.RequestPlaybackFrame(7);
+	Require(control->Calls().size() == calls + 1 && session.Snapshot().requested_frame == 2 && session.Snapshot().desired_playback_frame == 7 && session.Snapshot().playback_request_pending,
+			"Clock target burst superseded its in-flight decode or grew a decode queue");
+	gate->Release();
+	queue.Until([&] { return session.Snapshot().displayed_frame == 7 && !session.Snapshot().frame_pending; });
+	Require(std::vector<int>(accepted.begin() + static_cast<std::ptrdiff_t>(frames), accepted.end()) == std::vector<int>({2, 7}),
+			"Slow playback starved its useful in-flight frame or decoded intermediate clock targets");
+	Require(control->Calls().size() == calls + 2 && session.Snapshot().frame_revision >= 3 && session_errors.empty(),
+			"Playback coalescing performed redundant decodes or lost accepted-frame revisions");
+	auto revision = session.Snapshot().frame_revision;
+	session.RequestPlaybackFrame(7);
+	queue.Flush();
+	Require(!session.Snapshot().frame_pending && session.Snapshot().frame_revision == revision && control->Calls().size() == calls + 2,
+			"Requesting the already current playback frame scheduled another decode");
+	session.Shutdown();
+	Pass("VideoPlaybackCoalescesClockBurstsWithoutStarvingInFlightFrames");
+}
+
+void PlaybackSmoke::SessionInvalidation() {
+	for (int scenario = 0; scenario < 7; ++scenario) {
+		auto first = std::make_shared<DecodeControl>();
+		auto replacement = std::make_shared<DecodeControl>();
+		replacement->identity = 165;
+		std::vector<std::pair<int, unsigned char>> accepted;
+		std::vector<std::string> session_errors;
+		VideoSession session({.on_state_changed = {}, .on_frame_ready = [&](VideoRenderPacket const& packet, double) {
+                Require(packet.source_frame_storage && !packet.source_frame_storage->data.empty(), "Accepted playback packet lost pixels");
+                accepted.emplace_back(packet.frame_number, packet.source_frame_storage->data[1]); }, .on_error = [&](std::string const& error) { session_errors.push_back(error); }},
+							 [first, replacement](MediaOpenRequest const& request, auto, auto const&) { return std::make_unique<ColoredVideo>(request.path == "replacement.video" ? replacement : first); });
+		session.Open("initial.video");
+		queue.Until([&] { return session.Snapshot().displayed_frame == 0; });
+		auto generation = session.Snapshot().source_generation;
+		Require(generation > 0, "Accepted video did not publish a source generation");
+		auto gate = first->Block(2);
+		auto release = agi::make_scope_exit([&] { gate->Release(); });
+		if (scenario == 4 || scenario == 5) {
+			first->Fail(2);
+		}
+		auto frames = accepted.size();
+		auto previous_revision = session.Snapshot().frame_revision;
+		session.RequestPlaybackFrame(2);
+		gate->WaitEntered();
+		session.RequestPlaybackFrame(6);
+		if (scenario == 0) {
+			session.Seek(6);
+		}
+		else if (scenario == 1) {
+			session.CancelPlaybackFrames();
+			session.Seek(6);
+		}
+		else if (scenario == 2) {
+			session.SetSubtitles(nullptr);
+			session.RequestPlaybackFrame(6);
+		}
+		else if (scenario == 3) {
+			session.Open("replacement.video");
+		}
+		else if (scenario == 6) {
+			session.CancelPlaybackFrames();
+			session.SetSubtitles(nullptr);
+		}
+		if (scenario == 5) {
+			queue.Flush();
+		}
+		if (scenario != 3) {
+			gate->Release();
+		}
+		if (scenario == 5) {
+			queue.WaitForPost();
+			session.Seek(6);
+		}
+		if (scenario == 3) {
+			queue.Until([&] { return session.Snapshot().source_generation != generation && session.Snapshot().displayed_frame == 0; });
+			Require(accepted.back() == std::pair<int, unsigned char>{0, 165}, "Replacement accepted obsolete provider pixels");
+			gate->Release();
+			first->WaitRetired();
+			queue.Flush();
+		}
+		else if (scenario == 6) {
+			queue.Until([&] { return session.Snapshot().displayed_frame == 0 && session.Snapshot().frame_revision > previous_revision && !session.Snapshot().frame_pending; });
+			Require(accepted.size() > frames && accepted.back() == std::pair<int, unsigned char>{0, 95} && session.Snapshot().requested_frame == 0 && !session.Snapshot().playback_request_pending,
+					"Cancelled playback left a mismatched worker context or stuck subtitle-refresh slot");
+		}
+		else if (scenario == 4) {
+			queue.Until([&] { return !session.Snapshot().last_frame_error.empty(); });
+			Require(session.Snapshot().last_frame_error.find("controlled playback decode failure") != std::string::npos && !session.Snapshot().frame_pending && !session.Snapshot().playback_request_pending && session.Snapshot().desired_playback_frame == -1 && accepted.size() == frames && session_errors.size() == 1,
+					"Decode failure left a pending playback slot, retried, or masqueraded as a valid frame");
+			session.Seek(6);
+			queue.Until([&] { return session.Snapshot().displayed_frame == 6; });
+			Require(session.Snapshot().last_frame_error.empty(), "A valid seek did not recover after failed playback decode");
+		}
+		else {
+			queue.Until([&] { return session.Snapshot().displayed_frame == 6 && !session.Snapshot().frame_pending; });
+			Require(accepted.back() == std::pair<int, unsigned char>{6, 95}, "Seek/content cancellation did not deliver the newest pixel identity");
+		}
+		{
+			Require(std::none_of(accepted.begin() + static_cast<std::ptrdiff_t>(frames), accepted.end(), [](auto const& value) { return value.first == 2; }),
+					"A cancelled or superseded in-flight frame reached the consumer");
+		}
+		if (scenario != 4) {
+			Require(session_errors.empty(), "Playback invalidation reported an unexpected error");
+		}
+		session.Shutdown();
+		queue.Flush();
+	}
+	Pass("VideoPlaybackInvalidatesSeekCancelContentReplacementAndDecodeFailures");
+}
+
+void PlaybackSmoke::AudioIdentity() {
+	auto control = std::make_shared<PlayerControl>();
+	AudioSession *active = nullptr;
+	bool reenter = false;
+	std::uint64_t nested_id = 0;
+	AudioSession session({.on_state_changed = [&](AudioSessionSnapshot const& state) {
+            if (reenter && state.starting) { reenter = false; nested_id = active->PlayRange(100, 200); } }}, [](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(); }, [control](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source, control); });
+	active = &session;
+	session.Open("identity.audio");
+	queue.Until([&] { return session.Snapshot().loaded; });
+	auto generation = session.Snapshot().source_generation;
+	auto gate = control->Block();
+	auto release = agi::make_scope_exit([&] { gate->Release(); });
+	auto first = session.PlayRange(100, 200);
+	gate->WaitEntered();
+	auto second = session.PlayRange(100, 200);
+	Require(first > 0 && second > first && session.Snapshot().playback_id == second && session.Snapshot().starting && session.Snapshot().position_sampled_at == Clock::time_point{},
+			"Repeated identical audio ranges reused identity or published an authoritative starting timestamp");
+	session.Stop();
+	Require(session.Snapshot().playback_id == 0 && session.Snapshot().position_sampled_at == Clock::time_point{},
+			"Stop did not immediately revoke the audio clock identity");
+	queue.Until([&] { return !session.Snapshot().starting && !session.Snapshot().stopping; });
+	Require(control->Starts() == 0, "Superseded pending audio physically started after Stop");
+	reenter = true;
+	auto outer = session.PlayRange(100, 200);
+	Require(nested_id > outer && session.Snapshot().playback_id == nested_id, "Reentrant playback returned or accepted the wrong command identity");
+	gate->Release();
+	queue.Until([&] { return session.Snapshot().playing; });
+	Require(session.Snapshot().playback_id == nested_id && session.Snapshot().position_sampled_at != Clock::time_point{} && session.Snapshot().source_generation == generation,
+			"Worker playback acknowledgement lost current command identity or sampled clock");
+	session.Open("replacement.audio");
+	Require(session.Snapshot().playback_id == 0 && session.Snapshot().position_sampled_at == Clock::time_point{}, "Replacement retained old audio-clock authority");
+	queue.Until([&] { return !session.Snapshot().opening; });
+	Require(session.Snapshot().source_generation != generation, "Replacement did not change audio source generation");
+	session.Shutdown();
+	queue.Flush();
+	{
+		std::scoped_lock lock(control->mutex);
+		Require(control->created == control->destroyed && !control->wrong_thread, "Audio identity tests violated worker ownership");
+	}
+	Pass("AudioPlaybackIdentityRejectsPendingStoppedReentrantAndReplacedClocks");
+}
+void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
+	workspace.reset();
+	queue.Flush();
+	window.reset();
+	if (player) {
+		std::scoped_lock lock(player->mutex);
+		Require(player->created == player->destroyed && !player->wrong_thread, "Combined playback left worker-owned audio alive or used UI thread");
+	}
+	decode = std::make_shared<DecodeControl>();
+	decode->vfr = vfr;
+	player = std::make_shared<PlayerControl>();
+	timers = std::make_shared<ManualTimers>();
+	now = Clock::now();
+	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+	window->SetClientSize(Size(1100, 1000));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 760));
+	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [audio_samples](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(audio_samples); }, [control = player](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source, control); }, [control = decode](MediaOpenRequest const& request, auto, auto const&) {
+            if (request.path == "replacement.video") {
+                auto replacement = std::make_shared<DecodeControl>(); replacement->identity = 165; replacement->ui_thread = control->ui_thread;
+                return std::make_unique<ColoredVideo>(replacement);
+            }
+            return std::make_unique<ColoredVideo>(control); }, [this] { return now; }, timers);
+	window->ShowDeactivated();
+	window->ForceCalculateSizeImmediately();
+	dialogs->path = "combined.video";
+	Click(workspace->Video().GetButton(VideoAction::Open));
+	queue.Until([&] { auto const& state = workspace->Video().Snapshot(); return state.loaded && !state.subtitles_pending && !state.frame_pending && state.displayed_frame >= 0; });
+	workspace->Video().Seek(0);
+	WaitFrame(0);
+	if (with_audio) {
+		dialogs->path = "combined.audio";
+		Click(workspace->Audio().GetButton(AudioAction::Open));
+		queue.Until([&] { return workspace->Audio().Snapshot().loaded && !workspace->Audio().Snapshot().opening; });
+	}
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped, "Opening media implicitly started coordinated playback");
+}
+
+void PlaybackSmoke::WaitFrame(int frame) {
+	queue.Until([&] { auto const& state = workspace->Video().Snapshot(); return state.displayed_frame == frame && !state.frame_pending; });
+}
+
+std::vector<unsigned char> PlaybackSmoke::Draw(int frame) {
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto state = workspace->Video().DebugSurfaceSnapshot();
+	auto pixels = workspace->Video().CaptureRgba();
+	std::ofstream("playback-trace.txt", std::ios::app) << "draw frame=" << frame << " size=" << state.width << 'x' << state.height << " visible=" << state.visible << " upload=" << state.upload_revision << " drawn=" << state.drawn_revision << " drawn_frame=" << state.drawn_frame_number << '\n';
+	Require(state.visible && state.width > 0 && state.height > 0 && pixels.size() == static_cast<std::size_t>(state.width) * state.height * 4 && state.upload_revision == state.drawn_revision && state.drawn_frame_number == frame && workspace->Video().IsCurrentFrameDrawn(),
+			"The current uploaded playback frame was not drawn by the real composited surface: frame=" + std::to_string(frame) + " size=" + std::to_string(state.width) + "x" + std::to_string(state.height) + " visible=" + std::to_string(state.visible) + " upload=" + std::to_string(state.upload_revision) + " drawn=" + std::to_string(state.drawn_revision) + " drawn_frame=" + std::to_string(state.drawn_frame_number) + " pending=" + std::to_string(workspace->Video().Snapshot().frame_pending));
+	auto index = ((static_cast<std::size_t>(state.height / 2) * state.width) + (state.width / 2)) * 4;
+	auto expected = Color(frame, workspace->Video().Snapshot().path == "replacement.video" ? 165 : decode->identity);
+	for (std::size_t channel = 0; channel < 4; ++channel) {
+		Require(std::abs(static_cast<int>(pixels.at(index + channel)) - expected[channel]) <= 1, "Composited playback pixels have the wrong frame/source identity");
+	}
+	return pixels;
+}
+
+void PlaybackSmoke::FirstFrameAndAudioStartGate() {
+	ResetHost(true);
+	auto gate = player->Block();
+	auto release = agi::make_scope_exit([&] { gate->Release(); });
+	Click(workspace->Video().GetButton(VideoAction::PlayLine));
+	WaitFrame(2);
+	auto before_draw = workspace->Video().DebugSurfaceSnapshot();
+	Require(before_draw.frame_number == 2 && before_draw.drawn_revision != before_draw.upload_revision && !workspace->Video().IsCurrentFrameDrawn(),
+			"The first-frame test did not hold an accepted upload before its D2D draw");
+	now += std::chrono::milliseconds(100);
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::WaitingForVideo && player->Starts() == 0 && workspace->Video().Snapshot().requested_frame == 2,
+			"Audio started or video advanced before the first actual D2D draw");
+	Draw(2);
+	timers->Fire();
+	gate->WaitEntered();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::WaitingForAudio && workspace->Audio().Snapshot().starting,
+			"The controller did not wait for its actual audio-start acknowledgement");
+	now += std::chrono::milliseconds(150);
+	timers->Fire();
+	Require(workspace->Video().Snapshot().requested_frame == 2 && !workspace->Playback().Snapshot().audio_clock && player->Starts() == 0,
+			"Pending audio start prematurely advanced the authoritative playback clock");
+	Click(workspace->Video().GetButton(VideoAction::Stop));
+	queue.Until([&] { auto const& state = workspace->Audio().Snapshot(); return !state.starting && !state.stopping; });
+	gate->Release();
+	queue.Flush();
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && player->Starts() == 0 && workspace->Audio().Snapshot().playback_id == 0,
+			"Stopping a pending coordinated start permitted late output or retained clock authority");
+	Pass("PlaybackWaitsForRealFirstDrawAndAcknowledgedAudioStart");
+}
+
+void PlaybackSmoke::AudioClockAndStop() {
+	ResetHost(true);
+	Draw(0);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	auto id = workspace->Audio().Snapshot().playback_id;
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock && id != 0,
+			"Coordinated playback did not select its acknowledged audio clock");
+	player->position = 150;
+	queue.Until([&] { return workspace->Audio().Snapshot().current_sample == 150; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	WaitFrame(3);
+	auto middle = Draw(3);
+	Require(workspace->Playback().Snapshot().target_frame == 3, "Audio sample position did not select the corresponding CFR frame");
+	auto newer = workspace->Audio().PlayRangeForVideo(0, 320);
+	Require(newer != id, "A second equal audio command unexpectedly reused playback identity");
+	now += std::chrono::milliseconds(100);
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && workspace->Video().Snapshot().displayed_frame == 3,
+			"An unrelated current audio command authorized the previous transport clock");
+	queue.Until([&] { auto const& state = workspace->Audio().Snapshot(); return !state.starting && !state.stopping && !state.playing; });
+	Require(Draw(3) == middle, "Revoked audio authority changed the retained video image");
+
+	ResetHost(true);
+	Draw(0);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	player->finish = true;
+	queue.Until([&] { return workspace->Audio().Snapshot().completed; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	WaitFrame(7);
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Finishing && !workspace->Video().IsCurrentFrameDrawn(),
+			"Natural audio end completed before its distinct final video frame was drawn");
+	auto last = Draw(7);
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && last != middle && !workspace->Audio().Snapshot().playing,
+			"Natural completion lost the last source frame or left audio running");
+	ResetHost(true, false, 200);
+	Draw(0);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	player->position = 199;
+	queue.Until([&] { return workspace->Audio().Snapshot().current_sample == 199; });
+	now = workspace->Audio().Snapshot().position_sampled_at + std::chrono::milliseconds(10);
+	timers->Fire();
+	WaitFrame(4);
+	Require(workspace->Video().Snapshot().requested_frame == 4, "Audio extrapolation crossed a shorter source's exclusive boundary");
+	Draw(4);
+	player->finish = true;
+	queue.Until([&] { return workspace->Audio().Snapshot().completed; });
+	now = std::max(now, workspace->Audio().Snapshot().position_sampled_at);
+	timers->Fire();
+	WaitFrame(4);
+	Draw(4);
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && workspace->Video().Snapshot().displayed_frame == 4,
+			"Short audio completion showed the first frame after its 200 ms exclusive boundary");
+	Pass("PlaybackUsesOnlyCurrentAudioIdentityAndDrawsNaturalEndFrame");
+}
+
+void PlaybackSmoke::SteadyClockAndBoundaries() {
+	for (bool vfr : {false, true}) {
+		ResetHost(false, vfr);
+		auto first = Draw(0);
+		Click(workspace->Video().GetButton(VideoAction::Play));
+		timers->Fire();
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && !workspace->Playback().Snapshot().audio_clock && player->Starts() == 0,
+				"No-audio playback did not use an explicit steady-clock fallback");
+		auto started = now;
+		if (vfr) {
+			now = started + std::chrono::milliseconds(99);
+			timers->Fire();
+			WaitFrame(1);
+			Draw(1);
+			now = started + std::chrono::milliseconds(100);
+			timers->Fire();
+			WaitFrame(2);
+			Draw(2);
+			now = started + std::chrono::milliseconds(759);
+			timers->Fire();
+			WaitFrame(6);
+			Draw(6);
+			now = started + std::chrono::milliseconds(760);
+			timers->Fire();
+			WaitFrame(7);
+			Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing, "VFR playback stopped at the beginning of its last source frame");
+			Draw(7);
+			now = started + std::chrono::milliseconds(870);
+		}
+		else {
+			now = started + std::chrono::milliseconds(199);
+			timers->Fire();
+			WaitFrame(4);
+			Draw(4);
+			now = started + std::chrono::milliseconds(320);
+		}
+		timers->Fire();
+		WaitFrame(7);
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Finishing, "Source end did not enter the final-draw gate");
+		auto last = Draw(7);
+		timers->Fire();
+		Require(last != first && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && player->Starts() == 0 && workspace->Video().Snapshot().displayed_frame == 7,
+				"CFR/VFR source-end playback did not retain distinct final pixels without audio");
+	}
+	Pass("PlaybackSteadyClockHonorsCfrVfrBoundariesAndDistinctFinalPixels");
+}
+
+void PlaybackSmoke::CombinedInvalidationAndErrors() {
+	ResetHost(false);
+	Draw(0);
+	auto gate = decode->Block(2);
+	auto release = agi::make_scope_exit([&] { gate->Release(); });
+	auto calls = decode->Calls().size();
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	now += std::chrono::milliseconds(80);
+	timers->Fire();
+	gate->WaitEntered();
+	for (int i = 0; i < 200; ++i) {
+		workspace->Video().GetSeekBar()->SetPosition(3 + (i % 5));
+	}
+	workspace->Video().GetSeekBar()->SetPosition(7);
+	Require(decode->Calls().size() == calls + 1 && workspace->Playback().Snapshot().phase == PlaybackPhase::WaitingForVideo,
+			"Internal seek-control burst queued unbounded decodes or bypassed its first-draw gate");
+	gate->Release();
+	WaitFrame(7);
+	Draw(7);
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && decode->Calls().size() <= calls + 2,
+			"The latest internal seek target did not resume with bounded decoding");
+	Click(workspace->Video().GetButton(VideoAction::Stop));
+	auto stopped_pixels = Draw(7);
+	now += std::chrono::seconds(1);
+	timers->Fire();
+	queue.Flush();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Draw(7) == stopped_pixels,
+			"Stopped transport advanced through a stale timer or retained desired target");
+	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-size-check\n";
+	// Match main's logical minimum and let GacUI apply DPI/nonclient limits.
+	window->SetBounds(window->GetLocation(), Size(820, 760));
+	auto native_minimum = window->GetNativeWindow()->GetBounds().GetSize();
+	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-native=" << native_minimum.x.value << 'x' << native_minimum.y.value << '\n';
+	window->ForceCalculateSizeImmediately();
+	Draw(7);
+	std::vector<GuiControl *> controls{workspace->Video().GetProviderChoice(), workspace->Video().GetSeekBar(),
+									   workspace->Audio().GetProviderChoice(), workspace->Audio().GetVolumeBar(),
+									   workspace->Editor().GetStartEditor(), workspace->Editor().GetEndEditor(), workspace->Editor().GetTextEditor()};
+	for (auto action : {VideoAction::Open, VideoAction::Previous, VideoAction::Next, VideoAction::Close, VideoAction::CancelOpen, VideoAction::Play, VideoAction::PlayLine, VideoAction::Stop}) {
+		controls.push_back(workspace->Video().GetButton(action));
+	}
+	for (auto action : {AudioAction::Open, AudioAction::PlayLine, AudioAction::Stop, AudioAction::Close, AudioAction::CancelOpen}) {
+		controls.push_back(workspace->Audio().GetButton(action));
+	}
+	for (auto action : {EditorAction::Open, EditorAction::Save, EditorAction::SaveAs, EditorAction::Undo, EditorAction::Redo, EditorAction::Apply, EditorAction::Discard, EditorAction::CancelLoad, EditorAction::SnapStart, EditorAction::SnapEnd}) {
+		controls.push_back(workspace->Editor().GetButton(action));
+	}
+	auto client = window->GetContainerComposition()->GetGlobalBounds();
+	std::vector<Rect> rectangles;
+	for (auto *control : controls) {
+		if (!control->GetVisible()) {
+			continue;
+		}
+		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2,
+				"A playback control was clipped outside the minimum-size client layout");
+		for (auto const& previous : rectangles) {
+			Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2),
+					"Interactive controls overlapped at minimum playback window size");
+		}
+		rectangles.push_back(bounds);
+	}
+
+	ResetHost(true);
+	Draw(0);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	dialogs->path = "replacement.video";
+	Click(workspace->Video().GetButton(VideoAction::Open));
+	queue.Until([&] { return workspace->Video().Snapshot().path == "replacement.video" && !workspace->Video().Snapshot().frame_pending && !workspace->Video().Snapshot().subtitles_pending; });
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && workspace->Audio().Snapshot().playback_id == 0,
+			"Opening replacement video retained the old combined playback clock");
+	Draw(workspace->Video().Snapshot().displayed_frame);
+
+	ResetHost(true);
+	Draw(0);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	player->error = true;
+	queue.Until([&] { return !workspace->Audio().Snapshot().error.empty(); });
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Error && workspace->Playback().Snapshot().error.find("controlled playback output failure") != std::string::npos && workspace->Video().Snapshot().displayed_frame == 0,
+			"Loaded audio failure silently fell back to a video clock");
+
+	ResetHost(true);
+	Draw(0);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	auto *native = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+	Require(GetWindowThreadProcessId(native, nullptr) == GetCurrentThreadId() && DestroyWindow(native) != 0,
+			"Could not destroy the owned isolated playback surface's native window");
+	bool rejected = false;
+	workspace->Video().RequestPlaybackFrame(1);
+	try {
+		queue.Until([&] { return !workspace->Video().Snapshot().frame_pending; });
+	}
+	catch (std::runtime_error const& error) {
+		rejected = std::string_view(error.what()).find("native owner") != std::string_view::npos;
+		if (!rejected) {
+			throw;
+		}
+	}
+	Require(rejected && workspace->Video().DebugSurfaceSnapshot().failed, "An upload into a destroyed native owner did not mark terminal presentation failure");
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Error && workspace->Playback().Snapshot().error.find("presentation") != std::string::npos && workspace->Audio().Snapshot().playback_id == 0,
+			"Terminal surface failure allowed the audible clock to continue over a frozen image");
+	queue.Until([&] { auto const& state = workspace->Audio().Snapshot(); return !state.playing && !state.stopping; });
+
+	ResetHost(false);
+	Draw(0);
+	decode->Fail(2);
+	Click(workspace->Video().GetButton(VideoAction::Play));
+	timers->Fire();
+	now += std::chrono::milliseconds(80);
+	timers->Fire();
+	queue.Until([&] { return !workspace->Video().Snapshot().last_frame_error.empty(); });
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Error && workspace->Playback().Snapshot().error.find("controlled playback decode failure") != std::string::npos,
+			"Video decode failure did not stop the combined transport");
+
+	ResetHost(false);
+	workspace->Playback().PlayRange(80, 240);
+	WaitFrame(2);
+	Require(!workspace->Video().IsCurrentFrameDrawn(), "Timeout test accidentally acknowledged its first draw");
+	now += std::chrono::seconds(11);
+	timers->Fire();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Error && workspace->Playback().Snapshot().error.find("video draw") != std::string::npos && player->Starts() == 0,
+			"First-draw timeout started output or silently fell back");
+	workspace->Video().Seek(5);
+	queue.WaitForPost();
+	auto retained_timers = timers;
+	workspace.reset();
+	queue.Flush();
+	retained_timers->Fire();
+	Require(std::ranges::all_of(retained_timers->states, [](auto const& state) { return !state->running; }), "Destroyed playback retained an active timer");
+	Pass("PlaybackControlsBoundSeekBurstsAndInvalidateStopReplacementErrorAndShutdown");
+}
+
+void PlaybackSmoke::Run() {
+	Require(static_cast<bool>(report), "Could not create playback smoke report");
+	auto profile = std::filesystem::current_path() / "profile";
+	std::filesystem::create_directories(profile / "user");
+	std::filesystem::create_directories(profile / "local");
+	AppRuntimeInitOptions options;
+	options.shell_mode = RuntimeShellMode::Gui;
+	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
+	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
+	options.path_overrides.allow_portable_config = false;
+	options.main_queue_hooks = queue.Hooks();
+	options.initialize_commands = false;
+	options.initialize_ui_locale = false;
+	options.register_automation_script_factory = false;
+	options.warm_subtitles_provider_font_cache = false;
+	options.register_export_filters = false;
+	options.install_png_handler = false;
+	std::string error;
+	Require(runtime.Initialize(std::move(options), error), "Could not initialize playback runtime: " + error);
+	std::ofstream subtitles("playback.ass", std::ios::binary);
+	subtitles << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
+	Require(static_cast<bool>(subtitles), "Could not write playback line fixture");
+	subtitles.close();
+	document.Load("playback.ass");
+	GuiWindow driver(theme::ThemeName::Window);
+	driver.SetClientSize(Size(160, 100));
+	GetApplication()->DelayExecuteInMainThread([this, &driver] {
+		try {
+			SessionCoalescing();
+			SessionInvalidation();
+			AudioIdentity();
+			FirstFrameAndAudioStartGate();
+			AudioClockAndStop();
+			SteadyClockAndBoundaries();
+			CombinedInvalidationAndErrors();
+			Require(errors.empty(), "The real playback surface or workspace emitted an unexpected error");
+			completed = true;
+		}
+		catch (...) {
+			failure = Describe(std::current_exception());
+			loader.CancelAndWait();
+			workspace.reset();
+		}
+		driver.Close();
+	},
+											   0);
+	GetApplication()->Run(&driver);
+	Require(failure.empty(), failure);
+	Require(completed, "Playback smoke closed before checks finished");
+	report << "STATUS passed\n"
+		   << std::flush;
+}
+
+} // namespace
+
+void GuiMain() {
+	try {
+		PlaybackSmoke smoke;
+		smoke.Run();
+	}
+	catch (...) {
+		std::ofstream("playback-result.txt", std::ios::app) << "STATUS failed\n"
+															<< Describe(std::current_exception()) << '\n';
+	}
+}

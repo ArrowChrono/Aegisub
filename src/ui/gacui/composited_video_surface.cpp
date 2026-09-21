@@ -122,6 +122,11 @@ class CompositedVideoSurface::Impl final {
 	CompositedVideoSurfaceSnapshot snapshot;
 	uint64_t render_count = 0;
 
+	void InvalidateDraw() {
+		++snapshot.upload_revision;
+		snapshot.drawn_frame_number = -1;
+	}
+
 	[[nodiscard]] HWND NativeOwner() const {
 		auto native = window.GetNativeWindow();
 		auto form = native ? windows::GetWindowsForm(native) : nullptr;
@@ -129,8 +134,10 @@ class CompositedVideoSurface::Impl final {
 	}
 
 	void RequireUsable() {
-		if (!IsWindow(NativeOwner()))
+		if (!IsWindow(NativeOwner())) {
+			failed = true;
 			throw std::runtime_error("The composited video native owner has been destroyed");
+		}
 		if (windows::GetD3D11Device() != device.Get())
 			failed = true;
 		if (failed)
@@ -158,6 +165,7 @@ class CompositedVideoSurface::Impl final {
 	}
 
 	void ReleaseOutput() {
+		InvalidateDraw();
 		bitmap.Reset();
 		complete = false;
 		if (locked) {
@@ -390,10 +398,13 @@ class CompositedVideoSurface::Impl final {
 										static_cast<float>(args.bounds.x2), static_cast<float>(args.bounds.y2)),
 							1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 		snapshot.visible = true;
+		snapshot.drawn_revision = snapshot.upload_revision;
+		snapshot.drawn_frame_number = snapshot.frame_number;
 		++snapshot.present_count;
 	}
 
 	void ReportError() noexcept {
+		InvalidateDraw();
 		failed = true;
 		snapshot.visible = false;
 		try {
@@ -415,6 +426,7 @@ class CompositedVideoSurface::Impl final {
 			InitializeGraphics();
 			element = vl::Ptr(elements::GuiDirect2DElement::Create());
 			auto before = element->BeforeRenderTargetChanged.AttachLambda([this](GuiGraphicsComposition *, elements::GuiDirect2DElementEventArgs&) {
+				InvalidateDraw();
 				bitmap.Reset();
 				bitmap_target = nullptr;
 				snapshot.visible = false;
@@ -449,15 +461,20 @@ class CompositedVideoSurface::Impl final {
 	}
 
 	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) {
+		InvalidateDraw();
 		RequireUsable();
 		if (!frame.IsValid() || frame.pixel_format != SourceFramePixelFormat::Bgra8 || frame_number < 0)
 			throw std::invalid_argument("Composited video requires a valid BGRA frame and nonnegative index");
+		// Context acquisition can fail before the upload catch has a usable GL
+		// context. Mark it terminal without resetting resources in another context.
+		auto mark_failure = agi::make_scope_exit([&] { failed = true; });
 		CurrentContext current(dc, context);
 		try {
 			renderer->UploadFrame(frame);
 			renderer->UploadOverlay(overlay);
 		}
 		catch (...) {
+			failed = true;
 			snapshot.frame_number = -1;
 			dirty = true;
 			renderer->Reset();
@@ -470,9 +487,11 @@ class CompositedVideoSurface::Impl final {
 		snapshot.frame_number = frame_number;
 		dirty = true;
 		window.GetGraphicsHost()->RequestRender();
+		mark_failure.release();
 	}
 
 	void Clear() {
+		InvalidateDraw();
 		RequireUsable();
 		CurrentContext current(dc, context);
 		renderer->Reset();
@@ -485,6 +504,7 @@ class CompositedVideoSurface::Impl final {
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const {
 		auto result = snapshot;
 		result.visible = result.visible && IsVisible();
+		result.failed = failed;
 		return result;
 	}
 	[[nodiscard]] uint64_t DebugInteropRenderCount() const { return render_count; }
