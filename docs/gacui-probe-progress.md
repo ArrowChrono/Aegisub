@@ -14,10 +14,14 @@ are recorded below and in `gacui-audio-session.md`. Historical results are not
 substitutes for validation of later changes. The A/V increment connects
 those sessions through a draw-gated, clock-driven transport; its exact acceptance
 evidence is recorded in the playback section below and `gacui-playback.md`.
-The current waveform increment adds a shared-analysis mono view, timing-draft
+The waveform increment adds a shared-analysis mono view, timing-draft
 interaction and selection audition. Its wx/full-C++ regression, final 16/16
 selected CTests and separate actual-main lifecycle evidence are recorded in its
 section below and `gacui-waveform.md`; these close only that narrow mono workflow.
+The current document increment adds guarded New and initial row insertion/deletion,
+including shared wx deletion ownership and native row-count refresh. Its 17/17
+CTest and complete C++ results are recorded below and in
+`gacui-document-operations.md`; other row/script workflows remain open.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -130,8 +134,13 @@ including platform and release obligations, remain unchecked.
   smoke passed six named checks, including invalid/save/cancel preservation,
   accepted-versus-queued frame selection, native undo suppression and actual
   libass timing-boundary pixels. Physical presentation remains a separate caveat.
-- [ ] Connect row insertion/deletion, sorting and script mutations to the same
-  history/selection/dirty contract. Timing work does not complete these operations.
+- [x] Connect New, row insertion and selected-row deletion through shared
+  history/selection/dirty guards. The document-operation increment uses the same
+  deletion helper as wx; nine named host checks, six focused core cases and the
+  final regression results are recorded below.
+- [ ] Connect duplicate/move/sort, row clipboard operations and script mutations
+  to the same history/selection/dirty contract. Initial structural operations do
+  not complete these workflows or folding UI parity.
 - [ ] Accept real IME composition: start/update/commit/cancel, candidate placement,
   selection replacement, CJK and non-BMP input, focus transitions and shortcuts.
   Current tests call text/control APIs; correct Unicode text replacement does
@@ -608,6 +617,51 @@ Evidence status for `RelWithDebInfo`, under `build-dir/artifacts/gacui-waveform`
 This increment does not close spectrum/multichannel parity, audible-content or
 perceptual synchronization, the two user-reported seek defects, other platform
 and recovery gates, or the full migration goal.
+
+### Document and initial row-operation increment
+
+The host now exposes guarded New, Insert before, Insert after and Delete lines.
+New prepares fresh application defaults and resets document-local history only
+after the unsaved-change decision. Insert/Delete refuse both text and timing
+drafts rather than silently applying or discarding them. Explicit Save retains
+the established Apply-before-I/O semantics: if a valid draft is applied and the
+write then fails, New is cancelled and those edits remain in the original dirty
+document/history. Cancelled Save As and invalid drafts do not apply changes.
+
+Deletion mutation and successor/default-row policy are extracted from the wx
+command into `subtitle_editor_ops::DeleteSelectedLines`, with removed objects
+retained through observer callbacks. Insertion reuses the existing shared timing
+helpers. GacUI rebuilds borrowed rows and selection before recording a structural
+commit, and informs the native arranger of row-count changes before refreshing
+realized properties. Undo/Redo follows the same count-change path.
+
+The new actions fit the existing minimum without adding another toolbar row.
+Existing document notifications feed libass/media updates; the single-parent
+composition invariant remains unchanged. Detailed contracts and evidence are in
+[Document and Row Operations](gacui-document-operations.md).
+
+Final evidence, all `RelWithDebInfo`, is retained under
+`build-dir/artifacts/gacui-document-ops`:
+
+- `build-all-final.log`: both GacUI entries, all eleven GacUI smoke executables
+  and the five core smoke targets built successfully.
+- `tests-all-final.log`: **17/17 selected CTests passed** in 27.07 seconds,
+  including the nine-check document-operations suite in 2.13 seconds. Its native
+  row checks read actual cell text/timing/style and highlights, not just IDs
+  derived from the document. Pixel checks cover live subtitle changes.
+- `full-cpp-final.log` and `full-cpp-final.result.txt`: wx `Aegisub` built and
+  `test-aegisub` ran **2,644 tests / 269 suites; 2,608 passed, 36 existing skips,
+  zero failures**, exit zero in 61.611 seconds under the 300-second supervisor.
+  This includes six new shared-deletion cases. Existing configuration and
+  disabled manifest installation were preserved.
+- `main-process/validated-run/lifecycle.txt`: actual `AegisubGac` startup,
+  responsiveness and normal close passed on an isolated desktop, with no global
+  input or desktop switch. Its physical resize is not logical layout or final
+  presented-pixel evidence; logical bounds/overlap are checked in the new smoke.
+
+These records establish the narrow New/Insert/Delete workflow, not the remaining
+row operations, actual-host wx parity, either reported video defect, real IME,
+platform/recovery obligations or complete host migration.
 
 ### Completion checklist
 

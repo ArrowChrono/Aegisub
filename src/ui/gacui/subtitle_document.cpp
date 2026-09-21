@@ -2,9 +2,12 @@
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_file_app.h"
 #include "ass_io_core.h"
 #include "ass_time_projection.h"
+#include "options.h"
 #include "presentation/subtitle_grid_projection.h"
+#include "subtitle_editor_ops.h"
 #include "subtitle_timing_ops.h"
 
 #include <libaegisub/exception.h>
@@ -92,6 +95,14 @@ bool SameFile(agi::fs::path const& left, agi::fs::path const& right) {
 
 SubtitleDocument::SubtitleDocument() = default;
 SubtitleDocument::~SubtitleDocument() = default;
+
+void SubtitleDocument::New() {
+	SubtitleDocument prepared;
+	prepared.file = std::make_unique<AssFile>();
+	LoadDefaultAssFileWithAppOptions(*prepared.file, true, GetSubtitleFormatDefaultStyleCatalog("ASS"));
+	prepared.RebuildRows();
+	Adopt(std::move(prepared));
+}
 
 SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path const& path, std::stop_token const& stop) {
 	if (stop.stop_requested())
@@ -333,6 +344,57 @@ bool SubtitleDocument::SnapTimingToVideo(int frame, agi::vfr::Framerate const& f
 	return true;
 }
 
+bool SubtitleDocument::InsertLine(bool before) {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active)
+		return false;
+	if (rows.size() == static_cast<std::size_t>(std::numeric_limits<int>::max()))
+		throw std::length_error("Subtitle document has too many rows");
+
+	int const duration = config::GetIntOptionOrDefault("Timing/Default Duration", 3000);
+	auto inserted = before ? subtitle_editor_ops::CreateLineBeforeActive(*active, file->Events, duration)
+						   : subtitle_editor_ops::CreateLineAfterActive(*active, file->Events, duration);
+	rows.reserve(rows.size() + 1);
+	selected_rows.reserve(1);
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	auto position = file->Events.iterator_to(*active);
+	if (!before)
+		++position;
+	file->Events.insert(position, *inserted);
+	auto *line = inserted.release();
+	RecordStructuralChange(*line, active->Id, "line insertion");
+	return true;
+}
+
+bool SubtitleDocument::DeleteSelectedLines() {
+	if (selected_rows.empty())
+		return false;
+	std::set<AssDialogue *> selection;
+	for (int row : selected_rows)
+		selection.insert(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
+	int const previous_active_id = ActiveLine() ? ActiveLine()->Id : -1;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	// Removed rows remain alive through commit, history and host notifications.
+	auto deleted = subtitle_editor_ops::DeleteSelectedLines(file->Events, selection);
+	RecordStructuralChange(*deleted.active_line, previous_active_id, "delete lines");
+	return true;
+}
+
+void SubtitleDocument::RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description) {
+	// Publish the new borrowed rows and selection before synchronous observers
+	// run, and capture the new bookmark rather than the pre-edit row positions.
+	RebuildRows();
+	active_row = active.Row;
+	anchor_row = active_row;
+	selected_rows.assign(1, active_row);
+	text_selection = {};
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, description);
+	if (previous_active_id != active.Id)
+		active_line_changed();
+}
+
 void SubtitleDocument::RebuildRows() {
 	rows.clear();
 	int index = 0;
@@ -403,7 +465,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	if (!agi::fs::HasExtension(path, "ass"))
 		throw agi::InvalidInputException("The GacUI host saves UTF-8 ASS files only; choose an .ass destination");
 	auto destination = path;
-	bool const overwrites_current = SameFile(destination, filename);
+	bool const overwrites_current = !filename.empty() && SameFile(destination, filename);
 	auto verify_current_file = [&] {
 		if (overwrites_current && saved_file != Fingerprint(filename))
 			throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
@@ -435,7 +497,7 @@ presentation::SubtitleGridWindow SubtitleDocument::QueryRows(int first_row, int 
 	request.row_count = std::clamp(row_count, 0, std::min(MaxWindowRows, RowCount() - request.first_row));
 	auto const *active = active_row >= 0 ? rows[static_cast<std::size_t>(active_row)] : nullptr;
 
-	// Rebuilt only on load and history restoration, so scrolling near EOF never
+	// Rebuilt only on structural changes, so scrolling near EOF never
 	// repeatedly walks the ASS intrusive list from the beginning.
 	auto window = presentation::BuildSubtitleGridWindow(rows, request, revision, [&](AssDialogue const& line) {
 		presentation::SubtitleGridRowState state;

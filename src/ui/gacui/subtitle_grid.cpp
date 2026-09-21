@@ -45,6 +45,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 
 	void SetWindowSize(int rows) { window_size = std::clamp(rows, 1, SubtitleDocument::MaxWindowRows); }
 	int CachedRows() const { return static_cast<int>(cache.rows.size()); }
+	bool RowCountChanged() const { return notified_rows != document.RowCount(); }
 	void RefreshDocument() {
 		cache = {};
 		auto previous_rows = notified_rows;
@@ -171,10 +172,17 @@ void SubtitleGrid::RefreshDocument() {
 }
 
 void SubtitleGrid::RefreshRows(bool ensure_active_visible) {
-	// Reinstall only the realized properties; the provider's revision check
-	// invalidates its window cache and the native detail template refreshes cells.
-	for (auto *style : visibleStyles.Keys())
-		OnStyleInstalled(style->GetIndex(), style, true);
+	if (provider->RowCountChanged()) {
+		// Structural edits and their Undo/Redo must notify the native arranger
+		// before it can ask for properties of rows which no longer exist.
+		provider->RefreshDocument();
+		RefreshSelection();
+	}
+	else {
+		// Same-count edits preserve native rows and the current viewport.
+		for (auto *style : visibleStyles.Keys())
+			OnStyleInstalled(style->GetIndex(), style, true);
+	}
 	if (ensure_active_visible && document.ActiveRow() >= 0)
 		EnsureItemVisible(document.ActiveRow());
 	GetContainerComposition()->ForceCalculateSizeImmediately();

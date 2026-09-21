@@ -61,16 +61,24 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 ButtonSpec{.action = EditorAction::Undo, .text = L"Undo", .x = 291, .width = 75},
 			 ButtonSpec{.action = EditorAction::Redo, .text = L"Redo", .x = 374, .width = 75},
 			 ButtonSpec{.action = EditorAction::CancelLoad, .text = L"Cancel load", .x = 457, .width = 115},
+			 ButtonSpec{.action = EditorAction::New, .text = L"New", .x = 580, .width = 70},
 			 ButtonSpec{.action = EditorAction::Apply, .text = L"Apply text + timing", .x = 12, .width = 160},
 			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard draft", .x = 180, .width = 125},
 			 ButtonSpec{.action = EditorAction::SnapStart, .text = L"Start = displayed frame", .x = 313, .width = 190},
-			 ButtonSpec{.action = EditorAction::SnapEnd, .text = L"End = displayed frame", .x = 511, .width = 185}}) {
+			 ButtonSpec{.action = EditorAction::SnapEnd, .text = L"End = displayed frame", .x = 511, .width = 185},
+			 ButtonSpec{.action = EditorAction::InsertBefore, .text = L"Insert before", .x = 430, .width = 110},
+			 ButtonSpec{.action = EditorAction::InsertAfter, .text = L"Insert after", .x = 548, .width = 110},
+			 ButtonSpec{.action = EditorAction::Delete, .text = L"Delete lines", .x = 666, .width = 124}}) {
 		auto button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
 		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard ||
 			spec.action == EditorAction::SnapStart || spec.action == EditorAction::SnapEnd)
 			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 174));
+		if (spec.action == EditorAction::InsertBefore || spec.action == EditorAction::InsertAfter || spec.action == EditorAction::Delete) {
+			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 212));
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 28)));
+		}
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
@@ -98,15 +106,15 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	};
 	start_editor = make_time_editor(L"Start", 12);
 	end_editor = make_time_editor(L"End", 220);
-	auto *timing_label = new GuiLabel(theme::ThemeName::Label);
-	timing_label->SetText(L"h:mm:ss.mmm | Timing applies to selected rows");
-	timing_label->GetBoundsComposition()->SetAlignmentToParent(Margin(430, -1, 12, 214));
-	this->container.AddChild(timing_label);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 250));
 	this->container.AddChild(grid);
 
 	Listen(GetButton(EditorAction::Open)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Open(); }); });
+	Listen(GetButton(EditorAction::New)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { New(); }); });
+	Listen(GetButton(EditorAction::InsertBefore)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { InsertLine(true); }); });
+	Listen(GetButton(EditorAction::InsertAfter)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { InsertLine(false); }); });
+	Listen(GetButton(EditorAction::Delete)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { DeleteSelectedLines(); }); });
 	Listen(GetButton(EditorAction::Save)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(); }); });
 	Listen(GetButton(EditorAction::SaveAs)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { Save(true); }); });
 	Listen(GetButton(EditorAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { ApplyText(); }); });
@@ -163,6 +171,10 @@ void EditorWindow::RefreshState() {
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	GetButton(EditorAction::Open)->SetEnabled(!loading);
+	GetButton(EditorAction::New)->SetEnabled(!loading);
+	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !draft && document.ActiveLine());
+	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !draft && document.ActiveLine());
+	GetButton(EditorAction::Delete)->SetEnabled(!loading && !draft && !document.SelectedRows().empty());
 	GetButton(EditorAction::Save)->SetEnabled(loaded && !loading);
 	GetButton(EditorAction::SaveAs)->SetEnabled(loaded && !loading);
 	GetButton(EditorAction::Apply)->SetEnabled(draft && !loading);
@@ -175,15 +187,18 @@ void EditorWindow::RefreshState() {
 	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
-	auto name = document.Path().empty() ? vl::WString(L"No document") : vl::WString(document.Path().filename().c_str());
+	auto name = document.Path().empty() ? vl::WString(loaded ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
 	window.SetText(L"AegisubGac | " + name + ((draft || document.IsModified()) ? L" *" : L""));
 	if (loading)
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
 	else if (draft)
-		status->SetText(L"Unapplied draft: Apply (Ctrl+Enter) or Discard before navigating or using Undo/Redo.");
+		status->SetText(L"Unapplied draft: Apply (Ctrl+Enter) or Discard before navigating, editing rows, or using Undo/Redo.");
 	else
 		status->SetText(activity.Length() ? activity : L"Edit current text or selected-row timing, then Apply (Ctrl+Enter). Undo/Redo use document history.");
-	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + (document.IsModified() ? L" | Modified" : L" | Saved") + (draft ? L" + draft" : L""));
+	auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
+														   : loaded                              ? L" | Saved"
+																								 : L" | No document";
+	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + save_state + (draft ? L" + draft" : L""));
 	if (timing_state_changed)
 		timing_state_changed();
 }
@@ -351,7 +366,8 @@ bool EditorWindow::SaveDocument(bool save_as) {
 		request.wildcard = "ASS subtitles (*.ass)|*.ass";
 		request.default_extension = "ass";
 		auto suggested = document.Path();
-		suggested.replace_extension(".ass");
+		if (!suggested.empty())
+			suggested.replace_extension(".ass");
 		request.default_filename = suggested.empty() ? "Untitled.ass" : ToUtf8(vl::WString(suggested.filename().c_str()));
 		request.default_path = ToUtf8(vl::WString(suggested.parent_path().c_str()));
 		auto path = files->RequestSaveFile(request);
@@ -383,6 +399,32 @@ bool EditorWindow::ConfirmDiscardChanges(bool allow_save_while_loading) {
 	if (answer == agi::InteractionResult::Yes)
 		return allow_save_while_loading ? SaveDocument(false) : Save();
 	return answer == agi::InteractionResult::No;
+}
+
+bool EditorWindow::New() {
+	if (loader.IsLoading() || !ConfirmDiscardChanges())
+		return false;
+	document.New();
+	activity = L"New subtitle document. Save to choose an ASS filename.";
+	grid->RefreshDocument();
+	RefreshState();
+	return true;
+}
+
+bool EditorWindow::InsertLine(bool before) {
+	if (loader.IsLoading() || draft || !document.InsertLine(before))
+		return false;
+	activity = before ? L"Inserted a line before the active line." : L"Inserted a line after the active line.";
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::DeleteSelectedLines() {
+	if (loader.IsLoading() || draft || !document.DeleteSelectedLines())
+		return false;
+	activity = L"Deleted selected lines. Undo restores the lines and selection.";
+	RefreshRows(true);
+	return true;
 }
 
 void EditorWindow::Open() {
@@ -461,6 +503,10 @@ void EditorWindow::OnKey(GuiKeyEventArgs& args) {
 		case VKEY::KEY_O:
 			args.handled = true;
 			Open();
+			break;
+		case VKEY::KEY_N:
+			args.handled = true;
+			New();
 			break;
 		default: break;
 	}

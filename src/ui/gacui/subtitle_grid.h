@@ -61,8 +61,8 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 
 	// Call after atomically replacing the document on the UI thread.
 	void RefreshDocument();
-	// Refresh text/history changes without replacing native rows or resetting
-	// the viewport. The document's row count must not change on this path.
+	// Notify structural row-count changes before refreshing native properties.
+	// Same-count edits preserve native rows; neither path resets the viewport.
 	void RefreshRows(bool ensure_active_visible = false);
 	SubtitleGridSnapshot DebugSnapshot();
 };

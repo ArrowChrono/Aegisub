@@ -1,0 +1,826 @@
+#include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "ass_style.h"
+#include "include/aegisub/audio_player.h"
+#include "options.h"
+#include "ui/gacui/composited_video_surface.h"
+#include "ui/gacui/editor_window.h"
+#include "ui/gacui/subtitle_document.h"
+#include "ui/gacui/subtitle_grid.h"
+#include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/workspace_window.h"
+#include "ui_services.h"
+
+#include <libaegisub/audio/provider.h>
+#include <libaegisub/dispatch.h>
+#include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
+#include <GacUI.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+using namespace aegisub::gacui;
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+
+void Require(bool value, std::string_view reason) {
+	if (!value)
+		throw std::runtime_error(std::string(reason));
+}
+std::string Describe(std::exception_ptr const& error) {
+	try {
+		std::rethrow_exception(error);
+	}
+	catch (agi::Exception const& e) {
+		return e.GetMessage();
+	}
+	catch (std::exception const& e) {
+		return e.what();
+	}
+	catch (...) {
+		return "Unexpected document-operations exception";
+	}
+}
+std::string ReadBytes(agi::fs::path const& path) {
+	std::ifstream stream(path, std::ios::binary);
+	Require(static_cast<bool>(stream), "Could not read document-operations artifact");
+	return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+vl::WString ToGac(std::string const& text) {
+	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
+std::string FromGac(vl::WString const& text) {
+	auto bytes = vl::wtou8(text);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+struct LineState {
+	int id, start, end, layer;
+	bool comment;
+	std::array<int, 3> margins;
+	std::string style, actor, effect, text;
+	bool operator==(LineState const&) const = default;
+};
+std::vector<LineState> Lines(SubtitleDocument const& document) {
+	std::vector<LineState> result;
+	if (auto *file = document.ReadOnlyFile()) {
+		for (auto const& line : file->Events) {
+			Require(std::cmp_equal(line.Row, result.size()), "Structural edit left stale dialogue row indices");
+			result.push_back({.id = line.Id, .start = line.Start.GetMillisecond(), .end = line.End.GetMillisecond(), .layer = line.Layer, .comment = line.Comment, .margins = line.Margin, .style = line.Style.get(), .actor = line.Actor.get(), .effect = line.Effect.get(), .text = line.Text.get()});
+		}
+	}
+	Require(result.size() == static_cast<std::size_t>(document.RowCount()), "Indexed row count disagrees with actual ASS events");
+	return result;
+}
+void RenderedLabels(GuiGraphicsComposition *composition, std::vector<std::string>& labels) {
+	if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj()))
+		labels.push_back(FromGac(label->GetText()));
+	for (auto *child : composition->Children())
+		RenderedLabels(child, labels);
+}
+void Bookmark(SubtitleDocument const& document, int active, std::vector<int> const& selection, SubtitleTextSelection caret = {}) {
+	auto actual = document.TextSelection();
+	Require(document.ActiveRow() == active && document.AnchorRow() == active && document.SelectedRows() == selection &&
+				actual.insertion_point == caret.insertion_point && actual.selection_start == caret.selection_start && actual.selection_end == caret.selection_end,
+			"Structural history restored the wrong active row, selection or text bookmark");
+}
+void DefaultLine(SubtitleDocument const& document) {
+	auto line = Lines(document).at(0);
+	Require(document.RowCount() == 1 && line.start == 0 && line.end == 5000 && line.style == "Default" && line.text.empty() && line.actor.empty() && line.effect.empty() && !line.comment && line.layer == 0,
+			"New/default replacement line did not retain normal ASS defaults");
+	Bookmark(document, 0, {0});
+}
+
+class SilentSource final : public agi::AudioProvider {
+	void FillBuffer(void *target, int64_t, int64_t count) const override { std::memset(target, 0, static_cast<std::size_t>(count) * 2); }
+
+	public:
+	SilentSource() {
+		channels = 1;
+		sample_rate = 48000;
+		bytes_per_sample = 2;
+		num_samples = 384000;
+		decoded_samples = num_samples;
+	}
+};
+class SilentPlayer final : public AudioPlayer {
+	public:
+	explicit SilentPlayer(agi::AudioProvider *source) : AudioPlayer(source) {}
+	void Play(int64_t, int64_t) override { throw std::runtime_error("Unexpected audible playback request in document smoke"); }
+	void PlayWithCancellation(int64_t, int64_t, std::stop_token const&) override { throw std::runtime_error("Document operations unexpectedly started playback"); }
+	void Stop() override {}
+	bool IsPlaying() override { return false; }
+	void SetVolume(double) override {}
+	int64_t GetEndPosition() override { return 0; }
+	int64_t GetCurrentPosition() override { return 0; }
+	void SetEndPosition(int64_t) override {}
+};
+class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
+	public:
+	agi::fs::path open_path, save_path;
+	std::deque<agi::InteractionResult> decisions;
+	int prompts = 0, saves = 0;
+	std::string suggested;
+	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override { return open_path; }
+	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected multi-open"); }
+	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const& request) override {
+		Require(request.prompt_overwrite, "ASS save disabled overwrite prompt");
+		++saves;
+		suggested = request.default_filename;
+		return save_path;
+	}
+	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected folder dialog"); }
+	agi::InteractionResult Request(agi::InteractionRequest const& request) override {
+		Require(request.buttons == agi::InteractionButtons::YesNoCancel && !decisions.empty(), "Unexpected New/Open discard prompt");
+		++prompts;
+		auto answer = decisions.front();
+		decisions.pop_front();
+		return answer;
+	}
+};
+
+constexpr auto FirstText = R"({\an7\pos(30,35)\fs40}MMMM)";
+constexpr auto MiddleText = R"({\an7\pos(30,85)\fs36\c&H00FF00&}WWW)";
+constexpr auto LastText = R"({\an7\pos(180,35)\fs32\c&HFF0000&}III)";
+void Fixtures() {
+	std::ofstream out("document.ass", std::ios::binary);
+	out << R"([Script Info]
+Title: Structural fixture
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+UnknownField: retained
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: StyleA,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: StyleB,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 2,0:00:01.00,0:00:02.00,StyleA,First,11,12,13,,)"
+		<< FirstText << '\n'
+		<< "Dialogue: 4,0:00:03.00,0:00:04.50,StyleB,Middle,21,22,23,," << MiddleText << '\n'
+		<< "Dialogue: 6,0:00:05.00,0:00:06.50,StyleA,Last,31,32,33,," << LastText << '\n';
+	Require(static_cast<bool>(out), "Cannot create structural ASS fixture");
+	out.close();
+	std::filesystem::copy_file("document.ass", "replacement.ass", std::filesystem::copy_options::overwrite_existing);
+	std::ofstream("empty-document.ass") << "[Script Info]\nScriptType: v4.00+\n[Events]\n";
+	std::ofstream("single-line.ass") << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,sole-visible\n";
+	std::ofstream many("many-lines.ass");
+	many << "[Script Info]\nScriptType: v4.00+\n[Events]\n";
+	for (int i = 0; i < 120; ++i)
+		many << "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,row-" << i << '\n';
+	Require(static_cast<bool>(many), "Cannot create virtual-grid fixture");
+	std::ofstream video("document.y4m", std::ios::binary);
+	video << "YUV4MPEG2 W320 H180 F25:1 Ip A1:1 C420jpeg\n";
+	std::string luma(320 * 180, 16), chroma(320 * 180 / 2, static_cast<char>(128));
+	for (int i = 0; i < 200; ++i)
+		video << "FRAME\n"
+			  << luma << chroma;
+	Require(static_cast<bool>(video), "Cannot create document-operations video");
+}
+class MainQueue {
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::deque<agi::dispatch::Thunk> pending;
+	std::thread::id ui_thread = std::this_thread::get_id();
+
+	public:
+	AppRuntimeMainQueueHooks Hooks() {
+		return {
+			.invoke_main = [this](agi::dispatch::Thunk task) {
+				{
+					std::scoped_lock lock(mutex);
+					pending.push_back(std::move(task));
+				}
+				changed.notify_all(); },
+			.is_main_thread = [this] { return std::this_thread::get_id() == ui_thread; },
+			.flush_main_jobs = [this] { return Flush(); }};
+	}
+	std::size_t Flush() {
+		std::deque<agi::dispatch::Thunk> ready;
+		{
+			std::scoped_lock lock(mutex);
+			ready.swap(pending);
+		}
+		for (auto& task : ready) {
+			task();
+		}
+		return ready.size();
+	}
+	void WaitForPost() {
+		std::unique_lock lock(mutex);
+		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return !pending.empty(); }),
+				"The audio worker did not post before the deadline");
+	}
+	template <class Predicate>
+	void Until(Predicate&& done) {
+		auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+		while (!done()) {
+			agi::dispatch::Thunk task;
+			{
+				std::unique_lock lock(mutex);
+				Require(changed.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Timed out waiting for an audio state transition");
+				task = std::move(pending.front());
+				pending.pop_front();
+			}
+			task();
+			Require(std::chrono::steady_clock::now() < deadline, "Audio callbacks exceeded their total wait deadline");
+		}
+	}
+};
+
+class DocumentOpsSmoke {
+	std::ofstream report{"document-ops-result.txt"};
+	MainQueue queue;
+	AppRuntime runtime;
+	SubtitleDocument document;
+	SubtitleLoader loader;
+	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
+	std::unique_ptr<GuiWindow> window;
+	std::unique_ptr<WorkspaceWindow> workspace;
+	std::vector<std::string> errors;
+	std::string failure;
+	bool completed = false;
+	void Pass(char const *name) { report << "PASS " << name << '\n'
+										 << std::flush; }
+	void Click(GuiButton *button) {
+		Require(button->GetEnabled(), "Required document action was disabled");
+		GuiEventArgs event(button->GetBoundsComposition());
+		button->Clicked.Execute(event);
+	}
+	void Click(EditorAction action) { Click(workspace->Editor().GetButton(action)); }
+	void Select(int row, bool ctrl = false, bool shift = false) {
+		auto *grid = workspace->Editor().GetGrid();
+		GuiItemMouseEventArgs event(grid->GetBoundsComposition());
+		event.itemIndex = row;
+		event.left = true;
+		event.ctrl = ctrl;
+		event.shift = shift;
+		grid->ItemLeftButtonDown.Execute(event);
+	}
+	void WaitFrame(std::uint64_t before, int frame) {
+		queue.Until([&] {
+			auto const& state = workspace->Video().Snapshot();
+			return workspace->Video().DebugAcceptedFrameCount() > before && state.displayed_frame == frame && !state.frame_pending && state.subtitles_ready && !state.subtitles_pending;
+		});
+	}
+	std::vector<unsigned char> Capture() {
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto state = workspace->Video().DebugSurfaceSnapshot();
+		auto pixels = workspace->Video().CaptureRgba();
+		Require(state.width > 0 && state.height > 0 && state.visible && pixels.size() == static_cast<std::size_t>(state.width) * state.height * 4, "Document smoke has no completed composited frame");
+		return pixels;
+	}
+	static std::size_t Lit(std::vector<unsigned char> const& pixels) {
+		std::size_t result = 0;
+		for (std::size_t i = 0; i + 3 < pixels.size(); i += 4)
+			if (pixels[i] > 8 || pixels[i + 1] > 8 || pixels[i + 2] > 8)
+				++result;
+		return result;
+	}
+	static void Black(std::vector<unsigned char> const& pixels) {
+		Require(!pixels.empty(), "Black-frame oracle requires actual pixels");
+		for (std::size_t i = 0; i + 3 < pixels.size(); i += 4)
+			Require(pixels[i] == 0 && pixels[i + 1] == 0 && pixels[i + 2] == 0, "Accepted structural operation retained obsolete subtitle glyphs");
+	}
+	void Grid(int rows, int active, std::vector<int> const& selected, bool scrolled = false) {
+		window->ForceCalculateSizeImmediately();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto state = workspace->Editor().GetGrid()->DebugSnapshot();
+		Require(state.total_rows == rows && state.active_row == active && state.selected_rows == selected && state.revision == document.Revision(), "Native grid retained stale structural row count/selection/revision");
+		Require(state.visible_line_ids.size() == state.visible_row_indices.size() && !state.visible_line_ids.empty(), "Native grid exposes no realized row identity");
+		auto lines = Lines(document);
+		std::vector<int> visible_selected;
+		for (std::size_t i = 0; i < state.visible_line_ids.size(); ++i) {
+			auto row = state.visible_row_indices[i];
+			Require(row >= 0 && row < rows && state.visible_line_ids[i] == lines.at(static_cast<std::size_t>(row)).id, "Native visible row index refers to a removed identity");
+			auto const& line = lines.at(static_cast<std::size_t>(row));
+			auto *style = workspace->Editor().GetGrid()->GetArranger()->GetVisibleStyle(row);
+			Require(style && style->GetFont().bold == (row == active), "Realized native row lost its active style");
+			std::vector<std::string> actual;
+			RenderedLabels(style, actual);
+			std::vector<std::string> expected{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text};
+			Require(actual == expected, "Actual native row cells retained stale text/timing/style after a structural edit");
+			if (std::ranges::find(selected, row) != selected.end())
+				visible_selected.push_back(row);
+		}
+		Require(state.visible_selected_rows == visible_selected, "Actual native selected-row highlights disagree with structural history");
+		Require(std::ranges::find(state.visible_row_indices, active) != state.visible_row_indices.end(), "Structural active row was not made visible");
+		if (scrolled)
+			Require(state.first_visible_row > 0, "Virtual-grid structural check unexpectedly returned to the beginning");
+	}
+	void OpenDocument(agi::fs::path const& path) {
+		if (document.IsModified() || workspace->Editor().HasDraft())
+			dialogs->decisions.push_back(agi::InteractionResult::No);
+		dialogs->open_path = path;
+		auto before = workspace->Video().DebugAcceptedFrameCount();
+		Click(EditorAction::Open);
+		queue.Until([&] { return !loader.IsLoading(); });
+		Require(document.Path() == path && !workspace->Editor().HasDraft(), "Actual editor did not replace the requested document");
+		if (workspace->Video().Snapshot().loaded)
+			WaitFrame(before, 25);
+	}
+	void SetDraft(std::string const& body) {
+		auto *control = workspace->Editor().GetTextEditor();
+		control->SetText(ToGac(body));
+		control->SetCaret(TextPos(0, 2), TextPos(0, 7));
+		Require(workspace->Editor().HasDraft() && FromGac(control->GetText()) == body, "Actual editor failed to retain an unapplied draft");
+	}
+	void ModelNew();
+	void ModelInsert();
+	void ModelDelete();
+	void OpenWorkspace();
+	void LiveStructural();
+	void VirtualRows();
+	void DraftAndLoadingGuards();
+	void NewGuards();
+	void NewSaveFailure();
+	void NewSaveAndDiscard();
+
+	public:
+	~DocumentOpsSmoke() {
+		loader.CancelAndWait();
+		workspace.reset();
+		queue.Flush();
+		window.reset();
+		runtime.Shutdown();
+	}
+	void Run();
+};
+
+void DocumentOpsSmoke::ModelNew() {
+	SubtitleDocument model;
+	Require(!model.InsertLine(true) && !model.InsertLine(false) && !model.DeleteSelectedLines() && model.Revision() == 0 && !model.HasDocument(), "Absent-document structural action created content/history");
+	model.Load("empty-document.ass");
+	auto revision = model.Revision();
+	Require(model.RowCount() == 0 && !model.InsertLine(true) && !model.InsertLine(false) && !model.DeleteSelectedLines() && model.Revision() == revision && !model.CanUndo(), "Empty-event document accepted a no-active structural command");
+	model.New();
+	DefaultLine(model);
+	Require(model.HasDocument() && model.Path().empty() && !model.CanSave() && !model.IsModified() && !model.CanUndo() && !model.CanRedo() && model.Revision() == revision + 1 &&
+				model.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default"} && model.ReadOnlyFile()->GetScriptInfo("ScriptType") == "v4.00+",
+			"New did not establish a pristine untitled ASS baseline");
+	auto first_id = model.ActiveLine()->Id;
+	Require(model.ApplyText("Unsaved old content") && model.IsModified(), "New document could not enter shared editing history");
+	Require(model.InsertLine(false), "Could not insert in the new document");
+	model.New();
+	DefaultLine(model);
+	Require(model.ActiveLine()->Id != first_id && !model.CanUndo() && !model.CanRedo() && !model.IsModified() && model.Path().empty(), "New retained old row identity or history");
+	model.SaveAs("new-document.ass");
+	SubtitleDocument loaded;
+	loaded.Load("new-document.ass");
+	DefaultLine(loaded);
+	Require(model.CanSave() && !model.IsModified() && loaded.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default"}, "Untitled defaults did not round-trip through explicit SaveAs");
+	Pass("DocumentNewCreatesUntitledDefaultsAndResetsHistory");
+}
+void DocumentOpsSmoke::ModelInsert() {
+	for (bool before : {true, false}) {
+		SubtitleDocument model;
+		model.Load("document.ass");
+		auto original = Lines(model);
+		model.SelectMouse(0);
+		model.SelectMouse(2, {.ctrl = true});
+		model.SelectMouse(1, {.alt = true});
+		SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+		model.SetTextSelection(caret);
+		auto revision = model.Revision();
+		Require(model.InsertLine(before) && model.Revision() == revision + 1 && model.IsModified() && model.CanUndo(), "Insert did not create one structural history transaction");
+		int row = before ? 1 : 2;
+		auto lines = Lines(model);
+		auto const& added = lines.at(static_cast<std::size_t>(row));
+		Require(lines.size() == 4 && added.start == (before ? 2000 : 4500) && added.end == (before ? 3000 : 5000) && added.style == "StyleB" && added.text.empty() && added.actor.empty() && added.effect.empty() && !added.comment && added.layer == 0 && added.margins == std::array<int, 3>{0, 0, 0}, "Insert cloned non-style fields or ignored shared neighbor timing");
+		for (auto const& old : original)
+			Require(added.id != old.id, "Inserted line reused an existing dialogue identity");
+		auto retained = lines;
+		retained.erase(retained.begin() + row);
+		Require(retained == original && model.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained" && model.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default", "StyleA", "StyleB"}, "Insert altered retained lines/styles/metadata");
+		Bookmark(model, row, {row});
+		auto save = before ? "insert-before.ass" : "insert-after.ass";
+		model.SaveAs(save);
+		Require(!model.IsModified() && model.Path() == save, "Structural SaveAs failed to set its history checkpoint");
+		SubtitleDocument disk;
+		disk.Load(save);
+		auto persisted = Lines(disk).at(static_cast<std::size_t>(row));
+		Require(disk.RowCount() == 4 && persisted.start == added.start && persisted.end == added.end && persisted.style == "StyleB" && persisted.text.empty(), "Saved inserted row lost its exact timing/style");
+		Require(model.Undo() && Lines(model) == original && model.IsModified(), "One Undo did not restore original IDs/content or leave saved structural revision dirty");
+		Bookmark(model, 1, {0, 2}, caret);
+		Require(!model.CanUndo() && model.Redo() && Lines(model) == lines && !model.IsModified(), "Redo did not restore the inserted identity and saved checkpoint");
+		Bookmark(model, row, {row});
+	}
+	SubtitleDocument bounds;
+	bounds.Load("document.ass");
+	Require(bounds.InsertLine(true) && bounds.ActiveLine()->Start.GetMillisecond() == 0 && bounds.ActiveLine()->End.GetMillisecond() == 1000, "First-row insert ignored configured default duration");
+	bounds.Undo();
+	bounds.SelectMouse(2);
+	Require(bounds.InsertLine(false) && bounds.ActiveLine()->Start.GetMillisecond() == 6500 && bounds.ActiveLine()->End.GetMillisecond() == 7500, "Last-row insert ignored configured default duration");
+	Pass("DocumentInsertPreservesFieldsIdsBookmarksAndSaveCheckpoint");
+}
+void DocumentOpsSmoke::ModelDelete() {
+	for (auto const& selected : std::vector<std::vector<int>>{{0}, {1}, {2}, {0, 2}, {0, 1, 2}}) {
+		SubtitleDocument model;
+		model.Load("document.ass");
+		auto original = Lines(model);
+		model.SelectMouse(selected.front());
+		for (std::size_t i = 1; i < selected.size(); ++i)
+			model.SelectMouse(selected[i], {.ctrl = true});
+		int old_active = selected.size() == 2 ? 1 : selected.back();
+		model.SelectMouse(old_active, {.alt = true});
+		SubtitleTextSelection caret{.insertion_point = 3, .selection_start = 0, .selection_end = 3};
+		model.SetTextSelection(caret);
+		auto revision = model.Revision();
+		Require(model.DeleteSelectedLines() && model.Revision() == revision + 1 && model.IsModified(), "Delete failed to record exactly one transaction");
+		auto after = Lines(model);
+		if (selected.size() == 3) {
+			DefaultLine(model);
+			for (auto const& old : original)
+				Require(after[0].id != old.id, "Delete-all fallback reused a deleted identity");
+		}
+		else {
+			auto expected = original;
+			for (int row : std::views::reverse(selected))
+				expected.erase(expected.begin() + row);
+			Require(after == expected, "Noncontiguous deletion changed survivor order/fields/IDs");
+			int active = selected == std::vector<int>{1} || selected == std::vector<int>{2} ? 1 : 0;
+			Bookmark(model, active, {active});
+		}
+		Require(model.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained" && model.ReadOnlyFile()->GetStyles().size() == 3, "Delete discarded script metadata/styles");
+		Require(model.Undo() && Lines(model) == original && !model.IsModified() && !model.CanUndo(), "Delete Undo did not restore all original lines in one clean checkpoint");
+		Bookmark(model, old_active, selected, caret);
+		Require(model.Redo() && Lines(model) == after && model.IsModified(), "Delete Redo failed to reuse the recorded survivor/replacement identities");
+	}
+	SubtitleDocument sole;
+	sole.New();
+	auto old = sole.ActiveLine()->Id;
+	Require(sole.DeleteSelectedLines() && sole.ActiveLine()->Id != old && sole.IsModified(), "Deleting the sole line did not create a fresh undoable fallback");
+	DefaultLine(sole);
+	auto replacement = sole.ActiveLine()->Id;
+	Require(sole.Undo() && sole.ActiveLine()->Id == old && !sole.IsModified() && sole.Redo() && sole.ActiveLine()->Id == replacement, "Sole-line deletion lost replacement history identity");
+	Pass("DocumentDeletePreservesSurvivorsAndRestoresNoncontiguousHistory");
+}
+void DocumentOpsSmoke::OpenWorkspace() {
+	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+	window->SetClientSize(Size(1100, 1040));
+	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
+	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(Describe(error)); }, [](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(); }, [](agi::AudioProvider *source) { return std::make_unique<SilentPlayer>(source); });
+	window->ShowDeactivated();
+	window->ForceCalculateSizeImmediately();
+	Require(workspace->Editor().GetButton(EditorAction::New)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::InsertBefore)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::InsertAfter)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::Delete)->GetEnabled(), "Absent-document structural button states are wrong");
+	OpenDocument("document.ass");
+	dialogs->open_path = "document.y4m";
+	Click(workspace->Video().GetButton(VideoAction::Open));
+	queue.Until([&] {auto const& state=workspace->Video().Snapshot();return state.loaded && state.subtitles_ready && !state.subtitles_pending && !state.frame_pending && state.displayed_frame==25; });
+	Require(Lit(Capture()) > 100, "Real subtitle renderer did not draw the structural fixture");
+	dialogs->open_path = "silent.audio";
+	Click(workspace->Audio().GetButton(AudioAction::Open));
+	queue.Until([&] { return workspace->Audio().Snapshot().loaded; });
+	Require(workspace->Video().Snapshot().selected_provider == "YUV4MPEG" && errors.empty(), "Structural workspace media failed to open");
+}
+void DocumentOpsSmoke::LiveStructural() {
+	OpenWorkspace();
+	auto video_generation = workspace->Video().Snapshot().source_generation;
+	auto audio_generation = workspace->Audio().Snapshot().source_generation;
+	auto original = Lines(document);
+	auto pixels = Capture();
+	auto before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::InsertAfter);
+	WaitFrame(before, 50);
+	Grid(4, 1, {1});
+	Black(Capture());
+	auto after = Lines(document);
+	Require(after[0] == original[0] && after[2] == original[1] && after[3] == original[2] && after[1].start == 2000 && after[1].end == 3000 && after[1].style == "StyleA", "Insert-after button did not route shared structural semantics");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	Grid(3, 0, {0});
+	Require(Lines(document) == original && Capture() == pixels, "Structural Undo failed to restore actual subtitle pixels and row identities");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Redo);
+	WaitFrame(before, 50);
+	Grid(4, 1, {1});
+	Black(Capture());
+	Require(Lines(document) == after, "Structural Redo regenerated a different row identity");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::InsertBefore);
+	WaitFrame(before, 0);
+	Grid(4, 0, {0});
+	Black(Capture());
+	Require(document.ActiveLine()->Start.GetMillisecond() == 0 && document.ActiveLine()->End.GetMillisecond() == 1000 && Lines(document)[1] == original[0], "Insert-before button put the new row on the wrong side/time");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	Grid(3, 0, {0});
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Select(2, false, true);
+	WaitFrame(before, 125);
+	Require(document.SelectedRows() == std::vector<int>{0, 1, 2}, "Actual grid failed to select all rows for deletion");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Delete);
+	WaitFrame(before, 0);
+	Grid(1, 0, {0});
+	DefaultLine(document);
+	Black(Capture());
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 125);
+	Grid(3, 2, {0, 1, 2});
+	Require(Lines(document) == original && Lit(Capture()) > 25, "Delete-all Undo did not restore old rows and visible last-line glyphs");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Redo);
+	WaitFrame(before, 0);
+	Grid(1, 0, {0});
+	Black(Capture());
+	Require(workspace->Video().Snapshot().loaded && workspace->Video().Snapshot().source_generation == video_generation && workspace->Audio().Snapshot().loaded && workspace->Audio().Snapshot().source_generation == audio_generation,
+			"Structural subtitle edits replaced already accepted media providers");
+	// All four new controls must remain usable at the real host's minimum.
+	window->SetBounds(window->GetLocation(), Size(820, 840));
+	window->ForceCalculateSizeImmediately();
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	std::vector<GuiControl *> controls{workspace->Editor().GetStartEditor(), workspace->Editor().GetEndEditor(), workspace->Editor().GetTextEditor(), workspace->Editor().GetGrid()};
+	for (auto action : {EditorAction::Open, EditorAction::Save, EditorAction::SaveAs, EditorAction::Undo, EditorAction::Redo, EditorAction::Apply, EditorAction::Discard, EditorAction::CancelLoad, EditorAction::SnapStart, EditorAction::SnapEnd, EditorAction::New, EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
+		controls.push_back(workspace->Editor().GetButton(action));
+	auto client = window->GetContainerComposition()->GetGlobalBounds();
+	std::vector<Rect> seen;
+	for (auto *control : controls) {
+		if (!control->GetVisible())
+			continue;
+		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2, "Document control clipped outside minimum-size layout");
+		for (auto const& previous : seen)
+			Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2), "New structural control overlaps an existing editor control");
+		seen.push_back(bounds);
+	}
+	window->SetClientSize(Size(1100, 1040));
+	window->ForceCalculateSizeImmediately();
+	Pass("DocumentWorkspaceStructuralEditsRefreshGridAndLiveMedia");
+}
+void DocumentOpsSmoke::VirtualRows() {
+	OpenDocument("many-lines.ass");
+	Select(119);
+	workspace->Editor().GetGrid()->EnsureItemVisible(119);
+	Grid(120, 119, {119}, true);
+	auto original = Lines(document);
+	Click(EditorAction::InsertAfter);
+	Grid(121, 120, {120}, true);
+	auto added = Lines(document).back();
+	Require(added.id != original.back().id && added.text.empty(), "End insertion reused the virtual row's previous identity/text");
+	Click(EditorAction::Undo);
+	Grid(120, 119, {119}, true);
+	Require(Lines(document) == original, "Scrolled Undo changed old event identities");
+	Click(EditorAction::Redo);
+	Grid(121, 120, {120}, true);
+	Require(Lines(document).back() == added, "Scrolled Redo did not realize the inserted row");
+	Click(EditorAction::Delete);
+	Grid(120, 119, {119}, true);
+	Require(Lines(document) == original, "Deleting the last visible row retained stale native/model rows");
+	Click(EditorAction::Undo);
+	Grid(121, 120, {120}, true);
+	Require(Lines(document).back() == added, "Delete Undo lost the end-row identity");
+	Click(EditorAction::Redo);
+	Grid(120, 119, {119}, true);
+	OpenDocument("single-line.ass");
+	auto sole = Lines(document);
+	Click(EditorAction::Delete);
+	Grid(1, 0, {0});
+	Require(document.ActiveText().empty() && document.ActiveLine()->Id != sole[0].id, "Same-count deletion retained the former sole row");
+	Click(EditorAction::Undo);
+	Grid(1, 0, {0});
+	Require(Lines(document) == sole, "Same-count Undo did not restore the sole native text row");
+	Click(EditorAction::Redo);
+	Grid(1, 0, {0});
+	Pass("DocumentWorkspaceVirtualRowsFollowStructuralUndoRedo");
+}
+void DocumentOpsSmoke::DraftAndLoadingGuards() {
+	OpenDocument("document.ass");
+	auto& editor = workspace->Editor();
+	auto *body = editor.GetTextEditor();
+	SetDraft("Unapplied body for blocked structural commands");
+	auto revision = document.Revision();
+	auto original = Lines(document);
+	auto selected = document.SelectedRows();
+	auto pixels = Capture();
+	auto accepted = workspace->Video().DebugAcceptedFrameCount();
+	auto check_preserved = [&] {
+		Require(Lines(document) == original && document.Revision() == revision && document.SelectedRows() == selected && document.Path() == "document.ass" && editor.HasDraft() && body->GetText() == L"Unapplied body for blocked structural commands" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Blocked structural action changed document, draft or exact caret");
+		Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels && workspace->Audio().Snapshot().loaded, "Blocked structural action changed accepted media");
+	};
+	for (auto action : {EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
+		Require(!editor.GetButton(action)->GetEnabled(), "Unapplied body left structural button enabled");
+	Require(!editor.InsertLine(true) && !editor.InsertLine(false) && !editor.DeleteSelectedLines(), "Direct structural method bypassed the unapplied-body guard");
+	check_preserved();
+	editor.GetStartEditor()->SetText(L"invalid timing draft");
+	for (auto action : {EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
+		Require(!editor.GetButton(action)->GetEnabled(), "Invalid timing left structural button enabled");
+	Require(!editor.InsertLine(true) && !editor.InsertLine(false) && !editor.DeleteSelectedLines(), "Direct structural method applied an invalid draft");
+	check_preserved();
+	dialogs->open_path = "replacement.ass";
+	dialogs->decisions.push_back(agi::InteractionResult::No);
+	Click(EditorAction::Open);
+	Require(loader.IsLoading(), "Subtitle load was not held at its UI completion boundary");
+	for (auto action : {EditorAction::New, EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
+		Require(!editor.GetButton(action)->GetEnabled(), "Pending load left structural/New button enabled");
+	auto prompts = dialogs->prompts;
+	Require(!editor.New() && !editor.InsertLine(true) && !editor.InsertLine(false) && !editor.DeleteSelectedLines() && dialogs->prompts == prompts, "Pending-load methods opened a prompt or changed document");
+	Click(EditorAction::CancelLoad);
+	loader.CancelAndWait();
+	queue.Until([&] { return !loader.IsLoading(); });
+	check_preserved();
+	Require(editor.GetStartEditor()->GetText() == L"invalid timing draft", "Cancelled pending load rewrote invalid timing text");
+	Click(EditorAction::Discard);
+	Pass("DocumentWorkspaceGuardsDraftsAndPendingLoads");
+}
+void DocumentOpsSmoke::NewGuards() {
+	OpenDocument("document.ass");
+	auto& editor = workspace->Editor();
+	auto *body = editor.GetTextEditor();
+	SetDraft("Keep this draft when New is cancelled");
+	editor.GetStartEditor()->SetText(L"invalid timing draft");
+	auto old = Lines(document);
+	auto revision = document.Revision();
+	auto accepted = workspace->Video().DebugAcceptedFrameCount();
+	auto pixels = Capture();
+	auto preserved = [&] {
+		Require(Lines(document) == old && document.Revision() == revision && document.Path() == "document.ass" && editor.HasDraft() && body->GetText() == L"Keep this draft when New is cancelled" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7) && editor.GetStartEditor()->GetText() == L"invalid timing draft", "New cancellation/invalid Save discarded exact draft/bookmark/document");
+		Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels, "Unsuccessful New changed rendered subtitles");
+	};
+	dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+	Click(EditorAction::New);
+	preserved();
+	auto error_count = errors.size();
+	dialogs->decisions.push_back(agi::InteractionResult::Yes);
+	Click(EditorAction::New);
+	Require(errors.size() == error_count + 1, "New with invalid Save did not report exactly one validation error");
+	preserved();
+	auto video_generation = workspace->Video().Snapshot().source_generation;
+	auto audio_generation = workspace->Audio().Snapshot().source_generation;
+	dialogs->decisions.push_back(agi::InteractionResult::No);
+	auto before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::New);
+	WaitFrame(before, 0);
+	DefaultLine(document);
+	Black(Capture());
+	Grid(1, 0, {0});
+	Require(document.Path().empty() && !document.CanUndo() && !document.IsModified() && !editor.HasDraft() && workspace->Video().Snapshot().source_generation == video_generation && workspace->Audio().Snapshot().source_generation == audio_generation, "Discard/New did not reset only subtitles while retaining accepted media");
+	SetDraft("Untitled draft with a cancelled SaveAs");
+	revision = document.Revision();
+	auto id = document.ActiveLine()->Id;
+	accepted = workspace->Video().DebugAcceptedFrameCount();
+	pixels = Capture();
+	dialogs->save_path.clear();
+	dialogs->decisions.push_back(agi::InteractionResult::Yes);
+	auto saves = dialogs->saves;
+	Click(EditorAction::New);
+	Require(dialogs->saves == saves + 1 && dialogs->suggested == "Untitled.ass" && document.ActiveLine()->Id == id && document.Revision() == revision && document.Path().empty() && document.ActiveText().empty() && editor.HasDraft() && body->GetText() == L"Untitled draft with a cancelled SaveAs" && body->GetCaretBegin() == TextPos(0, 2) && body->GetCaretEnd() == TextPos(0, 7), "Cancelled untitled SaveAs applied/lost draft or suggested an invalid filename");
+	Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels && errors.size() == error_count + 1, "Cancelled SaveAs changed media or reported a spurious error");
+	Pass("DocumentNewGuardsCancelInvalidSaveAndRetainsMedia");
+}
+void DocumentOpsSmoke::NewSaveFailure() {
+	OpenDocument("document.ass");
+	auto& editor = workspace->Editor();
+	auto old = Lines(document);
+	auto pixels = Capture();
+	SetDraft("Valid body explicitly applied by failed Save");
+	Require(editor.SetTimingDraft(1100, 1700), "Could not stage valid timing for failed-save case");
+	std::ofstream("document.ass", std::ios::app) << "; external modification\n";
+	auto external = ReadBytes("document.ass");
+	auto revision = document.Revision();
+	auto error_count = errors.size();
+	auto before = workspace->Video().DebugAcceptedFrameCount();
+	dialogs->decisions.push_back(agi::InteractionResult::Yes);
+	Click(EditorAction::New);
+	WaitFrame(before, 25);
+	// Save deliberately applies a valid draft before I/O, just as Open/Close
+	// already do. Failure must retain that undoable content, not perform New.
+	Require(errors.size() == error_count + 1 && document.Path() == "document.ass" && document.RowCount() == 3 && document.ActiveLine()->Id == old[0].id && document.Revision() == revision + 1 && document.ActiveText() == "Valid body explicitly applied by failed Save" && document.ActiveLine()->Start.GetMillisecond() == 1100 && document.ActiveLine()->End.GetMillisecond() == 1700 && document.IsModified() && document.CanUndo() && !editor.HasDraft(), "Failed Save/New lost applied content/history or replaced the old document");
+	Require(editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Failed Save lost the applied text bookmark");
+	Require(ReadBytes("document.ass") == external, "Failed Save overwrote the externally changed file");
+	Black(Capture());
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	Require(Lines(document) == old && Capture() == pixels && ReadBytes("document.ass") == external, "One Undo after failed Save did not restore prior text/timing/media without touching external bytes");
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Redo);
+	WaitFrame(before, 25);
+	Require(document.ActiveText() == "Valid body explicitly applied by failed Save" && document.IsModified(), "Failed-save draft was not retained by normal shared Redo");
+	Require(editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Redo of the failed-save edit lost its applied text bookmark");
+	Pass("DocumentNewFailedSaveRetainsAppliedHistoryAndExternalFile");
+}
+void DocumentOpsSmoke::NewSaveAndDiscard() {
+	// Work from a fresh untitled baseline so Yes must use explicit SaveAs.
+	dialogs->decisions.push_back(agi::InteractionResult::No);
+	auto before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::New);
+	WaitFrame(before, 0);
+	SetDraft("Persist this before starting another document");
+	Require(workspace->Editor().SetTimingDraft(250, 1250), "Could not stage timing before successful New/Save");
+	auto old_id = document.ActiveLine()->Id;
+	dialogs->save_path = "saved-before-new.ass";
+	dialogs->decisions.push_back(agi::InteractionResult::Yes);
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::New);
+	WaitFrame(before, 0);
+	SubtitleDocument saved;
+	saved.Load("saved-before-new.ass");
+	Require(saved.ActiveText() == "Persist this before starting another document" && saved.ActiveLine()->Start.GetMillisecond() == 250 && saved.ActiveLine()->End.GetMillisecond() == 1250, "Successful New/Save failed to persist body and timing before replacement");
+	DefaultLine(document);
+	Grid(1, 0, {0});
+	Black(Capture());
+	Require(document.ActiveLine()->Id != old_id && document.Path().empty() && !document.CanUndo() && !document.CanRedo() && !document.IsModified() && !workspace->Editor().HasDraft(), "Successful New/Save retained prior path/history/draft");
+	auto id = document.ActiveLine()->Id;
+	GuiKeyEventArgs key(window->GetBoundsComposition());
+	key.ctrl = true;
+	key.code = VKEY::KEY_N;
+	before = workspace->Video().DebugAcceptedFrameCount();
+	window->GetBoundsComposition()->GetEventReceiver()->previewKey.Execute(key);
+	WaitFrame(before, 0);
+	Require(key.handled && document.ActiveLine()->Id != id && document.Path().empty() && workspace->Video().Snapshot().loaded && workspace->Audio().Snapshot().loaded, "Routed Ctrl+N failed to invoke New without replacing media");
+	Pass("DocumentNewSuccessfulSaveAndDiscardStartFreshHistory");
+}
+void DocumentOpsSmoke::Run() {
+	Require(static_cast<bool>(report), "Cannot create document-operations report");
+	Fixtures();
+	auto profile = std::filesystem::current_path() / "profile";
+	std::filesystem::create_directories(profile / "user");
+	std::filesystem::create_directories(profile / "local");
+	AppRuntimeInitOptions options;
+	options.shell_mode = RuntimeShellMode::Gui;
+	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
+	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
+	options.path_overrides.allow_portable_config = false;
+	options.main_queue_hooks = queue.Hooks();
+	options.initialize_commands = false;
+	options.initialize_ui_locale = false;
+	options.register_automation_script_factory = false;
+	options.warm_subtitles_provider_font_cache = false;
+	options.register_export_filters = false;
+	options.install_png_handler = false;
+	std::string error;
+	Require(runtime.Initialize(std::move(options), error), "Document runtime initialization failed: " + error);
+	OPT_SET("Timing/Default Duration")->SetInt(1000);
+	GuiWindow driver(theme::ThemeName::Window);
+	driver.SetClientSize(Size(160, 100));
+	GetApplication()->DelayExecuteInMainThread([&] {
+		try {
+			ModelNew();
+			ModelInsert();
+			ModelDelete();
+			LiveStructural();
+			VirtualRows();
+			DraftAndLoadingGuards();
+			NewGuards();
+			NewSaveFailure();
+			NewSaveAndDiscard();
+			Require(errors.size() == 2 && dialogs->decisions.empty(), "Document smoke emitted an unexpected error or skipped a scripted dirty-document prompt");
+			completed = true;
+		}
+		catch (...) {
+			failure = Describe(std::current_exception());
+			loader.CancelAndWait();
+			workspace.reset();
+		}
+		driver.Close();
+	},
+											   0);
+	GetApplication()->Run(&driver);
+	Require(failure.empty(), failure);
+	Require(completed, "Document smoke stopped before all checks finished");
+	report << "STATUS passed\n"
+		   << std::flush;
+}
+}
+void GuiMain() {
+	try {
+		DocumentOpsSmoke smoke;
+		smoke.Run();
+	}
+	catch (...) {
+		std::ofstream("document-ops-result.txt", std::ios::app) << "STATUS failed\n"
+																<< Describe(std::current_exception()) << '\n';
+	}
+}

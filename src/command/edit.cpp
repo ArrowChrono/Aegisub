@@ -57,6 +57,7 @@
 #include "../project.h"
 #include "../selection_controller.h"
 #include "../subtitle_edit_ops.h"
+#include "../subtitle_editor_ops.h"
 #include "../subtitle_grid_folding.h"
 #include "../subs_controller.h"
 #include "../subs_edit_box.h"
@@ -1737,47 +1738,12 @@ static void copy_lines(agi::Context *c) {
 
 static void delete_lines(agi::Context *c, std::string const& commit_message) {
 	auto core = c->GetCore();
-	auto const& sel = core.selectionController->GetSelectedSet();
-
-	// Find a line near the active line not being deleted to make the new active line
-	AssDialogue *pre_sel = nullptr;
-	AssDialogue *post_sel = nullptr;
-	bool hit_selection = false;
-
-	for (auto& diag : core.ass->Events) {
-		if (sel.count(&diag))
-			hit_selection = true;
-		else if (hit_selection && !post_sel) {
-			post_sel = &diag;
-			break;
-		}
-		else
-			pre_sel = &diag;
-	}
-
-	// Remove the selected lines, but defer the deletion until after we select
-	// different lines. We can't just change the selection first because we may
-	// need to create a new dialogue line for it, and we can't select dialogue
-	// lines until after they're committed.
-	std::vector<std::unique_ptr<AssDialogue>> to_delete;
-	core.ass->Events.remove_and_dispose_if([&sel](AssDialogue const& e) {
-		return sel.count(const_cast<AssDialogue *>(&e));
-	}, [&](AssDialogue *e) {
-		to_delete.emplace_back(e);
-	});
-
-	AssDialogue *new_active = post_sel;
-	if (!new_active)
-		new_active = pre_sel;
-	// If we didn't get a new active line then we just deleted all the dialogue
-	// lines, so make a new one
-	if (!new_active) {
-		new_active = new AssDialogue;
-		core.ass->Events.push_back(*new_active);
-	}
-
+	// Retain removed rows through both commit and selection-change callbacks.
+	auto deleted = aegisub::subtitle_editor_ops::DeleteSelectedLines(core.ass->Events, core.selectionController->GetSelectedSet());
+	if (deleted.removed_lines.empty())
+		return;
 	core.ass->Commit(commit_message, AssFile::COMMIT_DIAG_ADDREM);
-	core.selectionController->SetSelectionAndActive({ new_active }, new_active);
+	core.selectionController->SetSelectionAndActive({deleted.active_line}, deleted.active_line);
 }
 
 struct edit_line_copy final : public validate_sel_nonempty {

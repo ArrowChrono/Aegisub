@@ -32,7 +32,11 @@ enum class EditorAction : std::uint8_t { Open,
 										 Discard,
 										 CancelLoad,
 										 SnapStart,
-										 SnapEnd };
+										 SnapEnd,
+										 New,
+										 InsertBefore,
+										 InsertAfter,
+										 Delete };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -52,7 +56,7 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 10> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 14> buttons{};
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *summary = nullptr;
 	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;
@@ -99,6 +103,10 @@ class EditorWindow {
 	EditorWindow& operator=(EditorWindow const&) = delete;
 
 	void Open();
+	bool New();
+	// Structural edits require an applied/discarded draft; never decide for the user.
+	bool InsertLine(bool before);
+	bool DeleteSelectedLines();
 	bool Save(bool save_as = false);
 	// Apply the active text and selected-row timing drafts as one history step.
 	bool ApplyText();

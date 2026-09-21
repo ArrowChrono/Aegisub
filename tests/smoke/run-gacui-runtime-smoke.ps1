@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -181,6 +181,17 @@ try {
         'PASS WorkspaceActiveLineSelectionSeeksSharedTimelineAndReplacesOverlay',
         'PASS WorkspaceFailedAndCancelledSubtitleLoadPreservesMediaDocumentAndDraft',
         'PASS WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'document-ops') { @(
+        'PASS DocumentNewCreatesUntitledDefaultsAndResetsHistory',
+        'PASS DocumentInsertPreservesFieldsIdsBookmarksAndSaveCheckpoint',
+        'PASS DocumentDeletePreservesSurvivorsAndRestoresNoncontiguousHistory',
+        'PASS DocumentWorkspaceStructuralEditsRefreshGridAndLiveMedia',
+        'PASS DocumentWorkspaceVirtualRowsFollowStructuralUndoRedo',
+        'PASS DocumentWorkspaceGuardsDraftsAndPendingLoads',
+        'PASS DocumentNewGuardsCancelInvalidSaveAndRetainsMedia',
+        'PASS DocumentNewFailedSaveRetainsAppliedHistoryAndExternalFile',
+        'PASS DocumentNewSuccessfulSaveAndDiscardStartFreshHistory',
         'STATUS passed'
     ) } elseif ($Suite -eq 'waveform') { @(
         'PASS WaveformSessionUsesSharedSummariesForRealPcmSignals',

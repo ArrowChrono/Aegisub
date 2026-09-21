@@ -63,6 +63,7 @@ class SubtitleDocument {
 	void RestoreBookmark(SubtitleHistoryBookmark const& bookmark);
 	bool RestoreHistory(bool redo);
 	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description);
+	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
 
 	public:
 	static constexpr int MaxWindowRows = 512;
@@ -73,6 +74,9 @@ class SubtitleDocument {
 	~SubtitleDocument();
 	SubtitleDocument(SubtitleDocument const&) = delete;
 	SubtitleDocument& operator=(SubtitleDocument const&) = delete;
+
+	// Replace with an untitled default ASS document and a fresh history baseline.
+	void New();
 
 	// Parsing and indexing finish before replacing the current document. Errors
 	// and cancellation leave the current file, history and selection unchanged.
@@ -118,6 +122,10 @@ class SubtitleDocument {
 	// an empty selection or unchanged timing returns false.
 	bool ApplyTiming(std::int64_t start_ms, std::int64_t end_ms);
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
+	// Structural edits share wx timing and survivor-selection policies. Insert
+	// requires an active row; delete requires a nonempty row selection.
+	bool InsertLine(bool before);
+	bool DeleteSelectedLines();
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.
