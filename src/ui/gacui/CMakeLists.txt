@@ -38,6 +38,13 @@ set_target_properties(AegisubGac PROPERTIES
 # Keep graphics devices out of aegisub_core. Reuse the wx renderer in a shared
 # GL/D3D texture, then let GacUI present the video with the rest of the window.
 find_package(OpenGL REQUIRED)
+add_library(aegisub_gacui_gl_surface STATIC composited_gl_surface.cpp)
+target_compile_features(aegisub_gacui_gl_surface PUBLIC cxx_std_20)
+target_compile_definitions(aegisub_gacui_gl_surface PRIVATE CMAKE_BUILD)
+target_compile_options(aegisub_gacui_gl_surface PRIVATE /W4 /utf-8)
+target_include_directories(aegisub_gacui_gl_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
+target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_gacui_host OpenGL::GL d3d11 dxgi d2d1)
+
 add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
     video_window.cpp
@@ -49,8 +56,20 @@ add_library(aegisub_gacui_video_surface STATIC
 target_compile_features(aegisub_gacui_video_surface PUBLIC cxx_std_20)
 target_compile_definitions(aegisub_gacui_video_surface PRIVATE CMAKE_BUILD)
 target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host OpenGL::GL d3d11 dxgi d2d1)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_gl_surface)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
+
+# The first audio experiment is a separate smoke surface, not AudioWindow's
+# default renderer. Enabling it does not connect Skia to the main workspace.
+if(WITH_GACUI_SKIA_AUDIO)
+    add_library(aegisub_gacui_audio_surface STATIC composited_audio_surface.cpp)
+    target_compile_features(aegisub_gacui_audio_surface PUBLIC cxx_std_20)
+    target_compile_definitions(aegisub_gacui_audio_surface PRIVATE CMAKE_BUILD)
+    target_compile_options(aegisub_gacui_audio_surface PRIVATE /W4 /utf-8)
+    target_include_directories(aegisub_gacui_audio_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
+    target_link_libraries(aegisub_gacui_audio_surface PUBLIC
+        aegisub_gacui_gl_surface aegisub_skia_audio_backend)
+endif()
 
 add_executable(AegisubGacVideoProbe WIN32 video_probe_main.cpp)
 target_compile_features(AegisubGacVideoProbe PRIVATE cxx_std_20)

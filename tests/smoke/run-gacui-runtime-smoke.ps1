@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -193,6 +193,15 @@ try {
         'PASS ProgressRejectsReentrancyAndDrainsLifetimeCallbacks',
         'PASS ProgressDefaultEditorFactoryRunsReadOnlyFontConsumer',
         'PASS ProgressShutdownDrainsAcceptedCallbacksAndRepostsQuit',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'skia-audio') { @(
+        'PASS SkiaAudioRealPcmWorkerWaveformReachesParentD2D',
+        'PASS SkiaAudioRealPcmWorkerSpectrumReachesParentD2D',
+        'PASS SkiaAudioClearsAndEmptyFramesRemoveRetainedContent',
+        'PASS SkiaAudioResizeRebuildsTargetAndContentGeometry',
+        'PASS SkiaAudioRestoresForeignGlContext',
+        'PASS SkiaAudioReleasesBothDestructionOrders',
+        'PASS SkiaAudioRejectsDestroyedNativeOwner',
         'STATUS passed'
     ) } elseif ($Suite -eq 'hotkey') { @(
         'PASS HotkeysLoadAuthoritativeConfigAndDispatchKeyDownOnlyOnce',

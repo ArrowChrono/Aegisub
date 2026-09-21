@@ -464,11 +464,15 @@ option(WITH_CSRI "Enable CSRI support" ON)
 option(WITH_DRAWING_SKIA "Enable Skia-backed Lua drawing path operations" OFF)
 option(WITH_SKIA_VIDEO_TOOLS "Build the opt-in Skia video tools overlay" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
+option(WITH_GACUI_SKIA_AUDIO "Build the opt-in GacUI composited Skia audio experiment" OFF)
 option(WITH_SKIA_SUBTITLE_GRID "Build the opt-in Skia CPU subtitle grid renderer" OFF)
 option(WITH_SKIA_SOFTWARE_VIDEO "Build the Skia software video presenter (not implemented)" OFF)
 if(NOT AEGISUB_BUILD_WX_HOST AND
     (WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID))
     message(FATAL_ERROR "The existing GUI Skia features require AEGISUB_BUILD_WX_HOST=ON")
+endif()
+if(WITH_GACUI_SKIA_AUDIO AND NOT AEGISUB_BUILD_GACUI_HOST)
+    message(FATAL_ERROR "WITH_GACUI_SKIA_AUDIO requires AEGISUB_BUILD_GACUI_HOST=ON")
 endif()
 
 foreach(_aegisub_unimplemented_skia_feature IN ITEMS
@@ -480,7 +484,7 @@ foreach(_aegisub_unimplemented_skia_feature IN ITEMS
     endif()
 endforeach()
 
-if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID OR WITH_DRAWING_SKIA)
+if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO OR WITH_SKIA_SUBTITLE_GRID OR WITH_DRAWING_SKIA)
     # unofficial-skia resolves a few Windows system import libraries while its
     # package config is loaded. Seed those lookups before find_package so a
     # fresh configure does not silently omit them.
@@ -537,7 +541,7 @@ if(WITH_SKIA_SUBTITLE_GRID)
             "WITH_SKIA_SUBTITLE_GRID requires SkShaper on macOS/Linux, but the package target is unavailable."
         )
     endif()
-    if(NOT WITH_SKIA_VIDEO_TOOLS AND NOT WITH_SKIA_AUDIO_DISPLAY)
+    if(NOT WITH_SKIA_VIDEO_TOOLS AND NOT WITH_SKIA_AUDIO_DISPLAY AND NOT WITH_GACUI_SKIA_AUDIO)
         get_target_property(_aegisub_grid_skia_compile_definitions
             unofficial::skia::skia INTERFACE_COMPILE_DEFINITIONS)
         if("${_aegisub_grid_skia_compile_definitions}" MATCHES "(^|;)SK_GL(;|$)")
@@ -567,11 +571,11 @@ endif()
 if(WITH_CSRI)
     target_compile_definitions(aegisub_core_features INTERFACE WITH_CSRI)
 endif()
-if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY)
+if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO)
     find_package(OpenGL REQUIRED)
     if(NOT TARGET unofficial::skia::skia)
         message(FATAL_ERROR
-            "A GUI Skia feature is ON, but the Skia vcpkg package was not found.\n"
+            "A GPU Skia feature is ON, but the Skia vcpkg package was not found.\n"
             "Configure with -DVCPKG_MANIFEST_FEATURES=skia or disable the GUI Skia feature."
         )
     endif()
@@ -579,11 +583,10 @@ if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY)
         unofficial::skia::skia INTERFACE_COMPILE_DEFINITIONS)
     if(NOT "${_aegisub_skia_compile_definitions}" MATCHES "(^|;)SK_GL(;|$)")
         message(FATAL_ERROR
-            "GUI Skia requires the Skia gl feature, but the selected package does not "
-            "expose SK_GL. Create a fresh build directory (or remove the old "
-            "core-only Skia package) and configure with "
-            "-DVCPKG_MANIFEST_FEATURES=skia (and VCPKG_MANIFEST_INSTALL=ON), or "
-            "disable the GUI Skia feature."
+            "GPU Skia requires the Skia gl feature, but the selected package does not "
+            "expose SK_GL. Select an existing GL-enabled Skia package or use a separate "
+            "build/dependency directory configured with -DVCPKG_MANIFEST_FEATURES=skia; "
+            "otherwise disable the GPU Skia feature."
         )
     endif()
     unset(_aegisub_skia_compile_definitions)
@@ -1200,6 +1203,45 @@ else()
     target_precompile_headers(aegisub_app_runtime PRIVATE "libaegisub/lagi_pre.h")
 endif()
 
+# The renderer and content pipeline do not depend on either UI host. Keep their
+# GPU/font resources out of aegisub_core, and compile them once for all hosts.
+if(WITH_SKIA_AUDIO_DISPLAY OR WITH_GACUI_SKIA_AUDIO)
+    add_library(aegisub_skia_audio_backend STATIC
+        src/skia/skia_gl_contract.cpp
+        src/skia/skia_gl_device.cpp
+        src/skia/audio/skia_audio_content.cpp
+        src/skia/audio/skia_audio_content_analysis.cpp
+        src/skia/audio/skia_audio_content_worker.cpp
+        src/skia/audio/skia_audio_tile_diagnostics.cpp
+        src/skia/audio/skia_audio_frame_model.cpp
+        src/skia/audio/skia_audio_upload_payload.cpp
+        src/skia/audio/skia_audio_display_contract.cpp
+        src/skia/audio/skia_audio_presenter.cpp
+        src/skia_runtime/platform_font_runtime.cpp
+        src/skia_runtime/skia_surface_provider.cpp
+    )
+    target_compile_features(aegisub_skia_audio_backend PUBLIC cxx_std_20)
+    target_compile_definitions(aegisub_skia_audio_backend
+        PUBLIC AEGISUB_WITH_SKIA_GPU_GL=1
+        PRIVATE CMAKE_BUILD
+    )
+    target_include_directories(aegisub_skia_audio_backend
+        PUBLIC "${PROJECT_SOURCE_DIR}/src"
+        PRIVATE "${PROJECT_BINARY_DIR}/src"
+    )
+    target_link_libraries(aegisub_skia_audio_backend
+        PUBLIC unofficial::skia::skia OpenGL::GL
+        PRIVATE aegisub_app_runtime aegisub_core_features
+    )
+    check_include_files(OpenGL/gl.h HAVE_OPENGL_GL_H)
+    if(HAVE_OPENGL_GL_H)
+        target_compile_definitions(aegisub_skia_audio_backend PRIVATE HAVE_OPENGL_GL_H)
+    endif()
+    if(MSVC)
+        target_compile_options(aegisub_skia_audio_backend PRIVATE /W4 /utf-8)
+    endif()
+endif()
+
 if(AEGISUB_BUILD_WX_HOST)
 ## Existing wxWidgets host
 add_executable(Aegisub WIN32
@@ -1376,11 +1418,13 @@ add_executable(Aegisub WIN32
 )
 add_dependencies(Aegisub aegisub_generated_resources)
 if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY)
-    target_sources(Aegisub PRIVATE
-        src/skia/skia_gl_contract.cpp
-        src/skia/skia_gl_device.cpp
-        src/skia_runtime/skia_surface_provider.cpp
-    )
+    if(NOT WITH_SKIA_AUDIO_DISPLAY)
+        target_sources(Aegisub PRIVATE
+            src/skia/skia_gl_contract.cpp
+            src/skia/skia_gl_device.cpp
+            src/skia_runtime/skia_surface_provider.cpp
+        )
+    endif()
     target_compile_definitions(Aegisub PRIVATE
         AEGISUB_WITH_SKIA_GPU_GL=1
     )
@@ -1402,22 +1446,15 @@ if(WITH_SKIA_VIDEO_TOOLS)
 endif()
 if(WITH_SKIA_AUDIO_DISPLAY)
     target_sources(Aegisub PRIVATE
-        src/skia/audio/skia_audio_content.cpp
-        src/skia/audio/skia_audio_content_analysis.cpp
-        src/skia/audio/skia_audio_content_worker.cpp
-        src/skia/audio/skia_audio_tile_diagnostics.cpp
-        src/skia/audio/skia_audio_frame_model.cpp
-        src/skia/audio/skia_audio_upload_payload.cpp
-        src/skia/audio/skia_audio_display_contract.cpp
         src/skia/audio/skia_audio_display.cpp
-        src/skia/audio/skia_audio_presenter.cpp
         src/skia/audio/skia_audio_display_slot.cpp
     )
+    target_link_libraries(Aegisub PRIVATE aegisub_skia_audio_backend)
     target_compile_definitions(Aegisub PRIVATE
         AEGISUB_WITH_SKIA_AUDIO_DISPLAY=1
     )
 endif()
-if(WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID)
+if(WITH_SKIA_SUBTITLE_GRID AND NOT WITH_SKIA_AUDIO_DISPLAY)
     target_sources(Aegisub PRIVATE
         src/skia_runtime/platform_font_runtime.cpp
     )
@@ -2303,6 +2340,7 @@ message(STATUS "\n"
     "  Drawing Skia:          ${WITH_DRAWING_SKIA}\n"
     "  Video tools Skia:      ${WITH_SKIA_VIDEO_TOOLS}\n"
     "  Audio display Skia:    ${WITH_SKIA_AUDIO_DISPLAY}\n"
+    "  GacUI Skia audio experiment: ${WITH_GACUI_SKIA_AUDIO}\n"
     "  Subtitle grid Skia:    ${WITH_SKIA_SUBTITLE_GRID}\n"
     "  Software video Skia:   ${WITH_SKIA_SOFTWARE_VIDEO}\n"
     "\n"

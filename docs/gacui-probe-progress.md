@@ -37,6 +37,9 @@ wx registry or closing remaining command/script workflows. The background-task
 increment adds the existing runner/progress contracts, cooperative cancellation
 and a read-only font-check consumer. Its scope and timer-reentrancy adaptation
 are recorded below; historical results remain separate from current acceptance.
+The next rendering experiment reuses the existing Skia audio backend through
+the shared composited GL surface. It is opt-in and does not yet replace the
+main audio panel or connect that backend to the main `AudioSession`.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -79,7 +82,7 @@ including platform and release obligations, remain unchecked.
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, and contextual cancellable background-runner service with a real read-only font-check consumer. | Positive native-dialog interactions, remaining consumers, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition passed seven dedicated checks and final 16/16 selected CTests. | Spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
+| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. Mono waveform/timing drafts, capture cancellation and selection audition have dedicated checks. An opt-in Skia audio surface now reuses the existing PCM worker and presenter for waveform/spectrum pixels; the main panel is not switched yet. | Main-session Skia audio integration, spectrum/multichannel and full audio-tool parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
 | 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor-command routing and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
@@ -1191,6 +1194,98 @@ or bypassed. Isolated test surfaces, framework events and owned native messages
 do not touch global input or the interactive clipboard. This increment does not
 close the deferred seek defects, actual IME/accessibility, full tool/script UI,
 font copying/packaging, wider media/device/platform/recovery or release gates.
+
+### Existing Skia audio backend in a composited GacUI surface
+
+This first bounded experiment extracts a behavior-preserving build target for
+the existing wx-free Skia audio backend, without moving or editing its source
+algorithms. The wx wrapper and its existing smoke link the same target.
+`WITH_GACUI_SKIA_AUDIO` is OFF by default and adds a separate GacUI surface and
+process smoke, not a switch of the main `AudioWindow`.
+
+The accepted hidden-context video host now supplies `CompositedGlSurface` to
+both the existing video renderer and the original Skia audio `Presenter`.
+All visible output remains in the parent D2D composition; there is no visible
+GL child, independent swap or normal-path GPU readback. Resize releases the
+presenter's retained FBO wrappers while GL owns the old shared output, before
+deleting or reusing its framebuffer name. Unsafe context/interop retirement
+abandons client resources rather than flushing to an unavailable target.
+See [Composited Skia Audio Experiment](gacui-skia-audio.md) for the contracts.
+
+The new smoke opens deterministic WAV fixtures through the existing PCM provider,
+uses the original `ContentWorker` and FFT/waveform analysis, and verifies known
+sample envelopes, 512/2048-Hz frequency bins, payload uploads and actual GL/D2D
+pixels. Its seven required groups are:
+
+1. `SkiaAudioRealPcmWorkerWaveformReachesParentD2D`
+2. `SkiaAudioRealPcmWorkerSpectrumReachesParentD2D`
+3. `SkiaAudioClearsAndEmptyFramesRemoveRetainedContent`
+4. `SkiaAudioResizeRebuildsTargetAndContentGeometry`
+5. `SkiaAudioRestoresForeignGlContext`
+6. `SkiaAudioReleasesBothDestructionOrders`
+7. `SkiaAudioRejectsDestroyedNativeOwner`
+
+The smoke uses the existing private-desktop supervisor with a 120-second total
+bound and a 135-second CTest bound. It performs no global input, desktop switch,
+audio playback or interactive clipboard access. The pixel checks use an
+independent D2D target on the parent's device, not a claim about physical scan-out.
+This rendering-only experiment does not introduce another GUI input framework;
+later keyboard/popup/modal scenarios still use pinned GacUI native automation.
+
+The first execution rejected the test's waveform request because the fixture
+mistakenly supplied spectrum-only derivation fields. The fixture now sets those
+fields only for Spectrum and asserts both configuration validity and request
+acceptance. No backend logic, timeout or pixel expectation was relaxed. The
+earlier compile attempt also exposed a missing direct GL header in the extracted
+host surface; that dependency is now explicit. Failed attempts are retained in
+`build-dir/artifacts/gacui-skia-audio/build-surfaces-first.log` and
+`test-focused.log`, separate from final validation.
+
+Final evidence under `build-dir/artifacts/gacui-skia-audio`, preserving the
+existing `RelWithDebInfo` configurations and `VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-regression-final.log`: both GacUI entries, all seventeen GacUI smoke
+  binaries, five core/facade/provider smokes and the whole-archive audit target
+  built. The whole-archive executable also ran successfully.
+- `tests-regression-final.log`: **22/22 selected GacUI/core CTests passed in
+  39.78 seconds**, exit zero. The new `gacui_skia_audio_smoke` passed in
+  **2.14 seconds**, with all seven required groups; both video pipelines and
+  the existing audio/playback/workspace checks passed after surface extraction.
+  The enabled native-clipboard test was explicitly excluded because its known
+  private-station prerequisite is still unavailable; it was not retried or
+  bypassed and is not counted as passed.
+- `wx-build-and-unit.stdout.log` and `wx-validation-summary.json`: wx `Aegisub`,
+  `test-aegisub` and `skia-audio-display-smoke` built. The full C++ suite ran
+  **2,682 tests in 272 suites, 2,646 passed, 36 existing skips, zero failed**,
+  exit zero, with **29.167 seconds** in the suite. Existing skip reasons are
+  retained in `wx-skip-reasons.json`.
+- `wx-skia-audio-smoke.stdout.log`: the existing WGL/Ganesh smoke actually ran
+  and passed with two submits, two waveform uploads, one waveform eviction,
+  two spectrum uploads and two palette uploads. The wx build/unit/smoke chain
+  finished in **81.113 seconds** under its 300-second total bound.
+- `wx-build-boundary-audit.json`: all twelve shared backend compilation entries
+  have no wx/GacUI usage; the 188 core entries have no wx/GacUI/Skia usage.
+  The new smoke imports Skia but not wx; the actual main executable imports
+  neither and does not link the new audio adapter. This is a compile/link
+  boundary check, not a clean-dependency install or proof about dynamic loading.
+- `main-process/run-832c980c1c7e4c399ea4fbdaf3bcb3e6`: the actual `AegisubGac`
+  main window was found after **194 ms**, resized to verified **1000 x 900**
+  and **1200 x 1060** bounds, responded in **0.2288/0.0842 ms**, and closed
+  normally with exit zero. The isolated supervisor finished in **1.740 seconds**
+  under a 90-second bound, without global input or desktop switching. This is
+  lifecycle evidence, not audio-panel or physical-presentation acceptance.
+
+All four changed C++ translation units completed clang-tidy against the separate
+`build-tidy` database, with no new modernize/performance diagnostics in changed
+code. Existing header/readability diagnostics remain; this is not warning-free
+certification. New C++ files also passed the repository clang-format dry check.
+
+The next increment binds this same worker to the main `AudioSession`'s provider
+lifetime, joining work before source retirement and delivering generation-checked
+immutable content to the UI. Main-panel switching, settings/input parity and
+full A/V quality remain open. Shared media bugs still belong on `exp`; this
+experiment does not close the two reported seek defects, IME/native clipboard,
+non-Windows, other GPU/RDP/VM, device recovery or release gates.
 
 ### Completion checklist
 
