@@ -191,4 +191,40 @@ bool PreserveTextInput(NativeWindowKeyInfo const& info) {
 	return false;
 }
 
+bool PreserveControlInput(GuiWindow& window, NativeWindowKeyInfo const& info) {
+	auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
+	for (auto *control = focused ? focused->GetRelatedControl() : nullptr; control; control = control->GetParent()) {
+		if (dynamic_cast<GuiComboBoxBase *>(control))
+			return PreserveTextInput(info) || info.code == VKEY::KEY_F4 ||
+				   (info.alt && (info.code == VKEY::KEY_UP || info.code == VKEY::KEY_DOWN));
+		if (dynamic_cast<GuiButton *>(control) || dynamic_cast<GuiScroll *>(control) || dynamic_cast<GuiSelectableListControl *>(control))
+			return PreserveTextInput(info);
+	}
+	return false;
+}
+
+GuiPopup *GetOwnedPopup(GuiWindow& window) {
+	auto *owner = window.GetNativeWindow();
+	if (!owner)
+		return nullptr;
+	auto const& windows = GetApplication()->GetWindows();
+	for (auto index = windows.Count(); index > 0; --index) {
+		auto *popup = dynamic_cast<GuiPopup *>(windows[index - 1]);
+		if (!popup || dynamic_cast<GuiTooltip *>(popup) || !popup->GetOpening())
+			continue;
+		auto *native = popup->GetNativeWindow();
+		for (auto *parent = native ? native->GetParent() : nullptr; parent; parent = parent->GetParent())
+			if (parent == owner)
+				return popup;
+	}
+	return nullptr;
+}
+
+bool IsFocusedComboPopup(GuiWindow& window, GuiPopup const *popup) {
+	auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
+	for (auto *control = focused ? focused->GetRelatedControl() : nullptr; control; control = control->GetParent())
+		if (auto *combo = dynamic_cast<GuiComboBoxBase *>(control))
+			return combo->GetSubMenu() == popup;
+	return false;
+}
 }

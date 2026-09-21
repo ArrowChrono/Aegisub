@@ -85,6 +85,11 @@ clipboard shortcuts (including Ctrl-Shift-V), navigation and word deletion.
 Ctrl-Enter and shared Undo/Redo remain eligible for configured host actions.
 Other controls use `Default`; the entire audio/video panel is not treated as a
 media keyboard context, because combo boxes and sliders own their navigation.
+The subsequent [workspace-media increment](gacui-media-commands.md) adds Audio
+and Video contexts only for the exact focused display. It delegates recognized
+media operations after the same single shared-map scan, without installing a
+second shortcut manager or changing valid user maps. Native menu access keys,
+owner popup/character suppression and modal guards are described there.
 
 The converter uses the existing case-sensitive chord vocabulary and
 `Ctrl-Alt-Shift-` modifier order. Letters, digits, function keys, named navigation

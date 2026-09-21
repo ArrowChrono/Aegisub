@@ -227,10 +227,19 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
 	// only, before text controls, so a physical gesture executes at most once.
 	keyboard = std::make_unique<KeyboardShortcuts>(window, [this](NativeWindowKeyInfo const& info) { return OnKey(info); });
+	Listen(window.GetBoundsComposition()->GetEventReceiver()->previewCharInput,
+		   [this](GuiGraphicsComposition *, GuiCharEventArgs& args) {
+			   // Native menus are non-activating. Their character phase must not
+			   // leak into the text control that retained the owner's focus.
+			   auto *popup = GetOwnedPopup(this->window);
+			   if (CommandsBlocked() || (popup && !IsFocusedComboPopup(this->window, popup)))
+				   args.handled = true;
+		   });
 }
 
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
+	SetWorkspaceCommands({}, {});
 	keyboard.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
@@ -726,22 +735,51 @@ void EditorWindow::BindCommand(std::string name, GuiButton *button, std::functio
 bool EditorWindow::ExecuteCommand(std::string const& name) {
 	auto found = commands.find(name);
 	if (found == commands.end())
-		return false;
-	if (activation.IsActive() && window.GetEnabled() &&
-		!(paste_over_dialog && paste_over_dialog->IsOpen()) && found->second.button->GetEnabled())
+		return workspace_command && workspace_command(name, false);
+	if (!CommandsBlocked() && found->second.button->GetEnabled())
 		RunAction(found->second.execute);
 	return true;
 }
 
+bool EditorWindow::CommandsBlocked() const {
+	return !activation.IsActive() || !window.GetEnabled() ||
+		   (paste_over_dialog && paste_over_dialog->IsOpen());
+}
+
+void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
+										std::function<bool(std::string const&, bool)> execute) {
+	workspace_key_context = std::move(key_context);
+	workspace_command = std::move(execute);
+}
+
 bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
+	if (CommandsBlocked())
+		return true;
+	if (auto *popup = GetOwnedPopup(window)) {
+		if (info.code == VKEY::KEY_ESCAPE && !info.ctrl && !info.alt && !info.shift && !info.osSuper) {
+			popup->Hide();
+			return true;
+		}
+		// GacUI's Alt-action manager runs before this shortcut manager and owns
+		// menu access keys. Do not let owner shortcuts execute behind a popup.
+		// Combo dropdowns also use GuiMenu; retain their own native navigation.
+		return !IsFocusedComboPopup(window, popup) || !PreserveControlInput(window, info);
+	}
 	auto const focus = GetKeyboardFocus(window, grid);
 	if (focus == KeyboardFocus::Text && PreserveTextInput(info))
 		return false;
+	std::string context = focus == KeyboardFocus::Text ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
+																											: "Default";
+	if (focus == KeyboardFocus::Other) {
+		auto media_context = workspace_key_context ? workspace_key_context() : std::string{};
+		if (!media_context.empty())
+			context = std::move(media_context);
+		else if (PreserveControlInput(window, info))
+			return false;
+	}
 	auto chord = KeyChord(info);
 	if (chord.empty())
 		return false;
-	auto const *context = focus == KeyboardFocus::Text ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
-																											: "Default";
 	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
 	auto command = hotkeys->Scan(context, chord, always);
 	// Host-only defaults never replace an explicit shared/unsupported match,
@@ -750,7 +788,7 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		command = hotkeys->ScanExact("GacUI", chord);
 	auto found = commands.find(command);
 	if (found == commands.end())
-		return false;
+		return workspace_command && workspace_command(command, info.autoRepeatKeyDown);
 	if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid))
 		return true;
 	return ExecuteCommand(command);

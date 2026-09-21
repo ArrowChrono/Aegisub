@@ -43,6 +43,7 @@ class VideoWindow {
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
 	vl::presentation::controls::GuiTextList *track_items = nullptr;
 	vl::presentation::controls::GuiScroll *seek = nullptr;
+	vl::presentation::compositions::GuiBoundsComposition *display = nullptr;
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *activity = nullptr;
 	vl::presentation::controls::GuiLabel *transport_status = nullptr;
@@ -112,6 +113,7 @@ class VideoWindow {
 		return buttons.at(static_cast<std::size_t>(action));
 	}
 	[[nodiscard]] vl::presentation::controls::GuiScroll *GetSeekBar() const { return seek; }
+	[[nodiscard]] vl::presentation::compositions::GuiBoundsComposition *GetDisplayComposition() const { return display; }
 	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetProviderChoice() const { return providers; }
 };
 

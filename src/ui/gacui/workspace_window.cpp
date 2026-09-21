@@ -1,5 +1,7 @@
 #include "workspace_window.h"
 
+#include "workspace_media_commands.h"
+
 #include "ass_dialogue.h"
 
 #include <utility>
@@ -21,10 +23,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	using namespace vl::presentation::compositions;
 	auto *layout = new GuiTableComposition;
 	layout->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	layout->SetRowsAndColumns(3, 1);
-	layout->SetRowOption(0, GuiCellOption::PercentageOption(0.4));
-	layout->SetRowOption(1, GuiCellOption::AbsoluteOption(210));
-	layout->SetRowOption(2, GuiCellOption::PercentageOption(0.6));
+	layout->SetRowsAndColumns(4, 1);
+	// Let the skin measure the menu without consuming the minimum-size grid.
+	layout->SetRowOption(0, GuiCellOption::MinSizeOption());
+	layout->SetRowOption(1, GuiCellOption::PercentageOption(0.4));
+	layout->SetRowOption(2, GuiCellOption::AbsoluteOption(210));
+	layout->SetRowOption(3, GuiCellOption::PercentageOption(0.6));
 	layout->SetColumnOption(0, GuiCellOption::PercentageOption(1.0));
 	layout->SetBorderVisible(false);
 	window.GetContainerComposition()->AddChild(layout);
@@ -37,9 +41,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		cell->AddChild(panel->GetBoundsComposition());
 		return panel;
 	};
-	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(0), std::move(video_source));
-	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(1), std::move(audio_source), std::move(audio_player), audio_backend);
-	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(2), std::move(clipboard), std::move(hotkeys), std::move(background_runners));
+	auto *menu_panel = make_panel(0);
+	video = std::make_unique<VideoWindow>(window, files, this->report_error, make_panel(1), std::move(video_source));
+	audio = std::make_unique<AudioWindow>(window, files, this->report_error, make_panel(2), std::move(audio_source), std::move(audio_player), audio_backend);
+	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, make_panel(3), std::move(clipboard), std::move(hotkeys), std::move(background_runners));
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
 	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); });
@@ -71,9 +76,14 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] { SeekActiveLine(); });
 	UpdateSubtitles();
+	media_commands = std::make_unique<WorkspaceMediaCommands>(window, *menu_panel, *editor, *audio, *video, *playback, this->report_error);
+	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
+								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	editor->SetWorkspaceCommands({}, {});
+	media_commands.reset();
 	connections.clear();
 	editor->SetTimingStateChangedCallback({});
 	audio->SetTimingCallbacks({}, {});

@@ -43,7 +43,10 @@ the original CPU worker to `AudioSession`, with source/request-checked immutable
 payload delivery. The main-panel increment now selects that renderer in opt-in
 ON builds, retaining the original timing/input control and adding mode switching.
 The build option remains OFF by default; this is not a platform fallback or a
-claim of full wx audio-tool parity. Each increment's evidence is recorded below.
+claim of full wx audio-tool parity. The workspace-command increment connects
+implemented media actions to that same hotkey map and native Audio/Video menus,
+with owned-popup, modal and draft protection. Each increment's evidence is
+recorded below.
 
 The user-authored migration plan distinguishes three levels:
 
@@ -87,7 +90,7 @@ including platform and release obligations, remain unchecked.
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
 | 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
 | 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. The configured main audio panel now uses the existing Skia worker/presenter for waveform/spectrum in opt-in ON builds, through AudioSession's generation-checked immutable payloads; the existing input control still owns timing drafts and capture. | Full audio-tool/settings/multichannel parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
-| 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor-command routing and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/media/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
+| 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor/media-command routing, native Audio/Video menus and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/dynamic-audio/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
 
 ## Detailed gates
 
@@ -136,14 +139,15 @@ Classify failures before changing code:
 | Behavior-preserving build or adapter boundary required to reuse existing code | Integrate in the probe without moving source files, leaking GUI dependencies into core, or changing media semantics. |
 | Cause not yet classified | Compare the existing host/backend and GacUI on equivalent input before assigning ownership; a missing test is not itself a shared-logic bug. |
 
-The Skia backend is not yet wired into the GacUI audio panel. Its wx-free sources
-need reusable build ownership separate from the wx widget option; enabling wx
-just to satisfy the current Skia option is not acceptable. The adapter must also
-respect `ContentWorker`'s borrowed-provider lifetime: stop/join it before source
-retirement, without exposing a raw provider to UI paint or input callbacks.
-These are host-integration tasks, not reasons to duplicate the backend. Preserve
-read-only shared dependencies and `VCPKG_MANIFEST_INSTALL=OFF`; use a separate
-dependency install tree if different Skia package features are needed.
+The Skia backend is now wired into the configured main audio panel in opt-in ON
+builds, with reusable wx-free build ownership and session-bound worker lifetime.
+Implemented media commands now use the shared hotkey authority and native menus,
+with exact display-focus contexts and owned-popup/modal guards. Remaining
+dynamic-audio commands, complete menu navigation and actual-source acceptance
+remain separate gates; preserve that reuse boundary rather than duplicate the
+backend.
+Keep shared dependencies read-only and `VCPKG_MANIFEST_INSTALL=OFF`; use a
+separate dependency install tree if different package features are needed.
 
 ### Build, dependency and runtime boundaries
 
@@ -1510,9 +1514,120 @@ Intermediate failures are retained, not counted as successful acceptance:
 
 Native clipboard is still excluded for its recorded private-station prerequisite,
 not passed or silently retried. Full audio-tool/settings/multichannel parity,
-media hotkeys and popup workflows, the two reported seek defects, IME, physical
+complete media-hotkey and popup parity, the two reported seek defects, IME, physical
 A/V quality and other GPUs/RDP/VM/device recovery remain open. Shared-media bugs
 still belong on `exp`, not this integration worktree.
+
+### Workspace media commands, native menus and focus protection
+
+The workspace now routes implemented media commands through the editor's
+existing single hotkey scan, preserving current profiles and live remapping.
+The exact waveform/video composition selects Audio/Video context; text fields,
+provider combos, buttons and sliders retain native editing/navigation. The new
+native Audio/Video menus expose 23 actions over existing controllers, with live
+enabled/checked state and an execution-time recheck. No provider, decoder,
+playback clock, FFT or shared cache behavior changes in this increment. See
+[command semantics and boundaries](gacui-media-commands.md).
+
+Audio draft audition is deliberately distinct from applied-line audition. Media
+actions do not apply or discard drafts or add document history. Frame-step
+commands use requested-frame authority and are disabled during coordinated
+playback; the video play command toggles waiting and acknowledged playback.
+Only frame steps and viewport pan/zoom accept repeat. Dynamic-end audio
+selection/toggle, karaoke and wx center/scroll commands are not aliased to
+non-equivalent probe actions.
+
+The seven media-command groups are required exactly once, in order:
+
+| Requirement | Exact check |
+| --- | --- |
+| One shared context/Always/Default resolution, unsupported match, live remap and authoritative empty map | `MediaCommandsResolveOneSharedContextAndLiveRemapping` |
+| Native body/timing editing, Ctrl-Space/AltGr, button activation, provider dropdown and volume/seek navigation | `MediaCommandsPreserveTextAndNativeControlFocus` |
+| Exact draft/applied sample ranges, frame boundaries and pixels, repeat rejection, waiting/Playing toggle and unchanged draft/history | `MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce` |
+| Real root/leaf popup input, no-source/loaded state, checked mode and stale-enabled execution recheck | `MediaMenusOpenNativePopupsAndRecheckLiveState` |
+| First owner-window Alt access without prewarming, Escape, retained focus, no shortcut/character leakage | `MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus` |
+| Actual modal and queued completion, invalid timing, asynchronous open/cancel and retained source | `MediaCommandsRejectModalPendingAndOpeningActions` |
+| Popup closure, prior-manager restoration, drained media ownership and revoked callbacks after destruction | `MediaCommandsRestoreManagersAndRevokeDestroyedOwners` |
+
+Acceptance uses pinned GacUI native IO on the existing private-desktop
+supervisor, controlled video pixels, silent worker-owned audio and real shared
+document/history. The supervisor has a 120-second total bound and CTest has
+135 seconds. No global input, desktop switching, interactive clipboard or
+audible fixture is used. Official IO rejects a second Down on a held key, so
+direct repeat-flag checks supplement real native down/up gestures.
+
+Final evidence is under `build-dir/artifacts/gacui-media-commands`, preserving
+`RelWithDebInfo`, Skia audio ON in `build-gacui`, the wx configuration in
+`build-dir`, and `VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-regression-final.log`: both main entries, all twenty current-source
+  GacUI smoke binaries, five core/facade/provider smoke targets and
+  `aegisub_core_link_audit` built successfully. The target list comes from
+  current CMake source declarations, not leftover generated project files.
+- `tests-regression-final.log`: **25/25 selected CTests passed in 49.66
+  seconds**, exit zero. The new media command smoke passed in **3.21 seconds**,
+  including owner Alt input after workspace destruction. Document operations
+  and workspace glyph/history smokes passed in **2.52 / 2.07 seconds**.
+  `gacui_native_clipboard_smoke` remained explicitly excluded, not passed.
+- `test-media-repeat-final.log`: the final media command smoke passed a fixed
+  **three consecutive runs**, **3.18 / 3.16 / 3.18 seconds**, **9.53 seconds**
+  total, with `--repeat until-fail:3`. This is not retry-until-pass; each run
+  requires the same seven exact groups and process exit zero.
+- `wx-validation-summary.json` and `wx-build-and-unit.stdout.log`: wx
+  `Aegisub`, `test-aegisub` and `skia-audio-display-smoke` built. The complete
+  C++ suite ran **2,690 tests / 273 suites: 2,654 passed, 36 existing skips,
+  zero failed**, in **29.741 seconds**. The old WGL/Ganesh smoke separately
+  exited zero, including its diagnostic-capture-disabled assertion. The full
+  chain finished in **61.449 seconds** under a 300-second total deadline.
+- `link-audit-run-final.log`: the final whole-archive binary actually ran and
+  exited zero under a 30-second bound; building it alone is not this evidence.
+- `final-read-only-audit-summary.json`: thirteen generated-graph checks pass;
+  the 188 core, seven CPU-content and eleven app-runtime compilation entries
+  remain host/GPU-free. The new command adapter has one video-surface compile
+  owner. Fresh import checks show no wx DLL imports in main, video probe,
+  CPU-content smoke or media-command smoke. Main and media-command smoke
+  intentionally import Skia; video probe and CPU-content smoke do not.
+  This is not a fresh OFF build, clean dependency install or dynamic-load audit.
+- `main-process/run-a0e7e6bf1128473b9a86d32255d01530`: the actual final main
+  window was found after **257 ms**, reached verified **1000 x 900** and
+  **1200 x 1060** bounds, responded in **0.2578 / 0.089 ms**, and closed with
+  exit zero. Its isolated supervisor completed in **1.833 seconds** under
+  90 seconds, with profile redirection and no global input/desktop switch.
+  This proves lifecycle only, not loaded-media smoothness or physical A/V.
+
+All seven modified/new C++ translation units completed clang-tidy against the
+separate `build-tidy` database, with no new modernize/performance warnings in
+changed code. New C++ files passed clang-format dry checks; existing files were
+formatted only in changed ranges. PowerShell parsing, diff checks and added
+source/document privacy checks passed. Native clipboard/IME and unavailable
+device environments are not silently counted as successful tests.
+
+Failures exposed during the increment remain recorded:
+
+- `test-media-first.log`: the first four groups passed, but first owner Alt
+  access failed. GacUI collects enabled Alt actions before its menu-open event;
+  the menu roots now refresh before native Alt-host collection, while keeping
+  the mouse-open refresh. No mouse prewarming or direct popup-key bypass was
+  added to the test. Root/leaf access keys also avoid an `A` collision, and
+  teardown clears the borrowed root preparation callbacks before controllers.
+- `tests-regression-first.log`: the new fixed 36-unit menu row collapsed the
+  minimum-window grid. The row now uses the skin's intrinsic size;
+  `DocumentWorkspaceStructuralEditsRefreshGridAndLiveMedia` retains its original
+  820 x 840 bounds, positive-size, containment and non-overlap assertions.
+- The same regression run exposed an undersized glyph-test fixture, not stale
+  rendered text. `workspace-pixel-diagnostic.txt` in the owned run records a
+  1328 x 48 surface, an 85 x 48 letterboxed video viewport, 140 initial lit
+  pixels and 14 replacement lit pixels, with unequal images. The fixture now
+  uses the real main window's 1100 x 1040 startup size instead of 1100 x 900.
+  All original lit-pixel thresholds, distinct-image checks, exact Undo/restore
+  checks and workflow cases remain intact; temporary diagnostic code was
+  removed. Minimum-window layout remains independently exercised above.
+
+This establishes only the implemented command/menu slice. Full arrow-menu
+navigation, dynamic audio timing, karaoke, native clipboard/IME, physical A/V
+quality, the two reported real-video seek defects, fresh OFF/clean-dependency
+builds and other GPU/RDP/VM/device-recovery environments remain open. Confirmed
+shared-media defects still belong on `exp`, not this integration worktree.
 
 ### Completion checklist
 

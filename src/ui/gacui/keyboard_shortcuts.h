@@ -53,4 +53,14 @@ enum class KeyboardFocus { Other,
 // Ctrl+Alt is reserved here because the native event cannot distinguish AltGr.
 [[nodiscard]] bool PreserveTextInput(vl::presentation::NativeWindowKeyInfo const& info);
 
+// Media contexts apply only to their displays. Ordinary controls retain their
+// typing/navigation/activation keys even if a Default/Always chord matches.
+[[nodiscard]] bool PreserveControlInput(vl::presentation::controls::GuiWindow& window,
+										vl::presentation::NativeWindowKeyInfo const& info);
+
+// Non-activating native popups can leave focus in their owner. Tooltips and
+// other workspaces are not input owners; closing-but-visible popups still are.
+[[nodiscard]] vl::presentation::controls::GuiPopup *GetOwnedPopup(vl::presentation::controls::GuiWindow& window);
+[[nodiscard]] bool IsFocusedComboPopup(vl::presentation::controls::GuiWindow& window,
+									   vl::presentation::controls::GuiPopup const *popup);
 }

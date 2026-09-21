@@ -92,10 +92,12 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	transport_status->GetBoundsComposition()->SetAlignmentToParent(Margin(350, -1, 12, 82));
 	transport_status->SetVisible(false);
 	this->container.AddChild(transport_status);
-	auto *pane = new GuiBoundsComposition;
-	pane->SetAlignmentToParent(Margin(12, 92, 12, 116));
-	this->container.GetContainerComposition()->AddChild(pane);
-	surface = std::make_unique<CompositedVideoSurface>(window, *pane, this->report_error);
+	auto *pane = new GuiCustomControl(theme::ThemeName::CustomControl);
+	display = pane->GetBoundsComposition();
+	display->SetAlignmentToParent(Margin(12, 92, 12, 116));
+	pane->SetFocusableComposition(display);
+	this->container.AddChild(pane);
+	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
 												 .on_state_changed = [this](auto const& state) {
 			auto opened = opening && !state.opening && state.last_open.opened;
@@ -116,6 +118,12 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 											 },
 											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
+	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		if (args.button == NativeMouseButton::Left) {
+			this->window.GetGraphicsHost()->SetFocus(display);
+			args.handled = true;
+		}
+	});
 	auto listen_button = [this](VideoAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
 	};

@@ -494,7 +494,9 @@ class WorkspaceSmoke {
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the workspace runtime: " + error);
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
-		window->SetClientSize(Size(1100, 900));
+		// Match main's startup viewport for raster assertions. The document-ops
+		// smoke independently checks the existing 820x840 minimum control layout.
+		window->SetClientSize(Size(1100, 1040));
 		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs,
 													  [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); });
 		GetApplication()->DelayExecuteInMainThread([this] {

@@ -75,6 +75,8 @@ class EditorWindow {
 	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
 	std::shared_ptr<agi::BackgroundRunnerFactory> background_runners;
 	std::unique_ptr<KeyboardShortcuts> keyboard;
+	std::function<std::string()> workspace_key_context;
+	std::function<bool(std::string const&, bool)> workspace_command;
 	struct Command {
 		vl::presentation::controls::GuiButton *button;
 		std::function<void()> execute;
@@ -174,6 +176,11 @@ class EditorWindow {
 	// Menu and keyboard actions share this guarded dispatcher. Unknown commands
 	// return false; recognized but disabled commands are consumed without mutation.
 	bool ExecuteCommand(std::string const& name);
+	// Resolve the shared hotkey map once, then delegate commands not owned by
+	// this editor. The workspace unregisters these callbacks before teardown.
+	void SetWorkspaceCommands(std::function<std::string()> key_context,
+							  std::function<bool(std::string const&, bool)> execute);
+	[[nodiscard]] bool CommandsBlocked() const;
 
 	[[nodiscard]] bool HasDraft() const { return draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }

@@ -14,6 +14,8 @@
 
 namespace aegisub::gacui {
 
+class WorkspaceMediaCommands;
+
 // A single native host for the existing document/history and media adapters.
 // The document, loader, GuiWindow and AppRuntime outlive this controller.
 class WorkspaceWindow {
@@ -23,6 +25,7 @@ class WorkspaceWindow {
 	std::unique_ptr<AudioWindow> audio;
 	std::unique_ptr<EditorWindow> editor;
 	std::unique_ptr<PlaybackController> playback;
+	std::unique_ptr<WorkspaceMediaCommands> media_commands;
 	std::vector<agi::signal::Connection> connections;
 
 	void UpdateSubtitles();
@@ -47,6 +50,7 @@ class WorkspaceWindow {
 	[[nodiscard]] VideoWindow& Video() const { return *video; }
 	[[nodiscard]] AudioWindow& Audio() const { return *audio; }
 	[[nodiscard]] PlaybackController& Playback() const { return *playback; }
+	[[nodiscard]] WorkspaceMediaCommands& MediaCommands() const { return *media_commands; }
 };
 
 }
