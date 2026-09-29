@@ -18,6 +18,7 @@
               <CellOption>composeType:MinSize</CellOption>
               <CellOption>composeType:MinSize</CellOption>
               <CellOption>composeType:Percentage percentage:1.0</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
             </att.Rows>
             <att.Columns>
               <CellOption>composeType:Percentage percentage:1.0</CellOption>
@@ -81,6 +82,11 @@
                   </CustomControl>
                 </Cell>
               </Table>
+            </Cell>
+            <Cell Site="row:3 column:0">
+              <CustomControl ref.Name="statusMount">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              </CustomControl>
             </Cell>
           </Table>
         </CustomControl>

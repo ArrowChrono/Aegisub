@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -16,6 +17,7 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui_timer.h"
 #include "video_provider_manager.h"
 
@@ -399,6 +401,7 @@ class WorkflowSmoke {
 	void RowAndEdit();
 	void NativeRange();
 	void Replacement();
+	void UiAlignment();
 	void Shutdown();
 
 	public:
@@ -507,8 +510,13 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 	Require(std::ranges::any_of(result.provider_report.attempts, [&](auto const& attempt) { return attempt.provider_name == name && attempt.outcome == "opened"; }), "Selected provider has no successful real factory attempt");
 	if (audio)
 		Require(Audio().Snapshot().sample_rate == SampleRate && Audio().Snapshot().total_samples == TotalSamples && Audio().Snapshot().decoded_samples == TotalSamples && Audio().Snapshot().storage_kind == "memory" && Audio().UsesSkiaAudio(), "Same-file audio metadata, default RAM cache readiness or configured Skia host differs from contract");
-	else
+	else {
 		Require(Video().Snapshot().width == 320 && Video().Snapshot().height == 180 && Video().Snapshot().frame_count == 50 && Video().Snapshot().summary.timecodes.TimeAtFrame(50) == 2000, "Same-file video metadata differs from contract");
+		auto *video_pane = Video().GetButton(VideoAction::Open)->GetParent();
+		Require(video_pane && VisibleLabel(*video_pane, std::string("Loaded ") + path + " | " + name) &&
+					!VisibleLabel(*video_pane, "Select a provider and open a video."),
+				"Loaded video activity contradicts its accepted source/provider and decoded frame state");
+	}
 }
 void WorkflowSmoke::CheckAudioView() {
 	Audio().Waveform().SetViewport(0, 2000);
@@ -848,6 +856,141 @@ void WorkflowSmoke::Replacement() {
 	Require(errors.empty(), "Real workflow reported an unexpected workspace exception");
 	Pass("RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits");
 }
+void WorkflowSmoke::UiAlignment() {
+	// Keep the pixel/PCM oracle above unchanged. This second document exercises
+	// a representative dialogue workspace, not font-dependent pixel identities.
+	SelectProvider(false, "LsmasNative");
+	Open(false, "replacement.mkv");
+	SelectProvider(true, "LsmasNative");
+	Open(true, "replacement.mkv");
+	std::ofstream fixture("ui1-input.ass", std::ios::binary);
+	fixture << R"([Script Info]
+Title: Main workspace alignment
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.40,Default,Alice,10,10,10,,English: opening line — café
+Dialogue: 1,0:00:00.40,0:00:00.80,Default,葵,12,12,12,,日本語の台詞 / 中文对白
+Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعالم / العربية\NSecond visual line
+)";
+	for (int row = 3; row < 24; ++row)
+		fixture << "Dialogue: 0,0:00:03.00,0:00:04.00,Default,Review,10,10,10,,Row " << row + 1 << ": 中文・日本語 — Review {\\i1}dialogue{\\i0}\n";
+	fixture.close();
+	Require(static_cast<bool>(fixture), "Cannot write the multilingual UI-1 fixture");
+	std::filesystem::copy_file("ui1-input.ass", "ui1-workflow.ass", std::filesystem::copy_options::overwrite_existing);
+	// Finish the earlier replacement scenario through its real Save command,
+	// then exercise Open with an injected file choice, not a model-only load.
+	Click(Editor().GetButton(EditorAction::Save));
+	dialogs->path = "ui1-workflow.ass";
+	Click(Editor().GetButton(EditorAction::Open));
+	queue.Until([&] { return !loader.IsLoading(); });
+	Require(document.RowCount() == 24 && !document.IsModified() && !document.CanUndo() && !Editor().HasDraft(), "UI-1 document setup did not reset editing state");
+	WaitFrame(0);
+	window->SetClientSize(Size(1280, 800));
+	window->ForceCalculateSizeImmediately();
+	CheckAudioView();
+	CheckProvider(false, "LsmasNative", "replacement.mkv");
+	smoke::CaptureWindow(*window, "ui1-reference.bmp");
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Down");
+	WaitFrame(10);
+	Require(document.ActiveRow() == 1 && document.ActiveText() == "日本語の台詞 / 中文对白", "UI-1 native row navigation selected the wrong dialogue");
+	auto original = State().rows;
+	Focus(Editor().GetTextEditor());
+	io->Run(L"!KeyPress:Ctrl+A");
+	io->Run(L"!Type:Edited — 中文 / 日本語 / café");
+	Require(document.ActiveText() == "Edited — 中文 / 日本語 / café" && document.CanUndo() && document.IsModified(), "UI-1 native body input did not enter the shared document history");
+	Focus(Editor().GetStartEditor());
+	io->Run(L"!KeyPress:Ctrl+A");
+	io->Run(L"!Type:0:00:00.480");
+	Focus(Editor().GetEndEditor());
+	io->Run(L"!KeyPress:Ctrl+A");
+	io->Run(L"!Type:0:00:00.920");
+	Require(Editor().HasDraft() && document.ActiveLine()->Start.GetMillisecond() == 400 && document.ActiveLine()->End.GetMillisecond() == 800, "UI-1 time input bypassed timing draft isolation");
+	io->Run(L"!KeyPress:Enter");
+	Require(!Editor().HasDraft() && document.ActiveLine()->Start.GetMillisecond() == 480 && document.ActiveLine()->End.GetMillisecond() == 920, "UI-1 Enter did not commit both time fields");
+	auto edited = State().rows;
+	for (std::size_t row = 0; row < original.size(); ++row)
+		if (row != 1)
+			Require(edited[row] == original[row], "UI-1 editing changed an unrelated dialogue");
+	Focus(Editor().GetTextEditor());
+	io->Run(L"!KeyPress:Ctrl+S");
+	Require(!document.IsModified() && !Editor().HasDraft(), "UI-1 save did not establish a clean document checkpoint");
+	SubtitleDocument saved;
+	saved.Load("ui1-workflow.ass");
+	Require(saved.RowCount() == 24 && saved.ReadOnlyFile()->Events.size() == document.ReadOnlyFile()->Events.size(), "UI-1 saved document lost rows");
+	auto loaded = saved.ReadOnlyFile()->Events.begin();
+	for (auto const& line : document.ReadOnlyFile()->Events) {
+		Require(loaded->GetEntryData() == line.GetEntryData(), "UI-1 save changed dialogue text, timing or metadata");
+		++loaded;
+	}
+	io->Run(L"!KeyPress:Ctrl+Z");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 400 && document.ActiveLine()->End.GetMillisecond() == 800 && document.ActiveText() == edited[1].text && document.IsModified(), "UI-1 Undo did not restore the saved timing transaction");
+	io->Run(L"!KeyPress:Ctrl+Shift+Z");
+	Require(State().rows == edited && !document.IsModified(), "UI-1 Redo did not restore the exact saved checkpoint");
+	PlayLine(true, true);
+	Stop();
+
+	WorkspaceLayout *layout = nullptr;
+	for (vl::vint index = 0; index < window->GetChildrenCount(); ++index)
+		if (auto *candidate = dynamic_cast<WorkspaceLayout *>(window->GetChild(index)))
+			layout = candidate;
+	Require(layout != nullptr, "UI-1 cannot inspect the actual compiled workspace layout");
+	std::ofstream geometry("ui1-layout.tsv");
+	geometry << "capture\tdpi\tregion\tx1\ty1\tx2\ty2\n";
+	auto record = [&](std::string const& name) {
+		window->ForceCalculateSizeImmediately();
+		CheckAudioView();
+		auto native = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto dpi = GetDpiForWindow(native);
+		CheckProvider(false, "LsmasNative", "replacement.mkv");
+		for (auto const& [label, control] : std::array<std::pair<char const *, GuiControl *>, 8>{{{"workspace", layout}, {"toolbar", layout->GetToolbarMount()}, {"status", layout->GetStatusMount()}, {"video", layout->GetVideoMount()}, {"audio", layout->GetAudioMount()}, {"editor", layout->GetEditorMount()}, {"grid", layout->GetGridMount()}, {"body", Editor().GetTextEditor()}}}) {
+			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			geometry << name << '\t' << dpi << '\t' << label << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+		}
+		smoke::CaptureWindow(*window, name + ".bmp");
+	};
+	auto stable = State();
+	for (auto const& size : {Size(1280, 800), Size(1040, 740), Size(1600, 1000)}) {
+		window->SetClientSize(size);
+		record("ui1-" + std::to_string(size.x) + "x" + std::to_string(size.y));
+		Require(State() == stable, "UI-1 resizing modified dialogue, selection, timing or history");
+	}
+	std::ofstream state("ui1-state.txt");
+	state << "rows=24\nactive=2\nstart_ms=480\nend_ms=920\ntext=" << document.ActiveText() << "\nsaved_checkpoint=true\nreal_video=replacement.mkv\nreal_audio=replacement.mkv\nsilent_pcm_audition=true\n";
+	state << "tab_focus=";
+	Focus(Editor().GetStartEditor());
+	io->Run(L"!KeyPress:Tab");
+	Require(window->GetGraphicsHost()->GetFocusedComposition() == Editor().GetEndEditor()->GetFocusableComposition(), "UI-1 Tab did not move from start to end time");
+	io->Run(L"!KeyPress:Shift+Tab");
+	Require(window->GetGraphicsHost()->GetFocusedComposition() == Editor().GetStartEditor()->GetFocusableComposition(), "UI-1 Shift+Tab did not reverse the time-field traversal");
+	for (int step = 0; step < 8; ++step) {
+		auto *focus = window->GetGraphicsHost()->GetFocusedComposition();
+		char const *name = focus == Editor().GetStartEditor()->GetFocusableComposition() ? "start" : focus == Editor().GetEndEditor()->GetFocusableComposition() ? "end"
+																								 : focus == Editor().GetTextEditor()->GetFocusableComposition()  ? "body"
+																								 : focus == Editor().GetGrid()->GetFocusableComposition()        ? "grid"
+																																								 : "other";
+		state << (step ? "," : "") << name;
+		if (std::string_view(name) == "other" && focus && focus->GetRelatedControl()) {
+			auto text = vl::wtou8(focus->GetRelatedControl()->GetText());
+			state << '[' << reinterpret_cast<char const *>(text.Buffer()) << ']';
+		}
+		io->Run(L"!KeyPress:Tab");
+	}
+	state << '\n';
+	Focus(Editor().GetTextEditor());
+	auto body = Editor().GetTextEditor()->GetText();
+	io->Run(L"!KeyPress:Tab");
+	Require(window->GetGraphicsHost()->GetFocusedComposition() != Editor().GetTextEditor()->GetFocusableComposition() && Editor().GetTextEditor()->GetText() == body && State().rows == edited && !document.IsModified(), "UI-1 body Tab was trapped or inserted subtitle content instead of navigating");
+	Require(static_cast<bool>(geometry) && static_cast<bool>(state) && errors.empty(), "UI-1 artifacts failed or the workspace reported errors");
+	window->SetClientSize(Size(1400, 1040));
+	Pass("RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize");
+}
 void WorkflowSmoke::Shutdown() {
 	auto before = State();
 	auto error_count = errors.size();
@@ -937,6 +1080,8 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c
 			NativeRange();
 			phase = "real replacement/failure/cancel";
 			Replacement();
+			phase = "UI-1 multilingual dialogue and layout";
+			UiAlignment();
 			phase = "real pending callback shutdown";
 			Shutdown();
 			completed = true;

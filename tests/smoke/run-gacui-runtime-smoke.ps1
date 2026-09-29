@@ -201,6 +201,7 @@ try {
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
         'PASS WorkspaceNativeSplittersResizeIndependentRegions',
+        'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
         'PASS WorkspaceDisplayModesPreserveDocumentDraftAndVideo',
@@ -226,6 +227,7 @@ try {
         'PASS RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels',
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',
+        'PASS RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize',
         'PASS RealWorkflowShutdownRevokesQueuedRealMediaCallbacks',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-seek') { @(

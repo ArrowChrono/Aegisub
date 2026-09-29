@@ -67,6 +67,7 @@ struct DisplayedVideoFrame {
 struct EditorMounts {
 	vl::presentation::controls::GuiControl *grid = nullptr;
 	vl::presentation::controls::GuiControl *toolbar = nullptr;
+	vl::presentation::controls::GuiControl *status = nullptr;
 };
 
 // A single-window editor adapter. The native window owns its controls; the
@@ -205,6 +206,8 @@ class EditorWindow {
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
+	[[nodiscard]] vl::presentation::controls::GuiLabel *GetStatusLabel() const { return status; }
+	[[nodiscard]] vl::presentation::controls::GuiLabel *GetSummaryLabel() const { return summary; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRowsMenuButton() const { return rows_menu; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetSortButton(SubtitleSortKey key, bool selected_only) const {
 		return sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key));

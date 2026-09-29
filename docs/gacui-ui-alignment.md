@@ -1,0 +1,182 @@
+# Main workspace UI alignment (UI-1)
+
+UI-1 is **in progress**, not a full wx screen/interaction parity sign-off. This
+increment fixes observed main-workspace differences and adds a repeatable
+private-desktop review. It does not add more optional application tools.
+
+## Isolation contract
+
+Run the commands below from the repository root. Both supervisors launch their
+owned process on a newly created Windows desktop which is **never switched to
+the input desktop**. Profiles, copied documents and outputs belong to the run's
+artifact directory. There is no global mouse/keyboard injection or clipboard
+access. GacUI's owned-window IO checks the desktop identity before every command;
+an unavailable private desktop fails the run rather than falling back to the
+user's desktop. The real-media audio sink reads decoded PCM without producing
+audible output.
+
+The GacUI supervisor has a finite process-tree timeout. The wx reference capture
+has a 65-second startup deadline, a bounded capture phase and a 90-second outer
+deadline. A capture/readiness failure is retained as a failure, not retried until
+it looks successful. Neither a blank bitmap nor a created HWND establishes
+visual acceptance.
+
+## Paired operation inventory
+
+| Operation / region | wx baseline | GacUI behavior and evidence | Remaining difference |
+| --- | --- | --- | --- |
+| Main workspace | Video at left, audio above dialogue editing, full-width grid below (`frame_main.cpp`, `audio_box.cpp`). Embedded video has sizer proportion 0 and source/zoom-derived min/max size; editing tools take surplus width | Compiled workspace mounts; native independent main/audio/video splitter drags; both-direction extreme clamps; minimum/startup-size containment. Retaining video width while the editor grows follows the same broad intent | GacUI's initial 400-logical-pixel preview width is not wx's source/zoom-derived size. Numeric proportions and minimums still need paired AV review; wx grid's 40-DIP minimum is not copied onto the taller GacUI grid |
+| Window resize | Native wx frame/sizers and edit/grid splitter | GacUI 1280×800, 1040×740 and 1600×1000 logical size requests, with actual region/DPI TSV and rendered BMPs; unchanged document/selection/history checks | Only the environment's current DPI is measured; other monitor DPI and tiny windows below the supported minimum remain unaccepted |
+| Status placement | Four-field status bar outside the split panes | Activity plus document/selection summary now use a dedicated bottom mount, outside the grid and all three splitters; minimum-size text containment checked | The two-field GacUI content is not all four wx status fields |
+| Main toolbar | Primarily icon commands; optional subtitle-command toolbar | Toolbar width is measured from themed content, not copied from standalone absolute coordinates. Idle Cancel load is hidden; it reappears for an actual load. Tools uses the text-bearing menu theme, rather than the icon-only dropdown theme. The supported narrow viewport no longer gives Tools a lone second row | Icon vocabulary, complete command inventory and configurable wx toolbar parity are not claimed |
+| Tab / Shift+Tab | Both wx body editors navigate focus; the STC implementation explicitly calls `Navigate` for Tab | Body and time fields disable GacUI's default literal-tab acceptance. Owned native IO checks Start → End, reverse traversal, and leaving Body without changing content. The run records actual target labels | Full application-wide accessibility/focus review, menus, all media controls and IME candidates remain open |
+| Row selection | Subtitle grid selection and active-line seek | Native Down selects the second multilingual dialogue; the existing real-media workflow also checks Up/Down selection revisions and actual new decoded/overlaid frames | A corresponding automated wx editing sequence is not supplied by the passive reference-capture helper |
+| Body and time editing | wx dialogue body and time controls | Owned native Unicode typing changes the shared document live; time fields stay staged until Enter commits both. All other dialogue rows remain exactly unchanged | Style, actor, margins, layer, duration and the complete wx edit-box presentation are not implemented by this increment |
+| Save / Undo / Redo | wx document commands | Native Ctrl+S, Ctrl+Z and Ctrl+Shift+Z; reload compares every saved ASS dialogue entry including metadata, timing and Unicode text, and checks the saved checkpoint's dirty state | This does not close the separately documented core fast-amend checkpoint issue |
+| Audition | wx real audio player | The selected edited range goes through the real provider and silent PCM-reading sink; sample range and values are checked, then playback stops | No physical device, lip-sync, latency or audible acceptance |
+
+The wx columns combine source-level contracts with the separately captured wx
+reference where available. Do not turn a passive wx screenshot into evidence
+that wx selection, typing, save or undo were automated in this run.
+
+Normal loaded video activity now identifies the accepted filename and actual
+provider instead of displaying the empty-state "Select a provider and open a
+video" instruction beside a decoded frame. Opening/progress, subtitle errors,
+decode/open errors, cancellation and warnings keep their higher priority. The
+real-media scenario checks this label specifically inside the video pane after
+provider opens and before each UI-1 image; an audio label or frame counter alone
+cannot satisfy that check.
+
+## Representative scenario and artifacts
+
+The existing `gacui_media_workflow_smoke` keeps its earlier exact video/PCM oracles.
+After source replacement/failure/cancellation checks, its UI-1 phase reopens the
+accepted real media and opens a separate 24-row ASS. That document contains
+English/accents, Chinese/Japanese, Arabic, multiple actors/layers/margins, ASS
+override tags and a line-break escape. The first three timed dialogues overlap
+the media interval; the remaining rows also exercise a scrolling grid.
+
+The media are the repository-owned `replacement.mkv` fixture: an actual FFV1
+video stream and FLAC audio stream, decoded through the normal providers. Their
+short deterministic content makes reproduction practical; it is not a claim of
+long-form or physical A/V acceptance.
+
+Each passing GacUI run produces:
+
+- `ui1-input.ass`: unchanged baseline for both hosts.
+- `ui1-workflow.ass`: the saved native-input edit, reloaded and compared exactly.
+- `ui1-reference.bmp`: the original first-row state before editing.
+- `ui1-1280x800.bmp`, `ui1-1040x740.bmp`, `ui1-1600x1000.bmp`: post-edit full-window
+  compositions, captured from the owned Direct2D target **before Present**. The
+  observer draws nothing and does not read the active desktop or rely on a
+  discard-swapchain's post-Present contents.
+- `ui1-layout.tsv`: actual logical region bounds and observed HWND DPI, not an
+  assumed scale factor.
+- `ui1-state.txt`: saved text/time/history state and observed Tab traversal.
+- `media-workflow-result.txt`, stdout/stderr and `supervisor.json`: exact process
+  assertion order, timeout and desktop-isolation result.
+
+The wx helper copies the same input ASS/media, stages its executable and decoder
+runtime inside its own artifact directory, and retains input/executable/decoder
+hashes. It produces `reference.json`, per-size owned-window metadata and passive
+client-area BMPs. Its size requests currently refer to **native outer window
+bounds**, unlike GacUI's logical size requests; actual captured dimensions are
+recorded and the images must not be treated as identical-DPI pixel diffs. Missing
+decoder runtimes fail preflight rather than opening a prompt on another desktop.
+Startup failures retain owned-window diagnostics before process disposal.
+The optional `-SubtitlesOnly` mode explicitly records a narrower reference and
+does not open the media; it never substitutes for a failed full-AV capture.
+
+## Reproduce
+
+Use the CMake/CTest installation associated with the existing build trees. Keep
+their existing configuration; these examples use RelWithDebInfo/x64.
+
+```powershell
+cmake --build build-gacui --config RelWithDebInfo --parallel --target `
+  AegisubGac gacui-workspace-smoke gacui-media-workflow-smoke `
+  gacui-editor-smoke gacui-timing-smoke gacui-hotkey-smoke
+ctest --test-dir build-gacui -C RelWithDebInfo --output-on-failure `
+  -R '^(gacui_workspace_smoke|gacui_media_workflow_smoke|gacui_timing_smoke|gacui_editor_smoke|gacui_hotkey_smoke)$'
+
+pwsh -NoProfile -File tests/smoke/run-gacui-runtime-smoke.ps1 `
+  -Executable build-gacui/RelWithDebInfo/gacui-media-workflow-smoke.exe `
+  -Suite media-workflow -FixtureDirectory tests/fixtures/media-workflow `
+  -ArtifactsRoot build-gacui/artifacts/ui1 -TimeoutSeconds 120
+```
+
+Use the **fresh run directory printed by that command**, not an older saved
+fixture, as `FixtureDirectory` for the wx reference. Build the wx executable too;
+building `test-aegisub` alone does not update `Aegisub.exe`.
+
+```powershell
+cmake --build build-dir --config RelWithDebInfo --target Aegisub --parallel
+pwsh -NoProfile -File tests/smoke/capture-ui1-wx-reference.ps1 `
+  -Executable build-dir/RelWithDebInfo/Aegisub.exe `
+  -DecoderRuntimeDirectory build-gacui/RelWithDebInfo/runtimes `
+  -FixtureDirectory <fresh-repository-relative-gacui-run-directory> `
+  -Artifacts build-gacui/artifacts/ui1-wx
+```
+
+Retain failed runs alongside final evidence. Review the actual BMPs, not only
+the assertion report. Multi-monitor DPI, physical presentation, native clipboard,
+IME candidate positioning and an equivalent wx native editing sequence remain
+explicit acceptance work; a green process suite does not close UI-1 by itself.
+
+## Current wx reference blocker
+
+The 2026-09-29 attempt did **not** obtain an accepted paired wx AV capture. The
+first attempt lacked decoder runtimes; the supervisor now stages those without
+changing the original build directory. A subsequent current-source wx build
+still failed its bounded startup deadline. The retained diagnostic image shows
+the multilingual editor/grid, but no accepted video frame, and no ready marker.
+It is a failure artifact, not the wx half of a completed comparison.
+
+A single bounded CDB attach to an owned private-desktop process placed the GUI
+thread in bootstrap-error notification: `ShowGuiWxBootstrapUiError` →
+`WxMessageBoxNotificationSink::Show` → synchronous dispatch → shutdown fallback
+→ worker join. A second thread was waiting for the dispatch executor mutex.
+This narrows the observed wait to startup error handling; the last GL-upload
+log line alone must not be described as proof of a GPU/driver hang. The original
+bootstrap exception message and a complete root-cause repair remain unverified.
+The debugger detached and the owner disposed the test process. No wx production
+or shared dispatch code was changed as part of this UI alignment increment.
+
+A separate bounded `-SubtitlesOnly` reference succeeded at all three requested
+sizes with the same 24-row ASS. It provides actual wx toolbar, detailed dialogue
+controls, grid and bottom-status images, but no AV panes or automated editing
+sequence. These are inventory/contrast evidence, not visual parity. The wx image
+also has missing-glyph boxes for some CJK text; font environment parity must be
+checked before assigning that difference to either host's rendering.
+
+## Fresh validation (2026-09-29–30, RelWithDebInfo/x64)
+
+- Built `AegisubGac` and all 21 executables used by the selected GacUI CTests in
+  `build-gacui`. The final serial selection passed **22/22**; the native clipboard
+  suite was deliberately not run. Final logs after the loaded-video activity
+  correction: `build-gacui/ui1-video-status-build.log` and
+  `build-gacui/ui1-video-status-tests.log`.
+- Rebuilt `gtest-run` in `build-dir`, ran its standard data-setup fixture, then
+  launched the full runner on a private desktop with a 180-second total bound:
+  **2825 tests / 282 suites, 2789 passed, 36 conditional skips, zero failures**.
+  This is the same full runner used by `test-aegisub`; the custom target itself
+  was not invoked, to keep any native test initialization off the input desktop.
+  Fresh XML: `build-dir/tests-runtime/ui1-full-results.xml`; isolation/exit
+  metadata: `build-dir/ui1-unit-desktop.json`.
+- Changed C++ lines and the new capture header were formatted. All five changed
+  `.cpp` files were checked with the separate `build-tidy` compilation database,
+  after regenerating its Workspace resource. No new own-source modernize or
+  performance diagnostics were found; existing header/style warnings are not
+  represented as a clean whole-repository analysis.
+- Final GacUI artifact:
+  `build-gacui/artifacts/gacui-media-workflow-9cc11357c04442a2932f2e671cec512b`.
+  The toolbar is 40 logical pixels high at all three sizes; actual Tab traversal
+  is Start, End, start-frame snap, end-frame snap, Body, Grid, New, Open.
+- Successful **subtitles-only** wx reference:
+  `build-gacui/artifacts/ui1-wx/ui1-wx-reference-e6b637abb69e413189f6db860443083d`.
+  Failed current-build AV reference:
+  `build-gacui/artifacts/ui1-wx/ui1-wx-reference-bb4ff46f2f404f1eb9bc9a39da89baac`.
+  Bounded native diagnostic:
+  `build-gacui/artifacts/ui1-wx/debug-c7e36ca681cd4879b374ed031670beff`.
+
+The green GacUI/full-unit results and the failed wx AV gate are separate facts.

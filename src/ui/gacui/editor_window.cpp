@@ -158,7 +158,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
 			button->SetVisible(false);
 	}
-	rows_menu = new GuiToolstripButton(theme::ThemeName::ToolstripDropdownButton);
+	rows_menu = new GuiToolstripButton(theme::ThemeName::MenuBarButton);
 	rows_menu->SetText(L"Tools");
 	rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
 	this->container.AddChild(rows_menu);
@@ -214,6 +214,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	this->container.AddChild(summary);
 	editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
 	editor->SetEditMode(GuiDocumentEditMode::Editable);
+	// Both wx body editors navigate between controls on Tab. GacUI's text
+	// controls accept literal tabs by default, even in a single-line time field.
+	editor->SetAcceptTabInput(false);
 	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
 	this->container.AddChild(editor);
@@ -224,6 +227,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		label->GetBoundsComposition()->SetAlignmentToParent(Margin(x, -1, -1, 214));
 		this->container.AddChild(label);
 		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
+		control->SetAcceptTabInput(false);
 		control->GetBoundsComposition()->SetAlignmentToParent(Margin(x + 46, -1, -1, 212));
 		control->GetBoundsComposition()->SetPreferredMinSize(Size(150, 28));
 		this->container.AddChild(control);
@@ -314,12 +318,26 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array<GuiLabel *, 2> const& time_labels) {
 	// Reuse the controls, event bindings and shared document. Only their visual
 	// parents change, before keyboard routing or editor selection is initialized.
-	int const status_row = mounts.toolbar ? 0 : 1;
-	auto *grid_table = MakeEditorTable(mounts.grid->GetContainerComposition(), status_row + 3, 1);
-	grid_table->SetRowOption(status_row + 1, GuiCellOption::PercentageOption(1));
-	MoveEditorControl(status, AddEditorCell(grid_table, status_row, 0));
-	MoveEditorControl(grid, AddEditorCell(grid_table, status_row + 1, 0));
-	MoveEditorControl(summary, AddEditorCell(grid_table, status_row + 2, 0));
+	int const grid_row = mounts.toolbar ? 0 : 1;
+	auto *grid_table = MakeEditorTable(mounts.grid->GetContainerComposition(), grid_row + (mounts.status ? 1 : 3), 1);
+
+	if (mounts.status) {
+		grid_table->SetRowOption(grid_row, GuiCellOption::PercentageOption(1));
+		MoveEditorControl(grid, AddEditorCell(grid_table, grid_row, 0));
+		auto *status_table = MakeEditorTable(mounts.status->GetContainerComposition(), 1, 2);
+		status_table->SetColumnOption(1, GuiCellOption::MinSizeOption());
+		status->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		if (auto *label = dynamic_cast<vl::presentation::elements::GuiSolidLabelElement *>(status->TypedControlTemplateObject(true)->GetOwnedElement().Obj()))
+			label->SetEllipse(true);
+		MoveEditorControl(status, AddEditorCell(status_table, 0, 0));
+		MoveEditorControl(summary, AddEditorCell(status_table, 0, 1));
+	}
+	else {
+		grid_table->SetRowOption(grid_row + 1, GuiCellOption::PercentageOption(1));
+		MoveEditorControl(status, AddEditorCell(grid_table, grid_row, 0));
+		MoveEditorControl(grid, AddEditorCell(grid_table, grid_row + 1, 0));
+		MoveEditorControl(summary, AddEditorCell(grid_table, grid_row + 2, 0));
+	}
 
 	auto *toolbar = new GuiFlowComposition;
 	toolbar->SetAlignmentToParent(Margin(6, 4, 6, 4));
@@ -335,9 +353,15 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 						EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete, EditorAction::Rows}) {
 		auto *button = GetButton(action);
 		auto *item = new GuiFlowItemComposition;
-		item->SetPreferredMinSize(Size(button->GetBoundsComposition()->GetExpectedBounds().Width(), 32));
+		// The standalone editor's absolute widths are not toolbar minima. Let
+		// the actual themed text measure the width instead of reserving that
+		// older geometry and wrapping a single command at a supported size.
+		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+		item->SetPreferredMinSize(Size(0, 32));
 		toolbar->AddChild(item);
 		MoveEditorControl(button, item);
+		if (action == EditorAction::CancelLoad)
+			Listen(button->VisibleChanged, [button, item](auto *, auto&) { item->SetVisible(button->GetVisible()); });
 	}
 
 	// Keep each command pair on its own row: the former 700+ px absolute row
@@ -422,6 +446,7 @@ void EditorWindow::RefreshState() {
 	GetButton(EditorAction::Undo)->SetEnabled(!loading && document.CanUndo());
 	GetButton(EditorAction::Redo)->SetEnabled(!loading && document.CanRedo());
 	GetButton(EditorAction::CancelLoad)->SetEnabled(loading && !cancel_requested);
+	GetButton(EditorAction::CancelLoad)->SetVisible(loading);
 	grid->SetEnabled(!loading && !invalid_timing);
 	editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);

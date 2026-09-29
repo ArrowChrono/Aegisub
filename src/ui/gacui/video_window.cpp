@@ -292,6 +292,8 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 		message = "Open cancelled; previous video retained";
 	else if (!state.last_open.warning.empty())
 		message = state.last_open.warning;
+	else if (state.loaded)
+		message = "Loaded " + agi::fs::PathToString(state.path.filename()) + " | " + state.selected_provider;
 	else
 		message = compact_layout ? "Select a provider and open a video." : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
 	activity->SetText(ToGac(message));

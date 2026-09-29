@@ -77,6 +77,40 @@ integration, not a claim that a new visual redesign was implemented in this run.
 | UI-4 | Reassess probe closure, then remaining migration | Signed-off retained workflow checklist and a separate backlog for styles, ordinary tool dialogs, export, Automation/script UI, preferences, accessibility, packaging and platform backends |
 
 Karaoke remains explicitly deferred from the current dialogue-timing scope.
+
+### UI-1 first alignment increment (2026-09-29–30)
+
+The [main-workspace alignment inventory](gacui-ui-alignment.md) now records the
+wx/GacUI operation comparison and repeatable, strictly private-desktop review.
+The GacUI status/activity and selection summary use a dedicated bottom row
+outside the splitters. Body and time fields navigate on Tab/Shift+Tab rather than
+accepting literal tabs; the supported narrow toolbar no longer leaves an
+unlabelled Tools dropdown alone on a second row. The existing real-media process
+scenario now includes a 24-row multilingual ASS, native text/time editing,
+save/reload/undo/redo, exact unchanged-row checks, silent real-PCM audition and
+whole-window pre-Present capture/layout artifacts at three sizes. Loaded video
+activity identifies its accepted filename/provider rather than showing an
+empty-state prompt beside decoded frames; the video-pane label is checked before
+the captures without hiding higher-priority progress/error/warning messages.
+
+This is **not UI-1 closure**. Only the current 120-DPI environment is measured.
+The separately launched full-AV wx reference failed bounded startup even after its
+current executable and decoder runtimes were staged: the retained native stack
+places the wait in bootstrap-error dispatch/join handling, not an established
+GPU-driver stall. A narrower subtitles-only wx reference did capture the same
+multilingual ASS at three sizes; it is useful contrast, not AV parity. A successful
+same-scenario wx AV reference, equivalent wx native
+editing/focus evidence and other supported DPI/physical presentation acceptance
+remain open. All automation stays off the active input desktop; there is no
+fallback to global mouse/keyboard or clipboard input.
+
+Fresh RelWithDebInfo/x64 validation passed all **22/22** selected non-native-
+clipboard GacUI CTests and the complete C++ runner (**2825 tests, 2789 passed,
+36 conditional skips**), with the C++ runner also isolated on a private desktop.
+The alignment document records exact targets, current artifacts, formatter/tidy
+scope, failures and remaining acceptance gates; these results do not replace the
+failed wx AV comparison.
+
 Automation and other new wx features arriving from `exp` are not counted as
 GacUI UI capabilities until their host routing and actual interfaces are wired.
 A feature percentage based on test counts or checked boxes would be misleading:

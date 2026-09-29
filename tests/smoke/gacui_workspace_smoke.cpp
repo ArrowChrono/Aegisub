@@ -320,6 +320,7 @@ class WorkspaceSmoke {
 				describe("audio_mount", layout->GetAudioMount()->GetBoundsComposition());
 				describe("editor_mount", layout->GetEditorMount()->GetBoundsComposition());
 				describe("grid_mount", layout->GetGridMount()->GetBoundsComposition());
+				describe("status_mount", layout->GetStatusMount()->GetBoundsComposition());
 				describe("layout_table", layout->GetLayoutTable());
 				describe("work_table", layout->GetWorkTable());
 				describe("media_table", layout->GetMediaTable());
@@ -471,6 +472,8 @@ class WorkspaceSmoke {
 		auto bounds = WorkspaceGeometry();
 		auto upper = layout->GetMediaTable()->GetGlobalBounds();
 		auto work = layout->GetWorkTable()->GetGlobalBounds();
+		auto status = layout->GetStatusMount()->GetBoundsComposition()->GetGlobalBounds();
+		auto outer = layout->GetLayoutTable()->GetGlobalBounds();
 		Require(workspace->IsVideoVisible() == video && workspace->IsAudioVisible() == audio &&
 					layout->GetVideoMount()->GetVisible() == video && layout->GetAudioMount()->GetVisible() == audio,
 				"Display mode disagrees with the actual media mounts");
@@ -479,6 +482,8 @@ class WorkspaceSmoke {
 				"Subtitle grid is not a separate full-width region below the media/editor area");
 		Require(bounds[2].x2 == upper.x2 && bounds[2].y2 == upper.y2,
 				"The subtitle editor does not fill the lower right region");
+		Require(status.Width() == work.Width() && status.x1 == work.x1 && status.y1 >= work.y2 && status.y2 == outer.y2,
+				"The status bar is not fixed below the main media/grid splitter");
 		if (video) {
 			Require(bounds[0].Width() > 0 && bounds[0].Height() > 0 && bounds[0].x1 == upper.x1 &&
 						bounds[0].y1 == upper.y1 && bounds[0].y2 == upper.y2 && bounds[2].x1 >= bounds[0].x2,
@@ -517,17 +522,18 @@ class WorkspaceSmoke {
 		}
 		Require(layout != nullptr, "The actual workspace did not instantiate its compiled XML layout");
 		auto *table = layout->GetLayoutTable();
-		Require(table != nullptr && table->GetRows() == 3 && table->GetColumns() == 1,
-				"The compiled workspace lost its menu, toolbar and work regions");
+		Require(table != nullptr && table->GetRows() == 4 && table->GetColumns() == 1,
+				"The compiled workspace lost its menu, toolbar, work or status region");
 		Require(table->GetRowOption(0).composeType == GuiCellOption::MinSize &&
 					table->GetRowOption(1).composeType == GuiCellOption::MinSize && table->GetRowOption(2).composeType == GuiCellOption::Percentage &&
+					table->GetRowOption(3).composeType == GuiCellOption::MinSize &&
 					layout->GetWorkTable()->GetRows() == 2 && layout->GetMediaTable()->GetColumns() == 2 && layout->GetAudioTable()->GetRows() == 2,
 				"Compiled workspace did not preserve its independently sized nested regions");
-		std::array<GuiControl *, 6> mounts{layout->GetMenuMount(), layout->GetToolbarMount(), layout->GetVideoMount(),
-										   layout->GetAudioMount(), layout->GetEditorMount(), layout->GetGridMount()};
-		std::array<GuiControl *, 6> controls{workspace->MediaCommands().GetMenuButton(false), workspace->Editor().GetButton(EditorAction::Open),
+		std::array<GuiControl *, 7> mounts{layout->GetMenuMount(), layout->GetToolbarMount(), layout->GetVideoMount(),
+										   layout->GetAudioMount(), layout->GetEditorMount(), layout->GetGridMount(), layout->GetStatusMount()};
+		std::array<GuiControl *, 7> controls{workspace->MediaCommands().GetMenuButton(false), workspace->Editor().GetButton(EditorAction::Open),
 											 workspace->Video().GetButton(VideoAction::Open), workspace->Audio().GetButton(aegisub::gacui::AudioAction::Open),
-											 workspace->Editor().GetTextEditor(), workspace->Editor().GetGrid()};
+											 workspace->Editor().GetTextEditor(), workspace->Editor().GetGrid(), workspace->Editor().GetStatusLabel()};
 		for (std::size_t row = 0; row < mounts.size(); ++row) {
 			Require(mounts[row] != nullptr, "A named compiled workspace mount is missing");
 			for (std::size_t previous = 0; previous < row; ++previous) {
@@ -539,6 +545,10 @@ class WorkspaceSmoke {
 			}
 			Require(owner == mounts[row], "An existing workspace controller bypassed its named XML mount");
 		}
+		auto *summary_owner = static_cast<GuiControl *>(workspace->Editor().GetSummaryLabel());
+		while (summary_owner && summary_owner != mounts[6])
+			summary_owner = summary_owner->GetParent();
+		Require(summary_owner == mounts[6], "The status summary escaped the bottom status mount");
 		CheckDisplayGeometry(false, false);
 		subtitle_only_height = layout->GetWorkTable()->GetRowOption(0).absolute;
 		workspace->SetDisplayMode(true, true);
@@ -558,6 +568,30 @@ class WorkspaceSmoke {
 					workspace->Editor().GetTextEditor() == controls[4] && workspace->Editor().GetGrid() == controls[5],
 				"Resizing the compiled layout recreated controls or failed to restore the original geometry");
 		Pass("WorkspaceCompiledXmlPreservesNamedMountsAndGeometry");
+	}
+
+	void MinimumWindowStatus() {
+		workspace->SetDisplayMode(true, true);
+		for (auto size : {Size(1280, 800), Size(1040, 740)}) {
+			window->SetClientSize(size);
+			CheckDisplayGeometry(true, true);
+			Require(window->GetClientSize() == size, "The status bar increased the supported window minimum size");
+			auto open = workspace->Editor().GetButton(EditorAction::Open)->GetBoundsComposition()->GetGlobalBounds();
+			auto tools = workspace->Editor().GetButton(EditorAction::Rows)->GetBoundsComposition()->GetGlobalBounds();
+			auto toolbar = layout->GetToolbarMount()->GetBoundsComposition()->GetGlobalBounds();
+			Require(!workspace->Editor().GetButton(EditorAction::CancelLoad)->GetVisible() && tools.y1 == open.y1 && tools.x2 <= toolbar.x2,
+					"Idle toolbar commands overflowed into an isolated second row at the supported minimum width");
+			auto bar = layout->GetStatusMount()->GetBoundsComposition()->GetGlobalBounds();
+			auto activity = workspace->Editor().GetStatusLabel()->GetBoundsComposition()->GetGlobalBounds();
+			auto summary = workspace->Editor().GetSummaryLabel()->GetBoundsComposition()->GetGlobalBounds();
+			Require(activity.x1 >= bar.x1 && activity.x2 <= summary.x1 && summary.x2 <= bar.x2 &&
+						activity.y1 >= bar.y1 && activity.y2 <= bar.y2 && summary.y1 >= bar.y1 && summary.y2 <= bar.y2,
+					"The bottom status text overlaps or escapes its supported client width");
+		}
+		window->SetClientSize(Size(1100, 1040));
+		workspace->SetDisplayMode(false, false);
+		CheckDisplayGeometry(false, false);
+		Pass("WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes");
 	}
 
 	void Drag(GuiGraphicsComposition *splitter, vl::vint dx, vl::vint dy) {
@@ -620,6 +654,10 @@ class WorkspaceSmoke {
 		auto minimum = WorkspaceGeometry();
 		Require(minimum[0].Height() >= 320 && minimum[1].Height() >= 180 && minimum[2].Height() >= 200,
 				"Extreme upper/grid dragging collapsed a media or subtitle-editing pane");
+		Drag(layout->GetVideoSplitter(), 10000, 0);
+		Require(WorkspaceGeometry()[2].Width() >= 620, "Extreme video dragging collapsed the editor/audio column");
+		Drag(layout->GetVideoSplitter(), -10000, 0);
+		Require(WorkspaceGeometry()[0].Width() >= 360, "Extreme video dragging collapsed the video pane");
 		window->SetClientSize(Size(1100, 1040));
 		window->ForceCalculateSizeImmediately();
 		Drag(layout->GetMainSplitter(), 0, main_height - layout->GetWorkTable()->GetRowOption(0).absolute);
@@ -1035,6 +1073,7 @@ class WorkspaceSmoke {
 				window->ForceCalculateSizeImmediately();
 				CompiledWorkspaceLayout();
 				IndependentNativeSplitters();
+				MinimumWindowStatus();
 				OpenCombinedDocuments();
 				AudioMountEvent();
 				DisplayModesPreserveWorkspace();

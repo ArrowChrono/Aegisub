@@ -33,6 +33,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetAudioMount() const { return audioMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetEditorMount() const { return editorMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetGridMount() const { return gridMount; }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetStatusMount() const { return statusMount; }
 	[[nodiscard]] vl::presentation::compositions::GuiTableComposition *GetLayoutTable() const { return table; }
 	[[nodiscard]] vl::presentation::compositions::GuiTableComposition *GetWorkTable() const { return workTable; }
 	[[nodiscard]] vl::presentation::compositions::GuiTableComposition *GetMediaTable() const { return mediaTable; }
