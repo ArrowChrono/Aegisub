@@ -92,7 +92,15 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	audio->SetStateChangedCallback([this] { RefreshMediaVisibility(); });
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
-	video->SetOpenedCallback([this] { RefreshAudioMarkers(); SeekActiveLine(); });
+	video->SetOpenedCallback([this] {
+		RefreshAudioMarkers();
+		SeekActiveLine();
+		auto const& state = video->Snapshot();
+		auto plan = video_session_ops::PlanPostOpen(state.summary,
+													OPT_GET("Video/Open Audio")->GetBool(), audio->Snapshot().path, state.path);
+		if (plan.auto_load_linked_audio)
+			audio->Open(state.path, OPT_GET("Audio/Provider")->GetString());
+	});
 	RefreshAudioMarkers();
 	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
 		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));

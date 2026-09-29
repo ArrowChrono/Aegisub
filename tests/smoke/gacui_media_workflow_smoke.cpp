@@ -309,7 +309,12 @@ class ManualTimers final : public UiTimerHost {
 class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
 	public:
 	agi::fs::path path;
-	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override { return path; }
+	int audio_file_requests = 0;
+	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const& request) override {
+		if (request.option_name == "Path/Last/Audio")
+			++audio_file_requests;
+		return path;
+	}
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected workflow multiple-file chooser"); }
 	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override { throw std::runtime_error("Unexpected workflow save chooser"); }
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected workflow directory chooser"); }
@@ -454,7 +459,11 @@ void WorkflowSmoke::SelectProvider(bool audio, std::string const& name) {
 		++index;
 	}
 	Require(selected >= 1, "Required real provider is not registered: " + name);
-	auto *combo = audio ? Audio().GetProviderChoice() : Video().GetProviderChoice();
+	if (!audio) {
+		OPT_SET("Video/Provider")->SetString(name);
+		return;
+	}
+	auto *combo = Audio().GetProviderChoice();
 	Click(combo);
 	Require(combo->GetSubMenuOpening(), "Provider combo did not open through native input");
 	io->Run(L"!KeyPress:Home");
@@ -633,12 +642,32 @@ void WorkflowSmoke::Advance(int milliseconds, int frame, bool replacement) {
 }
 void WorkflowSmoke::SameFile() {
 	MakeHost();
+	workspace->SetDisplayMode(true, false);
+	Require(!Audio().Snapshot().loaded && !workspace->IsAudioVisible(), "Automatic audio scenario must start without an audio source or pane");
+	Require(OPT_GET("Video/Open Audio")->GetBool(), "Default profile no longer enables linked audio");
+	Require(Video().GetProviderChoice() == nullptr, "Workspace still exposes the diagnostic video provider selector");
+	OPT_SET("Audio/Provider")->SetString("FFmpegSource");
 	SelectProvider(false, "FFmpegSource");
 	Open(false, "primary.mkv");
 	CheckProvider(false, "FFmpegSource", "primary.mkv");
-	SelectProvider(true, "FFmpegSource");
-	Open(true, "primary.mkv");
+	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
 	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	Require(gates->attempted_audio == 1 && workspace->IsAudioVisible() && dialogs->audio_file_requests == 0, "One video open did not reveal exactly one automatic audio source without a second file chooser");
+	auto initial_audio = Audio().Snapshot().source_generation;
+	Open(false, "primary.mkv");
+	Require(gates->attempted_audio == 1 && Audio().Snapshot().source_generation == initial_audio, "Reopening the same video redundantly replaced its accepted audio");
+	Open(false, "replacement.mkv");
+	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
+	CheckProvider(true, "FFmpegSource", "replacement.mkv");
+	Require(gates->attempted_audio == 2 && Audio().Snapshot().source_generation != initial_audio, "Replacing video did not replace linked audio exactly once");
+	auto replacement_count = pcm->Ranges().size();
+	Require(Audio().PlayRangeForVideo(0, 2000) != 0, "Automatically replaced source cannot be auditioned");
+	CheckPcm(replacement_count, 0, TotalSamples, true);
+	Stop();
+	Open(false, "primary.mkv");
+	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
+	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	Require(gates->attempted_audio == 3, "Returning to the first video did not open its matching audio exactly once");
 	CheckAudioView();
 	WaitFrame(0);
 	auto pixels = Draw(0);
@@ -649,6 +678,11 @@ void WorkflowSmoke::SameFile() {
 	CheckPcm(count, 0, TotalSamples);
 	Stop();
 	Require(State() == state && Video().Snapshot().path == Audio().Snapshot().path && errors.empty(), "Same-file provider acceptance changed subtitles or reported errors");
+	smoke::CaptureWindow(*window, "automatic-linked-audio.bmp");
+	std::ofstream("automatic-linked-audio.txt") << "video=primary.mkv\naudio=primary.mkv\nvideo_provider=" << Video().Snapshot().selected_provider
+												<< "\naudio_provider=" << Audio().Snapshot().selected_provider << "\naudio_factory_attempts=" << gates->attempted_audio.load()
+												<< "\nsame_file_audio_reopen=false\nreplacement_pcm=verified\nworkspace_video_provider_selector=absent\n";
+	Pass("RealWorkflowVideoOpenAutomaticallyLoadsMatchingAudioAndHonorsSameFile");
 	Pass("RealWorkflowOpensSameMediaWithRealProvidersAndDecodedPcm");
 }
 void WorkflowSmoke::RowAndEdit() {
@@ -771,6 +805,10 @@ void WorkflowSmoke::NativeRange() {
 	Pass("RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply");
 }
 void WorkflowSmoke::Replacement() {
+	// Retain the intentionally independent Video B / Audio A workflow, using
+	// the same preference that wx exposes rather than assuming auto-open is absent.
+	OPT_SET("Video/Open Audio")->SetBool(false);
+	auto restore_auto_audio = agi::make_scope_exit([] { OPT_SET("Video/Open Audio")->SetBool(true); });
 	Editor().GetTextEditor()->SetText(EditedShape);
 	Editor().GetTextEditor()->SetCaret(TextPos(0, 2), TextPos(0, 8));
 	Require(Editor().SetTimingDraft(480, 760), "Cannot stage replacement-preservation timing");
@@ -812,9 +850,14 @@ void WorkflowSmoke::Replacement() {
 	PlayLine(true, true);
 	Advance(640, 16, true);
 	Stop();
+	OPT_SET("Video/Open Audio")->SetBool(true);
 	auto accepted_video = Video().Snapshot().source_generation, accepted_audio = Audio().Snapshot().source_generation;
+	auto accepted_audio_attempts = gates->attempted_audio.load();
 	auto check_retained = [&] {
-		Require(Video().Snapshot().path == "replacement.mkv" && Audio().Snapshot().path == "replacement.mkv" && Video().Snapshot().source_generation == accepted_video && Audio().Snapshot().source_generation == accepted_audio && State() == draft && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0, "Failed/cancelled real open replaced accepted source, retained playback or lost draft/history");
+		Require(Video().Snapshot().path == "replacement.mkv" && Audio().Snapshot().path == "replacement.mkv" && Video().Snapshot().source_generation == accepted_video && Audio().Snapshot().source_generation == accepted_audio && State() == draft && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0,
+				"Failed/cancelled real open replaced accepted source, retained playback or lost draft/history: video=" + Video().Snapshot().path.string() + ":" + std::to_string(Video().Snapshot().source_generation) + "/" + std::to_string(accepted_video) +
+					" audio=" + Audio().Snapshot().path.string() + ":" + std::to_string(Audio().Snapshot().source_generation) + "/" + std::to_string(accepted_audio) +
+					" editor_unchanged=" + std::to_string(State() == draft) + " playback=" + std::to_string(Audio().Snapshot().playback_id));
 	};
 	for (bool audio : {false, true}) {
 		PlayLine(true, true);
@@ -824,6 +867,7 @@ void WorkflowSmoke::Replacement() {
 		WaitStopped();
 		check_retained();
 		Require(Draw(10, true) == pixels && pcm->Ranges().size() == count, "Failed real container open changed accepted pixels or restarted output");
+		Require(gates->attempted_audio == accepted_audio_attempts + (audio ? 1 : 0), "Failed video opening attempted to replace linked audio");
 	}
 	// A real decoder opens successfully before the gate. Cancel is tested at
 	// its normal prepared-result boundary, not by returning a fake provider.
@@ -831,6 +875,7 @@ void WorkflowSmoke::Replacement() {
 		PlayLine(true, true);
 		auto count = pcm->Ranges().size();
 		auto error_count = errors.size();
+		auto audio_attempts = gates->attempted_audio.load();
 		auto actual_opens = audio ? gates->opened_audio.load() : gates->opened_video.load();
 		SelectProvider(audio, "FFmpegSource");
 		auto gate = gates->Arm(audio);
@@ -846,6 +891,7 @@ void WorkflowSmoke::Replacement() {
 		check_retained();
 		auto const& result = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
 		Require(result.status == aegisub::media_open::OpenStatus::Cancelled && !result.opened && errors.size() == error_count && pcm->Ranges().size() == count, "Prepared real-provider cancellation became an error, source replacement or late playback");
+		Require(gates->attempted_audio == audio_attempts + (audio ? 1 : 0), "Cancelled video opening attempted to replace linked audio");
 		Draw(10, true);
 	}
 	// Explicit playback still works on B after two failures and two cancels.

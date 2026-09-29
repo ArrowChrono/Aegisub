@@ -118,6 +118,7 @@ class VideoWindow {
 	}
 	[[nodiscard]] vl::presentation::controls::GuiScroll *GetSeekBar() const { return seek; }
 	[[nodiscard]] vl::presentation::compositions::GuiBoundsComposition *GetDisplayComposition() const { return display; }
+	// Only the standalone diagnostic preview exposes a provider override.
 	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetProviderChoice() const { return providers; }
 };
 

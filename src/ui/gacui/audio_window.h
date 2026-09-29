@@ -133,6 +133,7 @@ class AudioWindow {
 	AudioWindow& operator=(AudioWindow const&) = delete;
 
 	void Open();
+	void Open(agi::fs::path path, std::string preferred_provider);
 	void Close();
 	void CancelOpen();
 	void PlayLine();

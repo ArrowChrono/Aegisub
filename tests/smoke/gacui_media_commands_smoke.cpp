@@ -642,7 +642,8 @@ void MediaSmoke::FocusAndText() {
 	zoom->Clicked.Detach(handler);
 	auto view = Audio().Waveform().Snapshot();
 	Require(clicks == 1 && view.viewport_start_ms == 250 && view.viewport_end_ms == 750 && Audio().Snapshot().loaded && player->Starts().empty(), "Button Space did not execute native zoom exactly once or leaked into Audio/Default close");
-	for (auto *control : std::array<GuiControl *, 4>{Audio().GetProviderChoice(), Video().GetProviderChoice(), Audio().GetVolumeBar(), Video().GetSeekBar()}) {
+	Require(Video().GetProviderChoice() == nullptr, "Workspace unexpectedly exposes the diagnostic video provider selector");
+	for (auto *control : std::array<GuiControl *, 3>{Audio().GetProviderChoice(), Audio().GetVolumeBar(), Video().GetSeekBar()}) {
 		Focus(control);
 		Require(Commands().KeyboardContext().empty(), "Provider/slider focus became a media display context");
 	}
@@ -1072,6 +1073,8 @@ void MediaSmoke::Run() {
 	options.install_png_handler = false;
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Media-command runtime failed: " + error);
+	// Command scenarios open video and audio independently; linked-open behavior is covered by media_workflow.
+	OPT_SET("Video/Open Audio")->SetBool(false);
 	// Empty committed text keeps the independent solid-color video oracle clear
 	// of subtitle glyphs. Live text uses transparent ASS glyphs in these transport tests;
 	// the workspace/real-media suites independently assert visible live overlays.

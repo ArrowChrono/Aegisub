@@ -2,6 +2,7 @@
 #include "app_runtime.h"
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/video_provider.h"
+#include "options.h"
 #include "ui/gacui/audio_session.h"
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 #include "ui/gacui/audio_skia_view.h"
@@ -1067,8 +1068,8 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-native=" << native_minimum.x.value << 'x' << native_minimum.y.value << '\n';
 	window->ForceCalculateSizeImmediately();
 	Draw(7);
-	std::vector<GuiControl *> controls{workspace->Video().GetProviderChoice(), workspace->Video().GetSeekBar(),
-									   workspace->Audio().GetProviderChoice(), workspace->Audio().GetVolumeBar(),
+	Require(workspace->Video().GetProviderChoice() == nullptr, "Workspace unexpectedly exposes the diagnostic video provider selector");
+	std::vector<GuiControl *> controls{workspace->Video().GetSeekBar(), workspace->Audio().GetProviderChoice(), workspace->Audio().GetVolumeBar(),
 									   workspace->Editor().GetStartEditor(), workspace->Editor().GetEndEditor(), workspace->Editor().GetTextEditor()};
 	for (auto action : {VideoAction::Open, VideoAction::Previous, VideoAction::Next, VideoAction::Close, VideoAction::CancelOpen, VideoAction::Play, VideoAction::PlayLine, VideoAction::Stop}) {
 		controls.push_back(workspace->Video().GetButton(action));
@@ -1229,6 +1230,8 @@ void PlaybackSmoke::Run() {
 	options.install_png_handler = false;
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Could not initialize playback runtime: " + error);
+	// Playback scenarios choose their audio source explicitly; linked-open behavior is covered by media_workflow.
+	OPT_SET("Video/Open Audio")->SetBool(false);
 	std::ofstream subtitles("playback.ass", std::ios::binary);
 	subtitles << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
 	Require(static_cast<bool>(subtitles), "Could not write playback line fixture");

@@ -562,12 +562,16 @@ void AudioWindow::Open() {
 	if (path.empty()) {
 		return;
 	}
+	auto index = providers->GetSelectedIndex();
+	Open(std::move(path), index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index)));
+}
+
+void AudioWindow::Open(agi::fs::path path, std::string preferred_provider) {
 	if (before_command) {
 		before_command();
 	}
 	DismissChoice();
-	auto index = providers->GetSelectedIndex();
-	session->Open(std::move(path), index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index)));
+	session->Open(std::move(path), std::move(preferred_provider));
 }
 
 void AudioWindow::Close() {

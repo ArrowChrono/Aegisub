@@ -223,6 +223,7 @@ try {
         'PASS MediaCommandsRestoreManagersAndRevokeDestroyedOwners',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-workflow') { @(
+        'PASS RealWorkflowVideoOpenAutomaticallyLoadsMatchingAudioAndHonorsSameFile',
         'PASS RealWorkflowOpensSameMediaWithRealProvidersAndDecodedPcm',
         'PASS RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels',
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',

@@ -180,3 +180,66 @@ checked before assigning that difference to either host's rendering.
   `build-gacui/artifacts/ui1-wx/debug-c7e36ca681cd4879b374ed031670beff`.
 
 The green GacUI/full-unit results and the failed wx AV gate are separate facts.
+
+## Video-open follow-up (2026-09-30)
+
+The workspace now applies the same linked-audio decision as wx after a video
+source is accepted: `Video/Open Audio` (enabled by default), a video provider
+reporting audio, and an accepted audio path different from the new video path.
+It opens that video's audio asynchronously without another file chooser, using
+`Audio/Provider`, and reveals the audio pane. Reopening the same video does not
+discard its already accepted audio. A disabled preference, failed video open or
+cancelled video open does not replace the accepted audio. Audio failures remain
+audio-session errors; accepting a video does not imply that its audio opened.
+
+The normal workspace no longer embeds the diagnostic video-provider combo.
+Video opening reads `Video/Provider` and retains the shared provider fallback
+policy; provider overrides remain in the standalone diagnostic video preview.
+The compact preview's Open / Prev / Next / Close / Cancel controls share one
+stable row; Cancel is enabled only during an actual open. Activity and track
+choices share the next row, without moving the video viewport during an open.
+The actual loaded provider is
+still identified in the status text; it is not a selector or an empty-state
+instruction. This does not implement a new GacUI preferences dialog.
+
+The real-media workflow now starts with no audio source and a hidden audio pane.
+Native Open video loads the FFV1/FLAC fixture's video and audio, checks both
+provider reports, shows a decoded waveform, and auditions independently known
+PCM. It reopens the same path without an extra audio factory call, replaces the
+video with a second fixture and verifies that fixture's different PCM, then
+returns to the first source. The existing Video B / Audio A scenario explicitly
+turns off `Video/Open Audio`; failure and cancellation checks turn it back on and
+check that unsuccessful video opens do not invoke the audio factory. Independent
+seek, playback and command-routing suites likewise explicitly opt out where
+their scenario requires unrelated sources; they are not evidence for auto-open.
+
+Use the existing `media-workflow` supervisor command above to reproduce this
+scenario. In addition to the UI-1 artifacts, a passing run writes
+`automatic-linked-audio.bmp` and `automatic-linked-audio.txt`, and records
+`RealWorkflowVideoOpenAutomaticallyLoadsMatchingAudioAndHonorsSameFile` in
+`media-workflow-result.txt`. The file chooser service supplies the repository
+fixture selection, while the Open action and subsequent controls use owned
+native input; no system file-dialog automation is claimed.
+
+Follow-up validation uses RelWithDebInfo/x64 and private desktops throughout:
+
+- Built `AegisubGac`, `AegisubGacVideoProbe` and the 21 executables used by the
+  selected GacUI CTests. Final serial selection passed **22/22**, excluding
+  `gacui_native_clipboard_smoke`; see `build-gacui/linked-audio-build-final-compact.log`
+  and `build-gacui/linked-audio-tests-accepted.log`. Its fresh real-media artifact is
+  `build-gacui/artifacts/gacui-media-workflow-b3c49ba1a9af469ab8b7aee0e0d621f7`.
+- Rebuilt `gtest-run`, ran `aegisub_test_data_setup`, and launched the full runner
+  with a 180-second bound on a private desktop: **2825 total, 2789 passed,
+  36 conditional skips, zero failures/errors**. Reproducer:
+  `build-dir/run-linked-audio-full-gtest.ps1`; fresh results:
+  `build-dir/tests-runtime/linked-audio-full-results.xml` and
+  `build-dir/linked-audio-full-desktop.json`.
+- All seven changed `.cpp` files passed usable `clang-tidy` analysis against
+  `build-tidy`; no own-source modernize/performance diagnostics were emitted.
+  Existing header/readability warnings remain. Logs are under
+  `build-tidy/linked-audio-tidy`.
+- The final-source compact-row `automatic-linked-audio.bmp` was visually reviewed from
+  `build-gacui/artifacts/gacui-media-workflow-9b34f5642c5d414eab1f2bba6fd5cdcf`:
+  the decoded waveform and video appear together, the video provider combo is
+  absent, and the five video commands occupy one row without an orphan Cancel
+  row or apparent overlap. This does not close the remaining wx AV/DPI gates.

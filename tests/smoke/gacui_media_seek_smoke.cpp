@@ -463,7 +463,11 @@ void SeekSmoke::SelectProvider(bool audio, std::string const& name) {
 		++index;
 	}
 	Require(selected >= 1, "Required real provider is not registered: " + name);
-	auto *combo = audio ? Audio().GetProviderChoice() : Video().GetProviderChoice();
+	if (!audio) {
+		OPT_SET("Video/Provider")->SetString(name);
+		return;
+	}
+	auto *combo = Audio().GetProviderChoice();
 	Click(combo);
 	Require(combo->GetSubMenuOpening(), "Provider combo did not open through native input");
 	io->Run(L"!KeyPress:Home");
@@ -775,6 +779,8 @@ void SeekSmoke::Run() {
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Complex-media runtime failed: " + error);
 	OPT_SET("Audio/Spectrum")->SetBool(false);
+	// These independent seek fixtures select audio explicitly; linked-open behavior is covered by media_workflow.
+	OPT_SET("Video/Open Audio")->SetBool(false);
 	Require(OPT_GET("Audio/Cache/Type")->GetInt() == 1, "Complex-media acceptance must retain default RAM cache");
 	std::ofstream("seek.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[Events]\n"
 								 "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"

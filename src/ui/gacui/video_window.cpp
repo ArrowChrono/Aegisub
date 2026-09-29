@@ -1,6 +1,7 @@
 #include "video_window.h"
 
 #include "composited_video_surface.h"
+#include "options.h"
 #include "resize_repaint.h"
 #include "video_provider_manager.h"
 
@@ -56,22 +57,26 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
-	auto *provider_items = new GuiTextList(theme::ThemeName::TextList);
-	providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
-	providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(140, 12), Size(222, 32)));
-	this->container.AddChild(providers);
-	provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
-	provider_names.emplace_back();
-	for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
-		if (provider.hidden)
-			continue;
-		auto label = aegisub::provider_catalog::DisplayName(provider);
-		if (!provider.available)
-			label += " (unavailable)";
-		provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
-		provider_names.push_back(provider.name);
+	// Provider overrides belong to the standalone diagnostic preview. The
+	// workspace follows the shared preference, like wx's normal video box.
+	if (!compact_layout) {
+		auto *provider_items = new GuiTextList(theme::ThemeName::TextList);
+		providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
+		providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(140, 12), Size(222, 32)));
+		this->container.AddChild(providers);
+		provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
+		provider_names.emplace_back();
+		for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
+			if (provider.hidden)
+				continue;
+			auto label = aegisub::provider_catalog::DisplayName(provider);
+			if (!provider.available)
+				label += " (unavailable)";
+			provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
+			provider_names.push_back(provider.name);
+		}
+		providers->SetSelectedIndex(0);
 	}
-	providers->SetSelectedIndex(0);
 	track_items = new GuiTextList(theme::ThemeName::TextList);
 	tracks = new GuiComboBoxListControl(theme::ThemeName::ComboBox, track_items);
 	tracks->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 52), Size(644, 32)));
@@ -105,28 +110,28 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			bounds->SetPreferredMinSize(size);
 			bounds->SetAlignmentToParent(alignment);
 		};
-		place(GetButton(VideoAction::Open), Size(112, 28), Margin(8, 8, -1, -1));
-		providers->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(providers, Size(0, 28), Margin(126, 8, 8, -1));
+		GetButton(VideoAction::Open)->SetText(L"Open...");
 		GetButton(VideoAction::Previous)->SetText(L"Prev");
 		GetButton(VideoAction::Close)->SetText(L"Close");
-		place(GetButton(VideoAction::Previous), Size(60, 28), Margin(8, 42, -1, -1));
-		place(GetButton(VideoAction::Next), Size(60, 28), Margin(74, 42, -1, -1));
-		place(GetButton(VideoAction::Close), Size(74, 28), Margin(140, 42, -1, -1));
-		place(GetButton(VideoAction::CancelOpen), Size(100, 28), Margin(220, 42, -1, -1));
+		GetButton(VideoAction::CancelOpen)->SetText(L"Cancel");
+		place(GetButton(VideoAction::Open), Size(76, 28), Margin(8, 8, -1, -1));
+		place(GetButton(VideoAction::Previous), Size(50, 28), Margin(90, 8, -1, -1));
+		place(GetButton(VideoAction::Next), Size(50, 28), Margin(146, 8, -1, -1));
+		place(GetButton(VideoAction::Close), Size(54, 28), Margin(202, 8, -1, -1));
+		place(GetButton(VideoAction::CancelOpen), Size(70, 28), Margin(262, 8, -1, -1));
 		tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(tracks, Size(0, 28), Margin(8, 76, 100, -1));
-		place(GetButton(VideoAction::ChooseTrack), Size(86, 28), Margin(-1, 76, 8, -1));
+		place(tracks, Size(0, 28), Margin(8, 42, 100, -1));
+		place(GetButton(VideoAction::ChooseTrack), Size(86, 28), Margin(-1, 42, 8, -1));
 		for (auto *label : {activity, status, transport_status})
 			label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(activity, Size(0, 20), Margin(8, 80, 8, -1));
+		place(activity, Size(0, 20), Margin(8, 46, 8, -1));
 		place(status, Size(0, 18), Margin(8, -1, 8, 6));
 		place(transport_status, Size(0, 18), Margin(8, -1, 8, 54));
 		place(seek, Size(0, 22), Margin(8, -1, 8, 28));
 		place(GetButton(VideoAction::Play), Size(64, 28), Margin(8, -1, -1, 78));
 		place(GetButton(VideoAction::PlayLine), Size(140, 28), Margin(78, -1, -1, 78));
 		place(GetButton(VideoAction::Stop), Size(64, 28), Margin(224, -1, -1, 78));
-		display->SetAlignmentToParent(Margin(8, 110, 8, 114));
+		display->SetAlignmentToParent(Margin(8, 76, 8, 114));
 	}
 	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
@@ -295,7 +300,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	else if (state.loaded)
 		message = "Loaded " + agi::fs::PathToString(state.path.filename()) + " | " + state.selected_provider;
 	else
-		message = compact_layout ? "Select a provider and open a video." : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
+		message = compact_layout ? "Open a video to preview subtitles." : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
 	activity->SetText(ToGac(message));
 	if (on_state_changed)
 		on_state_changed();
@@ -313,8 +318,12 @@ void VideoWindow::Open() {
 		before_source_change();
 	video_error.clear();
 	DismissChoice();
-	auto index = providers->GetSelectedIndex();
-	session->Open(std::move(path), index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index)));
+	auto preferred_provider = OPT_GET("Video/Provider")->GetString();
+	if (providers) {
+		auto index = providers->GetSelectedIndex();
+		preferred_provider = index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index));
+	}
+	session->Open(std::move(path), std::move(preferred_provider));
 }
 
 void VideoWindow::Close() {
