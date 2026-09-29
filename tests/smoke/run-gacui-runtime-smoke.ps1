@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'media-commands', 'media-workflow', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -45,7 +45,7 @@ if (!$Worker) {
             '-TimeoutSeconds', [string]$TimeoutSeconds, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
-    if ($Suite -eq 'media-workflow' -and $FixtureDirectory) {
+    if ($Suite -in @('media-workflow', 'media-seek') -and $FixtureDirectory) {
         $start.ArgumentList.Add('-FixtureDirectory')
         $start.ArgumentList.Add($FixtureDirectory)
     }
@@ -108,17 +108,21 @@ if (!$outputPath.StartsWith($artifactsPath.TrimEnd([IO.Path]::DirectorySeparator
         [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Worker outputs must remain under the requested artifacts directory.'
 }
-if ($Suite -eq 'media-workflow') {
+if ($Suite -in @('media-workflow', 'media-seek')) {
     if (!$FixtureDirectory -or [IO.Path]::IsPathRooted($FixtureDirectory)) {
-        throw 'The media workflow requires a repository-relative fixture directory.'
+        throw "The $Suite smoke requires a repository-relative fixture directory."
     }
     $fixtures = [IO.Path]::GetFullPath($FixtureDirectory, $repo)
     if (!$fixtures.StartsWith($repo.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,
             [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Media workflow fixtures must remain under the repository root.'
+        throw 'Media smoke fixtures must remain under the repository root.'
     }
-    # Stage only the committed media, inside the supervised worker deadline.
-    foreach ($name in @('primary.mkv', 'replacement.mkv')) {
+    $fixtureNames = if ($Suite -eq 'media-seek') {
+        @('cfr-aac.mp4', 'vfr-opus.mkv', 'reference.txt')
+    } else {
+        @('primary.mkv', 'replacement.mkv')
+    }
+    foreach ($name in $fixtureNames) {
         Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $outputPath $name)
     }
 }
@@ -223,6 +227,12 @@ try {
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',
         'PASS RealWorkflowShutdownRevokesQueuedRealMediaCallbacks',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'media-seek') { @(
+        'PASS ComplexMediaLongGopSeeksReachDecodedPixels',
+        'PASS ComplexMediaVfrTimeSeeksRespectIrregularBoundaries',
+        'PASS ComplexMediaLossyAudioDelayAndPrerollMatchReference',
+        'PASS ComplexMediaRapidSeeksAndReplacementRejectStaleFrames',
         'STATUS passed'
     ) } elseif ($Suite -eq 'progress') { @(
         'PASS ProgressTooltipDelaysRespectHostAndIndependentControlLifetimes',

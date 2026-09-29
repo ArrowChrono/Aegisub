@@ -1,5 +1,89 @@
 # GacUI Host Probe: Requirements and Acceptance Gates
 
+## Current checkpoint and next priority (2026-09-29)
+
+This section and the six-increment table are the current summary. The dated
+ledger below retains earlier failures and narrower acceptances; its historical
+present-tense wording must not override this checkpoint.
+
+- Merge `168e45c6a` integrates `exp` through `b6a99de3a`, retaining separate wx/GacUI host builds,
+  the shared history/runtime boundaries and the new Lua hotkey migration.
+- **Close the recorded Opus blocker**, not all Opus/device support. Shared fix
+  `d0ad06f41` corrects raw Matroska sample timing and non-contiguous preroll.
+  Both providers now retain 164832 samples and the 11232-sample origin. The
+  standalone provider workflow and all four GacUI complex-media gates run with
+  the unchanged owned media/oracle. See [closure and limits](gacui-opus-timing-repro.md)
+  and [reproduction](gacui-media-seek.md).
+- Live subtitle body/history, independent timing drafts, dialogue Audio Box,
+  provider/async-seek/playback integration, XML pane layout and detached video
+  are implemented. This is a useful editing/media vertical slice, not full wx
+  application parity. [Dialogue contracts](gacui-dialogue-workspace.md) list the
+  direct behavior evidence.
+- `GAC-VIDEO-001` has the `a7c972217` native track-click correction and pixel
+  regressions but still needs the original user scenario's acceptance.
+  `GAC-VIDEO-002` remains open: a long-GOP Next burst is useful narrow evidence,
+  not proof that the original sustained-Next display defect has been repaired.
+- Full-window visual/interaction comparison, IME candidate placement, native
+  clipboard and GPU/RDP/VM/physical A/V acceptance remain separate gates. The
+  core fast-amend saved-checkpoint issue still uses the documented host snapshot
+  path; this merge does not claim to fix that separate history issue.
+
+### Merge validation (RelWithDebInfo/x64)
+
+- `build-gacui`: built `AegisubGac`, the selected GacUI smoke executables,
+  provider/core/C API probes and `test-core-link-audit`. All **22/22** selected
+  GacUI CTests passed, now including `gacui_media_seek_smoke`; only the native
+  clipboard suite remains intentionally excluded from this label selection.
+- The separate provider/core selection passed **6/6**: `audio_timeline_smoke`,
+  `aegisub_core_smoke`, `core_api_facade_smoke`, `core_c_api_smoke`,
+  `core_c_api_shared_smoke` and `provider_manager_registry_smoke`. The audio
+  timeline test includes all 16 file/provider/mode combinations.
+- The whole-archive link audit ran successfully, and `dumpbin /dependents`
+  found no wx DLL import in the rebuilt GacUI executable. This is a Windows
+  dependency boundary check, not a cross-platform implementation claim.
+- `build-dir`: rebuilt and ran `test-aegisub`: **2825 tests / 282 suites,
+  2789 passed, 36 conditional skips, no failures**. Also rebuilt and ran
+  `xaudio2_playback_smoke`: **1/1 passed**, including actual silent-device
+  endpoint shrink/EOS extension and worker-starvation clock recovery.
+- The initial full-unit attempt found seven hotkey-config fixture failures:
+  its completed-migration list omitted the newly imported Lua migration.
+  Updating that one fixture entry retained every exact assertion; no production
+  behavior or assertion was weakened. The retained complex-media fixture was
+  likewise adapted to the already-shipped live-body and visible-pane contracts.
+- Merge-adapted C++ and the retained media E2E were formatted and checked with
+  the separate `build-tidy` compilation database. No new modernize/performance
+  diagnostics remain in those changes; existing dependency/style/analyzer
+  diagnostics are not represented as clean analysis.
+
+Fresh logs: `build-gacui/exp-merge-full-tests.log`,
+`build-gacui/exp-merge-core-tests.log`, `build-gacui/exp-merge-imports.log`,
+`build-dir/exp-merge-wx-final.log`, and `build-dir/exp-merge-xaudio2-test.log`.
+GacUI process artifacts retain isolated-desktop/global-input/timeout metadata.
+The XAudio2 device test uses silent PCM and does not exercise audible lip sync.
+
+### UI alignment starts next, not after every feature is ported
+
+Earlier increments aligned individual operations and established the XML pane
+skeleton. They did not complete a wx-versus-GacUI screen/interaction review.
+Systematic alignment is now the next implementation workstream, ahead of probe
+closure and further optional tool expansion. This checkpoint is planning and
+integration, not a claim that a new visual redesign was implemented in this run.
+
+| Order | Scope | Exit evidence |
+| --- | --- | --- |
+| UI-1 | Main window and dialogue workflow: pane proportions, three splitter bounds, minimum/narrow window behavior, toolbar/status placement, tab/focus order, selection/edit/save/undo | Paired wx/GacUI operation inventory; representative multilingual multi-row ASS plus real video/audio; reproducible layout/render/state artifacts across resize and supported DPI settings |
+| UI-2 | Audio Box presentation and interaction: button grouping/icons/tooltips, sliders and scrollbar, enable/check states, mouse modifiers, shortcut focus, selection/frozen audition, automatic timing commit | Actual native widget input through a combined edit/audition/seek sequence; exact document/history and audio-position evidence; review of rendered controls rather than merely checking that callbacks exist |
+| UI-3 | Video/grid/editor details: seek/Next/zoom, row navigation, native dialogs/popups, font/column/DPI behavior, body selection and IME boundary | Revisit the two reported video scenarios; paired workflow artifacts; explicit manual acceptance for OS IME/clipboard/physical presentation where isolated automation is not equivalent |
+| UI-4 | Reassess probe closure, then remaining migration | Signed-off retained workflow checklist and a separate backlog for styles, ordinary tool dialogs, export, Automation/script UI, preferences, accessibility, packaging and platform backends |
+
+Karaoke remains explicitly deferred from the current dialogue-timing scope.
+Automation and other new wx features arriving from `exp` are not counted as
+GacUI UI capabilities until their host routing and actual interfaces are wired.
+A feature percentage based on test counts or checked boxes would be misleading:
+the build/runtime foundation is established for Windows, the three main editing,
+video and dialogue-audio paths are usable, while full UI/tool/release migration
+still has substantial unimplemented work.
+
 ## Purpose and baseline
 
 This is an evidence tracker, not a declaration that the host probe or migration
@@ -65,8 +149,8 @@ The user-authored migration plan distinguishes three levels:
 Completing level 1 does not complete levels 2 or 3. Working separately in two
 probe windows did not establish integration; the current `AegisubGac` workspace
 now has its own combined-workflow checks, without closing the broader gates.
-The active request is to continue until the GacUI host probe is complete. Do not
-silently redefine that as "the targets currently present build successfully."
+Probe closure is deferred until the current UI/interaction alignment is accepted.
+Do not redefine that as "the targets currently present build successfully."
 Items inherited from the full migration plan remain visible below; any boundary
 requiring a product decision must be agreed, not relabeled as implemented or
 removed from the checklist.
@@ -91,16 +175,17 @@ including platform and release obligations, remain unchecked.
 | 1. Build and empty host | Independent `AegisubGac`, host switches, pinned Lite runtime, native entry and skin; prior wx-free/core link-audit checks. | Repeat clean-dependency and dual-host audits when the dependency graph changes; actual non-Windows builds remain open. |
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, and contextual cancellable background-runner service with a real read-only font-check consumer. | Positive native-dialog interactions, remaining consumers, locale/language behavior, and enabled optional runtime facilities. |
 | 3. Read-only subtitle grid | Real ASS load, shared visible-row projection/layout/selection policy, bounded virtual rows and rapid-wheel regression checks. | Folding/display-row semantics beyond the implemented view, font/column/DPI invalidation coverage, and measured wx-versus-GacUI performance parity. |
-| 4. Editing and history | Shared `SubtitleHistory`; body edit/save workflow; exact timing fields and atomic mixed edits with six passing timing checks. | Full IME acceptance, remaining ASS editing assistance, row/script operations, and equivalent sequences through both actual hosts. |
-| 5. Media | Accepted composited GL surface; actual providers/asynchronous seeks; unified workspace with libass overlays and shared history; CFR/VFR snaps, audio audition and draw-gated A/V coordination. The configured main audio panel now uses the existing Skia worker/presenter for waveform/spectrum in opt-in ON builds, through AudioSession's generation-checked immutable payloads; the existing input control still owns timing drafts and capture. | Full audio-tool/settings/multichannel parity; two reported seek defects and physical-present caveat; perceptual synchronization/audible-content acceptance; active font/attachment proofs, video tools/detachment, platform compatibility and recovery. |
-| 6. Tools and Automation | Existing core facilities, reusable CDB launcher and host snapshot hooks; shared hotkey configuration, guarded editor/media-command routing, native Audio/Video menus and read-only Check fonts. | Full font collection, other ordinary dialogs, styles, export, script UI, remaining commands/dynamic-audio/mouse hotkeys and preference UI, retained feature inventory and workflow parity, packaging and eventual wx retirement. |
+| 4. Editing and history | Live body editing, shared history/save checkpoints, independent timing commits, selected/coincident timing gestures, row and clipboard-service operations. | Paired actual-host workflow/UX acceptance, IME and native clipboard, remaining ASS editing assistance and script operations. |
+| 5. Media | Composited GL, real provider/async seek, libass overlays, CFR/VFR timing, Skia waveform/spectrum, dialogue Audio Box, draw-gated playback and detached video; the scoped complex-media/Opus gate is now passing. | Audio/video visual and interaction parity, the two original video reports, perceptual/physical synchronization, font/attachment and visual-tool workflows, platform/device recovery. |
+| 6. Tools and Automation | Shared hotkey configuration, implemented editor/media routing, native menus/popups, background progress and read-only Check fonts; XML layout compilation. | GacUI still lacks most ordinary tool dialogs, styles, export, Automation/script UI, preference UI, accessibility, complete command/workflow inventory, packaging and eventual wx retirement. Merged wx implementations are not GacUI UI completion. |
 
 ## Detailed gates
 
-### Integration priorities and branch ownership
+### Historical integration priorities and branch ownership
 
-The next work follows a reuse-first integration pass, not further expansion of
-ordinary tools or a redesign of shared media behavior:
+The following records the reuse-first integration pass that led to the current
+workspace. The next priority is the UI alignment sequence above; shared-media
+fixes still belong on `exp`:
 
 1. **Reuse the existing Skia + GL audio-display backend.** The current GacUI
    mono Direct2D waveform is an intermediate host slice, not a reason to build
@@ -1754,6 +1839,128 @@ checks. Native clipboard/IME, new device/session environments, clean dependency
 and fresh OFF builds remain separate acceptance obligations. Shared-media
 defects still belong on `exp`; this integration work does not change their
 algorithms merely to satisfy a test.
+
+### Complex-media seek acceptance: video passed, Opus timing gate failed
+
+This slice extends the lossless workspace baseline with actual long-GOP
+H.264, integer-millisecond VFR timestamps, AAC/Opus delay/preroll and controlled
+overlapping seeks/source replacement. It adds tests, owned fixtures and runner
+registration, plus a GacUI-only track-click adapter correction. It does not change
+production decoder, cache, clock or presentation behavior.
+See [complex-media seek scope](gacui-media-seek.md).
+
+The new `gacui-media-seek-smoke` target and `gacui_media_seek_smoke` CTest require
+the following exact groups in order:
+
+| Requested gate | Exact check | Current status |
+| --- | --- | --- |
+| Real long-GOP/keyframe/B-frame seeking reaches independent decoded output | `ComplexMediaLongGopSeeksReachDecodedPixels` | Passed for both real providers |
+| Irregular timestamp boundaries retain START seek and EXACT running-clock conventions | `ComplexMediaVfrTimeSeeksRespectIrregularBoundaries` | Passed for both real providers |
+| Lossy-audio delay/preroll is checked through uncached decoding and default RAM-backed audition separately | `ComplexMediaLossyAudioDelayAndPrerollMatchReference` | AAC passes both paths/providers; Opus fails uncached timeline metadata before cached audition |
+| Native input, rapid seek supersession and replacement reject obsolete real-decoder publications | `ComplexMediaRapidSeeksAndReplacementRejectStaleFrames` | Passed for both real providers after the track-click correction |
+
+Every relevant gate runs both `FFmpegSource` and `LsmasNative`, verifying actual
+selection rather than accepting fallback as evidence. The video wrapper retains
+the real provider's native-frame/color/geometry/cache behavior and gates only
+after decoding; it cannot manufacture a passing image. Integer PTS, known
+keyframes at 0/48, per-frame luminance barcodes and a separate source stripe
+provide independent identity checks on composited pixels.
+
+Each audio fixture supplies eight 960-sample blocks from an independent FFmpeg
+timeline decode. Direct, nonmonotone uncached provider reads use a normalized
+RMS bound of **0.01** after one two-LSB quantization allowance, fixed before
+project-provider PCM measurement, with exact silence and
+complete-write checks. A separate normal host open preserves the default RAM
+cache and compares actual silent-sink audition PCM with the same reference at
+the fixed **two-LSB** bound after the decoded frontier is ready. These checks
+must not be conflated: RAM slicing does not establish codec seek/preroll
+correctness, and lossy uncached reads are not asserted bit-identical to a
+continuous decode. No physical audio device is used.
+
+The runner stages exactly `cfr-aac.mp4`, `vfr-opus.mkv` and `reference.txt` from
+the repository-relative fixture directory inside its supervised worker deadline.
+It reuses the private desktop and owned GacUI input with no global input or
+focus theft. The gate requires Skia audio and both decoder capabilities, retains
+120/135-second supervisor/CTest bounds and runs serially. Existing suite
+PASS/STATUS contracts remain unchanged.
+
+Final evidence in `build-dir/artifacts/gacui-media-seek`, preserving existing
+`RelWithDebInfo` build configurations and `VCPKG_MANIFEST_INSTALL=OFF`:
+
+- `build-regression-final.log`: **30 targets** built, including both GacUI
+  entries, twenty-two current-source GacUI smoke binaries, five core/facade/
+  provider targets and the whole-archive target. This is build evidence, not
+  a claim that the whole-archive binary was executed in this increment.
+- `tests-regression-final.log`: **26 passed / 1 failed out of 27** selected
+  CTests, **59.91 seconds**, exit 8. The sole failure is the new
+  `gacui_media_seek_smoke` (**3.28 seconds**), retaining its Opus metadata
+  assertions. It reports the three successful video groups and `STATUS failed`.
+  Native clipboard remains explicitly excluded, not counted as passed.
+- `test-host-and-complex.log`: the affected `gacui_video_session_smoke` passed
+  in **2.17 seconds**, while the complete complex-media smoke still failed its
+  independent Opus gate. This mixed run is not reported as successful.
+- `test-slider-repeat-final.log`: `gacui_video_session_smoke` separately passed
+  **three consecutive runs**, **2.19 / 1.97 / 1.92 seconds**, **6.08 seconds**
+  total, using fixed `--repeat until-fail:3`, not retry-until-pass.
+  `VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia` now checks native
+  midpoint/endpoints, Home, ignored right-click and preserved thumb dragging,
+  with actual decoded black/white/blue output, not just changed frame numbers.
+- `wx-validation-summary.json`: wx `Aegisub`, `test-aegisub` and
+  `skia-audio-display-smoke` built. **2,690 tests / 273 suites** ran:
+  **2,654 passed / 36 existing skips / zero failed**, **33.167 seconds**.
+  The old WGL/Ganesh smoke separately exited zero, including diagnostic-capture
+  disabled behavior. The full chain took **233.002 seconds** under 300 seconds.
+- `tidy-current.log` and `tidy-slider.log`: new acceptance code/helper and both
+  changed host/regression translation units completed clang-tidy with exit zero
+  and no new modernize/performance diagnostics in changed code. Formatting,
+  script AST, fixture hashes and privacy/diff checks also passed. Existing
+  readability/vendor warnings are not represented as a warning-free run.
+- `fixtures/validation.json`: all 144 video frame timestamps/barcodes, real B
+  frames/keyframes, codec delay/preroll and independent PCM references were
+  validated. Fresh independent FFmpeg seeks and wrong-shift/silent/truncated/
+  stale-source mutation checks use the frozen residual predicate; media hashes
+  are unchanged. Normal tests do not require FFmpeg/Python.
+
+The failure history is retained. The first test assumed raw FFMS audio was
+signed16; it actually supplies float32, so both uncached and silent-sink reads
+now use the existing checked mono conversion. The initial unquantized RMS
+binary was also superseded by the independently approved two-LSB residual
+predicate; that decision predates project-provider PCM measurement, not a
+post-failure tolerance increase. Review corrected EOF-clipped host range
+assertions and retained only one identified decoder publication, rather than
+indefinitely blocking a shared-pool thread. No media algorithm was changed.
+
+Actual Opus source counts/onsets are **164496 / 10896** for FFmpegSource and
+**164808 / 11208** for LsmasNative, versus **164832 / 11232** from the raw
+container-derived reference. The corresponding advances are **7 ms / 0.5 ms**.
+The raw EBML, CodecDelay/pre-skip calculation and fixed-shift diagnostic are
+recorded in [the shared Opus reproduction](gacui-opus-timing-repro.md). All seven
+nonzero captured blocks align within one LSB only after those diagnostic shifts;
+the test never applies them. The failure already exists before the GacUI
+session/cache. It is routed to `exp`, not patched or skipped here. AAC uncached
+and cached ranges pass for both providers; that does not certify Opus preroll.
+
+The original track-click gap was independently reproduced: the pinned HTracker
+skin binds thumb dragging, not blank-track clicking. The host now maps an
+unhandled left track click through its existing position/seek event and leaves
+nested button/thumb input alone. The new complex test also passes native Next
+bursts and three bounded 48-request batches per provider, followed by controlled
+old-publication/new-source replacement and draft/history preservation.
+
+The atomic track-click production fix and its existing direct regression are
+committed as `a7c972217` (`gacui: Seek when clicking the video track`). The new complex suite, registration, fixtures and
+notes remain **uncommitted acceptance work** while the shared Opus gate fails;
+no known-failing combined suite is labeled complete or silently disabled.
+
+`GAC-VIDEO-001` now has a reproduced and corrected track-click integration
+cause with real native pixel regression evidence. User acceptance on the
+original media remains outstanding. `GAC-VIDEO-002` remains open: the new
+long-GOP native Next burst is narrower evidence, not a claimed repair of every
+previously reported sustained-seek condition. Physical A/V quality, arbitrary media,
+GPU/RDP/VM/device recovery, native clipboard/IME and the wider migration gates
+remain separate obligations. Shared-media fixes still belong on `exp` and
+must be integrated deliberately; this increment does not authorize production
+algorithm changes to satisfy its new tests.
 
 ### Completion checklist
 

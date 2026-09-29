@@ -842,6 +842,15 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
                 aegisub_gacui_video_surface aegisub_gacui_audio_surface)
             aegisub_stage_libass_runtime(gacui-media-workflow-smoke)
             aegisub_stage_xaudio2_runtime(gacui-media-workflow-smoke)
+            add_executable(gacui-media-seek-smoke WIN32 EXCLUDE_FROM_ALL
+                tests/smoke/gacui_media_seek_smoke.cpp
+            )
+            target_compile_features(gacui-media-seek-smoke PRIVATE cxx_std_20)
+            target_compile_options(gacui-media-seek-smoke PRIVATE /W4 /utf-8)
+            target_link_libraries(gacui-media-seek-smoke PRIVATE
+                aegisub_gacui_video_surface aegisub_gacui_audio_surface)
+            aegisub_stage_libass_runtime(gacui-media-seek-smoke)
+            aegisub_stage_xaudio2_runtime(gacui-media-seek-smoke)
         endif()
         add_executable(gacui-skia-audio-window-smoke WIN32 EXCLUDE_FROM_ALL
             tests/smoke/gacui_skia_audio_window_smoke.cpp
@@ -1010,6 +1019,21 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
                 set_tests_properties(gacui_media_workflow_smoke PROPERTIES
                     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
                     LABELS "smoke;gacui;media;workflow;workspace;process;windows"
+                    RUN_SERIAL TRUE
+                    TIMEOUT 135
+                )
+                add_test(NAME gacui_media_seek_smoke
+                    COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                        -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                        -Executable "$<TARGET_FILE:gacui-media-seek-smoke>"
+                        -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                        -Suite media-seek
+                        -FixtureDirectory "tests/fixtures/media-seek"
+                        -TimeoutSeconds 120
+                )
+                set_tests_properties(gacui_media_seek_smoke PROPERTIES
+                    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                    LABELS "smoke;gacui;media;seek;workspace;process;windows"
                     RUN_SERIAL TRUE
                     TIMEOUT 135
                 )

@@ -5,7 +5,8 @@
 This stage follows the wx dialogue-timing workflow. Karaoke segmentation and
 syllable timing are explicitly deferred. The shared providers, decoding,
 waveform/FFT caches, audio players and playback clock policy are reused rather
-than forked. Existing complex-media/Opus acceptance is a separate work item.
+than forked. Complex-media acceptance and the scoped Opus closure after the `exp` merge
+are recorded in [the complex-media gate](gacui-media-seek.md).
 
 The workspace XML still owns the pane skeleton. Its mounted controllers own
 commands, text transactions and media lifetimes, not a parallel XML view model.
@@ -128,13 +129,13 @@ Run from the repository root using the existing configured build trees:
 
 ```powershell
 ctest --test-dir build-gacui -C RelWithDebInfo --output-on-failure `
-  -L gacui -E 'gacui_(native_clipboard|media_seek)_smoke'
+  -L gacui -E '^gacui_native_clipboard_smoke$'
 cmake --build build-dir --config RelWithDebInfo --target test-aegisub --parallel
 ```
 
 The native clipboard suite is excluded to avoid accessing the user clipboard.
-Complex-media seek/Opus acceptance is excluded because it belongs to the separate
-ongoing core/fixture work, not because its results are assumed to pass.
+The retained complex-media gate is now included after the shared Opus correction
+was integrated; it does not stand in for manual UI or physical-device acceptance.
 
 ## Detached video
 
@@ -186,4 +187,4 @@ and all-device rendering still require manual acceptance.
 The final process log is `build-gacui/dialogue-detached-final-tests.log`; the
 full C++ log is `build-dir/dialogue-final-unit.log`. This is automated contract
 acceptance, not a replacement for the manual IME/device checks above or the
-separate complex-media/Opus acceptance.
+scoped complex-media acceptance recorded separately.
