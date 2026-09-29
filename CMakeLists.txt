@@ -798,6 +798,8 @@ set(AEGISUB_CORE_SOURCES
     # Motion tracking and ASS geometry output
     src/motion_track/apply_plan.cpp
     src/motion_track/apply_source.cpp
+    src/motion_track/compact_geometry.cpp
+    src/motion_track/debug_bundle.cpp
     src/motion_track/geometry_apply.cpp
     src/motion_track/geometry_tags.cpp
     src/motion_track/planar_backend.cpp
@@ -976,6 +978,11 @@ set(AEGISUB_CORE_SOURCES
     src/automation/automation_lua_runtime.cpp
     src/automation/automation_mutation_journal.cpp
     src/automation/automation_runtime_journal.cpp
+    src/automation/karaoke_line_classifier.cpp
+    src/automation/lua_source_tools.cpp
+    src/automation/lua_language_environment.cpp
+    src/automation/lua_language_server.cpp
+    src/automation/lua_language_server_process.cpp
     src/automation/engine/automation_engine_registry.cpp
     # CSRI bridge (renderer discovery + native library bridge)
     src/csri_renderer_discovery.cpp
@@ -1009,6 +1016,7 @@ set(AEGISUB_CORE_SOURCES
     src/text_file_writer.cpp
     src/time_display_mode.cpp
     src/threaded_ui_timer.cpp
+    src/ui_deadline_timer.cpp
     src/ui_timer.cpp
     src/vector2d.cpp
     src/version.cpp
@@ -1386,6 +1394,7 @@ add_executable(Aegisub WIN32
     src/video_renderer_opengl_tile.cpp
     src/video_slider.cpp
     src/visual_feature.cpp
+    src/visual_feature_overlay.cpp
     src/visual_guide_controller.cpp
     src/visual_guide_interaction.cpp
     src/visual_guide_model.cpp
@@ -1394,6 +1403,7 @@ add_executable(Aegisub WIN32
     src/visual_tool_clip.cpp
     src/visual_tool_cross.cpp
     src/visual_tool_drag.cpp
+    src/visual_tool_drag_snapshot.cpp
     src/visual_tool_measure.cpp
     src/visual_tool_motion_track.cpp
     src/visual_tool_rotatexy.cpp
@@ -1718,6 +1728,11 @@ endfunction()
 aegisub_enable_wx_utf8_guard(Aegisub)
 if(WITH_WXSTC)
     target_compile_definitions(Aegisub PRIVATE "WITH_WXSTC")
+    target_sources(Aegisub PRIVATE
+        src/lua_workspace_frame.cpp
+        src/lua_workspace_language.cpp
+        src/automation/lua_workspace_document.cpp
+    )
     target_sources(Aegisub PRIVATE src/subs_edit_ctrl_stc.cpp)
 endif()
 # Keep wx usage requirements on host consumers, not on the directory: the

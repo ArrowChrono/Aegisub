@@ -197,15 +197,11 @@ bool check_exact(std::string const& context, agi::Context *c, wxKeyEvent &evt) {
 		if (command.empty())
 			return false;
 
-		// Unlike check(), Validate failure must not swallow the key — fall through
-		// so outer contexts (e.g. Video frame step) can still handle it.
 		cmd::Command *cmd = cmd::get(command);
 		if (!cmd->Validate(c))
 			return false;
 
-		auto sink = c->GetStatusSink();
-		if (sink) sink->SetLastCommand(from_wx(cmd->StrDisplay(c)));
-		(*cmd)(c);
+		cmd::call(command, c);
 		return true;
 	}
 	catch (cmd::CommandNotFound const& e) {

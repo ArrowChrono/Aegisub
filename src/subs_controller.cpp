@@ -271,12 +271,24 @@ void SubsController::SetSelectionController(SelectionController *selection_contr
 }
 
 ProjectProperties SubsController::Load(agi::fs::path const& filename, std::string charset, bool is_reload) {
+	if (context->lua_workspace_invocation_active)
+		throw agi::UserCancelException("Wait for the Lua Workspace invocation to finish before changing subtitles");
+	auto *frame = context->GetUI().frame;
+	auto workspace_close = agi::make_scope_exit([frame] {
+		if (frame)
+			frame->FinishLuaWorkspaceClose(false);
+	});
+	if (frame && frame->NeedsLuaWorkspaceCloseDecision() && TryToClose() == wxCANCEL)
+		throw agi::UserCancelException("Subtitle change cancelled in Lua Workspace");
 	WaitForSaveEveryChangeWrites(true);
 	AssFile temp;
 	auto core = context->GetCore();
 
 	SubtitleFormat::GetReader(filename, charset)->ReadFile(&temp, filename, core.project->Timecodes(), charset, context->GetSingleChoiceInteractionSink(), core.backgroundRunnerFactory);
 
+	if (frame)
+		frame->FinishLuaWorkspaceClose(true);
+	++document_generation;
 	core.ass->swap(temp);
 	auto props = core.ass->Properties;
 
@@ -354,6 +366,15 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 }
 
 void SubsController::Close() {
+	if (context->lua_workspace_invocation_active)
+		throw agi::UserCancelException("Wait for the Lua Workspace invocation to finish before changing subtitles");
+	auto *frame = context->GetUI().frame;
+	auto workspace_close = agi::make_scope_exit([frame] {
+		if (frame)
+			frame->FinishLuaWorkspaceClose(false);
+	});
+	if (frame && frame->NeedsLuaWorkspaceCloseDecision() && TryToClose() == wxCANCEL)
+		throw agi::UserCancelException("Subtitle change cancelled in Lua Workspace");
 	WaitForSaveEveryChangeWrites(true);
 	history.Clear();
 	autosaved_commit_id = history.CurrentRevision() + 1;
@@ -361,6 +382,9 @@ void SubsController::Close() {
 	filename.clear();
 	AssFile blank;
 	auto core = context->GetCore();
+	if (frame)
+		frame->FinishLuaWorkspaceClose(true);
+	++document_generation;
 	blank.swap(*core.ass);
 	LoadDefaultAssFileWithAppOptions(*core.ass, true, OPT_GET("Subtitle Format/ASS/Default Style Catalog")->GetString());
 	core.ass->Commit("", AssFile::COMMIT_NEW);
@@ -369,6 +393,13 @@ void SubsController::Close() {
 }
 
 int SubsController::TryToClose(bool allow_cancel) {
+	if (context->lua_workspace_invocation_active) {
+		context->ShowStatus("Wait for the Lua Workspace invocation to finish before closing subtitles.");
+		return wxCANCEL;
+	}
+	auto *frame = context->GetUI().frame;
+	if (frame && !frame->PrepareLuaWorkspaceForClose())
+		return wxCANCEL;
 	// Preserve the old synchronous option semantics: if the latest automatic
 	// write succeeds, closing should not briefly prompt for already-saved work.
 	WaitForSaveEveryChangeWrites(false);
@@ -757,6 +788,10 @@ bool SubsController::HasFileChangedOnDisk() const {
 }
 
 void SubsController::OnWatchedFileChanged(agi::fs::path const&) {
+	if (context->lua_workspace_invocation_active) {
+		external_file_change_pending = true;
+		return;
+	}
 	ApplyCompletedSaveEveryChangeWrites();
 	if (filename.empty())
 		return;
@@ -817,6 +852,11 @@ void SubsController::OnWatchedFileChanged(agi::fs::path const&) {
 			return;
 		}
 	}
+}
+
+void SubsController::ProcessPendingExternalChange() {
+	if (external_file_change_pending && !context->lua_workspace_invocation_active)
+		OnWatchedFileChanged(filename);
 }
 
 void SubsController::OnFileWatchError(std::string const& message) {

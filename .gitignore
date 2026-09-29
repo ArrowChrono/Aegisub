@@ -1,6 +1,7 @@
 *.App
 *.[oadi]
 *.ass
+!tests/gui-automation/lua-workspace/fixtures/generated-history-long-preview.ass
 *.avi
 *.bz2
 *.cache
@@ -77,7 +78,5 @@ vendor/luajit/src/gen
 vendor/luajit/src/lj_vm.s
 vendor/luajit/src/luajit
 
-**/.vs/
-.vscode
-.zcode
-.claude
+**/.*/*
+!.git/*

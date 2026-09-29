@@ -92,6 +92,22 @@ void migrate_hotkeys(agi::hotkey::Hotkey& hotkeys, const char *const (&added)[Co
 		hotkeys.SetHotkeyMap(std::move(hk_map));
 }
 
+void migrate_lua_code_edit_box_hotkey(agi::hotkey::Hotkey& hotkeys) {
+	constexpr auto context = "Lua Code Edit Box";
+	constexpr auto command = "automation/lua/open-current-line";
+	constexpr auto keys = "Shift-Enter";
+
+	auto hk_map = hotkeys.GetHotkeyMap();
+	for (auto const& entry : hk_map) {
+		auto const& combo = entry.second;
+		if (combo.Context() == context && (entry.first == command || combo.Str() == keys))
+			return;
+	}
+
+	hk_map.insert({command, agi::hotkey::Combo(context, command, keys)});
+	hotkeys.SetHotkeyMap(std::move(hk_map));
+}
+
 /// Remap default Shift-* large-nudge bindings to Alt-* so keyframe nav is free.
 /// Only touches shipped command/key pairs; other user-customized keys are left alone.
 void migrate_visual_tool_nudge_large_to_alt(agi::hotkey::Hotkey& hotkeys) {
@@ -173,6 +189,11 @@ std::unique_ptr<agi::hotkey::Hotkey> Load(agi::fs::path const& config_file, agi:
 	if (std::ranges::find(migrations, "grid/selection/history") == migrations.end()) {
 		migrate_hotkeys(*hotkeys, added_hotkeys_selection_history);
 		migrations.emplace_back("grid/selection/history");
+	}
+
+	if (std::ranges::find(migrations, "lua/code-edit-box/open-workspace") == migrations.end()) {
+		migrate_lua_code_edit_box_hotkey(*hotkeys);
+		migrations.emplace_back("lua/code-edit-box/open-workspace");
 	}
 
 	if (std::ranges::find(migrations, "visual_tool_nudge") == migrations.end()) {

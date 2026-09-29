@@ -68,6 +68,7 @@ void MergeSubtitleUpdateOptions(
 	pending.delivery_class = incoming.delivery_class;
 	pending.visual_interaction_id = incoming.visual_interaction_id;
 	pending.force_current_frame_render |= incoming.force_current_frame_render;
+	pending.visual_tool_snapshot = std::move(incoming.visual_tool_snapshot);
 }
 
 std::vector<std::pair<const AssDialogue*, int>> CaptureSubtitleSourceLines(AssFile const& file) {
@@ -998,9 +999,10 @@ void AsyncVideoProvider::GenerateSceneChangeKeyframes(agi::fs::path const& outpu
 void AsyncVideoProvider::LoadSubtitles(
 	const AssFile *new_subs,
 	VideoSubtitleUpdateOptions options) throw() {
+	aegisub::async_video_trace::PipelineEvent submitted;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
-		++content_version;
+		submitted.version.content = ++content_version;
 		pending_subs = agi::make_unique<AssFile>(*new_subs);
 		pending_changed_lines.clear();
 		subtitle_source_file = new_subs;
@@ -1008,7 +1010,15 @@ void AsyncVideoProvider::LoadSubtitles(
 		pending_overlay_upload_continuity_invalidation = true;
 		pending_check_updated = false;
 		MergeSubtitleUpdateOptions(pending_subtitle_update_options, options);
+		submitted.stage = "submit_load";
+		submitted.version.provider = provider_version;
+		submitted.version.request = request_version.load(std::memory_order_relaxed);
+		submitted.delivery_class = options.delivery_class;
+		submitted.visual_interaction_id = options.visual_interaction_id;
+		submitted.frame = pending_frame_number;
+		submitted.timestamp_ns = aegisub::async_video_trace::CaptureTimestamp();
 	}
+	aegisub::async_video_trace::ObservePipelineEvent(submitted);
 	ScheduleProcessing();
 }
 
@@ -1028,9 +1038,10 @@ void AsyncVideoProvider::UpdateSubtitles(
 	const AssFile *new_subs,
 	std::span<const AssDialogue *const> changed,
 	VideoSubtitleUpdateOptions options) throw() {
+	aegisub::async_video_trace::PipelineEvent submitted;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
-		++content_version;
+		submitted.version.content = ++content_version;
 		bool valid = !changed.empty() && subtitle_source_file == new_subs;
 		for (auto line : changed) {
 			if (!valid)
@@ -1067,7 +1078,15 @@ void AsyncVideoProvider::UpdateSubtitles(
 		if (pending_frame_kind != PendingFrameKind::Request)
 			pending_check_updated = true;
 		MergeSubtitleUpdateOptions(pending_subtitle_update_options, options);
+		submitted.stage = "submit_update";
+		submitted.version.provider = provider_version;
+		submitted.version.request = request_version.load(std::memory_order_relaxed);
+		submitted.delivery_class = options.delivery_class;
+		submitted.visual_interaction_id = options.visual_interaction_id;
+		submitted.frame = pending_frame_number;
+		submitted.timestamp_ns = aegisub::async_video_trace::CaptureTimestamp();
 	}
+	aegisub::async_video_trace::ObservePipelineEvent(submitted);
 	ScheduleProcessing();
 }
 
@@ -1093,6 +1112,25 @@ void AsyncVideoProvider::CancelPendingFrameRequests() noexcept {
 		pending_check_updated = false;
 		request_version.fetch_add(1, std::memory_order_relaxed);
 	}
+}
+
+bool AsyncVideoProvider::TryAdoptCachedFrame(VideoRenderPacket& packet, int frame, double time) noexcept {
+	{
+		std::scoped_lock lock(pending_mutex);
+		if (packet.frame_number != frame || packet.time != time || packet.delivery_version.provider != provider_version || packet.delivery_version.content != content_version.load(std::memory_order_relaxed))
+			return false;
+
+		pending_frame_kind = PendingFrameKind::CurrentContext;
+		pending_frame_number = frame;
+		pending_time = time;
+		pending_check_updated = false;
+		packet.delivery_version.request = ++request_version;
+		packet.delivery_class = VideoRenderDeliveryClass::EveryFrame;
+		packet.visual_interaction_id = 0;
+		packet.visual_tool_snapshot.reset();
+	}
+	ScheduleProcessing();
+	return true;
 }
 
 void AsyncVideoProvider::PrefetchFrames(int first_frame, int count) noexcept {
@@ -1294,6 +1332,7 @@ bool AsyncVideoProvider::ProcessPending() {
 	};
 
 	PendingWork work;
+	aegisub::async_video_trace::PipelineEvent work_trace;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
 		if (!pending_subs
@@ -1314,6 +1353,7 @@ bool AsyncVideoProvider::ProcessPending() {
 		pending_subtitle_update_options = {};
 		PendingFrameKind const pending_kind = pending_frame_kind;
 		if (pending_kind == PendingFrameKind::Request) {
+			work.subtitle_update_options.visual_tool_snapshot.reset();
 			work.has_frame = true;
 			work.frame_number = pending_frame_number;
 			work.time = pending_time;
@@ -1352,7 +1392,22 @@ bool AsyncVideoProvider::ProcessPending() {
 			? 0
 			: work.subtitle_update_options.visual_interaction_id;
 		work.force_current_frame_render = work.subtitle_update_options.force_current_frame_render;
+		work_trace = {
+			.stage = "worker_take",
+			.version = work.delivery_version,
+			.delivery_class = work.delivery_class,
+			.visual_interaction_id = work.visual_interaction_id,
+			.frame = work.frame_number,
+			.timestamp_ns = aegisub::async_video_trace::CaptureTimestamp()};
 	}
+	aegisub::async_video_trace::ObservePipelineEvent(work_trace);
+	auto observe_work = [&](char const *stage, double duration_ms = -1.0) {
+		auto event = work_trace;
+		event.stage = stage;
+		event.timestamp_ns = aegisub::async_video_trace::CaptureTimestamp();
+		event.duration_ms = duration_ms;
+		aegisub::async_video_trace::ObservePipelineEvent(event);
+	};
 
 	if (work.has_color_space)
 		source_provider->SetColorSpace(work.color_space);
@@ -1387,8 +1442,10 @@ bool AsyncVideoProvider::ProcessPending() {
 			single_frame = NEW_SUBS_FILE;
 	}
 
-	if (!work.has_frame)
+	if (!work.has_frame) {
+		observe_work("worker_skip_no_frame");
 		return true;
+	}
 
 	frame_number = work.frame_number;
 	time = work.time;
@@ -1402,8 +1459,10 @@ bool AsyncVideoProvider::ProcessPending() {
 		}
 	}
 
-	if (work.check_updated && !work.force_current_frame_render && !NeedUpdate(visible_lines))
+	if (work.check_updated && !work.force_current_frame_render && !NeedUpdate(visible_lines)) {
+		observe_work("worker_skip_no_change");
 		return true;
+	}
 
 	auto remember_rendered_lines = [&] {
 		last_lines.clear();
@@ -1417,16 +1476,19 @@ bool AsyncVideoProvider::ProcessPending() {
 	// If newer work arrived before entering the renderer, skip this stale pass
 	// instead of spending a long CSRI render only to drop the packet afterwards.
 	if (!IsCurrent(work.delivery_version)) {
+		observe_work("worker_skip_stale");
 		AdvanceOverlayUploadContinuity();
 		return true;
 	}
 
 	try {
+		observe_work("worker_render_begin");
 		auto const render_begin = std::chrono::steady_clock::now();
 		auto packet = ProcRenderPacket(frame_number, time, false, false);
 		auto const render_duration_ms =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - render_begin).count();
 		bool should_deliver = IsCurrent(work.delivery_version);
+		observe_work(should_deliver ? "worker_render_deliver" : "worker_render_drop", render_duration_ms);
 		aegisub::async_video_trace::ObserveVideoFrameRenderDuration(frame_number, time, should_deliver, false, render_duration_ms);
 		aegisub::async_video_trace::ObserveFrameResult(frame_number, time, should_deliver, false);
 		if (should_deliver) {
@@ -1434,6 +1496,7 @@ bool AsyncVideoProvider::ProcessPending() {
 			packet.delivery_version = work.delivery_version;
 			packet.delivery_class = work.delivery_class;
 			packet.visual_interaction_id = work.visual_interaction_id;
+			packet.visual_tool_snapshot = std::move(work.subtitle_update_options.visual_tool_snapshot);
 			DeliverFrameReady(std::move(packet), time);
 		}
 		else {
@@ -1442,6 +1505,7 @@ bool AsyncVideoProvider::ProcessPending() {
 	}
 	catch (AsyncVideoProviderVideoError const& err) {
 		bool should_deliver = IsCurrent(work.delivery_version);
+		observe_work(should_deliver ? "worker_error_video" : "worker_error_video_stale");
 		if (should_deliver)
 			DeliverVideoError(err.GetMessage(), work.delivery_version);
 		else {
@@ -1450,6 +1514,7 @@ bool AsyncVideoProvider::ProcessPending() {
 	}
 	catch (AsyncVideoProviderSubtitlesError const& err) {
 		bool should_deliver = IsCurrent(work.delivery_version);
+		observe_work(should_deliver ? "worker_error_subtitles" : "worker_error_subtitles_stale");
 		if (should_deliver)
 			DeliverSubtitlesError(err.GetMessage(), work.delivery_version);
 		else {
@@ -1955,13 +2020,21 @@ bool AsyncVideoProvider::ReconfigureSourceOutputMode() {
 		compatibility_requires_bgra8);
 
 	auto applied = selected;
-	if (!source_provider->SetOutputMode(applied)) {
-		applied = SourceFrameOutputMode::Bgra8;
-		if (!source_provider->SetOutputMode(applied))
-			return false;
+	bool mode_changed;
+	{
+		std::scoped_lock lock(pending_mutex);
+		if (!source_provider->SetOutputMode(applied)) {
+			applied = SourceFrameOutputMode::Bgra8;
+			if (!source_provider->SetOutputMode(applied))
+				return false;
+		}
+		mode_changed = selected_source_mode != applied;
+		if (mode_changed) {
+			selected_source_mode = applied;
+			++content_version;
+		}
 	}
 
-	bool const mode_changed = selected_source_mode != applied;
 	if (!has_logged_source_mode || mode_changed) {
 		auto source_format = source_provider->GetNativeFormatDescription();
 		auto render_color = source_provider->GetColorMetadata();
@@ -1982,8 +2055,6 @@ bool AsyncVideoProvider::ReconfigureSourceOutputMode() {
 	if (!mode_changed)
 		return false;
 
-	selected_source_mode = applied;
-	++content_version;
 	last_rendered = -1;
 	last_lines.clear();
 	ResetCachedSourceFrame();
@@ -1998,8 +2069,17 @@ VideoRenderPacket AsyncVideoProvider::GetRenderPacket(int frame, double time, bo
 	worker->Sync([&]{
 		WorkerSyncTracker sync_tracker(*this);
 		auto const render_begin = std::chrono::steady_clock::now();
+		VideoRenderDeliveryVersion version;
+		{
+			std::scoped_lock lock(pending_mutex);
+			version = {
+				.provider = provider_version,
+				.content = content_version.load(std::memory_order_relaxed),
+				.request = request_version.load(std::memory_order_relaxed)};
+		}
 		while (ProcessPending()) { }
 		ret = ProcRenderPacket(frame, time, raw);
+		ret.delivery_version = version;
 		auto const render_duration_ms =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - render_begin).count();
 		aegisub::async_video_trace::ObserveVideoFrameRenderDuration(frame, time, true, true, render_duration_ms);
@@ -2025,8 +2105,11 @@ void AsyncVideoProvider::SetSubtitlesTimecodes(agi::vfr::Framerate timecodes) {
 	worker->Sync([&] {
 		WorkerSyncTracker sync_tracker(*this);
 		while (ProcessPending()) { }
+		{
+			std::scoped_lock lock(pending_mutex);
+			++content_version;
+		}
 		subtitles_timecodes = std::move(timecodes);
-		++content_version;
 		single_frame = NEW_SUBS_FILE;
 		last_rendered = -1;
 		last_lines.clear();
@@ -2053,8 +2136,13 @@ void AsyncVideoProvider::ReplaceSubtitlesProvider(std::unique_ptr<SubtitlesProvi
 	worker->Sync([&] {
 		WorkerSyncTracker sync_tracker(*this);
 		while (ProcessPending()) { }
-		auto old_provider = std::move(subs_provider);
-		subs_provider = std::move(provider);
+		std::unique_ptr<SubtitlesProvider> old_provider;
+		{
+			std::scoped_lock lock(pending_mutex);
+			old_provider = std::move(subs_provider);
+			subs_provider = std::move(provider);
+			++content_version;
+		}
 		if (subs_provider) {
 			LOG_I(kSubtitleProviderUseLogTag) << "Activated subtitles provider: "
 				<< subs_provider->GetDebugName()

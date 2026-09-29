@@ -25,11 +25,13 @@
 #include "vector2d.h"
 #include "options.h"
 #include "subtitle_command_session.h"
+#include "ui_deadline_timer.h"
 
 #include <libaegisub/owning_intrusive_list.h>
 #include <libaegisub/signal.h>
 
 #include <set>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -40,6 +42,8 @@
 class AssDialogue;
 class VideoDisplay;
 class VideoOverlayDrawContext;
+class VisualToolRenderSnapshot;
+struct VisualToolRenderContext;
 class wxMouseCaptureLostEvent;
 class wxKeyEvent;
 class wxMouseEvent;
@@ -148,12 +152,12 @@ protected:
 	std::unordered_set<AssDialogue const *> changed_line_set;
 	AssDialogue *single_changed_line = nullptr;
 	agi::signal::Connection file_changed_connection;
-	int interaction_render_timer_id;
-	wxTimer interaction_render_timer;
-	DeadlinePacingPolicy interaction_render_pacer{std::chrono::milliseconds(16)};
+	UiDeadlineTimer interaction_render_timer;
+	// Keep this aligned with visual_subtitle_update_pacer; Final bypasses both gates.
+	DeadlinePacingPolicy interaction_render_pacer{std::chrono::milliseconds(17)};
 	int commit_id_reset_timer_id; ///< Distinct from other timers on VideoDisplay
 	wxTimer commit_id_reset_timer; ///< Splits keyboard-nudge undo after idle
-	void OnInteractionRenderTimer(wxTimerEvent &);
+	void OnInteractionRenderTimer();
 	void ArmInteractionRenderTimer();
 	void RenderInteractionFrame(int reason);
 	void BeginInteractionPacing(int selection_count);
@@ -208,6 +212,11 @@ public:
 	virtual bool SupportsNudge() const { return false; }
 	/// Request a paced redraw after an interaction-related subtitle packet arrives.
 	void ScheduleInteractionRender();
+	void RenderReadyInteractionFrame();
+	/// A holding tool can commit its release state before ending its pacing session.
+	[[nodiscard]] bool IsFinishingLocalInteractionCommit() const noexcept {
+		return !IsInteracting() && interaction_render_pacer.IsActive() && command_session.IsLocalCommitInProgress();
+	}
 	/// Select a tool-specific sub-mode. Return true when applied.
 	virtual bool SetSubMode(int /*mode*/) { return false; }
 	/// Current sub-mode, or -1 when the tool has none.
@@ -223,6 +232,8 @@ public:
 	/// Whether the tool currently has an active (on-frame) dialogue line.
 	bool HasActiveLine() const { return active_line != nullptr; }
 	virtual void Draw()=0;
+	virtual std::shared_ptr<const VisualToolRenderSnapshot> CaptureRenderSnapshot(
+		std::shared_ptr<const VisualToolRenderContext> const&) const { return {}; }
 	virtual bool SupportsOverlayContext() const { return false; }
 	virtual void DrawOverlay(VideoOverlayDrawContext &) { }
 	virtual void SetCanvasSize(int w, int h);

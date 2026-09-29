@@ -29,12 +29,24 @@
 
 #include "subs_edit_ctrl.h"
 
+#include "automation/lua_source_tools.h"
 #include "command/command.h"
 #include "compat.h"
 #include "options.h"
 #include "utils.h"
 
 #include <libaegisub/string_utils.h>
+
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
+#include <wx/log.h>
+#include <wx/menu.h>
+#include <wx/msgdlg.h>
+#include <wx/utils.h>
+
+#ifdef __WXMSW__
+#include <windows.h>
+#endif
 
 // Maximum number of languages (locales)
 // It should be above 100 (at least 242) and probably not more than 1000
@@ -70,7 +82,29 @@ SubsTextEditCtrl::SubsTextEditCtrl(wxWindow* parent, wxSize wsize, long style, a
 
 	using std::bind;
 
+#ifndef __WXMSW__
+	Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+		int const key = event.GetKeyCode();
+		bool const paste_shortcut =
+			((key == 'V' || key == 'v' || key == WXK_CONTROL_V) && event.GetModifiers() == wxMOD_CMD) ||
+			((key == WXK_INSERT || key == WXK_NUMPAD_INSERT) && event.GetModifiers() == wxMOD_SHIFT);
+		if (paste_shortcut) {
+			if (code_mode || CanPaste())
+				Paste();
+		}
+		else
+			event.Skip();
+	});
+#endif
 	Bind(wxEVT_CHAR_HOOK, &SubsTextEditCtrl::OnKeyDown, this);
+	Bind(wxEVT_CHAR, [this](wxKeyEvent& event) {
+		int const key = event.GetKeyCode();
+		int const unicode = event.GetUnicodeKey();
+		if (code_mode && (key == '\r' || key == '\n' || key == WXK_NUMPAD_ENTER || unicode == '\r' || unicode == '\n')) {
+			return;
+		}
+		event.Skip();
+	});
 
 	Bind(wxEVT_MENU, bind(&SubsTextEditCtrl::Cut, this), EDIT_MENU_CUT);
 	Bind(wxEVT_MENU, bind(&SubsTextEditCtrl::Copy, this), EDIT_MENU_COPY);
@@ -93,8 +127,22 @@ SubsTextEditCtrl::SubsTextEditCtrl(wxWindow* parent, wxSize wsize, long style, a
 SubsTextEditCtrl::~SubsTextEditCtrl() {
 }
 
+#ifdef __WXMSW__
+WXLRESULT SubsTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) {
+	if (message == WM_PASTE && IsEditable()) {
+		Paste();
+		return 0;
+	}
+	return wxTextCtrl::MSWWindowProc(message, wParam, lParam);
+}
+#endif
+
 void SubsTextEditCtrl::OnKeyDown(wxKeyEvent& event) {
 	if (event.GetKeyCode() == WXK_RETURN && event.GetModifiers() == wxMOD_SHIFT) {
+		if (code_mode) {
+			event.Skip();
+			return;
+		}
 		long sel_start, sel_end;
 		GetSelection(&sel_start, &sel_end);
 		wxString data = GetRange(0, sel_start) + to_wx("\\N") + GetRange(sel_end, GetLastPosition());
@@ -120,14 +168,58 @@ void SubsTextEditCtrl::SetStyles() {
 }
 
 void SubsTextEditCtrl::Paste() {
-	std::string data = GetClipboard();
+	wxTextDataObject clipboard_text;
+	wxClipboard *clipboard = wxClipboard::Get();
+	wxLogNull disable_logging;
+	bool read = false;
+	for (int attempt = 0; attempt < 5 && !read; ++attempt) {
+		if (clipboard->Open()) {
+			read = clipboard->GetData(clipboard_text);
+			clipboard->Close();
+		}
+		if (!read && attempt < 4)
+			wxMilliSleep(20);
+	}
+	if (!read) {
+		if (code_mode)
+			wxMessageBox(_("Could not read text from the clipboard. The code line was not changed."), _("Cannot paste Lua code"), wxOK | wxICON_ERROR, this);
+		return;
+	}
+	std::string data = from_wx(clipboard_text.GetText());
+	long sel_start;
+	long sel_end;
+	GetSelection(&sel_start, &sel_end);
+	if (code_mode) {
+		auto replace_code = [this](long from, long to, wxString const& replacement) {
+			SetSelection(from, to);
+			{
+				EventsSuppressor suppress(this);
+				WriteText(replacement);
+			}
+			wxCommandEvent changed(wxEVT_TEXT, GetId());
+			changed.SetEventObject(this);
+			ProcessWindowEvent(changed);
+		};
+		wxString pasted = to_wx(data);
+		if (pasted.Find('\r') == wxNOT_FOUND && pasted.Find('\n') == wxNOT_FOUND) {
+			replace_code(sel_start, sel_end, pasted);
+			return;
+		}
+
+		wxString candidate = GetRange(0, sel_start) + pasted + GetRange(sel_end, GetLastPosition());
+		auto serialized = Automation4::SerializeLuaSource(from_wx(candidate));
+		if (!serialized.Succeeded()) {
+			wxMessageBox(to_wx(serialized.diagnostic->message) + _("\n\nOpen the Lua Workspace (Shift+Enter) to edit multiline code."), _("Cannot paste Lua code"), wxOK | wxICON_ERROR, this);
+			return;
+		}
+		replace_code(0, GetLastPosition(), to_wx(serialized.source));
+		return;
+	}
 
 	agi::util::strings::replace_all_inplace(data, "\r\n", "\\N");
 	agi::util::strings::replace_all_inplace(data, "\n", "\\N");
 	agi::util::strings::replace_all_inplace(data, "\r", "\\N");
 
-	long sel_start, sel_end;
-	GetSelection(&sel_start, &sel_end);
 	wxString data_first_half = GetRange(0, sel_start) + to_wx(data);
 	wxString data_full = data_first_half + GetRange(sel_end, GetLastPosition());
 	Freeze();
@@ -155,7 +247,7 @@ void SubsTextEditCtrl::OnContextMenu(wxContextMenuEvent& event) {
 	menu.Append(EDIT_MENU_SELECT_ALL, _("Select &All"));
 
 	// Split
-	if (context) {
+	if (context && !code_mode) {
 		menu.AppendSeparator();
 		menu.Append(EDIT_MENU_SPLIT_PRESERVE, _("Split at cursor (preserve times)"));
 		menu.Append(EDIT_MENU_SPLIT_ESTIMATE, _("Split at cursor (estimate times)"));

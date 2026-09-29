@@ -146,6 +146,7 @@ class SubsController {
 
 	/// The filename of the currently open file, if any
 	agi::fs::path filename;
+	std::uint64_t document_generation = 0;
 
 	/// Set the filename, updating things like the MRU and last used path
 	void SetFileName(agi::fs::path const& file);
@@ -205,6 +206,7 @@ public:
 	/// Temporarily prevent the periodic autosave timer from snapshotting
 	/// transient document state. Nested inhibitors are supported.
 	AutosaveInhibitor InhibitAutosave();
+	void ProcessPendingExternalChange();
 
 	/// Set the selection controller to use
 	///
@@ -220,6 +222,7 @@ public:
 	bool IsModified() const { return history.IsModified(); };
 	/// Current subtitle document revision used by snapshot/transaction clients.
 	int64_t GetDocumentRevision() const { return history.CurrentRevision(); }
+	[[nodiscard]] std::uint64_t GetDocumentGeneration() const { return document_generation; }
 
 	/// @brief Load from a file
 	/// @param file File name

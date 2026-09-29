@@ -39,6 +39,7 @@
 #include "visual_tool_clip.h"
 #include "visual_tool_commit_policy.h"
 #include "visual_tool_drag.h"
+#include "visual_tool_render_snapshot.h"
 #include "visual_tool_vector_clip.h"
 
 #include <libaegisub/ass/time.h>
@@ -52,17 +53,7 @@
 #include <limits>
 
 VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
-: c(context)
-, parent(parent)
-, command_session(context->GetCore().ass.get())
-, frame_number(c->GetCore().videoController->GetFrameN())
-, highlight_color_primary_opt(OPT_GET("Colour/Visual Tools/Highlight Primary"))
-, highlight_color_secondary_opt(OPT_GET("Colour/Visual Tools/Highlight Secondary"))
-, line_color_primary_opt(OPT_GET("Colour/Visual Tools/Lines Primary"))
-, line_color_secondary_opt(OPT_GET("Colour/Visual Tools/Lines Secondary"))
-, shaded_area_alpha_opt(OPT_GET("Colour/Visual Tools/Shaded Area Alpha"))
-, file_changed_connection(c->GetCore().ass->AddCommitListener(&VisualToolBase::OnCommit, this))
-{
+	: c(context), parent(parent), command_session(context->GetCore().ass.get()), frame_number(c->GetCore().videoController->GetFrameN()), highlight_color_primary_opt(OPT_GET("Colour/Visual Tools/Highlight Primary")), highlight_color_secondary_opt(OPT_GET("Colour/Visual Tools/Highlight Secondary")), line_color_primary_opt(OPT_GET("Colour/Visual Tools/Lines Primary")), line_color_secondary_opt(OPT_GET("Colour/Visual Tools/Lines Secondary")), shaded_area_alpha_opt(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")), file_changed_connection(c->GetCore().ass->AddCommitListener(&VisualToolBase::OnCommit, this)), interaction_render_timer([this] { OnInteractionRenderTimer(); }) {
 	auto core = c->GetCore();
 	UpdateScriptResolution();
 	UpdateLayoutResolution();
@@ -70,10 +61,6 @@ VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
 	connections.push_back(core.selectionController->AddActiveLineListener(&VisualToolBase::OnActiveLineChanged, this));
 	connections.push_back(core.videoController->AddSeekListener(&VisualToolBase::OnSeek, this));
 	parent->Bind(wxEVT_MOUSE_CAPTURE_LOST, &VisualToolBase::OnMouseCaptureLost, this);
-
-	interaction_render_timer_id = wxNewId();
-	interaction_render_timer.SetOwner(parent, interaction_render_timer_id);
-	parent->Bind(wxEVT_TIMER, &VisualToolBase::OnInteractionRenderTimer, this, interaction_render_timer_id);
 
 	// Coalesce keyboard-nudge undos while keys are held/repeated; split after idle.
 	// Explicit id so this handler does not receive every timer event on VideoDisplay.
@@ -84,18 +71,27 @@ VisualToolBase::VisualToolBase(VideoDisplay *parent, agi::Context *context)
 
 VisualToolBase::~VisualToolBase() {
 	interaction_render_timer.Stop();
-	parent->Unbind(wxEVT_TIMER, &VisualToolBase::OnInteractionRenderTimer, this, interaction_render_timer_id);
 	commit_id_reset_timer.Stop();
 	parent->Unbind(wxEVT_TIMER, &VisualToolBase::OnCommitIdResetTimer, this, commit_id_reset_timer_id);
 	parent->Unbind(wxEVT_MOUSE_CAPTURE_LOST, &VisualToolBase::OnMouseCaptureLost, this);
 	CancelInteraction(true);
 }
 
-void VisualToolBase::OnInteractionRenderTimer(wxTimerEvent &) {
+void VisualToolBase::OnInteractionRenderTimer() {
 	if (!IsInteracting() || !interaction_render_pacer.IsActive())
 		return;
 
-	if (interaction_render_pacer.OnTimer(DeadlinePacingPolicy::Clock::now()))
+	auto const now = DeadlinePacingPolicy::Clock::now();
+	auto const deadline = interaction_render_pacer.NextDeadline();
+	if (deadline) {
+		perf_trace::ObserveVideoUiDuration(
+			"visual_tool.interaction_render.timer_lateness",
+			std::chrono::duration<double, std::milli>(now - *deadline).count());
+	}
+	bool const allowed = interaction_render_pacer.OnTimer(now, parent->NeedsInteractionRender());
+	perf_trace::ObserveVideoUiDuration(
+		"visual_tool.interaction_render.timer_fire", 0.0, allowed ? 1 : 0, deadline ? 1 : 0);
+	if (allowed)
 		RenderInteractionFrame(1);
 	else
 		ArmInteractionRenderTimer();
@@ -113,9 +109,9 @@ void VisualToolBase::ArmInteractionRenderTimer() {
 	auto const delay = std::max<std::int64_t>(
 		1,
 		std::chrono::ceil<std::chrono::milliseconds>(remaining).count());
-	interaction_render_timer.Start(
-		static_cast<int>(std::min<std::int64_t>(delay, std::numeric_limits<int>::max())),
-		wxTIMER_ONE_SHOT);
+	int const delay_ms = static_cast<int>(std::min<std::int64_t>(delay, std::numeric_limits<int>::max()));
+	interaction_render_timer.StartAt(*deadline);
+	perf_trace::ObserveVideoUiDuration("visual_tool.interaction_render.timer_arm", 0.0, delay_ms);
 }
 
 void VisualToolBase::RenderInteractionFrame(int reason) {
@@ -127,8 +123,10 @@ void VisualToolBase::BeginInteractionPacing(int selection_count) {
 	if (interaction_render_pacer.IsActive())
 		return;
 
+	parent->CancelReleaseToolFeedback();
 	interaction_render_pacer.Begin(DeadlinePacingPolicy::Clock::now());
-	c->GetCore().videoController->BeginVisualSubtitleInteraction();
+	auto const interaction_id = c->GetCore().videoController->BeginVisualSubtitleInteraction();
+	parent->BeginToolPresentation(interaction_id);
 	interaction_trace_active = true;
 	perf_trace::ObserveVideoUiDuration("visual_tool.interaction_begin", 0.0, selection_count);
 }
@@ -140,13 +138,13 @@ void VisualToolBase::EndInteractionPacing(bool render_final, int selection_count
 	interaction_render_timer.Stop();
 	interaction_render_pacer.Force(DeadlinePacingPolicy::Clock::now());
 	interaction_render_pacer.End();
-	c->GetCore().videoController->EndVisualSubtitleInteraction();
+	auto const final_interaction_id = c->GetCore().videoController->EndVisualSubtitleInteraction();
 	if (interaction_trace_active) {
 		perf_trace::ObserveVideoUiDuration("visual_tool.interaction_end", 0.0, selection_count);
 		interaction_trace_active = false;
 	}
 	if (render_final)
-		RenderInteractionFrame(2);
+		parent->RenderFinalToolFeedback(final_interaction_id);
 }
 
 void VisualToolBase::OnCommitIdResetTimer(wxTimerEvent &) {
@@ -179,6 +177,8 @@ void VisualToolBase::UpdateLayoutResolution() {
 
 void VisualToolBase::OnCommit(int type, AssDialogue const* changed) {
 	bool const local_commit = command_session.IsLocalCommitInProgress();
+	if (!local_commit)
+		parent->ResetToolPresentation();
 	if (local_commit && !command_session.ShouldObserveLocalCommit())
 		return;
 
@@ -227,6 +227,8 @@ void VisualToolBase::OnCommit(int type, AssDialogue const* changed) {
 }
 
 void VisualToolBase::OnSeek(int new_frame) {
+	parent->ResetToolPresentation();
+	parent->CancelReleaseToolFeedback();
 	if (frame_number == new_frame) return;
 	perf_trace::VideoUiDurationScope trace(
 		"grid_select.visual.seek",
@@ -258,6 +260,7 @@ void VisualToolBase::OnMouseCaptureLost(wxMouseCaptureLostEvent &) {
 }
 
 void VisualToolBase::OnActiveLineChanged(AssDialogue *new_line) {
+	parent->ResetToolPresentation();
 	bool const displayed = IsDisplayed(new_line);
 	perf_trace::VideoUiDurationScope trace(
 		"grid_select.visual.active",
@@ -281,6 +284,7 @@ void VisualToolBase::OnActiveLineChanged(AssDialogue *new_line) {
 }
 
 bool VisualToolBase::CancelInteraction(bool release_capture) {
+	parent->CancelReleaseToolFeedback();
 	bool const was_interacting = IsInteracting();
 	holding = false;
 	dragging = false;
@@ -406,12 +410,15 @@ AssDialogue* VisualToolBase::GetActiveDialogueLine() {
 }
 
 void VisualToolBase::SetCanvasSize(int w, int h) {
+	if (canvas_size != Vector2D(w, h))
+		parent->ResetToolPresentation();
 	canvas_size = Vector2D(w, h);
 }
 
 void VisualToolBase::SetDisplayArea(int x, int y, int w, int h) {
 	UpdateLayoutResolution();
 	if (x == video_pos.X() && y == video_pos.Y() && w == video_res.X() && h == video_res.Y()) return;
+	parent->ResetToolPresentation();
 
 	video_pos = Vector2D(x, y);
 	video_res = Vector2D(w, h);
@@ -442,6 +449,25 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 	bool release_mouse = false;
 	bool left_click = event.LeftDown();
 	bool left_double = event.LeftDClick();
+	auto render_tool_feedback = [&] {
+		perf_trace::VideoUiDurationScope trace("visual_tool.feedback_request");
+		if (trace.IsActive()) {
+			int const mouse_flags = (left_click ? 1 : 0) | (left_double ? 2 : 0) | (event.LeftUp() ? 4 : 0) | (event.Moving() ? 8 : 0) | (event.Dragging() ? 16 : 0) | (event.Leaving() ? 32 : 0) | (event.Entering() ? 64 : 0) | (event.LeftIsDown() ? 128 : 0);
+			int const interaction_flags = (interaction_was_active ? 1 : 0) | (holding ? 2 : 0) | (dragging ? 4 : 0);
+			trace.SetDetails(mouse_flags, interaction_flags);
+			perf_trace::ObserveVideoUiDuration("visual_tool.feedback_request.begin", 0.0, mouse_flags, interaction_flags);
+		}
+		parent->RenderToolFeedback();
+	};
+	if (left_click || left_double || event.LeftUp() || (interaction_was_active && (event.Moving() || event.Dragging()))) {
+		char const *phase = "visual_tool.input.motion";
+		if (left_click || left_double)
+			phase = "visual_tool.input.down";
+		else if (event.LeftUp())
+			phase = "visual_tool.input.up";
+		perf_trace::ObserveVideoUiDuration(
+			phase, 0.0, event.LeftIsDown() ? 1 : 0, interaction_was_active ? 1 : 0);
+	}
 	shift_down = event.ShiftDown();
 	ctrl_down = event.CmdDown();
 	alt_down = event.AltDown();
@@ -450,33 +476,51 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 
 	if (event.Leaving()) {
 		mouse_pos = Vector2D();
-		parent->RenderToolFeedback();
+		render_tool_feedback();
 		return;
 	}
 
 	if (!dragging) {
 		int max_layer = INT_MIN;
 		active_feature = nullptr;
-		for (auto& feature : features) {
-			if (feature.IsMouseOver(mouse_pos) && feature.layer >= max_layer) {
-				active_feature = &feature;
-				max_layer = feature.layer;
+		if (auto snapshot = parent->GetToolPresentationSnapshot()) {
+			if (auto hit = snapshot->HitTest(mouse_pos)) {
+				std::size_t index = 0;
+				for (auto& feature : features) {
+					bool const matches = hit->line_id
+											 ? feature.line && feature.line->Id == *hit->line_id
+											 : !feature.line && index == hit->index;
+					if (matches && feature.type == hit->type) {
+						active_feature = &feature;
+						break;
+					}
+					++index;
+				}
+			}
+		}
+		else {
+			for (auto& feature : features) {
+				if (feature.IsMouseOver(mouse_pos) && feature.layer >= max_layer) {
+					active_feature = &feature;
+					max_layer = feature.layer;
+				}
 			}
 		}
 	}
 
 	if (dragging) {
 		// continue drag
-		if (event.LeftIsDown()) {
+		if (event.LeftIsDown() || (event.LeftUp() && (mouse_pos != drag_start || (active_feature && active_feature->HasMoved())))) {
 			for (auto sel : sel_features)
 				sel->UpdateDrag(mouse_pos - drag_start, shift_down);
 			for (auto sel : sel_features)
 				UpdateDrag(sel);
 			Commit();
-			ScheduleInteractionRender();
+			if (event.LeftIsDown())
+				ScheduleInteractionRender();
 		}
 		// end drag
-		else {
+		if (!event.LeftIsDown()) {
 			dragging = false;
 
 			// mouse didn't move, fiddle with selection
@@ -553,8 +597,8 @@ void VisualTool<FeatureType>::OnMouseEvent(wxMouseEvent &event) {
 	if (interaction_ended) {
 		EndInteractionPacing(true, static_cast<int>(sel_features.size()));
 	}
-	else if (interaction_started || !interaction_is_active) {
-		parent->RenderToolFeedback();
+	else if (interaction_started || !interaction_is_active || event.Entering()) {
+		render_tool_feedback();
 	}
 
 	if (interaction_started)
@@ -859,12 +903,23 @@ void VisualToolBase::ClearChangedLines() {
 	single_changed_line = nullptr;
 }
 
+void VisualToolBase::RenderReadyInteractionFrame() {
+	if (!IsInteracting() || !interaction_render_pacer.Force(DeadlinePacingPolicy::Clock::now()))
+		return;
+	interaction_render_timer.Stop();
+	RenderInteractionFrame(3);
+}
+
 void VisualToolBase::ScheduleInteractionRender() {
 	if (!IsInteracting() || !interaction_render_pacer.IsActive())
 		return;
 
-	if (interaction_render_pacer.Request(DeadlinePacingPolicy::Clock::now())) {
+	bool const allowed = interaction_render_pacer.Request(
+		DeadlinePacingPolicy::Clock::now(), parent->NeedsInteractionRender());
+	perf_trace::ObserveVideoUiDuration("visual_tool.interaction_render.request", 0.0, allowed ? 1 : 0);
+	if (!interaction_render_pacer.HasPending())
 		interaction_render_timer.Stop();
+	if (allowed) {
 		RenderInteractionFrame(0);
 	}
 	else {

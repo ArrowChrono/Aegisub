@@ -45,6 +45,7 @@ local is_template_debug_enabled = aegisub.__is_debug_template_enabled or functio
 local set_template_debug_context = aegisub.__set_debug_template_context or function() end
 local template_debug_sequence = 0
 local template_debug_enabled = false
+local template_debug_nil = {}
 
 local function refresh_template_debug_enabled()
 	template_debug_enabled = is_template_debug_enabled()
@@ -116,8 +117,12 @@ local function template_debug_enter(tenv, patch)
 	if not state or not patch then return nil end
 	local previous = {}
 	for k, v in pairs(patch) do
-		previous[k] = state[k]
-		state[k] = v
+		previous[k] = state[k] == nil and template_debug_nil or state[k]
+		if v == template_debug_nil then
+			state[k] = nil
+		else
+			state[k] = v
+		end
 	end
 	return previous
 end
@@ -127,7 +132,11 @@ local function template_debug_leave(tenv, previous)
 	local state = template_debug_get_state(tenv)
 	if not state then return end
 	for k, v in pairs(previous) do
-		state[k] = v
+		if v == template_debug_nil then
+			state[k] = nil
+		else
+			state[k] = v
+		end
 	end
 end
 
@@ -248,7 +257,7 @@ local function template_debug_target_view(tenv, state)
 	if not tenv then return nil end
 	return {
 		scope_kind = state and state.scope_kind or nil,
-		orgline = template_debug_line_view(tenv.orgline),
+		orgline = state and state.original_input_line or template_debug_line_view(tenv.orgline),
 		line = template_debug_line_view(tenv.line),
 		syl = template_debug_syl_view(tenv.syl),
 		basesyl = template_debug_syl_view(tenv.basesyl),
@@ -273,7 +282,7 @@ local function template_debug_record_generated_line(tenv, newline, extra)
 		effect = newline.effect,
 		start_time = newline.start_time,
 		end_time = newline.end_time,
-		source_line_index = tenv and tenv.orgline and tenv.orgline.i or nil,
+		source_line_index = state.original_input_line and state.original_input_line.i or (tenv and tenv.orgline and tenv.orgline.i or nil),
 	}
 	if extra then
 		for k, v in pairs(extra) do
@@ -376,8 +385,13 @@ function parse_templates(meta, styles, subs)
 end
 
 function parse_code(meta, styles, line, templates, mods, line_index)
+	local workspace_code, workspace_chunk
+	if aegisub.__workspace_code_source then
+		workspace_code, workspace_chunk = aegisub.__workspace_code_source(line_index)
+	end
 	local template = {
-		code = line.text,
+		code = workspace_code or line.text,
+		__workspace_chunk = workspace_chunk,
 		loops = 1,
 		style = line.style
 	}
@@ -386,7 +400,7 @@ function parse_code(meta, styles, line, templates, mods, line_index)
 		source_line_index = line_index,
 		source_style = line.style,
 		source_effect = line.effect,
-		source_text = line.text,
+		source_text = template.code,
 		source_fragment_kind = "code-template",
 	})
 	local inserted = false
@@ -601,6 +615,12 @@ function parse_template(meta, styles, line, templates, mods, line_index)
 	if not template.isline then
 		template.t = line.text
 	end
+	if aegisub.__workspace_source_identity then
+		local identity = aegisub.__workspace_source_identity(line_index)
+		if identity then
+			template.__workspace_identity = template.__workspace_identity and (template.__workspace_identity .. "+" .. identity) or identity
+		end
+	end
 end
 
 -- Iterator function, return all templates that apply to the given line
@@ -791,10 +811,10 @@ function apply_templates(meta, styles, subs, templates)
 		local run_restore = template_debug_enter(tenv, {
 			phase = "once-code",
 			scope_kind = "once",
-			highlight = nil,
-			highlight_index = nil,
-			char_index = nil,
-			char_text = nil,
+			highlight = template_debug_nil,
+			highlight_index = template_debug_nil,
+			char_index = template_debug_nil,
+			char_text = template_debug_nil,
 		})
 		run_code_template(t, tenv)
 		template_debug_leave(tenv, run_restore)
@@ -906,16 +926,20 @@ function apply_line(meta, styles, subs, line, templates, tenv)
 	}
 
 	tenv.orgline = line
+	local input_debug_state = template_debug_get_state(tenv)
+	if input_debug_state then
+		input_debug_state.original_input_line = template_debug_line_view(line)
+	end
 	tenv.line = nil
 	tenv.syl = nil
 	tenv.basesyl = nil
 	local debug_restore = template_debug_enter(tenv, {
 		phase = "apply-line",
 		scope_kind = "line",
-		highlight = nil,
-		highlight_index = nil,
-		char_index = nil,
-		char_text = nil,
+		highlight = template_debug_nil,
+		highlight_index = template_debug_nil,
+		char_index = template_debug_nil,
+		char_text = template_debug_nil,
 	})
 
 	-- Apply all line templates
@@ -994,12 +1018,13 @@ function apply_line(meta, styles, subs, line, templates, tenv)
 					end
 				end
 				newline.effect = "fx"
+				subs.append(newline)
 				template_debug_record_generated_line(tenv, newline, {
 					template_debug_id = t.debug_info and t.debug_info.template_debug_id or nil,
 					template_kind = t.debug_info and t.debug_info.template_kind or nil,
 					scope_kind = "line",
 				})
-				subs.append(newline)
+				update_template_debug_context("generated-line", t, tenv)
 				template_debug_leave(tenv, run_restore)
 			end
 		end
@@ -1033,7 +1058,7 @@ function apply_line(meta, styles, subs, line, templates, tenv)
 end
 
 function run_code_template(template, tenv)
-	local f, err = loadstring(template.code, "template code")
+	local f, err = loadstring(template.code, template.__workspace_chunk or "template code")
 	if not f then
 		update_template_debug_context("code-parse", template, tenv, { parse_error = err })
 		aegisub.debug.out(2, "Failed to parse Lua code: %s\nCode that failed to parse: %s\n\n", err, template.code)
@@ -1047,6 +1072,7 @@ function run_code_template(template, tenv)
 			local res, err = pcall(f)
 			clear_template_debug_context()
 			if not res then
+				if aegisub.progress.is_cancelled() then aegisub.cancel() end
 				update_template_debug_context("code-error", template, tenv, { runtime_error = err })
 				aegisub.debug.out(2, "Runtime error in template code: %s\nCode producing error: %s\n\n", err, template.code)
 				clear_template_debug_context()
@@ -1082,7 +1108,22 @@ function run_text_template(template, tenv, varctx, debug_template)
 
 	-- Function for evaluating expressions
 	local function expression_evaluator(expression)
-		f, err = loadstring(string.format("return (%s)", expression))
+		local source = string.format("return (%s)", expression)
+		local chunk_name
+		if debug_view.__workspace_identity then
+			local chunks = debug_view.__workspace_expressions
+			if not chunks then
+				chunks = { count = 0 }
+				debug_view.__workspace_expressions = chunks
+			end
+			chunk_name = chunks[source]
+			if not chunk_name then
+				chunks.count = chunks.count + 1
+				chunk_name = aegisub.__register_workspace_source(debug_view.__workspace_identity .. "/expression/" .. chunks.count, source)
+				chunks[source] = chunk_name
+			end
+		end
+		f, err = loadstring(source, chunk_name)
 		if (err) ~= nil then
 			update_template_debug_context("expression-parse", debug_view, tenv, { expression = expression, parse_error = err })
 			aegisub.debug.out(2, "Error parsing expression: %s\nExpression producing error: %s\nTemplate with expression: %s\n\n", err, expression, template)
@@ -1096,6 +1137,7 @@ function run_text_template(template, tenv, varctx, debug_template)
 			if res then
 				return val
 			else
+				if aegisub.progress.is_cancelled() then aegisub.cancel() end
 				update_template_debug_context("expression-error", debug_view, tenv, { expression = expression, runtime_error = val })
 				aegisub.debug.out(2, "Runtime error in template expression: %s\nExpression producing error: %s\nTemplate with expression: %s\n\n", val, expression, template)
 				clear_template_debug_context()
@@ -1116,10 +1158,10 @@ function apply_syllable_templates(syl, line, templates, tenv, varctx, subs)
 	local debug_restore = template_debug_enter(tenv, {
 		phase = syl.isfuri and "apply-furi" or "apply-syllable",
 		scope_kind = syl.isfuri and "furi" or "syl",
-		highlight = nil,
-		highlight_index = nil,
-		char_index = nil,
-		char_text = nil,
+		highlight = template_debug_nil,
+		highlight_index = template_debug_nil,
+		char_index = template_debug_nil,
+		char_text = template_debug_nil,
 	})
 
 	-- Loop over all templates matching the line style
@@ -1221,8 +1263,6 @@ function apply_one_syllable_template(syl, line, template, tenv, varctx, subs, sk
 				scope_kind = "highlight",
 				highlight = hldata,
 				highlight_index = hl,
-				char_index = nil,
-				char_text = nil,
 			})
 			applied = applied + apply_one_syllable_template(hlsyl, line, t, tenv, varctx, subs, true, true)
 			template_debug_leave(tenv, debug_restore)
@@ -1261,6 +1301,7 @@ function apply_one_syllable_template(syl, line, template, tenv, varctx, subs, sk
 			end
 			newline.effect = "fx"
 			aegisub.debug.out(5, "Generated line with text: %s\n", newline.text)
+			subs.append(newline)
 			template_debug_record_generated_line(tenv, newline, {
 				template_debug_id = t.debug_info and t.debug_info.template_debug_id or nil,
 				template_kind = t.debug_info and t.debug_info.template_kind or nil,
@@ -1269,7 +1310,7 @@ function apply_one_syllable_template(syl, line, template, tenv, varctx, subs, sk
 				highlight_i = tenv.__aegi_template_debug and tenv.__aegi_template_debug.highlight_index or nil,
 				char_i = tenv.__aegi_template_debug and tenv.__aegi_template_debug.char_index or nil,
 			})
-			subs.append(newline)
+			update_template_debug_context("generated-line", t, tenv)
 			applied = applied + 1
 			template_debug_leave(tenv, run_restore)
 		end
@@ -1316,5 +1357,5 @@ function macro_can_template(subs)
 	return false
 end
 
-aegisub.register_macro(tr"Apply karaoke template", tr"Applies karaoke effects from templates", macro_apply_templates, macro_can_template)
+aegisub.register_macro(tr"Apply karaoke template", tr"Applies karaoke effects from templates", macro_apply_templates, macro_can_template, nil, "aegisub.kara-templater.apply")
 aegisub.register_filter(tr"Karaoke template", tr"Apply karaoke effect templates to the subtitles.\n\nSee the help file for information on how to use this.", 2000, filter_apply_templates)

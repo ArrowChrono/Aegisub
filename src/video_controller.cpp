@@ -40,7 +40,9 @@
 #include "project.h"
 #include "selection_controller.h"
 #include "time_range.h"
+#include "ui_deadline_timer.h"
 #include "async_video_provider.h"
+#include "async_video_trace.h"
 #include "utils.h"
 #include "video_controller_timer.h"
 #include "video_navigation_ops.h"
@@ -89,12 +91,7 @@ constexpr int PausedPrefetchMaxFrames = 16;
 }
 
 VideoController::VideoController(agi::Context *c)
-: context(c)
-, playback_timer(CreateVideoControllerTimer([this] { OnPlayTimer(); }))
-, visual_subtitle_update_timer(CreateVideoControllerTimer([this] { OnVisualSubtitleUpdateTimer(); }))
-, paused_prefetch_timer(CreateVideoControllerTimer([this] { OnPausedPrefetchTimer(); }))
-, playAudioOnStep(OPT_GET("Audio/Plays When Stepping Video"))
-{
+	: context(c), playback_timer(CreateVideoControllerTimer([this] { OnPlayTimer(); })), visual_subtitle_update_timer(std::make_unique<UiDeadlineTimer>([this] { OnVisualSubtitleUpdateTimer(); })), paused_prefetch_timer(CreateVideoControllerTimer([this] { OnPausedPrefetchTimer(); })), playAudioOnStep(OPT_GET("Audio/Plays When Stepping Video")) {
 	auto core = context->GetCore();
 	ui_activation.AddConnections(
 		core.ass->AddCommitDetailsListener(&VideoController::OnSubtitlesCommit, this),
@@ -151,7 +148,9 @@ void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
 	if (visual_subtitle_interaction_active) {
 		AddSubtitleCommit(pending_visual_subtitle_updates, update_mode, commit.changed_lines);
 		AddSubtitleCommit(final_visual_subtitle_updates, update_mode, commit.changed_lines);
-		if (visual_subtitle_update_pacer.Request(DeadlinePacingPolicy::Clock::now())) {
+		bool const allowed = visual_subtitle_update_pacer.Request(DeadlinePacingPolicy::Clock::now());
+		perf_trace::ObserveVideoUiDuration("video_controller.subtitle_update.request.commit", 0.0, allowed ? 1 : 0);
+		if (allowed) {
 			visual_subtitle_update_timer->Stop();
 			FlushPendingVisualSubtitleUpdate();
 		}
@@ -177,9 +176,9 @@ void VideoController::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		provider->LoadSubtitles(core.ass.get());
 }
 
-void VideoController::BeginVisualSubtitleInteraction() {
+std::uint64_t VideoController::BeginVisualSubtitleInteraction() {
 	if (visual_subtitle_interaction_active)
-		return;
+		return visual_subtitle_interaction_id;
 
 	visual_subtitle_update_timer->Stop();
 	pending_visual_subtitle_updates.Clear();
@@ -188,11 +187,12 @@ void VideoController::BeginVisualSubtitleInteraction() {
 		++visual_subtitle_interaction_id;
 	visual_subtitle_update_pacer.Begin(DeadlinePacingPolicy::Clock::now());
 	visual_subtitle_interaction_active = true;
+	return visual_subtitle_interaction_id;
 }
 
-void VideoController::EndVisualSubtitleInteraction() {
+std::uint64_t VideoController::EndVisualSubtitleInteraction() {
 	if (!visual_subtitle_interaction_active)
-		return;
+		return 0;
 
 	visual_subtitle_interaction_active = false;
 	visual_subtitle_update_timer->Stop();
@@ -200,15 +200,28 @@ void VideoController::EndVisualSubtitleInteraction() {
 	visual_subtitle_update_pacer.End();
 	pending_visual_subtitle_updates.Clear();
 	auto final_update = final_visual_subtitle_updates.Take();
-	if (final_update)
+	if (final_update && provider) {
 		SubmitSubtitleUpdate(std::move(*final_update), 2);
+		return visual_subtitle_interaction_id;
+	}
+	return 0;
 }
 
 void VideoController::OnVisualSubtitleUpdateTimer() {
 	if (!visual_subtitle_interaction_active)
 		return;
 
-	if (visual_subtitle_update_pacer.OnTimer(DeadlinePacingPolicy::Clock::now()))
+	auto const now = DeadlinePacingPolicy::Clock::now();
+	auto const deadline = visual_subtitle_update_pacer.NextDeadline();
+	if (deadline) {
+		perf_trace::ObserveVideoUiDuration(
+			"video_controller.subtitle_update.timer_lateness",
+			std::chrono::duration<double, std::milli>(now - *deadline).count());
+	}
+	bool const allowed = visual_subtitle_update_pacer.OnTimer(now);
+	perf_trace::ObserveVideoUiDuration(
+		"video_controller.subtitle_update.timer_fire", 0.0, allowed ? 1 : 0, deadline ? 1 : 0);
+	if (allowed)
 		FlushPendingVisualSubtitleUpdate();
 	else
 		ArmVisualSubtitleUpdateTimer();
@@ -226,8 +239,9 @@ void VideoController::ArmVisualSubtitleUpdateTimer() {
 	auto const delay = std::max<std::int64_t>(
 		1,
 		std::chrono::ceil<std::chrono::milliseconds>(remaining).count());
-	visual_subtitle_update_timer->StartOnce(
-		static_cast<int>(std::min<std::int64_t>(delay, std::numeric_limits<int>::max())));
+	int const delay_ms = static_cast<int>(std::min<std::int64_t>(delay, std::numeric_limits<int>::max()));
+	visual_subtitle_update_timer->StartAt(*deadline);
+	perf_trace::ObserveVideoUiDuration("video_controller.subtitle_update.timer_arm", 0.0, delay_ms);
 }
 
 void VideoController::FlushPendingVisualSubtitleUpdate() {
@@ -240,7 +254,9 @@ void VideoController::FlushDueVisualSubtitleUpdateBeforeFrameRequest() {
 	if (!visual_subtitle_interaction_active || pending_visual_subtitle_updates.Empty())
 		return;
 
-	if (visual_subtitle_update_pacer.Request(DeadlinePacingPolicy::Clock::now())) {
+	bool const allowed = visual_subtitle_update_pacer.Request(DeadlinePacingPolicy::Clock::now());
+	perf_trace::ObserveVideoUiDuration("video_controller.subtitle_update.request.frame", 0.0, allowed ? 1 : 0);
+	if (allowed) {
 		visual_subtitle_update_timer->Stop();
 		FlushPendingVisualSubtitleUpdate();
 	}
@@ -287,16 +303,15 @@ void VideoController::SubmitSubtitleUpdate(
 		"video_controller.subtitle_update",
 		static_cast<int>(changed_lines.size()),
 		incremental ? 1 : 0);
+	VideoSubtitleUpdateOptions options;
+	options.delivery_class = reason == 1 ? VideoRenderDeliveryClass::VisualSubtitleIntermediate : VideoRenderDeliveryClass::VisualSubtitleFinal;
+	options.visual_interaction_id = visual_subtitle_interaction_id;
+	options.force_current_frame_render = reason == 2;
+	PrepareVisualSubtitleUpdate(options);
 	if (incremental)
-		provider->UpdateSubtitles(core.ass.get(), changed_lines, {
-			reason == 1 ? VideoRenderDeliveryClass::VisualSubtitleIntermediate : VideoRenderDeliveryClass::VisualSubtitleFinal,
-			visual_subtitle_interaction_id,
-			reason == 2});
+		provider->UpdateSubtitles(core.ass.get(), changed_lines, std::move(options));
 	else
-		provider->LoadSubtitles(core.ass.get(), {
-			reason == 1 ? VideoRenderDeliveryClass::VisualSubtitleIntermediate : VideoRenderDeliveryClass::VisualSubtitleFinal,
-			visual_subtitle_interaction_id,
-			reason == 2});
+		provider->LoadSubtitles(core.ass.get(), std::move(options));
 }
 
 void VideoController::ResetVisualSubtitleInteraction() noexcept {
@@ -1048,17 +1063,17 @@ bool VideoController::TrySeekAndDeliverRecentRenderPacket(int frame) {
 		if (it->frame_number != frame)
 			continue;
 
-		perf_trace::ObserveVideoRenderPacketCacheLookup(frame, true, "recent_render_packet");
 		auto packet = *it;
 		recent_render_packets.erase(it);
-		recent_render_packets.push_front(packet);
 		double const packet_time = packet.time;
+		if (!provider || !provider->TryAdoptCachedFrame(packet, frame, TimeAtFrame(frame)))
+			break;
+
 		context->GetCore().ass->Properties.video_position = frame;
-		if (provider) {
-			provider->CancelPendingFrameRequests();
-			provider->SetCurrentFrameContext(frame, packet_time);
-		}
 		Seek(frame);
+		if (!provider || !provider->IsCurrent(packet, frame_n))
+			break;
+		perf_trace::ObserveVideoRenderPacketCacheLookup(frame, true, "recent_render_packet");
 		DeliverFrameReady(std::move(packet), packet_time);
 		return true;
 	}
@@ -1127,23 +1142,19 @@ void VideoController::InvalidateRenderPacketCache() {
 AsyncVideoProviderEventSink VideoController::CreateAsyncVideoProviderEventSink() {
 	return CreateAsyncVideoProviderMainThreadSink(
 		GetAsyncUiLifetime(),
-		{
-			[this](VideoRenderPacket packet, double time) {
-				if (!provider || !provider->IsCurrent(packet.delivery_version)) {
-					perf_trace::ObserveVideoUiDuration(
-						"video_controller.frame_ready_stale",
-						0.0,
-						packet.frame_number);
-					return;
-				}
-				DeliverFrameReady(std::move(packet), time);
-			},
-			[this](std::string const& message) {
-				HandleVideoError(message);
-			},
-			[this](std::string const& message) {
-				HandleSubtitlesError(message);
-			}
-		},
+		{.on_frame_ready = [this](VideoRenderPacket packet, double time) {
+			 aegisub::async_video_trace::ObservePipelineEvent({.stage = "gui_receive", .version = packet.delivery_version, .delivery_class = packet.delivery_class, .visual_interaction_id = packet.visual_interaction_id, .frame = packet.frame_number});
+			 if (!provider || !provider->IsCurrent(packet.delivery_version)) {
+				 aegisub::async_video_trace::ObservePipelineEvent({.stage = "gui_stale", .version = packet.delivery_version, .delivery_class = packet.delivery_class, .visual_interaction_id = packet.visual_interaction_id, .frame = packet.frame_number});
+				 perf_trace::ObserveVideoUiDuration(
+					 "video_controller.frame_ready_stale",
+					 0.0,
+					 packet.frame_number);
+				 return;
+			 }
+			 aegisub::async_video_trace::ObservePipelineEvent({.stage = "gui_accept", .version = packet.delivery_version, .delivery_class = packet.delivery_class, .visual_interaction_id = packet.visual_interaction_id, .frame = packet.frame_number});
+			 DeliverFrameReady(std::move(packet), time); },
+		 .on_video_error = [this](std::string const& message) { HandleVideoError(message); },
+		 .on_subtitles_error = [this](std::string const& message) { HandleSubtitlesError(message); }},
 		AsyncVideoFrameDeliveryMode::VisualSubtitleBatches);
 }

@@ -22,6 +22,53 @@ else()
     add_custom_target(test-automation)
 endif()
 
+add_executable(lua-workspace-source-e2e EXCLUDE_FROM_ALL
+    tests/gui-automation/lua-workspace/source_roundtrip.cpp
+)
+target_compile_features(lua-workspace-source-e2e PRIVATE cxx_std_20)
+target_link_libraries(lua-workspace-source-e2e PRIVATE aegisub_core luajit)
+if(BUILD_TESTING)
+    add_test(NAME lua_workspace_source_roundtrip
+        COMMAND lua-workspace-source-e2e
+            tests/gui-automation/lua-workspace/fixtures
+            "${PROJECT_BINARY_DIR}/artifacts/lua-workspace/source-roundtrip"
+    )
+    set_tests_properties(lua_workspace_source_roundtrip PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        TIMEOUT 60
+        LABELS "e2e;lua-workspace"
+    )
+endif()
+
+add_executable(lua-workspace-language-e2e EXCLUDE_FROM_ALL
+    tests/gui-automation/lua-workspace/language-server-e2e.cpp
+)
+target_compile_features(lua-workspace-language-e2e PRIVATE cxx_std_20)
+target_link_libraries(lua-workspace-language-e2e PRIVATE aegisub_core luajit)
+
+add_executable(lua-workspace-virtual-source-e2e EXCLUDE_FROM_ALL
+    tests/gui-automation/lua-workspace/virtual-source-e2e.cpp
+    src/automation/automation_lua_debug_backend.cpp
+    src/auto4_lua_assfile.cpp
+    src/compat.cpp
+)
+target_compile_features(lua-workspace-virtual-source-e2e PRIVATE cxx_std_20)
+target_link_libraries(lua-workspace-virtual-source-e2e PRIVATE
+    aegisub_core aegisub_features luajit ${wxWidgets_LIBRARIES})
+aegisub_enable_wx_utf8_guard(lua-workspace-virtual-source-e2e)
+if(BUILD_TESTING)
+    add_test(NAME lua_workspace_virtual_sources
+        COMMAND lua-workspace-virtual-source-e2e
+            tests/gui-automation/lua-workspace/fixtures
+            "${PROJECT_BINARY_DIR}/artifacts/lua-workspace/virtual-sources"
+    )
+    set_tests_properties(lua_workspace_virtual_sources PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        TIMEOUT 60
+        LABELS "e2e;lua-workspace"
+    )
+endif()
+
 find_package(GTest)
 if(GTEST_FOUND)
     set(AEGISUB_GTEST_SOURCES
@@ -38,8 +85,10 @@ if(GTEST_FOUND)
         tests/tests/audio.cpp
         tests/tests/audio_color_palette.cpp
         src/audio_colorscheme.cpp
+        tests/tests/audio_timeline.cpp
         tests/tests/audio_playback_section.cpp
         tests/tests/audio_player_xaudio2_buffer_slots.cpp
+        tests/tests/audio_player_xaudio2_playback.cpp
         tests/tests/app_launch_plan.cpp
         tests/tests/fontcollector_cli_encoding.cpp
         tests/tests/headless_service_output.cpp
@@ -155,6 +204,7 @@ if(GTEST_FOUND)
         src/subtitle_matcher.cpp
         src/time_display_mode.cpp
         src/threaded_ui_timer.cpp
+        src/ui_deadline_timer.cpp
         src/ui_timer.cpp
         src/utils.cpp
         src/translation_service.cpp
@@ -236,7 +286,9 @@ if(GTEST_FOUND)
         tests/tests/motion_track_raw_batch.cpp
         tests/tests/motion_track_apply_plan.cpp
         tests/tests/motion_track_apply_source.cpp
+        tests/tests/motion_track_debug_bundle.cpp
         tests/tests/motion_track_compact.cpp
+        tests/tests/motion_track_compact_pixel.cpp
         tests/tests/motion_track_dialog_options.cpp
         tests/tests/motion_track_geometry_apply.cpp
         tests/tests/motion_track_geometry_tags.cpp
@@ -314,6 +366,7 @@ if(GTEST_FOUND)
         tests/tests/watched_file.cpp
         tests/tests/reload_external_changes_policy.cpp
         tests/tests/ui_timer.cpp
+        tests/tests/ui_deadline_timer.cpp
         tests/tests/ui_services.cpp
         tests/tests/util.cpp
         tests/tests/uuencode.cpp
@@ -328,10 +381,13 @@ if(GTEST_FOUND)
         tests/tests/visual_guide_model.cpp
         tests/tests/visual_guide_overlay.cpp
         tests/tests/visual_tool_commit_policy.cpp
+        tests/tests/visual_tool_drag_snapshot.cpp
+        tests/tests/visual_tool_presentation.cpp
         tests/tests/visual_tool_roi_press_policy.cpp
         tests/tests/visual_tool_scale_policy.cpp
         tests/tests/navigation_preview_policy.cpp
         tests/tests/deadline_pacing_policy.cpp
+        tests/tests/video_tool_release_feedback.cpp
         tests/tests/video_subtitle_update_policy.cpp
         tests/tests/playback_transport_policy.cpp
         tests/tests/video_playback_policy.cpp
@@ -352,6 +408,8 @@ if(GTEST_FOUND)
         src/subtitle_overlay_blend.cpp
         src/track_choice.cpp
         src/vector2d.cpp
+        src/visual_feature_overlay.cpp
+        src/visual_tool_drag_snapshot.cpp
         src/video_renderer_opengl_tile.cpp
         src/visual_guide_controller.cpp
         src/visual_guide_interaction.cpp

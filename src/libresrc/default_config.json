@@ -126,6 +126,19 @@
 			"Require Token" : true,
 			"Token" : ""
 		},
+		"Lua Workspace" : {
+			"Enable LuaLS" : true,
+			"LuaLS Directory" : "?data/runtimes/LuaLS",
+			"Editor" : {
+				"Font Face" : "",
+				"Font Size" : 11,
+				"Wrap" : true
+			},
+			"Layout" : {
+				"Source Width Percent" : 52,
+				"Output Height Percent" : 20
+			}
+		},
 		"Trace Level" : 3
 	},
 
@@ -724,7 +737,7 @@
 			"Direction" : 2,
 			"Model" : 0,
 			"Apply Mode" : 0,
-			"Compact Error" : 0.75,
+			"Compact Error" : 1.0,
 			"Position Decimals" : 2,
 			"Search Radius" : 0,
 			"Smooth Frames" : 0,

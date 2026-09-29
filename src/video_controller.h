@@ -48,6 +48,7 @@
 
 class AssDialogue;
 class AsyncVideoProvider;
+class UiDeadlineTimer;
 class VideoControllerTimer;
 struct AssFileCommitDetails;
 
@@ -72,6 +73,7 @@ class VideoController final {
 	agi::signal::Signal<int> PlaybackFrameAdvanced;
 	/// A render packet is ready to be presented.
 	agi::signal::Signal<VideoRenderPacket const&, double> FrameReady;
+	agi::signal::Signal<VideoSubtitleUpdateOptions&> PrepareVisualSubtitleUpdate;
 	/// A frame was presented by the video display (new frame number).
 	agi::signal::Signal<int> FramePresented;
 	/// Aspect ratio was changed (type, value)
@@ -90,10 +92,11 @@ class VideoController final {
 	/// Playback timer used to periodically check if we should go to the next
 	/// frame while playing video
 	std::unique_ptr<VideoControllerTimer> playback_timer;
-	std::unique_ptr<VideoControllerTimer> visual_subtitle_update_timer;
+	std::unique_ptr<UiDeadlineTimer> visual_subtitle_update_timer;
 	/// Debounce timer for idle prefetch of the frames ahead of the playhead
 	std::unique_ptr<VideoControllerTimer> paused_prefetch_timer;
-	DeadlinePacingPolicy visual_subtitle_update_pacer{std::chrono::milliseconds(33)};
+	// Match the tool's interactive display budget instead of producing faster than it can present.
+	DeadlinePacingPolicy visual_subtitle_update_pacer{std::chrono::milliseconds(17)};
 	video_subtitle_update_policy::UpdateCoalescer pending_visual_subtitle_updates;
 	video_subtitle_update_policy::UpdateCoalescer final_visual_subtitle_updates;
 	bool visual_subtitle_interaction_active = false;
@@ -232,9 +235,9 @@ public:
 	/// Drop cached render packets after external video render pipeline changes
 	void InvalidateRenderPacketCache();
 	/// Begin coalescing subtitle-provider updates produced by a legacy visual tool.
-	void BeginVisualSubtitleInteraction();
-	/// Submit and present the final subtitle state for a legacy visual interaction.
-	void EndVisualSubtitleInteraction();
+	std::uint64_t BeginVisualSubtitleInteraction();
+	/// Submit the final state; return its interaction id, or zero if none was submitted.
+	std::uint64_t EndVisualSubtitleInteraction();
 
 	/// Get the actual aspect ratio from a predefined AR type
 	double GetARFromType(AspectRatio type) const;
@@ -300,6 +303,7 @@ public:
 	DEFINE_SIGNAL_ADDERS(Seek, AddSeekListener)
 	DEFINE_SIGNAL_ADDERS(PlaybackFrameAdvanced, AddPlaybackFrameAdvancedListener)
 	DEFINE_SIGNAL_ADDERS(FrameReady, AddFrameReadyListener)
+	DEFINE_SIGNAL_ADDERS(PrepareVisualSubtitleUpdate, AddPrepareVisualSubtitleUpdateListener)
 	DEFINE_SIGNAL_ADDERS(FramePresented, AddFramePresentedListener)
 	DEFINE_SIGNAL_ADDERS(ARChange, AddARChangeListener)
 	agi::ui::WeakLifetime GetAsyncUiLifetime() const { return ui_activation.GetLifetime(); }

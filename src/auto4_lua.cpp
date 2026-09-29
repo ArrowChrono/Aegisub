@@ -41,9 +41,13 @@
 #include "automation/automation_edit_box_request_policy.h"
 #include "automation/automation_debug_session.h"
 #include "automation/automation_debug_service.h"
+#include "automation/automation_invocation_observer.h"
 #include "automation/automation_live_host.h"
 #include "automation/automation_lua_debug_backend.h"
 #include "automation/automation_lua_runtime.h"
+#include "automation/lua_workspace_run.h"
+#include "automation/lua_source_tools.h"
+#include "automation/karaoke_line_classifier.h"
 #include "async_video_provider.h"
 #include "auto4_lua_factory.h"
 #include "audio_controller.h"
@@ -66,6 +70,7 @@
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/format.h>
+#include <libaegisub/log.h>
 #include <libaegisub/lua/ffi.h>
 #include <libaegisub/lua/modules.h>
 #include <libaegisub/lua/script_reader.h>
@@ -75,8 +80,15 @@
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
+extern "C" {
+#include <luajit.h>
+}
+
 #include <algorithm>
 #include <cassert>
+#include <exception>
+#include <map>
+#include <set>
 #include <unordered_set>
 #include <wx/clipbrd.h>
 #include <wx/log.h>
@@ -87,8 +99,12 @@ using namespace agi::lua;
 using namespace Automation4;
 
 namespace {
+	thread_local std::shared_ptr<LuaWorkspaceRunRequest const> workspace_load_request;
+
 	constexpr char kTemplateDebugEnabledRegistryKey[] = "automation_template_debug_enabled";
 	constexpr char kEditBoxRequestRegistryKey[] = "automation_edit_box_request";
+	constexpr char kWorkspaceJitPreparingRegistryKey[] = "automation_workspace_jit_preparing";
+	constexpr char kWorkspaceJitDesiredModeRegistryKey[] = "automation_workspace_jit_desired_mode";
 
 	struct PendingEditBoxRequest {
 		bool requested = false;
@@ -100,6 +116,20 @@ namespace {
 		int selection_start = 0;
 		int selection_stop = 0;
 	};
+
+	int lua_workspace_jit_mode(lua_State *L) {
+		int nargs = lua_gettop(L);
+		lua_getfield(L, LUA_REGISTRYINDEX, kWorkspaceJitPreparingRegistryKey);
+		bool preparing = lua_toboolean(L, -1) != 0;
+		lua_pop(L, 1);
+		if (preparing && (nargs == 0 || lua_isnil(L, 1))) {
+			lua_pushvalue(L, lua_upvalueindex(2));
+			lua_setfield(L, LUA_REGISTRYINDEX, kWorkspaceJitDesiredModeRegistryKey);
+			return 0;
+		}
+
+		return lua_tocfunction(L, lua_upvalueindex(1))(L);
+	}
 
 	wxString get_wxstring(lua_State *L, int idx)
 	{
@@ -341,10 +371,46 @@ namespace {
 		throw error_tag();
 	}
 
+	int observed_stack_trace(lua_State *L) {
+		auto *cancelled = static_cast<bool *>(lua_touserdata(L, lua_upvalueindex(1)));
+		if (LuaIsWorkspaceCancellation(L, 1)) {
+			*cancelled = true;
+			lua_pushnil(L);
+			return 1;
+		}
+		if (lua_isnil(L, 1)) {
+			lua_Debug frame;
+			for (int level = 1; lua_getstack(L, level, &frame); ++level) {
+				lua_getinfo(L, "f", &frame);
+				bool matches = lua_tocfunction(L, -1) == exception_wrapper<cancel_script>;
+				lua_pop(L, 1);
+				if (matches) {
+					*cancelled = true;
+					break;
+				}
+			}
+		}
+		return add_stack_trace(L);
+	}
+
 	int lua_set_debug_template_context(lua_State *L)
 	{
 		LuaSetAutomationTemplateDebugContext(L, lua_gettop(L) >= 1 ? 1 : 0);
 		return 0;
+	}
+
+	int lua_register_workspace_source(lua_State *L) {
+		auto request = LuaGetWorkspaceRunRequest(L);
+		if (!request)
+			return 0;
+		auto identity = check_string(L, 1);
+		auto text = check_string(L, 2);
+		auto source = request->sources->Register({.uri = MakeLuaWorkspaceSourceUri(request->invocation_id, identity, 0),
+												  .source_identity = identity,
+												  .display_name = "Template expression",
+												  .text = std::move(text)});
+		push_value(L, "=" + source->uri);
+		return 1;
 	}
 
 	int lua_is_debug_template_enabled(lua_State *L)
@@ -539,19 +605,23 @@ namespace {
 	/// @param bsr Background script runner to use for the progress dialog
 	/// @param invocation Structured invocation metadata for the current feature call.
 	/// @throws agi::UserCancelException if the function fails to run to completion (either due to cancelling or errors)
-	void LuaThreadedCall(lua_State *L, int nargs, int nresults, BackgroundScriptRunner &bsr, AutomationInvocation const& invocation);
+	void LuaThreadedCall(lua_State *L, int nargs, int nresults, BackgroundScriptRunner& bsr, AutomationInvocation const& invocation, AutomationInvocationOutcome *outcome = nullptr);
 
+	class LuaScript;
 	class LuaCommand final : public cmd::Command, private LuaFeature {
 		std::string cmd_name;
+		std::string execution_id;
 		wxString display;
 		wxString help;
 		int cmd_type;
+		LuaScript *owner;
 
-	public:
+		public:
 		LuaCommand(lua_State *L);
 		~LuaCommand();
 
 		const char* name() const override { return cmd_name.c_str(); }
+		[[nodiscard]] std::string_view ExecutionId() const { return execution_id; }
 		wxString StrMenu(const agi::Context *) const override { return display; }
 		wxString StrDisplay(const agi::Context *) const override { return display; }
 		wxString StrHelp() const override { return help; }
@@ -560,6 +630,10 @@ namespace {
 
 		void operator()(agi::Context *c) override;
 		bool Validate(const agi::Context *c) override;
+		bool ValidateForWorkspace(
+			const agi::Context *c,
+			std::shared_ptr<LuaWorkspaceRunRequest const> const& request,
+			BackgroundScriptRunner& runner);
 		virtual bool IsActive(const agi::Context *c) override;
 
 		static int LuaRegister(lua_State *L);
@@ -585,6 +659,11 @@ namespace {
 		AutomationRuntimeTraceSink *runtime_trace_sink = nullptr;
 		AutomationDebugSession *debug_session = nullptr;
 		std::unique_ptr<AutomationLuaDebugBackend> debug_backend;
+		std::map<std::string, LuaWorkspaceSource, std::less<>> compiled_sources;
+		std::set<std::string, std::less<>> ambiguous_sources;
+		bool macro_running = false;
+		int jit_status_ref = LUA_NOREF;
+		void RecordCompiledSource(agi::fs::path const& filename, std::string_view text);
 
 		std::string name;
 		std::string description;
@@ -615,12 +694,17 @@ namespace {
 
 		static LuaScript* GetScriptObject(lua_State *L);
 		std::shared_ptr<AutomationHost> GetAutomationHost() const { return automation_host; }
+		[[nodiscard]] AutomationRuntimeTraceSink *GetRuntimeTraceSink() const { return runtime_trace_sink; }
 		bool MatchesAutomationHostContext(agi::Context const* context) const
 		{
 			return automation_host && automation_host_identity == context;
 		}
-		AutomationDebugBackend *GetDebugBackend() const { return debug_backend.get(); }
+		[[nodiscard]] AutomationLuaDebugBackend *GetDebugBackend() const { return debug_backend.get(); }
 		AutomationDebugSession *GetDebugSession() const { return debug_session; }
+		void PrepareWorkspaceSources(LuaWorkspaceRunRequest const& request);
+		[[nodiscard]] bool IsMacroRunning() const { return macro_running; }
+		void SetMacroRunning(bool value) { macro_running = value; }
+		[[nodiscard]] bool IsJitEnabled() const;
 
 		// Script implementation
 		void Reload() override { Create(); }
@@ -645,6 +729,58 @@ namespace {
 		void UpdateTemplateDebugEnabledFlag();
 	};
 
+	class ScopedInvocationObservation final : public AutomationRuntimeTraceSink {
+		LuaScript *script;
+		AutomationRuntimeTraceSink *previous;
+		std::shared_ptr<AutomationInvocationObserver> observer;
+		AutomationInvocationOutcome outcome = AutomationInvocationOutcome::Failed;
+		bool template_failed = false;
+		bool observer_failed = false;
+
+		public:
+		ScopedInvocationObservation(LuaScript *script, std::shared_ptr<AutomationInvocationObserver> observer)
+			: script(script), previous(script->GetRuntimeTraceSink()), observer(std::move(observer)) {
+			if (this->observer)
+				script->SetRuntimeTraceSink(this);
+		}
+
+		~ScopedInvocationObservation() override {
+			if (!observer)
+				return;
+			script->SetRuntimeTraceSink(previous);
+			if (outcome == AutomationInvocationOutcome::Cancelled && template_failed)
+				outcome = AutomationInvocationOutcome::Failed;
+			try {
+				observer->OnInvocationFinished(outcome);
+			}
+			catch (...) {
+				LOG_E("automation/observer") << "Invocation observer failed while publishing its final state";
+			}
+		}
+
+		void SetOutcome(AutomationInvocationOutcome value) { outcome = value; }
+
+		void OnRuntimeStateSnapshot(AutomationRuntimeStateSnapshot const& snapshot) override {
+			if (previous)
+				previous->OnRuntimeStateSnapshot(snapshot);
+			if (snapshot.invocation.kind != AutomationInvocationKind::MacroRun)
+				return;
+			if (snapshot.template_debug) {
+				auto const& state = *snapshot.template_debug;
+				template_failed = state.parse_error.has_value() || state.runtime_error.has_value() || state.kind == "code-parse" || state.kind == "code-error" || state.kind == "expression-parse" || state.kind == "expression-error";
+			}
+			if (observer_failed)
+				return;
+			try {
+				observer->OnRuntimeStateSnapshot(snapshot);
+			}
+			catch (...) {
+				observer_failed = true;
+				LOG_E("automation/observer") << "Invocation observer failed while receiving a runtime snapshot";
+			}
+		}
+	};
+
 	LuaScript::LuaScript(agi::fs::path const& filename)
 	: Script(filename)
 	{
@@ -664,6 +800,7 @@ namespace {
 			return;
 		}
 		debug_backend = agi::make_unique<AutomationLuaDebugBackend>(L, GetFilename());
+		SetScriptSourceObserver(L, [this](agi::fs::path const& filename, std::string_view text) { RecordCompiledSource(filename, text); });
 		if (debug_session)
 			debug_backend->SetSession(debug_session);
 
@@ -676,6 +813,11 @@ namespace {
 
 		// register standard libs
 		preload_modules(L);
+		debug_backend->InstallSetHookGuard();
+		lua_getglobal(L, "jit");
+		lua_getfield(L, -1, "status");
+		jit_status_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+		lua_pop(L, 1);
 		stackcheck.check_stack(0);
 
 		// dofile and loadfile are replaced with include
@@ -728,6 +870,7 @@ namespace {
 		set_field<cancel_script>(L, "cancel");
 		set_field<lua_set_debug_template_context>(L, "__set_debug_template_context");
 		set_field<lua_is_debug_template_enabled>(L, "__is_debug_template_enabled");
+		set_field<lua_register_workspace_source>(L, "__register_workspace_source");
 		set_field(L, "lua_automation_version", 4);
 		set_field<clipboard_init>(L, "__init_clipboard");
 		set_field<get_file_name>(L, "file_name");
@@ -749,6 +892,90 @@ namespace {
 		stackcheck.check_stack(0);
 #endif
 		debug_backend->CaptureRuntimeBaseline();
+
+		auto workspace_request = workspace_load_request;
+		std::optional<bool> original_jit_enabled;
+		int jit_table_ref = LUA_NOREF;
+		int jit_on_ref = LUA_NOREF;
+		int jit_off_ref = LUA_NOREF;
+		int jit_on_wrapper_ref = LUA_NOREF;
+		int jit_off_wrapper_ref = LUA_NOREF;
+		auto restore_workspace_load = agi::make_scope_exit([&] {
+			if (!workspace_request)
+				return;
+			debug_backend->SetWorkspaceRunRequest({});
+			LuaSetWorkspaceRunRequest(L, {});
+			if (!original_jit_enabled)
+				return;
+
+			std::optional<bool> desired_jit_enabled;
+			if (loaded) {
+				lua_getfield(L, LUA_REGISTRYINDEX, kWorkspaceJitDesiredModeRegistryKey);
+				if (lua_isboolean(L, -1))
+					desired_jit_enabled = lua_toboolean(L, -1) != 0;
+				lua_pop(L, 1);
+			}
+			lua_pushnil(L);
+			lua_setfield(L, LUA_REGISTRYINDEX, kWorkspaceJitPreparingRegistryKey);
+			lua_pushnil(L);
+			lua_setfield(L, LUA_REGISTRYINDEX, kWorkspaceJitDesiredModeRegistryKey);
+
+			lua_rawgeti(L, LUA_REGISTRYINDEX, jit_table_ref);
+			auto restore_jit_function = [&](char const *name, int original_ref, int wrapper_ref) {
+				lua_getfield(L, -1, name);
+				lua_rawgeti(L, LUA_REGISTRYINDEX, wrapper_ref);
+				bool unchanged = lua_rawequal(L, -1, -2) != 0;
+				lua_pop(L, 2);
+				if (unchanged) {
+					lua_rawgeti(L, LUA_REGISTRYINDEX, original_ref);
+					lua_setfield(L, -2, name);
+				}
+			};
+			restore_jit_function("on", jit_on_ref, jit_on_wrapper_ref);
+			restore_jit_function("off", jit_off_ref, jit_off_wrapper_ref);
+			lua_pop(L, 1);
+			luaL_unref(L, LUA_REGISTRYINDEX, jit_table_ref);
+			luaL_unref(L, LUA_REGISTRYINDEX, jit_on_ref);
+			luaL_unref(L, LUA_REGISTRYINDEX, jit_off_ref);
+			luaL_unref(L, LUA_REGISTRYINDEX, jit_on_wrapper_ref);
+			luaL_unref(L, LUA_REGISTRYINDEX, jit_off_wrapper_ref);
+
+			auto restore_mode = desired_jit_enabled.value_or(*original_jit_enabled);
+			if (luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | (restore_mode ? LUAJIT_MODE_ON : LUAJIT_MODE_OFF)) != 1)
+				LOG_E("automation/workspace") << "Could not restore the requested LuaJIT engine state after loading a Workspace script";
+		});
+		if (workspace_request) {
+			if (!workspace_request->sources || !workspace_request->stop_requested)
+				throw AutomationError("Invalid Lua Workspace script load request");
+			LuaSetWorkspaceRunRequest(L, workspace_request);
+			debug_backend->SetWorkspaceRunRequest(workspace_request);
+			original_jit_enabled = IsJitEnabled();
+
+			lua_getglobal(L, "jit");
+			lua_pushvalue(L, -1);
+			jit_table_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+			auto replace_jit_function = [&](char const *name, bool enabled, int& original_ref, int& wrapper_ref) {
+				lua_getfield(L, -1, name);
+				original_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+				lua_rawgeti(L, LUA_REGISTRYINDEX, original_ref);
+				push_value(L, enabled);
+				lua_pushcclosure(L, lua_workspace_jit_mode, 2);
+				lua_pushvalue(L, -1);
+				wrapper_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+				lua_setfield(L, -2, name);
+			};
+			replace_jit_function("on", true, jit_on_ref, jit_on_wrapper_ref);
+			replace_jit_function("off", false, jit_off_ref, jit_off_wrapper_ref);
+			lua_pop(L, 1);
+			push_value(L, true);
+			lua_setfield(L, LUA_REGISTRYINDEX, kWorkspaceJitPreparingRegistryKey);
+			lua_pushnil(L);
+			lua_setfield(L, LUA_REGISTRYINDEX, kWorkspaceJitDesiredModeRegistryKey);
+
+			if (luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_FLUSH) != 1 ||
+				luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF) != 1)
+				throw AutomationError("Could not disable LuaJIT while loading a Workspace script");
+		}
 
 		// load user script
 		if (!LoadFile(L, GetFilename())) {
@@ -812,6 +1039,73 @@ namespace {
 
 		lua_close(L);
 		L = nullptr;
+		jit_status_ref = LUA_NOREF;
+		compiled_sources.clear();
+		ambiguous_sources.clear();
+	}
+
+	bool LuaScript::IsJitEnabled() const {
+		lua_rawgeti(L, LUA_REGISTRYINDEX, jit_status_ref);
+		if (lua_pcall(L, 0, 1, 0) != 0) {
+			auto message = get_string_or_default(L, -1);
+			lua_pop(L, 1);
+			throw AutomationError("Could not read LuaJIT status: " + message);
+		}
+		bool valid = lua_isboolean(L, -1);
+		bool enabled = lua_toboolean(L, -1) != 0;
+		lua_pop(L, 1);
+		if (!valid)
+			throw AutomationError("LuaJIT status did not return a boolean");
+		return enabled;
+	}
+
+	void LuaScript::RecordCompiledSource(agi::fs::path const& filename, std::string_view text) {
+		auto uri = NormalizeAutomationDebugSource(agi::fs::PathToString(filename));
+		auto [found, inserted] = compiled_sources.try_emplace(uri, LuaWorkspaceSource{
+																	   .uri = uri,
+																	   .source_identity = uri,
+																	   .display_name = agi::fs::PathToString(filename.filename()),
+																	   .text = std::string(text)});
+		if (!inserted && found->second.text != text)
+			ambiguous_sources.insert(uri);
+		if (auto request = LuaGetWorkspaceRunRequest(L)) {
+			if (ambiguous_sources.contains(uri))
+				throw AutomationError("Workspace cannot identify different compiled revisions of the same Lua file; reload the script before running");
+			if (!text.empty() && static_cast<unsigned char>(text.front()) == 0x1b)
+				throw AutomationError("Workspace cannot display source for a binary Lua chunk");
+			if (!request->sources->Find(uri)) {
+				auto source = found->second;
+				if (request->file_source) {
+					auto selected_uri = NormalizeAutomationDebugSource(agi::fs::PathToString(agi::fs::Canonicalize(agi::fs::PathFromString(request->file_source->uri))));
+					if (selected_uri == uri && request->file_source->text == text) {
+						source = *request->file_source;
+						source.uri = uri;
+					}
+				}
+				request->sources->Register(std::move(source));
+			}
+		}
+	}
+
+	void LuaScript::PrepareWorkspaceSources(LuaWorkspaceRunRequest const& request) {
+		if (!ambiguous_sources.empty())
+			throw AutomationError("Workspace cannot identify different compiled revisions of the same Lua file; reload the script before running");
+		if (request.file_source && request.source_override)
+			throw AutomationError("Workspace run cannot override a template and select a Lua file at the same time");
+		std::string selected_uri;
+		if (request.file_source) {
+			selected_uri = NormalizeAutomationDebugSource(agi::fs::PathToString(agi::fs::Canonicalize(agi::fs::PathFromString(request.file_source->uri))));
+			auto selected = compiled_sources.find(selected_uri);
+			if (selected == compiled_sources.end() || selected->second.text != request.file_source->text)
+				throw AutomationError("The selected Lua source differs from the compiled script; save and reload it before running");
+		}
+		for (auto const& [uri, recorded] : compiled_sources) {
+			if (!recorded.text.empty() && static_cast<unsigned char>(recorded.text.front()) == 0x1b)
+				throw AutomationError("Workspace cannot display source for a binary Lua chunk");
+			auto source = request.file_source && uri == selected_uri ? *request.file_source : recorded;
+			source.uri = uri;
+			request.sources->Register(std::move(source));
+		}
 	}
 
 	std::vector<ExportFilter*> LuaScript::GetFilters() const
@@ -964,6 +1258,8 @@ namespace {
 
 		if (!config::automation_debug_service || !config::automation_debug_service->IsEnabled())
 			return {};
+		if (config::automation_debug_service->HasLocalSession() && (invocation.kind == AutomationInvocationKind::MacroValidate || invocation.kind == AutomationInvocationKind::MacroIsActive))
+			return {};
 
 		auto session = config::automation_debug_service->PrepareSession({
 			script->GetEngineName(),
@@ -1028,33 +1324,110 @@ namespace {
 		return lua_gettop(L) - pretop;
 	}
 
-	void LuaThreadedCall(lua_State *L, int nargs, int nresults, BackgroundScriptRunner &bsr, AutomationInvocation const& invocation)
-	{
+	void LuaThreadedCall(lua_State *L, int nargs, int nresults, BackgroundScriptRunner& bsr, AutomationInvocation const& invocation, AutomationInvocationOutcome *outcome) {
 		bool failed = false;
-		bsr.Run([&](ProgressSink *ps) {
-			LuaProgressSink lps(L, ps, invocation);
-			ScopedAutomationDebugInvocation debug_invocation(
-				LuaScript::GetScriptObject(L)->GetDebugBackend(),
-				invocation);
-
-			// Insert our error handler under the function to call
-			lua_pushcclosure(L, add_stack_trace, 0);
-			lua_insert(L, -nargs - 2);
-
-			if (lua_pcall(L, nargs, nresults, -nargs - 2)) {
-				if (!lua_isnil(L, -1)) {
-					// if the call failed, log the error here
-					ps->Log("\n\nLua reported a runtime error:\n");
-					ps->Log(get_string_or_default(L, -1));
-				}
-				lua_pop(L, 2);
-				failed = true;
-			}
-			else
-				lua_remove(L, -nresults - 1);
-
-			lua_gc(L, LUA_GCCOLLECT, 0);
+		bool failure_recorded = false;
+		auto result = AutomationInvocationOutcome::Failed;
+		std::exception_ptr worker_exception;
+		int stack_base = lua_gettop(L) - nargs - 1;
+		auto publish_outcome = agi::make_scope_exit([&] {
+			if (outcome)
+				*outcome = result;
 		});
+		try {
+			bsr.Run([&](ProgressSink *ps) {
+				try {
+					auto *script = LuaScript::GetScriptObject(L);
+					auto workspace_request = LuaGetWorkspaceRunRequest(L);
+					std::optional<bool> original_jit_enabled;
+					auto restore_jit = agi::make_scope_exit([&] {
+						if (original_jit_enabled && luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | (*original_jit_enabled ? LUAJIT_MODE_ON : LUAJIT_MODE_OFF)) != 1)
+							LOG_E("automation/workspace") << "Could not restore the original LuaJIT engine state";
+					});
+					if (workspace_request) {
+						original_jit_enabled = script->IsJitEnabled();
+						if (luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_FLUSH) != 1 ||
+							luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF) != 1)
+							throw AutomationError("Could not disable LuaJIT for interactive Workspace execution");
+					}
+					LuaProgressSink lps(L, ps, invocation);
+					ScopedAutomationDebugInvocation debug_invocation(
+						script->GetDebugBackend(),
+						invocation);
+					bool cancelled = false;
+					if (outcome) {
+						lua_pushlightuserdata(L, &cancelled);
+						lua_pushcclosure(L, observed_stack_trace, 1);
+					}
+					else
+						lua_pushcclosure(L, add_stack_trace, 0);
+					lua_insert(L, -nargs - 2);
+
+					auto *backend = script->GetDebugBackend();
+					backend->SetWorkspaceRunRequest(workspace_request);
+					auto clear_workspace_hook = agi::make_scope_exit([&] { backend->SetWorkspaceRunRequest({}); });
+					int status = lua_pcall(L, nargs, nresults, -nargs - 2);
+					backend->SetWorkspaceRunRequest({});
+					if (status) {
+						failed = true;
+						result = status == LUA_ERRRUN && cancelled ? AutomationInvocationOutcome::Cancelled : AutomationInvocationOutcome::Failed;
+						failure_recorded = result == AutomationInvocationOutcome::Failed;
+						if (!lua_isnil(L, -1)) {
+							ps->Log("\n\nLua reported a runtime error:\n");
+							ps->Log(get_string_or_default(L, -1));
+						}
+						else if (outcome && !cancelled)
+							ps->Log("\n\nLua reported a runtime error with a nil error value.\n");
+						lua_pop(L, 2);
+					}
+					else {
+						result = AutomationInvocationOutcome::Completed;
+						lua_remove(L, -nresults - 1);
+					}
+
+					if (outcome) {
+						auto *sink = LuaScript::GetScriptObject(L)->GetRuntimeTraceSink();
+						auto snapshot = LuaGetAutomationRuntimeStateSnapshot(L);
+						if (sink && snapshot)
+							sink->OnRuntimeStateSnapshot(*snapshot);
+					}
+					if (!workspace_request) {
+						lua_gc(L, LUA_GCCOLLECT, 0);
+					}
+				}
+				catch (agi::UserCancelException const&) {
+					if (!outcome)
+						throw;
+					if (!failure_recorded)
+						result = AutomationInvocationOutcome::Cancelled;
+					worker_exception = std::current_exception();
+					lua_settop(L, stack_base);
+				}
+				catch (...) {
+					if (!outcome)
+						throw;
+					result = AutomationInvocationOutcome::Failed;
+					failure_recorded = true;
+					worker_exception = std::current_exception();
+					lua_settop(L, stack_base);
+				}
+			});
+		}
+		catch (agi::UserCancelException const&) {
+			if (!failure_recorded)
+				result = AutomationInvocationOutcome::Cancelled;
+			if (outcome)
+				lua_settop(L, stack_base);
+			throw;
+		}
+		catch (...) {
+			result = AutomationInvocationOutcome::Failed;
+			if (outcome)
+				lua_settop(L, stack_base);
+			throw;
+		}
+		if (worker_exception)
+			std::rethrow_exception(worker_exception);
 		if (failed)
 			throw agi::UserCancelException("Script threw an error");
 	}
@@ -1091,11 +1464,12 @@ namespace {
 	}
 
 	LuaCommand::LuaCommand(lua_State *L)
-	: LuaFeature(L)
-	, display(check_wxstring(L, 1))
-	, help(get_wxstring(L, 2))
-	, cmd_type(cmd::COMMAND_NORMAL)
-	{
+		: LuaFeature(L), display(check_wxstring(L, 1)), help(get_wxstring(L, 2)), cmd_type(cmd::COMMAND_NORMAL), owner(LuaScript::GetScriptObject(L)) {
+		if (!lua_isnoneornil(L, 6)) {
+			if (lua_type(L, 6) != LUA_TSTRING)
+				error(L, "The macro execution identifier must be a string");
+			execution_id = check_string(L, 6);
+		}
 		lua_getfield(L, LUA_REGISTRYINDEX, "filename");
 		cmd_name = agi::format("automation/lua/%s/%s", check_string(L, -1), check_string(L, 1));
 
@@ -1128,7 +1502,6 @@ namespace {
 
 		// store the table in the registry
 		RegisterFeature();
-
 	}
 
 	LuaCommand::~LuaCommand()
@@ -1152,6 +1525,8 @@ namespace {
 
 	bool LuaCommand::Validate(const agi::Context *c)
 	{
+		if (c->lua_workspace_invocation_active || owner->IsMacroRunning())
+			return false;
 		if (!(cmd_type & cmd::COMMAND_VALIDATE)) return true;
 		auto core = c->GetCore();
 		auto invocation = MakeMacroValidateInvocation(cmd_name);
@@ -1204,18 +1579,146 @@ namespace {
 		return result;
 	}
 
-	void LuaCommand::operator()(agi::Context *c)
-	{
+	bool LuaCommand::ValidateForWorkspace(
+		const agi::Context *c,
+		std::shared_ptr<LuaWorkspaceRunRequest const> const& request,
+		BackgroundScriptRunner& runner) {
+		if (!request || !request->sources || !request->stop_requested)
+			throw AutomationError("Invalid Lua Workspace validation request");
+		if (owner->IsMacroRunning())
+			return false;
+		if (request->stop_requested->load())
+			throw agi::UserCancelException("Cancelled by Lua Workspace");
+		if (!(cmd_type & cmd::COMMAND_VALIDATE))
+			return true;
+
+		owner->SetMacroRunning(true);
+		auto clear_running = agi::make_scope_exit([&] { owner->SetMacroRunning(false); });
+		owner->PrepareWorkspaceSources(*request);
+		auto *previous_debug_session = owner->GetDebugSession();
+		LuaSetWorkspaceRunRequest(L, request);
+		owner->SetDebugSession(nullptr);
+		auto clear_workspace_request = agi::make_scope_exit([&] {
+			owner->GetDebugBackend()->SetWorkspaceRunRequest({});
+			LuaSetWorkspaceRunRequest(L, {});
+			owner->SetDebugSession(previous_debug_session);
+		});
+
 		LuaStackcheck stackcheck(L);
 		auto core = c->GetCore();
+		auto invocation = MakeMacroValidateInvocation(cmd_name);
+		auto rows = selected_rows(c);
+		int active_row = 0;
+		if (auto active_line = core.selectionController->GetActiveLine())
+			active_row = active_line->Row + core.ass->Info.size() + core.ass->Styles.size() + 1;
+		auto host = EnsureLuaScriptHost(L, c);
+		LuaSetAutomationRuntimeState(L, host, invocation, rows, active_row);
+
+		GetFeatureFunction("validate");
+		auto subsobj = LuaAssFile::Create(
+			L, core.ass.get(),
+			invocation.capabilities.allow_modify,
+			invocation.capabilities.allow_undo);
+		push_value(L, rows);
+		if (active_row)
+			push_value(L, active_row);
+		else
+			lua_pushnil(L);
+
+		AutomationInvocationOutcome outcome = AutomationInvocationOutcome::Failed;
+		try {
+			LuaThreadedCall(L, 3, 2, runner, invocation, &outcome);
+			if (request->stop_requested->load()) {
+				lua_pop(L, 2);
+				throw agi::UserCancelException("Cancelled by Lua Workspace");
+			}
+			subsobj->ProcessingComplete();
+		}
+		catch (agi::UserCancelException const&) {
+			subsobj->Cancel();
+			if (outcome == AutomationInvocationOutcome::Failed && !request->stop_requested->load())
+				throw AutomationError("Lua macro validation failed");
+			throw;
+		}
+		catch (...) {
+			subsobj->Cancel();
+			throw;
+		}
+
+		bool result = lua_toboolean(L, -2) != 0;
+		wxString new_help_string(get_wxstring(L, -1));
+		if (!new_help_string.empty()) {
+			help = new_help_string;
+			cmd_type |= cmd::COMMAND_DYNAMIC_HELP;
+		}
+		lua_pop(L, 2);
+		stackcheck.check_stack(0);
+		return result;
+	}
+
+	void LuaCommand::operator()(agi::Context *c)
+	{
+		if (owner->IsMacroRunning())
+			throw AutomationError("This Lua macro is already running");
 		auto invocation = MakeMacroRunInvocation(cmd_name);
+		std::shared_ptr<LuaWorkspaceRunRequest const> workspace_request;
+		if (c->lua_workspace_invocation_active) {
+			workspace_request = CreateAutomationLiveHost(c)->Ui().GetWorkspaceRunRequest(invocation);
+			if (!workspace_request || workspace_request->macro_command != cmd_name)
+				throw AutomationError("Another Lua Workspace invocation is active");
+		}
+		if (config::automation_debug_service && config::automation_debug_service->HasLocalSession() && !workspace_request)
+			throw AutomationError("Another Lua Workspace invocation is active");
+		owner->SetMacroRunning(true);
+		auto clear_running = agi::make_scope_exit([&] { owner->SetMacroRunning(false); });
+		LuaStackcheck stackcheck(L);
+		auto core = c->GetCore();
 		int original_offset = core.ass->Info.size() + core.ass->Styles.size() + 1;
 		auto original_sel = selected_rows(c);
 		int original_active = 0;
 		if (auto active_line = core.selectionController->GetActiveLine())
 			original_active = active_line->Row + original_offset;
 		auto host = EnsureLuaScriptHost(L, c);
-		auto debug_session = PrepareLuaDebugSession(L, invocation);
+		if (!workspace_request && host)
+			workspace_request = host->Ui().GetWorkspaceRunRequest(invocation);
+		auto *script = LuaScript::GetScriptObject(L);
+		auto *previous_debug_session = script->GetDebugSession();
+		if (workspace_request) {
+			if (workspace_request->macro_command != cmd_name || !workspace_request->sources || !workspace_request->stop_requested)
+				throw AutomationError("Invalid Lua Workspace invocation request");
+			if (workspace_request->source_override) {
+				auto const& override = *workspace_request->source_override;
+				if (override.document_generation != c->subsController->GetDocumentGeneration())
+					throw AutomationError("The Workspace template belongs to a different subtitle document");
+				bool found = false;
+				for (auto const& line : core.ass->Events)
+					if (line.Id == override.dialogue_id)
+						found = IsKaraokeCodeLine(line.Comment, line.Effect.get());
+				if (!found)
+					throw AutomationError("The Workspace target is no longer a karaoke code line");
+				if (override.source.source_identity != "aegisub://lua/" + std::to_string(override.document_generation) + "/" + std::to_string(override.dialogue_id) ||
+					override.source.uri != MakeLuaWorkspaceSourceUri(workspace_request->invocation_id, override.source.source_identity, override.source.revision))
+					throw AutomationError("The Workspace source identity does not match its subtitle binding");
+				if (auto diagnostic = ValidateLuaSource(override.source.text))
+					throw AutomationError(diagnostic->message);
+				workspace_request->sources->Register(override.source);
+			}
+			script->PrepareWorkspaceSources(*workspace_request);
+		}
+		auto clear_workspace_request = agi::make_scope_exit([&] {
+			if (workspace_request) {
+				script->GetDebugBackend()->SetWorkspaceRunRequest({});
+				LuaSetWorkspaceRunRequest(L, {});
+				script->SetDebugSession(previous_debug_session);
+			}
+		});
+		if (workspace_request) {
+			LuaSetWorkspaceRunRequest(L, workspace_request);
+			script->SetDebugSession(workspace_request->debug_session.get());
+		}
+		auto observer = host ? host->Ui().BeginInvocationObservation(invocation) : nullptr;
+		ScopedInvocationObservation observation(LuaScript::GetScriptObject(L), observer);
+		auto debug_session = workspace_request ? std::shared_ptr<AutomationDebugSession>{} : PrepareLuaDebugSession(L, invocation);
 		auto clear_debug_session = agi::make_scope_exit([&] {
 			FinalizeLuaDebugSession(L, debug_session);
 		});
@@ -1232,18 +1735,36 @@ namespace {
 		push_value(L, original_sel);
 		push_value(L, original_active);
 
-		auto runner = host ? host->Ui().CreateBackgroundScriptRunner(from_wx(StrDisplay(c))) : std::unique_ptr<BackgroundScriptRunner>{};
+		auto runner = host
+						  ? (workspace_request ? host->Ui().CreateWorkspaceBackgroundScriptRunner(workspace_request, from_wx(StrDisplay(c))) : host->Ui().CreateBackgroundScriptRunner(from_wx(StrDisplay(c))))
+						  : std::unique_ptr<BackgroundScriptRunner>{};
 		if (!runner)
 			throw AutomationError("Automation background runner unavailable");
 
+		auto call_outcome = AutomationInvocationOutcome::Failed;
 		try {
-			LuaThreadedCall(L, 3, 2, *runner, invocation);
+			LuaThreadedCall(L, 3, 2, *runner, invocation, observer || workspace_request ? &call_outcome : nullptr);
+			if (workspace_request && workspace_request->stop_requested->load()) {
+				call_outcome = AutomationInvocationOutcome::Cancelled;
+				lua_pop(L, 2);
+				throw agi::UserCancelException("Cancelled by Lua Workspace");
+			}
+			if (workspace_request && workspace_request->source_override && !subsobj->WorkspaceOverrideApplied()) {
+				lua_pop(L, 2);
+				throw AutomationError("The selected macro did not consume the Workspace template source");
+			}
 		}
 		catch (agi::UserCancelException const&) {
+			observation.SetOutcome(call_outcome);
 			subsobj->Cancel();
 			clear_pending_edit_box_request(L);
 			stackcheck.check_stack(0);
 			return;
+		}
+		catch (...) {
+			subsobj->Cancel();
+			clear_pending_edit_box_request(L);
+			throw;
 		}
 
 		auto lines = subsobj->ProcessingComplete(StrDisplay(c));
@@ -1327,10 +1848,13 @@ namespace {
 
 		apply_pending_edit_box_request(L, host.get());
 		stackcheck.check_stack(0);
+		observation.SetOutcome(AutomationInvocationOutcome::Completed);
 	}
 
 	bool LuaCommand::IsActive(const agi::Context *c)
 	{
+		if (c->lua_workspace_invocation_active || owner->IsMacroRunning())
+			return false;
 		if (!(cmd_type & cmd::COMMAND_TOGGLE)) return false;
 		auto core = c->GetCore();
 		auto invocation = MakeMacroIsActiveInvocation(cmd_name);
@@ -1513,6 +2037,50 @@ namespace {
 }
 
 namespace Automation4 {
+	std::string_view GetLuaMacroExecutionId(cmd::Command const *command)
+	{
+		auto const *lua_command = dynamic_cast<LuaCommand const *>(command);
+		return lua_command ? lua_command->ExecutionId() : std::string_view{};
+	}
+
+	bool ValidateLuaMacroForWorkspace(
+		cmd::Command *command,
+		agi::Context const *context,
+		std::shared_ptr<LuaWorkspaceRunRequest const> const& request,
+		BackgroundScriptRunner& runner) {
+		auto *lua_command = dynamic_cast<LuaCommand *>(command);
+		if (!lua_command)
+			throw AutomationError("The selected Workspace macro is not backed by Lua");
+		return lua_command->ValidateForWorkspace(context, request, runner);
+	}
+
+	std::unique_ptr<Script> ScriptFactory::CreateFromFileForWorkspace(
+		agi::fs::path const& filename,
+		std::shared_ptr<LuaWorkspaceRunRequest const> request,
+		BackgroundScriptRunner& runner,
+		bool *recognised_out) {
+		if (!request || !request->sources || !request->stop_requested)
+			throw AutomationError("Invalid Lua Workspace script load request");
+		if (request->stop_requested->load())
+			throw agi::UserCancelException("Cancelled by Lua Workspace");
+
+		std::unique_ptr<Script> candidate;
+		bool recognised = false;
+		runner.Run([&](ProgressSink *) {
+			auto previous_request = std::move(workspace_load_request);
+			workspace_load_request = request;
+			auto restore_request = agi::make_scope_exit([&] {
+				workspace_load_request = std::move(previous_request);
+			});
+			candidate = CreateFromFile(filename, false, &recognised);
+			if (request->stop_requested->load())
+				throw agi::UserCancelException("Cancelled by Lua Workspace");
+		});
+		if (recognised_out)
+			*recognised_out = recognised;
+		return candidate;
+	}
+
 	std::unique_ptr<AutomationScriptInstance> CreateLuaAutomationScriptInstance(agi::fs::path const& filename)
 	{
 		if (agi::fs::HasExtension(filename, "lua") || agi::fs::HasExtension(filename, "moon"))

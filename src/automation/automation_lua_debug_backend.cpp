@@ -16,6 +16,8 @@
 
 #include "../auto4_lua.h"
 #include "automation_lua_runtime.h"
+#include "lua_workspace_run.h"
+#include "lua_text_utf8.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/lua/utils.h>
@@ -24,6 +26,8 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -79,22 +83,74 @@ std::string FormatPointer(void const* pointer)
 	return out.str();
 }
 
-std::string TruncateValue(std::string value, size_t max_length = kMaxStringPreviewLength)
-{
-	if (value.size() <= max_length)
-		return value;
-	if (max_length <= 3)
-		return value.substr(0, max_length);
-	return value.substr(0, max_length - 3) + "...";
+struct ValuePreview {
+	std::string text;
+	size_t shown_bytes = 0;
+	size_t total_bytes = 0;
+};
+
+ValuePreview TruncateValue(std::string_view value, size_t max_length = kMaxStringPreviewLength) {
+	ValuePreview preview;
+	preview.total_bytes = value.size();
+	size_t const ellipsis_length = std::min<size_t>(3, max_length);
+	size_t truncated_length = 0;
+	size_t truncated_bytes = 0;
+	for (size_t index = 0; index < value.size();) {
+		auto const byte = static_cast<unsigned char>(value[index]);
+		auto const sequence_length = Utf8SequenceLength(value, index);
+		std::array<char, 4> escaped{};
+		std::string_view token;
+		if (byte == '\n')
+			token = "\\n";
+		else if (byte == '\r')
+			token = "\\r";
+		else if (byte == '\t')
+			token = "\\t";
+		else if (byte == '\\')
+			token = "\\\\";
+		else if (byte == '"')
+			token = "\\\"";
+		else if (!sequence_length || byte < 0x20 || byte == 0x7f) {
+			static constexpr char hex[] = "0123456789ABCDEF";
+			escaped = {'\\', 'x', hex[byte >> 4], hex[byte & 0x0f]};
+			token = std::string_view(escaped.data(), escaped.size());
+		}
+		else
+			token = value.substr(index, sequence_length);
+		auto const consumed = sequence_length ? sequence_length : 1;
+		if (token.size() > max_length - preview.text.size()) {
+			preview.text.resize(truncated_length);
+			preview.text.append(ellipsis_length, '.');
+			preview.shown_bytes = truncated_bytes;
+			return preview;
+		}
+		preview.text.append(token);
+		index += consumed;
+		preview.shown_bytes = index;
+		if (preview.text.size() <= max_length - ellipsis_length) {
+			truncated_length = preview.text.size();
+			truncated_bytes = index;
+		}
+	}
+	return preview;
 }
 
-std::string FormatStringPreview(lua_State *L, int index)
-{
+std::string PreviewLengthSuffix(ValuePreview const& preview) {
+	if (preview.shown_bytes == preview.total_bytes)
+		return {};
+	return " (" + std::to_string(preview.shown_bytes) + "/" + std::to_string(preview.total_bytes) + " bytes)";
+}
+
+std::string FormatDisplayText(std::string_view value, size_t max_length = kMaxStringPreviewLength) {
+	auto preview = TruncateValue(value, max_length);
+	return preview.text + PreviewLengthSuffix(preview);
+}
+
+std::string FormatStringPreview(lua_State *L, int index) {
 	size_t length = 0;
-	char const* value = lua_tolstring(L, index, &length);
-	auto preview = value ? std::string(value, length) : std::string();
-	preview = TruncateValue(std::move(preview));
-	return "\"" + preview + "\"";
+	char const *value = lua_tolstring(L, index, &length);
+	auto preview = TruncateValue(value ? std::string_view(value, length) : std::string_view());
+	return "\"" + preview.text + "\"" + PreviewLengthSuffix(preview);
 }
 
 std::string FormatNumberPreview(lua_State *L, int index, std::string& value_type)
@@ -170,9 +226,9 @@ std::optional<bool> TryGetTableBooleanField(lua_State *L, int table_index, char 
 	return lua_toboolean(L, -1) != 0;
 }
 
-std::string FormatInlineString(std::string value, size_t max_length = kMaxLinePreviewLength)
-{
-	return "\"" + TruncateValue(std::move(value), max_length) + "\"";
+std::string FormatInlineString(std::string_view value, size_t max_length = kMaxLinePreviewLength) {
+	auto preview = TruncateValue(value, max_length);
+	return "\"" + preview.text + "\"" + PreviewLengthSuffix(preview);
 }
 
 std::string BuildTimeRangePreview(
@@ -198,7 +254,7 @@ std::string BuildDialogueTablePreview(lua_State *L, int table_index)
 	out << (is_comment ? "comment-line" : "dialogue-line");
 
 	if (auto style = TryGetTableStringField(L, table_index, "style"); style && !style->empty())
-		out << " <" << *style << ">";
+		out << " <" << FormatDisplayText(*style) << ">";
 
 	auto const start_time = TryGetTableIntegerField(L, table_index, "start_time");
 	auto const end_time = TryGetTableIntegerField(L, table_index, "end_time");
@@ -217,9 +273,9 @@ std::string BuildStyleTablePreview(lua_State *L, int table_index)
 	std::ostringstream out;
 	out << "style-line";
 	if (auto name = TryGetTableStringField(L, table_index, "name"); name && !name->empty())
-		out << " <" << *name << ">";
+		out << " <" << FormatDisplayText(*name) << ">";
 	if (auto font = TryGetTableStringField(L, table_index, "fontname"); font && !font->empty())
-		out << " " << *font;
+		out << " " << FormatDisplayText(*font);
 	return out.str();
 }
 
@@ -228,9 +284,11 @@ std::string BuildInfoTablePreview(lua_State *L, int table_index)
 	std::ostringstream out;
 	out << "info-line";
 	if (auto key = TryGetTableStringField(L, table_index, "key"); key && !key->empty()) {
-		out << " " << *key;
-		if (auto value = TryGetTableStringField(L, table_index, "value"); value && !value->empty())
-			out << "=" << TruncateValue(*value, kMaxLinePreviewLength);
+		out << " " << FormatDisplayText(*key);
+		if (auto value = TryGetTableStringField(L, table_index, "value"); value && !value->empty()) {
+			auto preview = TruncateValue(*value, kMaxLinePreviewLength);
+			out << "=" << preview.text << PreviewLengthSuffix(preview);
+		}
 	}
 	return out.str();
 }
@@ -280,7 +338,7 @@ std::string BuildKaraskelLinePreview(lua_State *L, int table_index)
 	std::ostringstream out;
 	out << "kara-line";
 	if (auto style = TryGetTableStringField(L, table_index, "style"); style && !style->empty())
-		out << " <" << *style << ">";
+		out << " <" << FormatDisplayText(*style) << ">";
 	if (auto text = TryGetTableStringField(L, table_index, "text_stripped"); text && !text->empty())
 		out << " " << FormatInlineString(*text);
 	else if (auto text = TryGetTableStringField(L, table_index, "text"); text && !text->empty())
@@ -549,14 +607,14 @@ std::string BuildStructuredTablePreview(lua_State *L, int table_index, char cons
 		return FormatTableName(L, table_index);
 	}
 
-	value_type = *table_class;
+	value_type = FormatDisplayText(*table_class);
 	if (*table_class == "dialogue")
 		return BuildDialogueTablePreview(L, table_index);
 	if (*table_class == "style")
 		return BuildStyleTablePreview(L, table_index);
 	if (*table_class == "info")
 		return BuildInfoTablePreview(L, table_index);
-	return *table_class + "-table";
+	return value_type + "-table";
 }
 
 bool ShouldHideDebugLocal(char const* name)
@@ -685,29 +743,43 @@ std::string BuildTemplateDisplayName(AutomationTemplateDebugState const& state)
 	return label;
 }
 
-AutomationDebugVariable CaptureVariable(lua_State *L, char const* name, int value_index, int depth, LuaVariableCaptureState& state);
+AutomationDebugVariable CaptureVariable(lua_State *L, std::string_view name, int value_index, int depth, LuaVariableCaptureState& state, bool formatted_name = false);
 
 AutomationDebugVariable MakeScalarVariable(
-	std::string name,
-	std::string value,
-	std::string value_type)
-{
+	std::string_view name,
+	std::string_view value,
+	std::string_view value_type) {
 	AutomationDebugVariable variable;
-	variable.name = std::move(name);
-	variable.value = std::move(value);
-	variable.value_type = std::move(value_type);
+	variable.name = FormatDisplayText(name, std::numeric_limits<size_t>::max());
+	variable.value = FormatDisplayText(value);
+	variable.value_type = FormatDisplayText(value_type);
 	return variable;
 }
 
 std::string FormatDebugTableKeyName(lua_State *L, int key_index)
 {
-	switch (lua_type(L, key_index)) {
-	case LUA_TSTRING:
-		return get_string_or_default(L, key_index);
-	case LUA_TNUMBER:
-		return "[" + std::to_string(lua_tointeger(L, key_index)) + "]";
-	default:
-		return "[" + std::string(lua_typename(L, lua_type(L, key_index))) + "]";
+	auto const key_type = lua_type(L, key_index);
+	switch (key_type) {
+		case LUA_TSTRING: {
+			auto key = get_string_or_default(L, key_index);
+			auto const identifier_start = [](unsigned char ch) {
+				return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+			};
+			bool const identifier = !key.empty() && identifier_start(key.front()) && std::ranges::all_of(key, [&](unsigned char ch) { return identifier_start(ch) || (ch >= '0' && ch <= '9'); });
+			if (identifier)
+				return key;
+			return "[\"" + FormatDisplayText(key, std::numeric_limits<size_t>::max()) + "\"]";
+		}
+		case LUA_TNUMBER: {
+			std::array<char, 64> buffer{};
+			auto const result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), lua_tonumber(L, key_index));
+			return "[" + std::string(buffer.data(), result.ptr) + "]";
+		}
+		case LUA_TBOOLEAN:
+			return lua_toboolean(L, key_index) ? "[true]" : "[false]";
+		default:
+			auto const *type_name = key_type == LUA_TLIGHTUSERDATA ? "lightuserdata" : lua_typename(L, key_type);
+			return "[" + std::string(type_name) + ":" + FormatPointer(lua_topointer(L, key_index)) + "]";
 	}
 }
 
@@ -798,12 +870,11 @@ void CaptureLuaAssFileChildren(lua_State *L, int value_index, AutomationDebugVar
 void CaptureFunctionChildren(lua_State *L, int value_index, AutomationDebugVariable& variable, int depth, LuaVariableCaptureState& state);
 std::optional<AutomationDebugScope> CaptureRegistryScope(lua_State *L, char const* registry_key, char const* scope_name);
 
-AutomationDebugVariable CaptureVariable(lua_State *L, char const* name, int value_index, int depth, LuaVariableCaptureState& state)
-{
+AutomationDebugVariable CaptureVariable(lua_State *L, std::string_view name, int value_index, int depth, LuaVariableCaptureState& state, bool formatted_name) {
 	value_index = AbsoluteIndex(L, value_index);
 
 	auto variable = AutomationDebugVariable{};
-	variable.name = name ? name : "(anonymous)";
+	variable.name = std::string(name);
 
 	switch (lua_type(L, value_index)) {
 	case LUA_TNIL:
@@ -859,6 +930,8 @@ AutomationDebugVariable CaptureVariable(lua_State *L, char const* name, int valu
 		break;
 	}
 
+	if (!formatted_name)
+		variable.name = FormatDisplayText(name, std::numeric_limits<size_t>::max());
 	return variable;
 }
 
@@ -902,32 +975,16 @@ void CaptureTableChildren(lua_State *L, int table_index, AutomationDebugVariable
 
 	lua_pushnil(L);
 	while (lua_next(L, table_index) != 0) {
-		bool skip = false;
-		std::string child_name;
-		switch (lua_type(L, -2)) {
-		case LUA_TSTRING:
-			child_name = get_string_or_default(L, -2);
-			break;
-		case LUA_TNUMBER: {
+		if (lua_type(L, -2) == LUA_TNUMBER) {
 			auto const key = lua_tonumber(L, -2);
-			auto const integer = lua_tointeger(L, -2);
-			if (static_cast<lua_Number>(integer) == key && integer >= 1 && static_cast<size_t>(integer) <= array_length)
-				skip = true;
-			else
-				child_name = "[" + std::to_string(integer) + "]";
-			break;
+			if (key >= 1 && key <= static_cast<lua_Number>(array_length) && std::floor(key) == key) {
+				lua_pop(L, 1);
+				continue;
+			}
 		}
-		default:
-			child_name = "[" + std::string(lua_typename(L, lua_type(L, -2))) + "]";
-			break;
-		}
+		auto child_name = FormatDebugTableKeyName(L, -2);
 
 		if (runtime_global_table && !ShouldIncludeRuntimeGlobalTableChild(L, child_name)) {
-			lua_pop(L, 1);
-			continue;
-		}
-
-		if (skip) {
 			lua_pop(L, 1);
 			continue;
 		}
@@ -938,7 +995,7 @@ void CaptureTableChildren(lua_State *L, int table_index, AutomationDebugVariable
 			continue;
 		}
 
-		associative_children.push_back(CaptureVariable(L, child_name.c_str(), -1, depth, state));
+		associative_children.push_back(CaptureVariable(L, child_name, -1, depth, state, true));
 		lua_pop(L, 1);
 		if (!unlimited_children)
 			++captured;
@@ -1076,13 +1133,13 @@ void CaptureFunctionChildren(lua_State *L, int value_index, AutomationDebugVaria
 	std::ostringstream preview;
 	preview << ((ar.what && std::strcmp(ar.what, "C") == 0) ? "cfunction" : "function");
 	if (!function_name_is_anonymous)
-		preview << " " << function_name;
+		preview << " " << FormatDisplayText(function_name);
 	else if (has_binding_name)
-		preview << " " << binding_name;
+		preview << " " << FormatDisplayText(binding_name);
 	if (ar.linedefined > 0 && !location.display_name.empty())
-		preview << " @" << location.display_name << ":" << ar.linedefined;
+		preview << " @" << FormatDisplayText(location.display_name) << ":" << ar.linedefined;
 	else if (!location.display_name.empty())
-		preview << " @" << location.display_name;
+		preview << " @" << FormatDisplayText(location.display_name);
 	else
 		preview << ":" << FormatPointer(lua_topointer(L, value_index));
 	variable.value = preview.str();
@@ -1130,7 +1187,7 @@ AutomationDebugVariable BuildFrameInfoVariable(lua_Debug const& ar, AutomationDe
 	variable.name = "__frame";
 	variable.value = frame.function_name;
 	variable.value_type = "frame";
-	variable.children.push_back(MakeScalarVariable("function_name", frame.function_name, "string"));
+	variable.children.push_back(MakeScalarVariable("function_name", FunctionNameFor(ar), "string"));
 	variable.children.push_back(MakeScalarVariable("kind", frame.kind, "string"));
 	variable.children.push_back(MakeScalarVariable("source_path", frame.location.source_path, "string"));
 	variable.children.push_back(MakeScalarVariable("source_kind", frame.location.source_kind, "string"));
@@ -1227,7 +1284,7 @@ CapturedGlobalScopes CaptureGlobalVariables(lua_State *L, LuaVariableCaptureStat
 	lua_pushnil(L);
 	while (lua_next(L, LUA_GLOBALSINDEX) != 0) {
 		auto global_name = FormatDebugTableKeyName(L, -2);
-		auto variable = CaptureVariable(L, global_name.c_str(), -1, 0, state);
+		auto variable = CaptureVariable(L, global_name, -1, 0, state, true);
 		lua_pop(L, 1);
 
 		RankedGlobalVariable entry;
@@ -1334,6 +1391,12 @@ AutomationLuaDebugBackend::AutomationLuaDebugBackend(lua_State *L, agi::fs::path
 : L(L)
 , script_file(std::move(script_file))
 {
+	lua_newtable(L);
+	lua_newtable(L);
+	lua_pushliteral(L, "kv");
+	lua_setfield(L, -2, "__mode");
+	lua_setmetatable(L, -2);
+	thread_registry_ref = luaL_ref(L, LUA_REGISTRYINDEX);
 	StoreBackend(L, this);
 }
 
@@ -1343,6 +1406,7 @@ AutomationLuaDebugBackend::~AutomationLuaDebugBackend()
 		return;
 	lua_sethook(L, nullptr, 0, 0);
 	StoreBackend(L, nullptr);
+	luaL_unref(L, LUA_REGISTRYINDEX, thread_registry_ref);
 }
 
 void AutomationLuaDebugBackend::CaptureRuntimeBaseline()
@@ -1370,27 +1434,73 @@ void AutomationLuaDebugBackend::OnDebugStateChanged()
 	UpdateHookState();
 }
 
+void AutomationLuaDebugBackend::SetWorkspaceRunRequest(std::shared_ptr<LuaWorkspaceRunRequest const> request) {
+	workspace_request = std::move(request);
+	UpdateHookState();
+}
+
+void AutomationLuaDebugBackend::InstallSetHookGuard() {
+	lua_getglobal(L, "debug");
+	lua_getfield(L, -1, "sethook");
+	original_sethook = lua_tocfunction(L, -1);
+	lua_pop(L, 1);
+	if (!original_sethook) {
+		lua_pop(L, 1);
+		throw AutomationError("Lua debug.sethook is unavailable");
+	}
+	lua_pushcfunction(L, &AutomationLuaDebugBackend::GuardedSetHook);
+	lua_setfield(L, -2, "sethook");
+	lua_pop(L, 1);
+}
+
+int AutomationLuaDebugBackend::GuardedSetHook(lua_State *L) {
+	auto *backend = LoadBackend(L);
+	if (backend && backend->workspace_request)
+		return luaL_error(L, "debug.sethook cannot replace the Lua Workspace cancellation hook");
+	if (!backend || !backend->original_sethook)
+		return luaL_error(L, "Lua debug.sethook is unavailable");
+	int nargs = lua_gettop(L);
+	lua_pushcfunction(L, backend->original_sethook);
+	lua_insert(L, 1);
+	lua_call(L, nargs, LUA_MULTRET);
+	return lua_gettop(L);
+}
+
 void AutomationLuaDebugBackend::UpdateHookState()
 {
 	if (!L)
 		return;
 
-	if (DebugActive())
+	if (workspace_request)
+		lua_sethook(L, &AutomationLuaDebugBackend::Hook, LUA_MASKLINE | LUA_MASKCOUNT, 1000);
+	else if (DebugActive())
 		lua_sethook(L, &AutomationLuaDebugBackend::Hook, LUA_MASKLINE, 0);
 	else
 		lua_sethook(L, nullptr, 0, 0);
 }
 
-AutomationDebugLocation AutomationLuaDebugBackend::BuildLocation(lua_Debug const& ar) const
+AutomationDebugLocation AutomationLuaDebugBackend::BuildLocation(lua_State *hook_L, lua_Debug const& ar) const
 {
 	AutomationDebugLocation location;
 	location.line = ar.currentline > 0 ? ar.currentline : ar.linedefined;
 	location.column = 0;
 
 	std::string source = ar.source ? ar.source : "";
+	if (workspace_request) {
+		if (auto recorded = workspace_request->sources->Find(source)) {
+			location.source_path = recorded->uri;
+			location.display_name = recorded->display_name;
+			location.source_kind = recorded->uri.starts_with("aegisub-workspace://") ? "template" : "script";
+			return location;
+		}
+		location.source_path = NormalizeAutomationDebugSource(source);
+		location.display_name = ar.short_src;
+		location.source_kind = "chunk";
+		return location;
+	}
 	location.source_path = NormalizeAutomationDebugSource(source);
 	location.display_name = ar.short_src ? ar.short_src : "";
-	auto runtime_snapshot = LuaGetAutomationRuntimeStateSnapshot(L);
+	auto runtime_snapshot = LuaGetAutomationRuntimeStateSnapshot(hook_L);
 
 	auto const script_source = NormalizeAutomationDebugSource(agi::fs::PathToString(script_file));
 	auto const extension = agi::fs::PathToString(agi::fs::PathFromString(location.source_path).extension());
@@ -1422,54 +1532,82 @@ AutomationDebugLocation AutomationLuaDebugBackend::BuildLocation(lua_Debug const
 	return location;
 }
 
-size_t AutomationLuaDebugBackend::CaptureStackDepth() const
-{
+size_t AutomationLuaDebugBackend::ThreadId(lua_State *hook_L) {
+	lua_rawgeti(hook_L, LUA_REGISTRYINDEX, thread_registry_ref);
+	lua_pushthread(hook_L);
+	lua_rawget(hook_L, -2);
+	auto id = static_cast<size_t>(lua_tonumber(hook_L, -1));
+	lua_pop(hook_L, 1);
+	if (!id) {
+		id = ++next_thread_id;
+		lua_pushthread(hook_L);
+		lua_pushnumber(hook_L, static_cast<lua_Number>(id));
+		lua_rawset(hook_L, -3);
+		lua_pushnumber(hook_L, static_cast<lua_Number>(id));
+		lua_pushthread(hook_L);
+		lua_rawset(hook_L, -3);
+	}
+	lua_pop(hook_L, 1);
+	return id;
+}
+
+bool AutomationLuaDebugBackend::ThreadIsSuspended(lua_State *hook_L, size_t thread_id) const {
+	lua_rawgeti(hook_L, LUA_REGISTRYINDEX, thread_registry_ref);
+	lua_pushnumber(hook_L, static_cast<lua_Number>(thread_id));
+	lua_rawget(hook_L, -2);
+	auto *thread = lua_tothread(hook_L, -1);
+	lua_Debug frame;
+	bool const suspended = !thread || lua_status(thread) != 0 || !lua_getstack(thread, 0, &frame);
+	lua_pop(hook_L, 2);
+	return suspended;
+}
+
+size_t AutomationLuaDebugBackend::CaptureStackDepth(lua_State *hook_L) const {
 	size_t depth = 0;
 	lua_Debug ar;
-	while (lua_getstack(L, static_cast<int>(depth), &ar))
+	while (lua_getstack(hook_L, static_cast<int>(depth), &ar))
 		++depth;
 	return depth;
 }
 
-std::vector<AutomationDebugFrame> AutomationLuaDebugBackend::CaptureFrames() const
-{
+std::vector<AutomationDebugFrame> AutomationLuaDebugBackend::CaptureFrames(lua_State *hook_L) const {
 	std::vector<AutomationDebugFrame> frames;
 	LuaVariableCaptureState state;
 
 	for (int level = 0;; ++level) {
 		lua_Debug ar;
-		if (!lua_getstack(L, level, &ar))
+		if (!lua_getstack(hook_L, level, &ar))
 			break;
 
-		lua_getinfo(L, "nSlu", &ar);
+		lua_getinfo(hook_L, "nSlu", &ar);
 
 		AutomationDebugFrame frame;
 		frame.level = level;
-		frame.location = BuildLocation(ar);
+		frame.location = BuildLocation(hook_L, ar);
 		frame.kind = FrameKindFor(ar, frame.location);
-		frame.function_name = FunctionNameFor(ar);
+		frame.function_name = FormatDisplayText(FunctionNameFor(ar));
 
 		for (int local_index = 1;; ++local_index) {
-			char const* local_name = lua_getlocal(L, &ar, local_index);
+			char const *local_name = lua_getlocal(hook_L, &ar, local_index);
 			if (!local_name)
 				break;
 			if (!ShouldHideDebugLocal(local_name))
-				frame.locals.push_back(CaptureVariable(L, local_name, -1, 0, state));
-			lua_pop(L, 1);
+				frame.locals.push_back(CaptureVariable(hook_L, local_name, -1, 0, state));
+			lua_pop(hook_L, 1);
 		}
 
-		if (lua_getinfo(L, "f", &ar) != 0 && lua_isfunction(L, -1)) {
+		if (lua_getinfo(hook_L, "f", &ar) != 0 && lua_isfunction(hook_L, -1)) {
 			for (int upvalue_index = 1;; ++upvalue_index) {
-				char const* upvalue_name = lua_getupvalue(L, -1, upvalue_index);
+				char const *upvalue_name = lua_getupvalue(hook_L, -1, upvalue_index);
 				if (!upvalue_name)
 					break;
 				if (!ShouldHideDebugLocal(upvalue_name)) {
 					auto upvalue_label = NormalizeDebugName(upvalue_name, "upvalue", upvalue_index);
-					frame.upvalues.push_back(CaptureVariable(L, upvalue_label.c_str(), -1, 0, state));
+					frame.upvalues.push_back(CaptureVariable(hook_L, upvalue_label.c_str(), -1, 0, state));
 				}
-				lua_pop(L, 1);
+				lua_pop(hook_L, 1);
 			}
-			lua_pop(L, 1);
+			lua_pop(hook_L, 1);
 		}
 
 		frame.locals.push_back(BuildFrameInfoVariable(ar, frame));
@@ -1480,29 +1618,34 @@ std::vector<AutomationDebugFrame> AutomationLuaDebugBackend::CaptureFrames() con
 	return frames;
 }
 
-void AutomationLuaDebugBackend::Hook(lua_State *L, lua_Debug *ar)
-{
+void AutomationLuaDebugBackend::Hook(lua_State *L, lua_Debug *ar) {
 	if (auto *backend = LoadBackend(L))
-		backend->OnHook(ar);
+		backend->OnHook(L, ar);
 }
 
-void AutomationLuaDebugBackend::OnHook(lua_Debug *ar)
-{
+void AutomationLuaDebugBackend::OnHook(lua_State *hook_L, lua_Debug *ar) {
+	if (workspace_request && workspace_request->stop_requested->load())
+		LuaRaiseWorkspaceCancellation(hook_L);
 	auto *session = GetSession();
 	if (!session || !InvocationActive() || !ar || ar->event != LUA_HOOKLINE)
 		return;
 
-	lua_getinfo(L, "nSlu", ar);
-	auto location = BuildLocation(*ar);
-	session->HandleHookPause(
-		std::move(location),
-		CaptureStackDepth(),
-		[this] {
-			AutomationDebugCapturedState captured;
-			captured.frames = CaptureFrames();
-			captured.scopes = CaptureLuaScopes(L);
-			captured.runtime_snapshot = LuaGetAutomationRuntimeStateSnapshot(L);
-			return captured;
-		});
+	{
+		lua_getinfo(hook_L, "nSlu", ar);
+		auto location = BuildLocation(hook_L, *ar);
+		session->HandleHookPause(
+			std::move(location),
+			CaptureStackDepth(hook_L),
+			[this, hook_L] {
+				AutomationDebugCapturedState captured;
+				captured.frames = CaptureFrames(hook_L);
+				captured.scopes = CaptureLuaScopes(hook_L);
+				captured.runtime_snapshot = LuaGetAutomationRuntimeStateSnapshot(hook_L);
+				return captured;
+			},
+			{.id = ThreadId(hook_L), .is_suspended = [this, hook_L](size_t id) { return ThreadIsSuspended(hook_L, id); }});
+	}
+	if (workspace_request && workspace_request->stop_requested->load())
+		LuaRaiseWorkspaceCancellation(hook_L);
 }
 }

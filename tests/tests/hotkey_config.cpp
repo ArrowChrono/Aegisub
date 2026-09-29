@@ -23,7 +23,7 @@ namespace config = aegisub::hotkey_config;
 std::vector<std::string> CompletedMigrations() {
 	std::vector<std::string> result{
 		"seed", "cj", "7035", "7070", "edit/line/duplicate/shift_back",
-		"grid/selection/history", "visual_tool_nudge", "visual_tool_nudge_alt_large", "duplicate -> split"};
+		"grid/selection/history", "lua/code-edit-box/open-workspace", "visual_tool_nudge", "visual_tool_nudge_alt_large", "duplicate -> split"};
 #ifdef __APPLE__
 	result.emplace_back("app/minimize");
 #endif

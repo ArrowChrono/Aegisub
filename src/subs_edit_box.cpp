@@ -37,6 +37,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
+#include "automation/karaoke_line_classifier.h"
 #include "base_grid.h"
 #include "command/command.h"
 #include "compat.h"
@@ -927,6 +928,7 @@ void SubsEditBox::OnCommit(int type, AssDialogue const* changed) {
 }
 
 void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
+	UpdateCodeMode();
 	if (!line) return;
 
 	if (type & AssFile::COMMIT_DIAG_TIME) {
@@ -1054,6 +1056,24 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 	}
 }
 
+void SubsEditBox::UpdateCodeMode() {
+	bool const enabled = line != nullptr && Automation4::IsKaraokeCodeLine(line->Comment, line->Effect.get());
+	if (code_mode == enabled) {
+		return;
+	}
+	code_mode = enabled;
+#ifdef WITH_WXSTC
+	if (use_stc) {
+		edit_ctrl_stc->SetCodeMode(enabled);
+	}
+	else {
+#endif
+		static_cast<SubsTextEditCtrl *>(edit_ctrl_tc)->SetCodeMode(enabled);
+#ifdef WITH_WXSTC
+	}
+#endif
+}
+
 void SubsEditBox::PopulateList(wxComboBox *combo, boost::flyweight<std::string> AssDialogue::*field) {
 	auto core = c->GetCore();
 	wxEventBlocker blocker(this);
@@ -1170,6 +1190,28 @@ void SubsEditBox::UpdateTimeDisplayModeFromFile(bool force_apply) {
 }
 
 void SubsEditBox::OnKeyDown(wxKeyEvent &event) {
+#ifdef WITH_WXSTC
+	wxWindow const *editor = use_stc ? static_cast<wxWindow *>(edit_ctrl_stc) : edit_ctrl_tc;
+#else
+	wxWindow const *editor = edit_ctrl_tc;
+#endif
+	if (code_mode && event.GetEventObject() == editor) {
+#ifdef WITH_WXSTC
+		if (hotkey::check_exact("Lua Code Edit Box", c, event))
+			return;
+#else
+		if (event.GetKeyCode() == WXK_RETURN && event.GetModifiers() == wxMOD_SHIFT) {
+			c->ShowError("Lua Workspace is unavailable in this build.", "Lua Workspace");
+			return;
+		}
+#endif
+#ifdef WITH_WXSTC
+		if (use_stc && (event.GetKeyCode() == WXK_TAB || event.GetKeyCode() == WXK_HOME || event.GetKeyCode() == WXK_END || ((event.GetKeyCode() == WXK_LEFT || event.GetKeyCode() == WXK_RIGHT) && event.AltDown()))) {
+			event.Skip();
+			return;
+		}
+#endif
+	}
 	hotkey::check("Subtitle Edit Box", c, event);
 }
 
@@ -1410,11 +1452,13 @@ void SubsEditBox::OnLayerEnter(wxCommandEvent &evt) {
 void SubsEditBox::OnEffectChange(wxCommandEvent &evt) {
 	bool amend = evt.GetEventType() == wxEVT_TEXT;
 	SetSelectedRows(AssDialogue_Effect, new_value(effect_box, evt), _("effect change"), AssFile::COMMIT_DIAG_META, amend);
+	UpdateCodeMode();
 	PopulateList(effect_box, AssDialogue_Effect);
 }
 
 void SubsEditBox::OnCommentChange(wxCommandEvent &evt) {
 	SetSelectedRows(&AssDialogue::Comment, !!evt.GetInt(), _("comment change"), AssFile::COMMIT_DIAG_META);
+	UpdateCodeMode();
 }
 
 void SubsEditBox::CallCommand(const char *cmd_name, bool refocus_edit_control) {
