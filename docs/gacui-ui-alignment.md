@@ -243,3 +243,36 @@ Follow-up validation uses RelWithDebInfo/x64 and private desktops throughout:
   the decoded waveform and video appear together, the video provider combo is
   absent, and the five video commands occupy one row without an orphan Cancel
   row or apparent overlap. This does not close the remaining wx AV/DPI gates.
+
+## Menu-bar alignment (File/Edit/Subtitle/Timing)
+
+The workspace menu bar previously exposed only Audio/Video/View. The wx main
+menu leads with File, Edit, Subtitle and Timing, so the GacUI menu bar now adds
+those four top-level menus ahead of the existing Audio/Video/View entries,
+following the same order and accelerator letters as the wx reference.
+
+- File mirrors the editor's New/Open/Save/Save As commands with the standard
+  Ctrl-N/Ctrl-O/Ctrl-S/Ctrl-Shift-S shortcut hints; charset/video/autosave
+  open, export, properties, attachments and font collector stay visible but
+  disabled until their host operations exist.
+- Edit mirrors Undo/Redo and the line clipboard commands (cut/copy/paste/paste
+  over) with their shortcut hints; find/replace stays disabled.
+- Subtitle mirrors Insert before/after, Duplicate, Delete, both sort submenus
+  and Move line up/down; style/translation/resample/spellcheck tools stay
+  disabled. The existing Tools toolbar dropdown is unchanged and stays in sync
+  with the new menus because both read the same per-command editor state.
+- Timing mirrors Snap Start/End to Video with the Ctrl-3/Ctrl-4 hints; shift
+  times, shift-to-frame and snap-to-scene stay disabled.
+
+Menu items bound to editor commands reuse the editor's own enabled/checked
+guards through a shared per-command state query, so toolbar and menu never
+disagree after a selection, draft, load or history change. Commands without a
+host implementation remain visible but disabled rather than disappearing, matching
+wx's full command inventory. The idle status line no longer shows a
+feature-explanation sentence; it reports activity only, leaving behavior hints
+to the staged-timing state.
+
+Rebuild `AegisubGac` and the GacUI smoke suites; the workspace, media-commands,
+paste-over and media-workflow suites exercise the new menu state routing. This
+increment does not add icons, the Automation/Help menus, or the remaining
+disabled commands' implementations.

@@ -52,6 +52,10 @@ class WorkspaceMediaCommands::Impl final {
 	std::function<void(bool, bool)> set_display;
 	std::function<std::pair<bool, bool>()> display_state;
 	GuiToolstripMenuBar *bar;
+	MediaMenuButton *file_menu;
+	MediaMenuButton *edit_menu;
+	MediaMenuButton *subtitle_menu;
+	MediaMenuButton *timing_menu;
 	MediaMenuButton *audio_menu;
 	MediaMenuButton *video_menu;
 	MediaMenuButton *view_menu;
@@ -126,23 +130,45 @@ class WorkspaceMediaCommands::Impl final {
 		return menu;
 	}
 
-	GuiToolstripButton *AddGroup(wchar_t const *label) {
+	GuiToolstripButton *AddGroup(GuiToolstripButton *parent, wchar_t const *label) {
 		auto *group = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		group->SetText(label);
 		group->CreateToolstripSubMenu({});
-		audio_menu->GetToolstripSubMenu()->GetToolstripItems().Add(group);
+		parent->GetToolstripSubMenu()->GetToolstripItems().Add(group);
 		return group;
 	}
 	void Bind(GuiToolstripButton *menu, std::string name, wchar_t const *text, wchar_t const *alt,
 			  std::function<void()> execute, std::function<bool()> enabled,
-			  bool repeat = false, std::function<bool()> checked = {}) {
+			  bool repeat = false, std::function<bool()> checked = {}, wchar_t const *shortcut = nullptr) {
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(text);
 		item->SetAlt(alt);
+		if (shortcut)
+			item->SetShortcutText(shortcut);
 		item->SetAutoSelection(false);
 		menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
 		commands.emplace(name, Command{.item = item, .execute = std::move(execute), .enabled = std::move(enabled), .checked = std::move(checked), .repeat = repeat});
 		Listen(item->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
+	}
+	// A menu item mirroring an editor command. State follows the editor's own
+	// guards; execution goes through the editor's guarded dispatcher.
+	void BindEditor(GuiToolstripButton *menu, std::string name, wchar_t const *text, wchar_t const *shortcut = nullptr) {
+		auto command = name;
+		Bind(menu, std::move(name), text, L"",
+			 [this, command] { editor.ExecuteCommand(command); },
+			 [this, command] { return editor.QueryCommand(command).enabled; },
+			 false, {}, shortcut);
+	}
+	// wx shows every main-menu command; entries whose host operation is not
+	// implemented stay visible but disabled instead of silently disappearing.
+	void AddDisabled(GuiToolstripButton *menu, wchar_t const *text) {
+		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+		item->SetText(text);
+		item->SetEnabled(false);
+		menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
+	}
+	void AddSeparator(GuiToolstripButton *menu) {
+		menu->GetToolstripSubMenu()->GetToolstripItems().Add(new GuiControl(theme::ThemeName::MenuSplitter));
 	}
 
 	public:
@@ -156,9 +182,70 @@ class WorkspaceMediaCommands::Impl final {
 		  bar(new GuiToolstripMenuBar(theme::ThemeName::MenuBar)) {
 		bar->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 		menu_container.AddChild(bar);
+		// The wx main menu starts with File/Edit/Subtitle/Timing. Items mirroring
+		// editor commands follow the editor's own state; items without a host
+		// implementation stay visible but disabled.
+		file_menu = AddMenu(L"File", L"F");
+		edit_menu = AddMenu(L"Edit", L"E");
+		subtitle_menu = AddMenu(L"Subtitle", L"S");
+		timing_menu = AddMenu(L"Timing", L"T");
 		audio_menu = AddMenu(L"Audio", L"A");
 		video_menu = AddMenu(L"Video", L"V");
 		view_menu = AddMenu(L"View", L"W");
+
+		BindEditor(file_menu, "subtitle/new", L"&New Subtitles", L"Ctrl-N");
+		BindEditor(file_menu, "subtitle/open", L"&Open Subtitles...", L"Ctrl-O");
+		AddSeparator(file_menu);
+		BindEditor(file_menu, "subtitle/save", L"&Save Subtitles", L"Ctrl-S");
+		BindEditor(file_menu, "subtitle/save/as", L"Save Subtitles &as...", L"Ctrl-Shift-S");
+		AddSeparator(file_menu);
+		for (auto const *label : {L"Open Subtitles with &Charset...", L"Open Subtitles from &Video", L"Open A&utosaved Subtitles...", L"&Export...", L"&Properties...", L"A&ttachments...", L"&Font Collector..."})
+			AddDisabled(file_menu, label);
+
+		BindEditor(edit_menu, "edit/undo", L"&Undo", L"Ctrl-Z");
+		BindEditor(edit_menu, "edit/redo", L"&Redo", L"Ctrl-Y");
+		AddSeparator(edit_menu);
+		BindEditor(edit_menu, "edit/line/cut", L"Cu&t Lines", L"Ctrl-X");
+		BindEditor(edit_menu, "edit/line/copy", L"&Copy Lines", L"Ctrl-C");
+		BindEditor(edit_menu, "edit/line/paste", L"&Paste Lines", L"Ctrl-V");
+		BindEditor(edit_menu, "edit/line/paste/over", L"Paste Lines &Over...", L"Ctrl-Shift-V");
+		AddSeparator(edit_menu);
+		for (auto const *label : {L"&Find...", L"Find &Next", L"Find &All", L"Find and R&eplace..."})
+			AddDisabled(edit_menu, label);
+
+		for (auto const *label : {L"&Styles Manager...", L"S&tyling Assistant...", L"&Translation Assistant...", L"&Resample Resolution...", L"Spell &Checker..."})
+			AddDisabled(subtitle_menu, label);
+		AddSeparator(subtitle_menu);
+		BindEditor(subtitle_menu, "subtitle/insert/before", L"&Insert (before)");
+		BindEditor(subtitle_menu, "subtitle/insert/after", L"Insert (after)");
+		BindEditor(subtitle_menu, "edit/line/duplicate", L"&Duplicate Lines", L"Ctrl-D");
+		BindEditor(subtitle_menu, "edit/line/delete", L"De&lete Lines", L"Ctrl-Delete");
+		AddSeparator(subtitle_menu);
+		// The Tools dropdown keeps its own sort items; these mirror the same
+		// editor commands so both stay in sync through the command state.
+		for (bool selected_only : {false, true}) {
+			auto *sort_menu = AddGroup(subtitle_menu, selected_only ? L"Sort selected lines" : L"Sort all lines");
+			for (auto const& [name, label] : {std::pair{"start", L"&Start Time"}, {"end", L"&End Time"}, {"style", L"St&yle Name"}, {"actor", L"&Actor Name"}, {"effect", L"&Effect"}, {"layer", L"&Layer"}}) {
+				auto command = std::string("grid/sort/") + name + (selected_only ? "/selected" : "");
+				BindEditor(sort_menu, command, label);
+			}
+		}
+		AddSeparator(subtitle_menu);
+		BindEditor(subtitle_menu, "grid/move/up", L"Move line up", L"Alt-Up");
+		BindEditor(subtitle_menu, "grid/move/down", L"Move line down", L"Alt-Down");
+		AddSeparator(subtitle_menu);
+		BindEditor(subtitle_menu, "gacui/tool/check-fonts", L"Check fonts for missing glyphs...");
+		for (auto const *label : {L"&Join Lines", L"Swap Lines", L"Select &All"})
+			AddDisabled(subtitle_menu, label);
+
+		BindEditor(timing_menu, "time/snap/start_video", L"Snap &Start to Video", L"Ctrl-3");
+		BindEditor(timing_menu, "time/snap/end_video", L"Snap &End to Video", L"Ctrl-4");
+		AddSeparator(timing_menu);
+		for (auto const *label : {L"S&hift Times...", L"Shift to &Current Frame", L"Snap to S&cene"})
+			AddDisabled(timing_menu, label);
+
+		editor.SetCommandChangedCallback([this] { RefreshMenus(); });
+
 		struct DisplayMode {
 			char const *command;
 			wchar_t const *label;
@@ -182,9 +269,9 @@ class WorkspaceMediaCommands::Impl final {
 		Bind(audio_menu, "gacui/audio/cancel-open", L"Cancel audio open", L"X", [this] { this->audio.CancelOpen(); }, [this] { return this->audio.Snapshot().opening; });
 		Bind(audio_menu, "audio/play/line", L"Play current line", L"L", [this] { this->audio.PlaySelection(false); }, [this] { return AudioReady() && HasDraftRange(); });
 		Bind(audio_menu, "audio/play/current", L"Play frozen range", L"U", [this] { this->audio.PlaySelection(false); }, [this] { return AudioReady() && HasDraftRange(); });
-		auto *audition_menu = AddGroup(L"Audition");
-		auto *timing_menu = AddGroup(L"Timing");
-		auto *options_menu = AddGroup(L"Options");
+		auto *audition_menu = AddGroup(audio_menu, L"Audition");
+		auto *audio_timing_menu = AddGroup(audio_menu, L"Timing");
+		auto *options_menu = AddGroup(audio_menu, L"Options");
 		Bind(audition_menu, "audio/play/selection", L"Play selection", L"", [this] { this->audio.PlaySelection(); }, [this] { return AudioReady() && HasDraftRange(); });
 		Bind(audition_menu, "audio/play/toggle", L"Play selection or stop", L"", [this] { this->audio.TogglePlayback(); }, [this] { return AudioReady() && HasDraftRange(); });
 		Bind(audition_menu, "audio/play/to_end", L"Play to end of file", L"", [this] { this->audio.PlayToEnd(); }, [this] { return AudioReady() && HasDraftRange(); });
@@ -194,23 +281,23 @@ class WorkspaceMediaCommands::Impl final {
 			Bind(audition_menu, command, label.Buffer(), L"", [this, section] { this->audio.PlaySection(section); }, [this] { return AudioReady() && HasDraftRange(); });
 		}
 		auto can_time = [this] { return AudioReady() && this->editor.GetTimingRange().has_value(); };
-		Bind(timing_menu, "audio/commit", L"Commit timing", L"", [this] { this->editor.CommitTiming(OPT_GET("Audio/Next Line on Commit")->GetBool()); }, can_time);
-		Bind(timing_menu, "audio/commit/stay", L"Commit and stay", L"", [this] { this->editor.CommitTiming(); }, can_time);
-		Bind(timing_menu, "audio/commit/next", L"Commit and next", L"", [this] { this->editor.CommitTiming(true); }, can_time);
-		Bind(timing_menu, "audio/commit/default", L"Commit and reset next timing", L"", [this] { this->editor.CommitTiming(); this->editor.NavigateTiming(1, true); }, can_time);
-		Bind(timing_menu, "time/next", L"Next line", L"", [this] { this->editor.NavigateTiming(1); }, can_time, true);
-		Bind(timing_menu, "time/prev", L"Previous line", L"", [this] { this->editor.NavigateTiming(-1); }, can_time, true);
-		Bind(timing_menu, "time/lead/in", L"Add lead in", L"", [this] { AdjustTiming(-OPT_GET("Audio/Lead/IN")->GetInt(), 0); }, can_time);
-		Bind(timing_menu, "time/lead/out", L"Add lead out", L"", [this] { AdjustTiming(0, OPT_GET("Audio/Lead/OUT")->GetInt()); }, can_time);
+		Bind(audio_timing_menu, "audio/commit", L"Commit timing", L"", [this] { this->editor.CommitTiming(OPT_GET("Audio/Next Line on Commit")->GetBool()); }, can_time);
+		Bind(audio_timing_menu, "audio/commit/stay", L"Commit and stay", L"", [this] { this->editor.CommitTiming(); }, can_time);
+		Bind(audio_timing_menu, "audio/commit/next", L"Commit and next", L"", [this] { this->editor.CommitTiming(true); }, can_time);
+		Bind(audio_timing_menu, "audio/commit/default", L"Commit and reset next timing", L"", [this] { this->editor.CommitTiming(); this->editor.NavigateTiming(1, true); }, can_time);
+		Bind(audio_timing_menu, "time/next", L"Next line", L"", [this] { this->editor.NavigateTiming(1); }, can_time, true);
+		Bind(audio_timing_menu, "time/prev", L"Previous line", L"", [this] { this->editor.NavigateTiming(-1); }, can_time, true);
+		Bind(audio_timing_menu, "time/lead/in", L"Add lead in", L"", [this] { AdjustTiming(-OPT_GET("Audio/Lead/IN")->GetInt(), 0); }, can_time);
+		Bind(audio_timing_menu, "time/lead/out", L"Add lead out", L"", [this] { AdjustTiming(0, OPT_GET("Audio/Lead/OUT")->GetInt()); }, can_time);
 		for (int direction : {-1, 1}) {
 			auto suffix = direction > 0 ? "increase" : "decrease";
-			Bind(timing_menu, std::string("time/start/") + suffix, direction > 0 ? L"Start +10 ms" : L"Start -10 ms", L"", [this, direction] { AdjustTiming(direction * 10, 0); }, can_time, true);
+			Bind(audio_timing_menu, std::string("time/start/") + suffix, direction > 0 ? L"Start +10 ms" : L"Start -10 ms", L"", [this, direction] { AdjustTiming(direction * 10, 0); }, can_time, true);
 			for (auto shift : {"", "/shift"})
-				Bind(timing_menu, std::string("time/length/") + suffix + shift, direction > 0 ? L"Length +10 ms" : L"Length -10 ms", L"", [this, direction] { AdjustTiming(0, direction * 10); }, can_time, true);
+				Bind(audio_timing_menu, std::string("time/length/") + suffix + shift, direction > 0 ? L"Length +10 ms" : L"Length -10 ms", L"", [this, direction] { AdjustTiming(0, direction * 10); }, can_time, true);
 		}
-		Bind(timing_menu, "audio/scroll/left", L"Scroll left", L"", [this] { this->audio.ScrollWaveform(-128); }, [this] { return AudioReady(); }, true);
-		Bind(timing_menu, "audio/scroll/right", L"Scroll right", L"", [this] { this->audio.ScrollWaveform(128); }, [this] { return AudioReady(); }, true);
-		Bind(timing_menu, "audio/go_to", L"Go to selection", L"", [this] { this->audio.ScrollTimingRangeIntoView(); }, can_time);
+		Bind(audio_timing_menu, "audio/scroll/left", L"Scroll left", L"", [this] { this->audio.ScrollWaveform(-128); }, [this] { return AudioReady(); }, true);
+		Bind(audio_timing_menu, "audio/scroll/right", L"Scroll right", L"", [this] { this->audio.ScrollWaveform(128); }, [this] { return AudioReady(); }, true);
+		Bind(audio_timing_menu, "audio/go_to", L"Go to selection", L"", [this] { this->audio.ScrollTimingRangeIntoView(); }, can_time);
 		Bind(options_menu, "audio/opt/autocommit", L"Automatically commit timing", L"", [this] { this->audio.SetAutoCommit(!OPT_GET("Audio/Auto/Commit")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Auto/Commit")->GetBool(); });
 		Bind(options_menu, "audio/opt/autonext", L"Next line on commit", L"", [this] { this->audio.SetAutoNext(!OPT_GET("Audio/Next Line on Commit")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Next Line on Commit")->GetBool(); });
 		Bind(options_menu, "audio/opt/autoscroll", L"Auto scroll to selection", L"", [this] { this->audio.SetAutoScroll(!OPT_GET("Audio/Auto/Scroll")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Audio/Auto/Scroll")->GetBool(); });
@@ -242,9 +329,18 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	~Impl() {
+		editor.SetCommandChangedCallback({});
+		file_menu->Retire();
+		edit_menu->Retire();
+		subtitle_menu->Retire();
+		timing_menu->Retire();
 		audio_menu->Retire();
 		video_menu->Retire();
 		view_menu->Retire();
+		file_menu->SetSubMenuOpening(false);
+		edit_menu->SetSubMenuOpening(false);
+		subtitle_menu->SetSubMenuOpening(false);
+		timing_menu->SetSubMenuOpening(false);
 		audio_menu->SetSubMenuOpening(false);
 		video_menu->SetSubMenuOpening(false);
 		view_menu->SetSubMenuOpening(false);

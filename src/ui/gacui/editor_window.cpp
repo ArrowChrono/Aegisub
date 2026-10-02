@@ -272,7 +272,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 				   if (args.code == VKEY::KEY_RETURN && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 					   args.handled = true;
-					   RunAction([this] { CommitTiming(); });
+					   RunAction([this] {
+						   CommitTiming();
+						   NotifyCommandChanged();
+					   });
 				   }
 			   });
 	}
@@ -418,6 +421,35 @@ void EditorWindow::RefreshState() {
 	GetButton(EditorAction::Delete)->SetEnabled(!loading && !invalid_timing && !document.SelectedRows().empty());
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
+	auto const flag = [](bool value) { return [value] { return value; }; };
+	commands.at("subtitle/new").enabled = flag(!loading);
+	commands.at("subtitle/open").enabled = flag(!loading);
+	commands.at("subtitle/save").enabled = flag(loaded && !loading);
+	commands.at("subtitle/save/as").enabled = flag(loaded && !loading);
+	commands.at("edit/undo").enabled = flag(!loading && document.CanUndo());
+	commands.at("edit/redo").enabled = flag(!loading && document.CanRedo());
+	commands.at("gacui/subtitle/cancel-load").enabled = flag(loading && !cancel_requested);
+	commands.at("subtitle/insert/before").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
+	commands.at("subtitle/insert/after").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
+	commands.at("edit/line/delete").enabled = flag(!loading && !invalid_timing && !selected.empty());
+	commands.at("edit/line/duplicate").enabled = flag(row_operations && !selected.empty());
+	commands.at("grid/move/up").enabled = flag(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
+	commands.at("grid/move/down").enabled = flag(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
+	commands.at("edit/line/copy").enabled = flag(row_operations && !selected.empty());
+	commands.at("edit/line/cut").enabled = flag(row_operations && !selected.empty());
+	commands.at("edit/line/paste").enabled = flag(row_operations);
+	commands.at("edit/line/paste/over").enabled = flag(row_operations && !selected.empty());
+	commands.at("gacui/tool/check-fonts").enabled = flag(row_operations);
+	commands.at("gacui/edit/apply").enabled = flag(timing_draft && !loading);
+	commands.at("gacui/edit/discard").enabled = flag(timing_draft && !loading);
+	for (auto& [name, entry] : commands)
+		if (name.starts_with("grid/sort/")) {
+			bool const selected_only = name.ends_with("/selected");
+			bool const sort_enabled = row_operations && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
+			entry.enabled = flag(sort_enabled);
+		}
+	RefreshVideoState();
+	NotifyCommandChanged();
 	rows_menu->SetEnabled(row_operations);
 	if (!row_operations)
 		rows_menu->SetSubMenuOpening(false);
@@ -452,6 +484,7 @@ void EditorWindow::RefreshState() {
 	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
+	NotifyCommandChanged();
 	auto name = document.Path().empty() ? vl::WString(loaded ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
 	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 	if (loading)
@@ -459,9 +492,9 @@ void EditorWindow::RefreshState() {
 	else if (incomplete_body)
 		status->SetText(L"Waiting for complete Unicode text; the subtitle document has not changed.");
 	else if (timing_draft)
-		status->SetText(L"Audio timing is staged. Commit timing or press Enter in a time field; changing rows resets it.");
+		status->SetText(L"Timing is staged. Press Enter in a time field or use the Timing menu to commit.");
 	else
-		status->SetText(activity.Length() ? activity : L"Body edits are live. Audio timing uses Commit; Undo/Redo use document history.");
+		status->SetText(activity);
 	auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
 														   : loaded                              ? L" | Saved"
 																								 : L" | No document";
@@ -1078,16 +1111,38 @@ bool EditorWindow::RequestClose() {
 }
 
 void EditorWindow::BindCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
-	commands.emplace(name, Command{.button = button, .execute = std::move(action), .grid_only = grid_only});
+	commands.emplace(name, CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only});
 	Listen(button->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
+}
+
+EditorCommandState EditorWindow::QueryCommand(std::string_view name) const {
+	auto found = commands.find(name);
+	if (found == commands.end())
+		return {};
+	auto const& entry = found->second;
+	return {.exists = true,
+			.enabled = entry.button->GetEnabled() && (!entry.enabled || entry.enabled()) && !CommandsBlocked(),
+			.checked = entry.checked && entry.checked()};
+}
+
+void EditorWindow::SetCommandChangedCallback(std::function<void()> callback) {
+	command_changed = std::move(callback);
+}
+
+void EditorWindow::NotifyCommandChanged() {
+	if (command_changed)
+		command_changed();
 }
 
 bool EditorWindow::ExecuteCommand(std::string const& name) {
 	auto found = commands.find(name);
 	if (found == commands.end())
 		return workspace_command && workspace_command(name, false);
-	if (!CommandsBlocked() && found->second.button->GetEnabled())
+	if (!CommandsBlocked() && found->second.button->GetEnabled() && (!found->second.enabled || found->second.enabled()))
 		RunAction(found->second.execute);
+	// Snap commits bypass RefreshState; re-publish the menu/toolbar state after
+	// any handled command, not only ones which end in a full refresh.
+	NotifyCommandChanged();
 	return true;
 }
 

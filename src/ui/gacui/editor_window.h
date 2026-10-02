@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace agi {
@@ -63,6 +64,12 @@ struct DisplayedVideoFrame {
 	agi::vfr::Framerate const *timecodes;
 };
 
+struct EditorCommandState {
+	bool exists = false;
+	bool enabled = false;
+	bool checked = false;
+};
+
 // Optional workspace mounts; omitted mounts retain the standalone editor.
 struct EditorMounts {
 	vl::presentation::controls::GuiControl *grid = nullptr;
@@ -85,12 +92,15 @@ class EditorWindow {
 	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::function<std::string()> workspace_key_context;
 	std::function<bool(std::string const&, bool)> workspace_command;
-	struct Command {
+	struct CommandEntry {
 		vl::presentation::controls::GuiButton *button;
 		std::function<void()> execute;
+		std::function<bool()> enabled;
+		std::function<bool()> checked;
 		bool grid_only;
 	};
-	std::map<std::string, Command, std::less<>> commands;
+	std::map<std::string, CommandEntry, std::less<>> commands;
+	std::function<void()> command_changed;
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
@@ -138,6 +148,7 @@ class EditorWindow {
 	bool ApplyDraft(bool coalesce = false);
 	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,
 					 std::function<void()> action, bool grid_only = false);
+	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
 	void MountWorkspaceControls(EditorMounts const& mounts,
 								std::array<vl::presentation::controls::GuiLabel *, 2> const& time_labels);
@@ -201,6 +212,12 @@ class EditorWindow {
 	void SetWorkspaceCommands(std::function<std::string()> key_context,
 							  std::function<bool(std::string const&, bool)> execute);
 	[[nodiscard]] bool CommandsBlocked() const;
+	// Per-command state for menu mirroring. Unknown commands report
+	// exists=false; checked is only meaningful when exists.
+	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;
+	// The workspace subscribes once; RefreshState and command execution both
+	// re-publish through this callback while it is set.
+	void SetCommandChangedCallback(std::function<void()> callback);
 
 	[[nodiscard]] std::shared_ptr<agi::hotkey::Hotkey> GetHotkeys() const { return hotkeys; }
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }
