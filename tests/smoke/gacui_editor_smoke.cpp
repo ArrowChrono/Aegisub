@@ -9,6 +9,7 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui_services.h"
 
+#include <libaegisub/character_count.h>
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -804,6 +805,84 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorSaveAsCancelAndRecoveryPreserveCurrentDocument");
 	}
 
+	void PressReturn(GuiSinglelineTextBox *control) {
+		GuiKeyEventArgs args(control->GetFocusableComposition());
+		args.code = VKEY::KEY_RETURN;
+		control->GetFocusableComposition()->GetEventReceiver()->keyDown.Execute(args);
+		Require(args.handled, "A dialogue metadata field ignored its Return key");
+	}
+
+	void EditorMetadataControlsProjectEditAndUndoActiveRow() {
+		auto *comment = editor->GetCommentCheck();
+		auto *style = editor->GetStyleCombo();
+		auto *actor = editor->GetActorEditor();
+		auto *effect = editor->GetEffectEditor();
+		auto *layer = editor->GetLayerEditor();
+		auto *margin_l = editor->GetMarginEditor(0);
+		auto *margin_r = editor->GetMarginEditor(1);
+		auto *margin_v = editor->GetMarginEditor(2);
+		auto *duration = editor->GetDurationLabel();
+		auto *count = editor->GetCharCountLabel();
+		Require(comment && style && actor && effect && layer && margin_l && margin_r && margin_v && duration && count,
+				"The editor did not build its dialogue metadata controls");
+
+		Open("unicode.ass");
+		PumpCompletion();
+		// Activate the first dialogue through the real grid hit path so the
+		// controls must project the shared document rather than a local copy.
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.itemIndex = 0;
+		click.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		Require(ui_document.ActiveRow() == 0 && ui_document.ActiveLine() && !ui_document.ActiveLine()->Comment,
+				"The metadata fixture did not activate its first dialogue row");
+		Require(!comment->GetSelected() && FromGac(actor->GetText()) == "語り手" && FromGac(effect->GetText()) == "scroll up" &&
+					FromGac(layer->GetText()) == "2" && FromGac(margin_l->GetText()) == "11" && FromGac(margin_r->GetText()) == "22" &&
+					FromGac(margin_v->GetText()) == "33",
+				"The metadata controls did not project the active row's layer, actor, effect or margins");
+		Require(style->GetSelectedIndex() == 1 && FromGac(duration->GetText()) == "0:00:03.330",
+				"The metadata controls did not project the active row's style or duration");
+		Require(FromGac(count->GetText()) == std::to_string(agi::MaxLineLength(ui_document.ActiveText(), agi::IGNORE_BLOCKS)),
+				"The character counter did not measure the committed body under the default options");
+
+		// Every field writes through the shared document and its history.
+		comment->SetSelected(true);
+		Require(ui_document.ActiveLine()->Comment && ui_document.IsModified() && ui_document.CanUndo(),
+				"The comment control did not reach the shared document history");
+		style->SetSelectedIndex(0);
+		Require(ui_document.ActiveLine()->Style.get() == "Default", "The style control did not commit the chosen style");
+		actor->LoadTextAndClearUndoRedo(ToGac("新しい演者"));
+		effect->LoadTextAndClearUndoRedo(L"karaoke");
+		layer->LoadTextAndClearUndoRedo(L"7");
+		margin_l->LoadTextAndClearUndoRedo(L"44");
+		margin_r->LoadTextAndClearUndoRedo(L"55");
+		margin_v->LoadTextAndClearUndoRedo(L"-66");
+		PressReturn(actor);
+		Require(ui_document.ActiveLine()->Actor.get() == "新しい演者" && ui_document.ActiveLine()->Effect.get() == "karaoke" &&
+					ui_document.ActiveLine()->Layer == 7 && ui_document.ActiveLine()->Margin == std::array<int, 3>{44, 55, -66},
+				"Entering a metadata field did not commit its exact value");
+		// wx spin bounds clamp instead of rejecting the value.
+		layer->LoadTextAndClearUndoRedo(L"-5");
+		PressReturn(layer);
+		Require(ui_document.ActiveLine()->Layer == 0, "The layer control did not clamp a negative value");
+		margin_r->LoadTextAndClearUndoRedo(L"999999");
+		PressReturn(margin_r);
+		Require(ui_document.ActiveLine()->Margin[1] == 10000, "The margin control did not clamp an out-of-range value");
+		Require(ui_document.QueryRows(0, 1).rows.front().comment && ui_document.QueryRows(0, 1).rows.front().layer == 0 &&
+					ui_document.QueryRows(0, 1).rows.front().style == "Default",
+				"The grid projection did not observe the committed metadata");
+
+		// The committed run coalesces into the one metadata transaction.
+		Click(EditorAction::Undo);
+		Require(!ui_document.ActiveLine()->Comment && ui_document.ActiveLine()->Style.get() == "注釈" &&
+					ui_document.ActiveLine()->Actor.get() == "語り手" && ui_document.ActiveLine()->Effect.get() == "scroll up" &&
+					ui_document.ActiveLine()->Layer == 2 && ui_document.ActiveLine()->Margin == std::array<int, 3>{11, 22, 33} && !ui_document.IsModified(),
+				"One Undo did not restore the whole metadata transaction");
+		Require(!comment->GetSelected() && FromGac(actor->GetText()) == "語り手" && FromGac(layer->GetText()) == "2",
+				"Undo did not refresh the metadata controls");
+		Pass("EditorMetadataControlsProjectEditAndUndoActiveRow");
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -836,6 +915,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorAudioTimingGestures();
 				EditorDraftAndLoadGuards();
 				EditorSaveAndCloseGuards();
+				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				completed = true;
 				window->Close();
 			}

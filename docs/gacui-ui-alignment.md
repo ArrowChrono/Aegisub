@@ -276,3 +276,45 @@ Rebuild `AegisubGac` and the GacUI smoke suites; the workspace, media-commands,
 paste-over and media-workflow suites exercise the new menu state routing. This
 increment does not add icons, the Automation/Help menus, or the remaining
 disabled commands' implementations.
+
+## Edit-box metadata fields
+
+The editor pane previously exposed only the dialogue body and its two time
+fields, so every other wx edit-box field had no host equivalent. This increment
+adds the core metadata fields and the shared document transaction they write
+through.
+
+`SubtitleDocument::ApplyMetadata` replaces the selected rows' comment flag,
+style, actor, effect, layer and the three margins in one history entry. It
+mirrors the wx spin-control bounds (layer clamped to `[0, 0x7fffffff]`, margins
+to `[-10000, 10000]`), bounds style/actor/effect to the shared field limit, and
+returns false for an empty selection or an edit whose effective values all
+match. Consecutive metadata edits coalesce into one amendable transaction, which
+is broken by navigation, load, save, undo/redo and any text or timing edit, so
+the four edit kinds never merge into each other.
+
+The controls follow the wx ordering: a first row carries the comment checkbox,
+the style choice list and the actor/effect text fields beside the character
+counter, the timing row keeps Start/End, and the two rows below it carry layer,
+the three margins and the line duration ahead of the snap commands. Selecting a
+grid row projects that row's values into the controls; committing a field
+refreshes the grid projection, the status line and the control state. Style is a
+fixed choice list built from the document's own styles and is rebuilt when the
+style set changes.
+
+Because the metadata rows consume editor height, the workspace's editor-pane
+minimum rises from 200 to 260 logical pixels so an extreme audio-splitter drag
+cannot squeeze the body below its own preferred minimum.
+
+This does not add the bold/italic/underline/strikeout toggles, the four colour
+buttons, the font-face field, the ASS/Exact/Frame time-mode radios, Show
+Original, or the hidden Revert/Clear/Insert-original row. Those remain the next
+edit-box increments.
+
+`gacui_editor_smoke` covers the new path end to end: it activates a fixture row
+through the real grid hit, checks the projected layer/actor/effect/margins/style/
+duration/character-count values, commits every field kind (including the wx
+clamps), verifies the grid projection sees them, and confirms one Undo restores
+the whole transaction and the controls. The
+`EditorMetadataControlsProjectEditAndUndoActiveRow` assertion is part of the
+`editor` suite's expected list.

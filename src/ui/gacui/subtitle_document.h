@@ -10,6 +10,7 @@
 #include <libaegisub/signal.h>
 
 #include <chrono>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -48,6 +49,17 @@ struct SubtitleTimingEdit {
 	std::int64_t end_ms = 0;
 };
 
+// A nullable per-field metadata change. A null optional leaves that field
+// untouched; margins mirror the dialogue array order (left, right, vertical).
+struct SubtitleMetadataEdit {
+	std::optional<bool> comment;
+	std::optional<int> layer;
+	std::optional<std::string> style;
+	std::optional<std::string> actor;
+	std::optional<std::string> effect;
+	std::optional<std::array<int, 3>> margins;
+};
+
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
 class SubtitleDocument {
@@ -69,6 +81,7 @@ class SubtitleDocument {
 	int anchor_row = -1;
 	int text_commit_id = -1;
 	int timing_commit_id = -1;
+	int metadata_commit_id = -1;
 	std::chrono::steady_clock::time_point last_text_edit;
 	agi::signal::Signal<> content_changed;
 	agi::signal::Signal<> active_line_changed;
@@ -136,6 +149,7 @@ class SubtitleDocument {
 	bool UpdateText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after);
 	void EndTextEdit() { text_commit_id = -1; }
 	void EndTimingEdit() { timing_commit_id = -1; }
+	void EndMetadataEdit() { metadata_commit_id = -1; }
 	// One transaction for the active text draft and an optional selected-row
 	// timing draft. Validation of both precedes any document mutation.
 	bool ApplyEdit(std::string const& text, SubtitleTextSelection const& before,
@@ -146,6 +160,11 @@ class SubtitleDocument {
 	// an empty selection or unchanged timing returns false.
 	bool ApplyTiming(std::int64_t start_ms, std::int64_t end_ms);
 	bool ApplyTiming(std::vector<SubtitleTimingEdit> const& edits, bool coalesce = false);
+	// Metadata applies to the selected rows. Layer is clamped to [0, 0x7fffffff]
+	// and margins to [-10000, 10000] to match the wx spin controls; style, actor
+	// and effect are bounded to MaxFieldBytes. An empty selection or an edit
+	// whose effective values all match returns false without touching history.
+	bool ApplyMetadata(SubtitleMetadataEdit const& edit, bool coalesce = false);
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert

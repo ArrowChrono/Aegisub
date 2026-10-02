@@ -197,6 +197,7 @@ try {
         'PASS EditorCloseSaveDiscardCancelUsesDirtyGuard',
         'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
+        'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',

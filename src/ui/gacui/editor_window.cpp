@@ -13,6 +13,7 @@
 #include "subtitle_loader.h"
 #include "ui_services.h"
 
+#include <libaegisub/character_count.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/hotkey.h>
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -235,6 +237,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	};
 	start_editor = make_time_editor(L"Start", 12, time_labels[0]);
 	end_editor = make_time_editor(L"End", 220, time_labels[1]);
+	BuildMetadataControls();
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 250));
 	this->container.AddChild(grid);
@@ -318,6 +321,186 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		   });
 }
 
+void EditorWindow::BuildMetadataControls() {
+	// Standalone geometry only; the workspace moves these into its edit table.
+	auto make_label = [this](wchar_t const *text, int x, int width) {
+		auto *label = new GuiLabel(theme::ThemeName::Label);
+		label->SetText(text);
+		label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(width, 24)));
+		this->container.AddChild(label);
+		return label;
+	};
+	auto make_text_field = [this](int x, int width) {
+		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
+		control->SetAcceptTabInput(false);
+		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(width, 24)));
+		this->container.AddChild(control);
+		return control;
+	};
+
+	comment_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
+	comment_check->SetText(L"Comment");
+	comment_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 84), Size(112, 24)));
+	this->container.AddChild(comment_check);
+
+	style_items = new GuiTextList(theme::ThemeName::TextList);
+	style_combo = new GuiComboBoxListControl(theme::ThemeName::ComboBox, style_items);
+	style_combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(130, 84), Size(150, 24)));
+	this->container.AddChild(style_combo);
+
+	actor_editor = make_text_field(286, 150);
+	effect_editor = make_text_field(442, 150);
+
+	char_count_label = new GuiLabel(theme::ThemeName::Label);
+	char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
+	this->container.AddChild(char_count_label);
+
+	metadata_labels[0] = make_label(L"Layer", 12, 44);
+	layer_editor = make_text_field(60, 64);
+	metadata_labels[1] = make_label(L"L", 132, 14);
+	margin_editors[0] = make_text_field(148, 64);
+	metadata_labels[2] = make_label(L"R", 220, 14);
+	margin_editors[1] = make_text_field(236, 64);
+	metadata_labels[3] = make_label(L"V", 308, 14);
+	margin_editors[2] = make_text_field(324, 64);
+	duration_label = new GuiLabel(theme::ThemeName::Label);
+	duration_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(404, 116), Size(150, 24)));
+	this->container.AddChild(duration_label);
+
+	Listen(comment_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (updating_metadata)
+			return;
+		CommitMetadataField(SubtitleMetadataEdit{.comment = comment_check->GetSelected()});
+	});
+	Listen(style_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (updating_metadata)
+			return;
+		auto const index = static_cast<std::size_t>(style_combo->GetSelectedIndex());
+		if (index < style_names.size())
+			CommitMetadataField(SubtitleMetadataEdit{.style = style_names[index]});
+	});
+	auto commit_text = [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		if (args.code != VKEY::KEY_RETURN || args.ctrl || args.alt || args.shift || args.osSuper)
+			return;
+		args.handled = true;
+		RunAction([this] {
+			auto const line = document.ActiveLine();
+			if (!line) {
+				return;
+			}
+			SubtitleMetadataEdit edit;
+			if (auto layer = ParseMetadataInteger(layer_editor->GetText(), 0, 0x7fffffff))
+				edit.layer = *layer;
+			std::array<int, 3> margins = line->Margin;
+			bool margins_set = false;
+			for (std::size_t index = 0; index < margin_editors.size(); ++index)
+				if (auto margin = ParseMetadataInteger(margin_editors[index]->GetText(), -10000, 10000)) {
+					margins[index] = *margin;
+					margins_set = margins[index] != line->Margin[index] || margins_set;
+				}
+			if (margins_set)
+				edit.margins = margins;
+			// Free-text fields always carry their visible value; an unchanged
+			// value is filtered by ApplyMetadata and does not create history.
+			edit.actor = ToUtf8(actor_editor->GetText());
+			edit.effect = ToUtf8(effect_editor->GetText());
+			CommitMetadataField(edit);
+		});
+	};
+	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
+		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown, commit_text);
+}
+
+std::optional<int> EditorWindow::ParseMetadataInteger(vl::WString const& text, int minimum, int maximum) {
+	auto bytes = ToUtf8(text);
+	auto begin = bytes.find_first_not_of(" \t");
+	if (begin == std::string::npos)
+		return std::nullopt;
+	auto end = bytes.find_last_not_of(" \t");
+	auto value = bytes.substr(begin, end - begin + 1);
+	std::size_t consumed = 0;
+	int parsed = 0;
+	try {
+		parsed = std::stoi(value, &consumed);
+	}
+	catch (std::exception const&) {
+		return std::nullopt;
+	}
+	if (consumed != value.size())
+		return std::nullopt;
+	return std::clamp(parsed, minimum, maximum);
+}
+
+void EditorWindow::RefreshStyleChoices() {
+	std::vector<std::string> styles;
+	if (auto const *file = document.ReadOnlyFile())
+		styles = file->GetStyles();
+	if (styles == style_names)
+		return;
+	style_names = styles;
+	style_items->GetItems().Clear();
+	for (auto const& style : style_names)
+		style_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(style))));
+}
+
+void EditorWindow::RefreshMetadata() {
+	if (!comment_check)
+		return;
+	auto const line = document.ActiveLine();
+	updating_metadata = true;
+	auto reset = agi::make_scope_exit([this] { updating_metadata = false; });
+	RefreshStyleChoices();
+	comment_check->SetSelected(line && line->Comment);
+	comment_check->SetEnabled(!loader.IsLoading() && line != nullptr);
+	auto select_style = [&] {
+		if (!line)
+			return;
+		auto found = std::ranges::find(style_names, line->Style.get());
+		if (found != style_names.end())
+			style_combo->SetSelectedIndex(static_cast<vl::vint>(std::distance(style_names.begin(), found)));
+	};
+	select_style();
+	style_combo->SetEnabled(!loader.IsLoading() && line != nullptr && !style_names.empty());
+	auto set_text = [](GuiSinglelineTextBox *control, vl::WString const& text) {
+		if (control->GetText() != text)
+			control->LoadTextAndClearUndoRedo(text);
+	};
+	set_text(actor_editor, line ? ToGac(line->Actor.get()) : vl::WString{});
+	set_text(effect_editor, line ? ToGac(line->Effect.get()) : vl::WString{});
+	set_text(layer_editor, line ? vl::itow(line->Layer) : vl::WString{});
+	for (std::size_t index = 0; index < margin_editors.size(); ++index)
+		set_text(margin_editors[index], line ? vl::itow(line->Margin[index]) : vl::WString{});
+	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
+		control->SetEnabled(!loader.IsLoading() && line != nullptr);
+	auto range = line ? document.TimingRange(document.ActiveRow()) : std::nullopt;
+	duration_label->SetText(range ? ToGac(AssCompat::FormatTime(static_cast<int>(range->second - range->first), true)) : vl::WString{});
+	auto const text = ToUtf8(editor->GetText());
+	// The safe config wrappers tolerate a host without an initialized options
+	// store, unlike OPT_GET, which the standalone editor must not require.
+	int ignore = agi::IGNORE_BLOCKS;
+	if (config::GetBoolOptionOrDefault("Subtitle/Character Counter/Ignore Whitespace", false))
+		ignore |= agi::IGNORE_WHITESPACE;
+	if (config::GetBoolOptionOrDefault("Subtitle/Character Counter/Ignore Punctuation", false))
+		ignore |= agi::IGNORE_PUNCTUATION;
+	char_count_label->SetText(vl::itow(static_cast<vl::vint>(agi::MaxLineLength(text, ignore))));
+}
+
+void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
+	if (updating_metadata || loader.IsLoading() || !document.ActiveLine())
+		return;
+	RunAction([this, edit] {
+		if (document.ApplyMetadata(edit, true)) {
+			activity = L"Dialogue metadata updated.";
+			RefreshRows(false);
+			RefreshState();
+		}
+		else {
+			RefreshMetadata();
+		}
+	});
+}
+
+
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array<GuiLabel *, 2> const& time_labels) {
 	// Reuse the controls, event bindings and shared document. Only their visual
 	// parents change, before keyboard routing or editor selection is initialized.
@@ -369,9 +552,21 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 
 	// Keep each command pair on its own row: the former 700+ px absolute row
 	// cannot fit beside the video, while these rows fit a roughly 560 px editor.
-	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 3, 1);
-	edit_table->SetRowOption(2, GuiCellOption::PercentageOption(1));
-	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 4);
+	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 6, 1);
+	edit_table->SetRowOption(5, GuiCellOption::PercentageOption(1));
+	// Metadata row: comment, style, actor, effect and the character count mirror
+	// the wx top row; layer and the three margins mirror its middle-left row.
+	auto *metadata_row = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 5);
+	metadata_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	metadata_row->SetColumnOption(0, GuiCellOption::MinSizeOption());
+	metadata_row->SetColumnOption(1, GuiCellOption::MinSizeOption());
+	metadata_row->SetColumnOption(4, GuiCellOption::MinSizeOption());
+	MoveEditorControl(comment_check, AddEditorCell(metadata_row, 0, 0));
+	MoveEditorControl(style_combo, AddEditorCell(metadata_row, 0, 1));
+	MoveEditorControl(actor_editor, AddEditorCell(metadata_row, 0, 2));
+	MoveEditorControl(effect_editor, AddEditorCell(metadata_row, 0, 3));
+	MoveEditorControl(char_count_label, AddEditorCell(metadata_row, 0, 4));
+	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 4);
 	timing->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	timing->SetColumnOption(0, GuiCellOption::MinSizeOption());
 	timing->SetColumnOption(2, GuiCellOption::MinSizeOption());
@@ -379,13 +574,32 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 	MoveEditorControl(start_editor, AddEditorCell(timing, 0, 1));
 	MoveEditorControl(time_labels[1], AddEditorCell(timing, 0, 2));
 	MoveEditorControl(end_editor, AddEditorCell(timing, 0, 3));
-	auto *command_row = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 2);
+	auto *numeric_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 5);
+	numeric_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	numeric_row->SetColumnOption(0, GuiCellOption::MinSizeOption());
+	numeric_row->SetColumnOption(1, GuiCellOption::MinSizeOption());
+	numeric_row->SetColumnOption(2, GuiCellOption::MinSizeOption());
+	numeric_row->SetColumnOption(3, GuiCellOption::MinSizeOption());
+	MoveEditorControl(metadata_labels[0], AddEditorCell(numeric_row, 0, 0));
+	MoveEditorControl(layer_editor, AddEditorCell(numeric_row, 0, 1));
+	MoveEditorControl(metadata_labels[1], AddEditorCell(numeric_row, 0, 2));
+	MoveEditorControl(margin_editors[0], AddEditorCell(numeric_row, 0, 3));
+	MoveEditorControl(duration_label, AddEditorCell(numeric_row, 0, 4));
+	auto *margin_row = MakeEditorTable(AddEditorCell(edit_table, 3, 0), 1, 4);
+	margin_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	for (int column = 0; column < 4; ++column)
+		margin_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
+	MoveEditorControl(metadata_labels[2], AddEditorCell(margin_row, 0, 0));
+	MoveEditorControl(margin_editors[1], AddEditorCell(margin_row, 0, 1));
+	MoveEditorControl(metadata_labels[3], AddEditorCell(margin_row, 0, 2));
+	MoveEditorControl(margin_editors[2], AddEditorCell(margin_row, 0, 3));
+	auto *command_row = MakeEditorTable(AddEditorCell(edit_table, 4, 0), 1, 2);
 	command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
 	MoveEditorControl(GetButton(EditorAction::SnapStart), AddEditorCell(command_row, 0, 0));
 	MoveEditorControl(GetButton(EditorAction::SnapEnd), AddEditorCell(command_row, 0, 1));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
-	MoveEditorControl(editor, AddEditorCell(edit_table, 2, 0));
+	MoveEditorControl(editor, AddEditorCell(edit_table, 5, 0));
 }
 
 EditorWindow::~EditorWindow() {
@@ -485,6 +699,7 @@ void EditorWindow::RefreshState() {
 	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
 	NotifyCommandChanged();
+	RefreshMetadata();
 	auto name = document.Path().empty() ? vl::WString(loaded ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
 	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 	if (loading)

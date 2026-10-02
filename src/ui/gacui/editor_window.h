@@ -114,6 +114,22 @@ class EditorWindow {
 	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *start_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *end_editor = nullptr;
+	// Dialogue metadata controls mirroring the wx edit box. Style is a fixed
+	// choice list; actor, effect, layer and the three margins are free text that
+	// commits through the shared metadata transaction.
+	vl::presentation::controls::GuiSelectableButton *comment_check = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *style_combo = nullptr;
+	vl::presentation::controls::GuiTextList *style_items = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *actor_editor = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *effect_editor = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
+	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margin_editors{};
+	vl::presentation::controls::GuiLabel *duration_label = nullptr;
+	vl::presentation::controls::GuiLabel *char_count_label = nullptr;
+	// Short inline captions: Layer, L, R, V.
+	std::array<vl::presentation::controls::GuiLabel *, 4> metadata_labels{};
+	std::vector<std::string> style_names;
+	bool updating_metadata = false;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
 	std::function<void()> timing_state_changed;
 	SubtitleGrid *grid = nullptr;
@@ -150,6 +166,13 @@ class EditorWindow {
 					 std::function<void()> action, bool grid_only = false);
 	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
+	// Metadata controls are created once and moved into either the standalone
+	// absolute layout or the workspace edit table.
+	void BuildMetadataControls();
+	void RefreshMetadata();
+	void CommitMetadataField(SubtitleMetadataEdit const& edit);
+	void RefreshStyleChoices();
+	[[nodiscard]] static std::optional<int> ParseMetadataInteger(vl::WString const& text, int minimum, int maximum);
 	void MountWorkspaceControls(EditorMounts const& mounts,
 								std::array<vl::presentation::controls::GuiLabel *, 2> const& time_labels);
 
@@ -231,6 +254,14 @@ class EditorWindow {
 	}
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetStartEditor() const { return start_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEndEditor() const { return end_editor; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetCommentCheck() const { return comment_check; }
+	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetStyleCombo() const { return style_combo; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetActorEditor() const { return actor_editor; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEffectEditor() const { return effect_editor; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetLayerEditor() const { return layer_editor; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetMarginEditor(int index) const { return margin_editors.at(static_cast<std::size_t>(index)); }
+	[[nodiscard]] vl::presentation::controls::GuiLabel *GetDurationLabel() const { return duration_label; }
+	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));

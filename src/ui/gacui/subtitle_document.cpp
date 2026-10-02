@@ -167,6 +167,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	history.reset();
 	EndTextEdit();
 	EndTimingEdit();
+	EndMetadataEdit();
 	rows.swap(indexed_rows);
 	selected_rows.swap(initial_selection);
 	filename.swap(loaded_path);
@@ -196,6 +197,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	history.reset();
 	EndTextEdit();
 	EndTimingEdit();
+	EndMetadataEdit();
 	selected_rows.swap(initial_selection);
 	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
@@ -285,6 +287,7 @@ bool SubtitleDocument::UpdateText(std::string const& text, SubtitleTextSelection
 	if (now - last_text_edit >= std::chrono::seconds(30))
 		EndTextEdit();
 	EndTimingEdit();
+	EndMetadataEdit();
 	text_selection = before;
 	EnsureHistory();
 	UpdateHistoryBookmark();
@@ -339,10 +342,14 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 }
 
 void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id) {
+	// Keep only the amended edit kind open; a different edit kind or a one-shot
+	// change breaks coalescing for the rest.
 	if (amend_id != &text_commit_id)
-		EndTextEdit();
+		text_commit_id = -1;
 	if (amend_id != &timing_commit_id)
-		EndTimingEdit();
+		timing_commit_id = -1;
+	if (amend_id != &metadata_commit_id)
+		metadata_commit_id = -1;
 	auto *single = changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr;
 	file->Commit(description, type, -1, single, changed);
 	int commit = amend_id ? *amend_id : -1;
@@ -407,6 +414,68 @@ bool SubtitleDocument::ApplyTiming(std::vector<SubtitleTimingEdit> const& edits,
 		line->End = static_cast<int>(edit.end_ms);
 	}
 	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing", coalesce ? &timing_commit_id : nullptr);
+	return true;
+}
+
+bool SubtitleDocument::ApplyMetadata(SubtitleMetadataEdit const& edit, bool coalesce) {
+	if (selected_rows.empty())
+		return false;
+
+	// Match the wx spin-control bounds: layer is unsigned, margins signed.
+	auto clamp_layer = [](int value) { return std::clamp(value, 0, 0x7fffffff); };
+	auto clamp_margin = [](int value) { return std::clamp(value, -10000, 10000); };
+
+	auto style = edit.style;
+	auto actor = edit.actor;
+	auto effect = edit.effect;
+	for (auto *value : {&style, &actor, &effect})
+		if (*value)
+			BoundField(**value);
+
+	std::vector<AssDialogue const *> changed;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		bool row_changed = false;
+		if (edit.comment && line->Comment != *edit.comment)
+			row_changed = true;
+		if (edit.layer && line->Layer != clamp_layer(*edit.layer))
+			row_changed = true;
+		if (style && line->Style != *style)
+			row_changed = true;
+		if (actor && line->Actor != *actor)
+			row_changed = true;
+		if (effect && line->Effect != *effect)
+			row_changed = true;
+		if (edit.margins) {
+			for (std::size_t index = 0; index < 3; ++index)
+				if (line->Margin[index] != clamp_margin(edit.margins->at(index)))
+					row_changed = true;
+		}
+		if (row_changed)
+			changed.push_back(line);
+	}
+	if (changed.empty())
+		return false;
+
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	for (auto const *const_item : changed) {
+		auto *line = const_cast<AssDialogue *>(const_item);
+		if (edit.comment)
+			line->Comment = *edit.comment;
+		if (edit.layer)
+			line->Layer = clamp_layer(*edit.layer);
+		if (style)
+			line->Style = *style;
+		if (actor)
+			line->Actor = *actor;
+		if (effect)
+			line->Effect = *effect;
+		if (edit.margins)
+			for (std::size_t index = 0; index < 3; ++index)
+				line->Margin[index] = clamp_margin(edit.margins->at(index));
+	}
+	RecordChange(changed, AssFile::COMMIT_DIAG_META, "edit subtitle metadata", coalesce ? &metadata_commit_id : nullptr);
 	return true;
 }
 
@@ -693,6 +762,7 @@ void SubtitleDocument::RestoreBookmark(SubtitleHistoryBookmark const& bookmark) 
 bool SubtitleDocument::RestoreHistory(bool redo) {
 	EndTextEdit();
 	EndTimingEdit();
+	EndMetadataEdit();
 	if (redo ? !CanRedo() : !CanUndo())
 		return false;
 	UpdateHistoryBookmark();
@@ -732,6 +802,7 @@ void SubtitleDocument::Save() {
 void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	EndTextEdit();
 	EndTimingEdit();
+	EndMetadataEdit();
 	if (!file)
 		throw agi::InvalidInputException("No subtitle document is open");
 	if (!agi::fs::HasExtension(path, "ass"))
@@ -805,6 +876,7 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 	if (changed) {
 		EndTextEdit();
 		EndTimingEdit();
+		EndMetadataEdit();
 		UpdateHistoryBookmark();
 		++revision;
 		if (active_changed)
