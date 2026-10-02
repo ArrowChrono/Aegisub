@@ -1,10 +1,12 @@
 #pragma once
 
 #include "ass_dialogue.h"
+#include "ass_style.h"
 
 #include <libaegisub/color.h>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -244,4 +246,154 @@ std::optional<int> GetTagEndInWrittenBlock(
 	int blockn,
 	std::string_view tag_name,
 	std::string_view alt_name);
+
+/// Resolve the style a `\\r` reset targets, or null when the name is unknown.
+using ResetStyleResolver = std::function<AssStyle const *(std::string_view)>;
+
+/// One dialogue line's override blocks, with the reset-aware tag reads and the
+/// block-targeted tag writes that the edit-box style, colour and font commands
+/// need.
+///
+/// These live here rather than in the wx command file because both hosts edit
+/// the same tags: one definition of `\\r` shadowing and of which block a caret
+/// writes into keeps the two hosts from drifting apart.
+struct ParsedLine {
+	AssDialogue *line;
+	std::vector<std::unique_ptr<AssDialogueBlock>> blocks;
+	/// True once set_tag has rewritten line->Text. Callers chain set_tag calls by
+	/// advancing the raw position with the returned shift, but that shift only
+	/// covers the tag just written: UpdateText re-serializes every block, so any
+	/// block that does not round-trip byte-identically (a blank between tags is
+	/// dropped, for one) moves the text by more than the shift. Raw positions are
+	/// therefore only exact before the first rewrite.
+	bool text_rewritten = false;
+
+	ParsedLine(AssDialogue *line);
+	ParsedLine(ParsedLine&& r) = default;
+
+	/// ParseTags() block index in effect at a raw dialogue-text caret position.
+	/// This uses the raw position so a caret inside an override reads that block,
+	/// while a caret immediately before a following block remains left-biased.
+	int block_for_read(int raw_pos) const;
+
+	/// Resolve the style a `\\r` tag targets: bare `\\r` (or empty/unresolved
+	/// name) resets to `event_style`; `\\r Name` is resolved through
+	/// `resolve_reset`, falling back to `event_style` when it returns null.
+	/// This is the single source of truth for `\\r` target resolution so the two
+	/// scanners below cannot drift apart.
+	static AssStyle const *reset_target(
+		AssOverrideTag const& tag,
+		AssStyle const& event_style,
+		ResetStyleResolver const& resolve_reset);
+
+	/// Resolve the base style in effect at `blockn` by scanning backward for
+	/// the nearest `\\r`. `event_style` must outlive the returned pointer.
+	AssStyle const *base_style_at(
+		int blockn,
+		AssStyle const& event_style,
+		ResetStyleResolver const& resolve_reset) const;
+
+	/// Result of a reset-aware override lookup. `tag` is the nearest matching
+	/// override not shadowed by a `\\r` between it and the cursor, or null.
+	/// `base` is the fallback style for an absent or empty/invalid override.
+	/// When `tag` is non-null `base` is always the event style: an override
+	/// found before any `\\r` means no reset is in effect, and an empty/invalid
+	/// override value falls back to the event baseline (VSFilter semantics —
+	/// `{\\rAlt\\c}` with an empty `\\c` uses the event style, not Alt). `base`
+	/// only reflects a `\\r` target when no unshadowed target tag was found.
+	/// `event_style` must outlive the returned pointer.
+	struct ResetAwareLookup {
+		AssOverrideTag const *tag = nullptr;
+		AssStyle const *base = nullptr;
+	};
+
+	/// Scan backward from `blockn` for `tag_name`/`alt`, honouring `\\r` reset
+	/// semantics: a target tag found before any `\\r` is authoritative and
+	/// returned immediately (with base == event style); a `\\r` found before any
+	/// target discards earlier overrides and establishes the fallback style via
+	/// `base`. Use this instead of plain tag lookup when a value must reflect
+	/// `\\r` resets (font dialog preview, colour/strikethrough current-state
+	/// reads). `event_style` must outlive the returned pointer.
+	ResetAwareLookup find_tag_with_reset(
+		int blockn,
+		std::string const& tag_name,
+		AssStyle const& event_style,
+		ResetStyleResolver const& resolve_reset,
+		std::string const& alt = "") const;
+
+	/// Resolve the effective scalar value of `tag_name`/`alt` at `blockn`,
+	/// honouring `\\r` reset semantics: the override's value if a matching tag is
+	/// found before any `\\r`, otherwise `field` of the base style in effect at
+	/// the cursor. `event_style` must outlive the call. Colours need separate
+	/// tag+alpha lookups (ParseOverrideColor clobbers alpha), so callers must use
+	/// find_tag_with_reset directly for colours.
+	template<typename T>
+	T get_value_with_reset(
+		int blockn,
+		T AssStyle::*field,
+		std::string const& tag_name,
+		AssStyle const& event_style,
+		ResetStyleResolver const& resolve_reset,
+		std::string const& alt = "") const
+	{
+		auto lk = find_tag_with_reset(blockn, tag_name, event_style, resolve_reset, alt);
+		return lk.tag ? lk.tag->Params[0].template Get<T>(lk.base->*field) : lk.base->*field;
+	}
+
+	int block_at_pos(int pos) const;
+
+	/// Write `tag`+`value` at the block the caret resolves to, replacing any
+	/// same-named tag there. Returns the line's length delta. When
+	/// `written_block` is non-null it receives the block index the tag was
+	/// written into, valid in `blocks` immediately after the call (the parse
+	/// is refreshed when a new override block had to be inserted), so callers
+	/// can locate the tag in the final text without re-resolving a now-stale
+	/// caret position.
+	int set_tag(
+		std::string const& tag,
+		std::string const& value,
+		int norm_pos,
+		int orig_pos,
+		int *written_block = nullptr);
+};
+
+/// Plain-text (override-blocks-removed) length of `text` up to raw `pos`.
+int NormalizePos(std::string const& text, int pos);
+
+/// Raw byte offset of the `pos`th plain-text character of `text`.
+int DenormalizePos(std::string const& text, int pos);
+
+/// Codepoints of `text` before raw byte offset `pos`, ignoring override blocks.
+std::size_t CharacterPos(std::string const& text, int pos);
+
+/// A caret position in one line expressed both as a raw byte offset and as a
+/// plain-text codepoint offset.
+struct SelectionPos {
+	int raw;
+	int plain;
+};
+
+/// Project a codepoint offset of the active line onto another line.
+SelectionPos RemapPosForLine(AssDialogue *line, std::size_t chars);
+
+/// Toggle a boolean style override (`\\b`, `\\i`, `\\u`, `\\s`) on one line.
+///
+/// The state read is the one actually in effect at the raw selection start, so
+/// a preceding `\\r` reset is honoured rather than a value it shadows. That
+/// position gets the opposite value; a nonempty selection also gets the previous
+/// value written at its end, so only the selected span flips. `event_style` and
+/// `resolve_reset` supply the style baseline the same way the reads do.
+///
+/// Returns the byte shift the first write made at the selection start, which
+/// the caller adds to a raw selection end it reuses for the second write.
+int ToggleStyleTag(
+	AssDialogue& line,
+	AssStyle const& event_style,
+	ResetStyleResolver const& resolve_reset,
+	bool AssStyle::*field,
+	std::string const& tag,
+	int raw_sel_start,
+	int raw_sel_end,
+	int norm_sel_start,
+	int norm_sel_end);
 }
