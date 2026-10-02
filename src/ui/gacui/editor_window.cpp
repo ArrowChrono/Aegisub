@@ -223,23 +223,27 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
 	this->container.AddChild(editor);
 	std::array<GuiLabel *, 2> time_labels{};
-	auto make_time_editor = [&](wchar_t const *label_text, int x, GuiLabel *& label) {
+	// Standalone times sit in the wx middle-left row (layer, start, end, then
+	// duration and the margins; see BuildMetadataControls). The workspace moves
+	// them into its timing table; only the wx-sized minimum measured from
+	// "0:00:00.000" survives that move.
+	auto make_time_editor = [&](wchar_t const *label_text, int label_x, int label_width, int x, GuiLabel *& label) {
 		label = new GuiLabel(theme::ThemeName::Label);
 		label->SetText(label_text);
-		label->GetBoundsComposition()->SetAlignmentToParent(Margin(x, -1, -1, 214));
+		label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(label_x, 116), Size(label_width, 24)));
 		this->container.AddChild(label);
 		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
 		control->SetAcceptTabInput(false);
-		control->GetBoundsComposition()->SetAlignmentToParent(Margin(x + 46, -1, -1, 212));
-		control->GetBoundsComposition()->SetPreferredMinSize(Size(150, 28));
+		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(110, 24)));
+		control->GetBoundsComposition()->SetPreferredMinSize(Size(110, 24));
 		this->container.AddChild(control);
 		return control;
 	};
-	start_editor = make_time_editor(L"Start", 12, time_labels[0]);
-	end_editor = make_time_editor(L"End", 220, time_labels[1]);
+	start_editor = make_time_editor(L"Start", 132, 40, 176, time_labels[0]);
+	end_editor = make_time_editor(L"End", 294, 40, 338, time_labels[1]);
 	BuildMetadataControls();
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
-	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 82, 12, 250));
+	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 180, 12, 250));
 	this->container.AddChild(grid);
 	if (mounts.grid)
 		MountWorkspaceControls(mounts, time_labels);
@@ -266,6 +270,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
 	BindCommand("gacui/tool/check-fonts", GetButton(EditorAction::CheckFonts), [this] { CheckFonts(); });
+	BindCommand("edit/style/bold", GetButton(EditorAction::Bold), [this] { ToggleStyleOverride(StyleOverride::Bold); });
+	BindCommand("edit/style/italic", GetButton(EditorAction::Italic), [this] { ToggleStyleOverride(StyleOverride::Italic); });
+	BindCommand("edit/style/underline", GetButton(EditorAction::Underline), [this] { ToggleStyleOverride(StyleOverride::Underline); });
+	BindCommand("edit/style/strikeout", GetButton(EditorAction::Strikeout), [this] { ToggleStyleOverride(StyleOverride::Strikeout); });
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
 	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
 	Listen(start_editor->TextChanged, changed);
@@ -330,10 +338,13 @@ void EditorWindow::BuildMetadataControls() {
 		this->container.AddChild(label);
 		return label;
 	};
-	auto make_text_field = [this](int x, int width) {
+	auto make_text_field = [this](int x, int width, int y) {
 		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
 		control->SetAcceptTabInput(false);
-		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(width, 24)));
+		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, y), Size(width, 24)));
+		// Moving a control into the workspace table clears its expected bounds, so
+		// the width has to survive as a preferred minimum or the field collapses.
+		control->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
 		this->container.AddChild(control);
 		return control;
 	};
@@ -348,24 +359,53 @@ void EditorWindow::BuildMetadataControls() {
 	style_combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(130, 84), Size(150, 24)));
 	this->container.AddChild(style_combo);
 
-	actor_editor = make_text_field(286, 150);
-	effect_editor = make_text_field(442, 150);
+	actor_editor = make_text_field(286, 150, 84);
+	effect_editor = make_text_field(442, 150, 84);
 
 	char_count_label = new GuiLabel(theme::ThemeName::Label);
 	char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
 	this->container.AddChild(char_count_label);
 
+	// wx middle-left order: layer, start, end (created by the constructor),
+	// duration, then the three margins. The standalone second row keeps that
+	// sequence; the workspace splits it in two (see MountWorkspaceControls).
 	metadata_labels[0] = make_label(L"Layer", 12, 44);
-	layer_editor = make_text_field(60, 64);
-	metadata_labels[1] = make_label(L"L", 132, 14);
-	margin_editors[0] = make_text_field(148, 64);
-	metadata_labels[2] = make_label(L"R", 220, 14);
-	margin_editors[1] = make_text_field(236, 64);
-	metadata_labels[3] = make_label(L"V", 308, 14);
-	margin_editors[2] = make_text_field(324, 64);
+	layer_editor = make_text_field(60, 64, 116);
+	metadata_labels[1] = make_label(L"L", 578, 14);
+	margin_editors[0] = make_text_field(600, 64, 116);
+	metadata_labels[2] = make_label(L"R", 672, 14);
+	margin_editors[1] = make_text_field(694, 64, 116);
+	metadata_labels[3] = make_label(L"V", 766, 14);
+	margin_editors[2] = make_text_field(788, 64, 116);
 	duration_label = new GuiLabel(theme::ThemeName::Label);
-	duration_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(404, 116), Size(150, 24)));
+	duration_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(456, 116), Size(110, 24)));
 	this->container.AddChild(duration_label);
+
+	// wx keeps the style toggles in a button bar beside the middle-left row. The
+	// pane has no width for a bar beside two numeric rows, so they take a row of
+	// their own below them, in the same order and with the same help texts.
+	struct StyleButtonSpec {
+		EditorAction action;
+		wchar_t const *caption;
+		wchar_t const *help;
+	};
+	int style_x = 12;
+	for (auto const& spec : std::array{
+			 StyleButtonSpec{.action = EditorAction::Bold, .caption = L"B", .help = L"Toggle bold (\\b) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Italic, .caption = L"I", .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Underline, .caption = L"U", .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Strikeout, .caption = L"S", .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"}}) {
+		auto *button = new GuiButton(theme::ThemeName::Button);
+		button->SetText(spec.caption);
+		auto *help = new GuiLabel(theme::ThemeName::Label);
+		help->SetText(spec.help);
+		button->SetTooltipControl(help);
+		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
+		button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
+		this->container.AddChild(button);
+		buttons.at(static_cast<std::size_t>(spec.action)) = button;
+		style_x += 38;
+	}
 
 	Listen(comment_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (updating_metadata)
@@ -501,6 +541,33 @@ void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
 }
 
 
+void EditorWindow::ReloadBodyText() {
+	updating_editor = true;
+	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
+	before_selection = document.TextSelection();
+	RestoreTextSelection(before_selection);
+}
+
+void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
+	if (loader.IsLoading() || !document.ActiveLine())
+		return;
+	RunAction([this, style_override] {
+		if (!document.ToggleStyleOverride(style_override))
+			return;
+		// The shared tag editor rewrote the row, so the control now shows text the
+		// user never typed. Reload it and return focus, as the wx edit box does
+		// after a button command runs.
+		ReloadBodyText();
+		if (auto *focus = editor->GetFocusableComposition())
+			if (auto *host = focus->GetRelatedGraphicsHost())
+				host->SetFocus(focus);
+		activity = L"Style override updated.";
+		RefreshRows(false);
+		RefreshState();
+	});
+}
+
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array<GuiLabel *, 2> const& time_labels) {
 	// Reuse the controls, event bindings and shared document. Only their visual
 	// parents change, before keyboard routing or editor selection is initialized.
@@ -555,44 +622,60 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 6, 1);
 	edit_table->SetRowOption(5, GuiCellOption::PercentageOption(1));
 	// Metadata row: comment, style, actor, effect and the character count mirror
-	// the wx top row; layer and the three margins mirror its middle-left row.
+	// the wx top row, including its style:actor:effect 2:2:3 proportions.
 	auto *metadata_row = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 5);
 	metadata_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	metadata_row->SetColumnOption(0, GuiCellOption::MinSizeOption());
-	metadata_row->SetColumnOption(1, GuiCellOption::MinSizeOption());
+	metadata_row->SetColumnOption(1, GuiCellOption::PercentageOption(2));
+	metadata_row->SetColumnOption(2, GuiCellOption::PercentageOption(2));
+	metadata_row->SetColumnOption(3, GuiCellOption::PercentageOption(3));
 	metadata_row->SetColumnOption(4, GuiCellOption::MinSizeOption());
 	MoveEditorControl(comment_check, AddEditorCell(metadata_row, 0, 0));
 	MoveEditorControl(style_combo, AddEditorCell(metadata_row, 0, 1));
 	MoveEditorControl(actor_editor, AddEditorCell(metadata_row, 0, 2));
 	MoveEditorControl(effect_editor, AddEditorCell(metadata_row, 0, 3));
 	MoveEditorControl(char_count_label, AddEditorCell(metadata_row, 0, 4));
-	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 4);
+	// wx packs layer, start, end, duration and the three margins into one
+	// middle-left row. The ~620 px editor pane cannot fit that single row, so it
+	// is split in two while keeping the wx sequence: layer, start, end first.
+	// Each row ends with a percentage filler so the fields keep their wx widths
+	// instead of the last one stretching across the leftover space.
+	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 7);
 	timing->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	timing->SetColumnOption(0, GuiCellOption::MinSizeOption());
-	timing->SetColumnOption(2, GuiCellOption::MinSizeOption());
-	MoveEditorControl(time_labels[0], AddEditorCell(timing, 0, 0));
-	MoveEditorControl(start_editor, AddEditorCell(timing, 0, 1));
-	MoveEditorControl(time_labels[1], AddEditorCell(timing, 0, 2));
-	MoveEditorControl(end_editor, AddEditorCell(timing, 0, 3));
-	auto *numeric_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 5);
-	numeric_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	numeric_row->SetColumnOption(0, GuiCellOption::MinSizeOption());
-	numeric_row->SetColumnOption(1, GuiCellOption::MinSizeOption());
-	numeric_row->SetColumnOption(2, GuiCellOption::MinSizeOption());
-	numeric_row->SetColumnOption(3, GuiCellOption::MinSizeOption());
-	MoveEditorControl(metadata_labels[0], AddEditorCell(numeric_row, 0, 0));
-	MoveEditorControl(layer_editor, AddEditorCell(numeric_row, 0, 1));
-	MoveEditorControl(metadata_labels[1], AddEditorCell(numeric_row, 0, 2));
-	MoveEditorControl(margin_editors[0], AddEditorCell(numeric_row, 0, 3));
-	MoveEditorControl(duration_label, AddEditorCell(numeric_row, 0, 4));
-	auto *margin_row = MakeEditorTable(AddEditorCell(edit_table, 3, 0), 1, 4);
+	for (int column = 0; column < 6; ++column)
+		timing->SetColumnOption(column, GuiCellOption::MinSizeOption());
+	timing->SetColumnOption(6, GuiCellOption::PercentageOption(1));
+	MoveEditorControl(metadata_labels[0], AddEditorCell(timing, 0, 0));
+	MoveEditorControl(layer_editor, AddEditorCell(timing, 0, 1));
+	MoveEditorControl(time_labels[0], AddEditorCell(timing, 0, 2));
+	MoveEditorControl(start_editor, AddEditorCell(timing, 0, 3));
+	MoveEditorControl(time_labels[1], AddEditorCell(timing, 0, 4));
+	MoveEditorControl(end_editor, AddEditorCell(timing, 0, 5));
+	// wx middle-left sequence continued: duration, then the three margins.
+	auto *margin_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 8);
 	margin_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	for (int column = 0; column < 4; ++column)
+	for (int column = 0; column < 7; ++column)
 		margin_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	MoveEditorControl(metadata_labels[2], AddEditorCell(margin_row, 0, 0));
-	MoveEditorControl(margin_editors[1], AddEditorCell(margin_row, 0, 1));
-	MoveEditorControl(metadata_labels[3], AddEditorCell(margin_row, 0, 2));
-	MoveEditorControl(margin_editors[2], AddEditorCell(margin_row, 0, 3));
+	margin_row->SetColumnOption(7, GuiCellOption::PercentageOption(1));
+	MoveEditorControl(duration_label, AddEditorCell(margin_row, 0, 0));
+	MoveEditorControl(metadata_labels[1], AddEditorCell(margin_row, 0, 1));
+	MoveEditorControl(margin_editors[0], AddEditorCell(margin_row, 0, 2));
+	MoveEditorControl(metadata_labels[2], AddEditorCell(margin_row, 0, 3));
+	MoveEditorControl(margin_editors[1], AddEditorCell(margin_row, 0, 4));
+	MoveEditorControl(metadata_labels[3], AddEditorCell(margin_row, 0, 5));
+	MoveEditorControl(margin_editors[2], AddEditorCell(margin_row, 0, 6));
+	// wx button bar, continued: the style toggles follow the numeric rows. The
+	// trailing percentage column soaks up the slack so the buttons stay packed at
+	// the left instead of the last one stretching across the row.
+	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 3, 0), 1, 5);
+	style_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	for (int column = 0; column < 4; ++column)
+		style_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
+	style_row->SetColumnOption(4, GuiCellOption::PercentageOption(1));
+	MoveEditorControl(GetButton(EditorAction::Bold), AddEditorCell(style_row, 0, 0));
+	MoveEditorControl(GetButton(EditorAction::Italic), AddEditorCell(style_row, 0, 1));
+	MoveEditorControl(GetButton(EditorAction::Underline), AddEditorCell(style_row, 0, 2));
+	MoveEditorControl(GetButton(EditorAction::Strikeout), AddEditorCell(style_row, 0, 3));
 	auto *command_row = MakeEditorTable(AddEditorCell(edit_table, 4, 0), 1, 2);
 	command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
@@ -633,6 +716,12 @@ void EditorWindow::RefreshState() {
 	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
 	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
 	GetButton(EditorAction::Delete)->SetEnabled(!loading && !invalid_timing && !document.SelectedRows().empty());
+	// A toggle rewrites the body text, so it needs an active row, a selected set
+	// to write, and a control whose text the document already mirrors. Staged
+	// timing is untouched, so an uncommitted timing draft does not block it.
+	bool const style_toggle = loaded && !loading && !incomplete_body && document.ActiveLine() && !document.SelectedRows().empty();
+	for (auto const action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout})
+		GetButton(action)->SetEnabled(style_toggle);
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
@@ -654,6 +743,10 @@ void EditorWindow::RefreshState() {
 	commands.at("edit/line/paste").enabled = flag(row_operations);
 	commands.at("edit/line/paste/over").enabled = flag(row_operations && !selected.empty());
 	commands.at("gacui/tool/check-fonts").enabled = flag(row_operations);
+	commands.at("edit/style/bold").enabled = flag(style_toggle);
+	commands.at("edit/style/italic").enabled = flag(style_toggle);
+	commands.at("edit/style/underline").enabled = flag(style_toggle);
+	commands.at("edit/style/strikeout").enabled = flag(style_toggle);
 	commands.at("gacui/edit/apply").enabled = flag(timing_draft && !loading);
 	commands.at("gacui/edit/discard").enabled = flag(timing_draft && !loading);
 	for (auto& [name, entry] : commands)

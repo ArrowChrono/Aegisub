@@ -198,6 +198,7 @@ try {
         'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
+        'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',

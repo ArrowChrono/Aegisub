@@ -60,6 +60,14 @@ struct SubtitleMetadataEdit {
 	std::optional<std::array<int, 3>> margins;
 };
 
+// A boolean ASS override carried by an edit-box toggle button. The flag names
+// the style field the current state is read from, so an event style or a \r
+// reset decides what the next press writes.
+enum class StyleOverride { Bold,
+						   Italic,
+						   Underline,
+						   Strikeout };
+
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
 class SubtitleDocument {
@@ -165,6 +173,11 @@ class SubtitleDocument {
 	// and effect are bounded to MaxFieldBytes. An empty selection or an edit
 	// whose effective values all match returns false without touching history.
 	bool ApplyMetadata(SubtitleMetadataEdit const& edit, bool coalesce = false);
+	// Toggle a boolean override over the selected rows, addressing them from the
+	// active row's caret like the wx command: the state read honours \r resets, a
+	// nonempty selection flips only the selected span, and one undo entry covers
+	// every row. The active row's selection moves past the tags written before it.
+	bool ToggleStyleOverride(StyleOverride style_override);
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert

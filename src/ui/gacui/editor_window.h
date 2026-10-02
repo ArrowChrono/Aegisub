@@ -56,7 +56,11 @@ enum class EditorAction : std::uint8_t { Open,
 										 CutLines,
 										 PasteLines,
 										 PasteOver,
-										 CheckFonts };
+										 CheckFonts,
+										 Bold,
+										 Italic,
+										 Underline,
+										 Strikeout };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -104,7 +108,7 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 23> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 27> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
@@ -172,6 +176,12 @@ class EditorWindow {
 	void RefreshMetadata();
 	void CommitMetadataField(SubtitleMetadataEdit const& edit);
 	void RefreshStyleChoices();
+
+	// The style toggles rewrite the body through the shared tag editor, so the
+	// control is reloaded afterwards: the document, not the control, produced the
+	// new text.
+	void ToggleStyleOverride(StyleOverride style_override);
+	void ReloadBodyText();
 	[[nodiscard]] static std::optional<int> ParseMetadataInteger(vl::WString const& text, int minimum, int maximum);
 	void MountWorkspaceControls(EditorMounts const& mounts,
 								std::array<vl::presentation::controls::GuiLabel *, 2> const& time_labels);

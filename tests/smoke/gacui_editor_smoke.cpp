@@ -123,6 +123,27 @@ void WriteViewportFixture() {
 	Require(static_cast<bool>(out), "Could not create the editor viewport fixture");
 }
 
+// One row carries an override block, a non-BMP character and an ASS line break,
+// so a toggle can be pinned to exact text: the {\u1} block is units 0-4 and the
+// two ideographs that follow are units 5-7.
+void WriteStyleOverrideFixture() {
+	std::ofstream out("style-toggle.ass", std::ios::binary);
+	out << R"ASS([Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0000,0000,0000,,{\u1}你好 🌏\N日本語, café
+Comment: 0,0:00:05.00,0:00:06.00,Default,,0000,0000,0000,,kept comment
+Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0000,0000,0000,,Third row
+)ASS";
+	Require(static_cast<bool>(out), "Could not create the style toggle fixture");
+}
+
 void RequireBookmark(SubtitleDocument const& document, SubtitleTextSelection expected) {
 	auto actual = document.TextSelection();
 	Require(actual.insertion_point == expected.insertion_point && actual.selection_start == expected.selection_start && actual.selection_end == expected.selection_end,
@@ -883,6 +904,79 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorMetadataControlsProjectEditAndUndoActiveRow");
 	}
 
+	// The toggle buttons rewrite ASS overrides through the shared tag editor, so
+	// the state they invert comes from the block the caret actually reads: an
+	// existing \u1 flips in place instead of gaining a duplicate tag, a selected
+	// span gets the new value before it and the old value after it, and the
+	// control ends up showing the document's text with the span still selected.
+	void EditorStyleToggleButtonsEditSelectionAndUndo() {
+		auto *bold = editor->GetButton(EditorAction::Bold);
+		auto *italic = editor->GetButton(EditorAction::Italic);
+		auto *underline = editor->GetButton(EditorAction::Underline);
+		auto *strikeout = editor->GetButton(EditorAction::Strikeout);
+		Require(bold && italic && underline && strikeout, "The editor did not build its style toggle buttons");
+		Require(bold->GetTooltipControl() && underline->GetTooltipControl(), "A style toggle button carries no help text");
+
+		WriteStyleOverrideFixture();
+		Open("style-toggle.ass");
+		PumpCompletion();
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.itemIndex = 0;
+		click.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		auto *body = editor->GetTextEditor();
+		std::string const original = R"({\u1}你好 🌏\N日本語, café)";
+		Require(ui_document.ActiveRow() == 0 && ui_document.ActiveText() == original,
+				"The style fixture did not activate the row carrying its override block");
+
+		body->SetCaret(TextPos(0, 0), TextPos(0, 0));
+		Click(EditorAction::Underline);
+		Require(ui_document.ActiveText() == R"({\u0}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
+				"The underline toggle did not invert the override under the caret or refresh the body control");
+		RequireBookmark(ui_document, {.insertion_point = 0, .selection_start = 0, .selection_end = 0});
+		Click(EditorAction::Underline);
+		Require(ui_document.ActiveText() == original, "The second underline toggle did not restore the original override");
+
+		// Units 5-7 are the two ideographs after the five-unit override block. The
+		// italics write grows that block to eight units, so the same span is
+		// bracketed by units 8-10 afterwards.
+		body->SetCaret(TextPos(0, 5), TextPos(0, 7));
+		Click(EditorAction::Italic);
+		Require(ui_document.ActiveText() == R"({\u1\i1}你好{\i0} 🌏\N日本語, café)",
+				"The italics toggle did not bracket the selected span with the new and previous values");
+		RequireBookmark(ui_document, {.insertion_point = 10, .selection_start = 8, .selection_end = 10});
+		Require(body->GetCaretBegin() == TextPos(0, 8) && body->GetCaretEnd() == TextPos(0, 10),
+				"The body control kept its pre-toggle selection after the italics toggle");
+
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == original && FromGac(body->GetText()) == original,
+				"Undo did not restore the toggled override in both the document and the control");
+
+		// A Ctrl-selection spreads one toggle across every selected row, including a
+		// row with no override block, and one Undo reverses the whole set. The Ctrl-clicked
+		// row becomes active, so the caret that addresses the tags is read from its text.
+		click.itemIndex = 2;
+		click.ctrl = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		Require(ui_document.ActiveRow() == 2 && ui_document.SelectedRows().size() == 2 && ui_document.ActiveText() == "Third row",
+				"The style fixture did not spread its selection across two rows");
+		body->SetCaret(TextPos(0, 0), TextPos(0, 0));
+		Click(EditorAction::Strikeout);
+		Require(ui_document.ActiveText() == R"({\s1}Third row)" &&
+					ui_document.QueryRows(0, 1).rows.front().text == R"({\u1\s1}你好 🌏\N日本語, café)",
+				"The strikeout toggle did not apply to every selected row");
+		Require(FromGac(body->GetText()) == ui_document.ActiveText(),
+				"The body control did not follow the multi-row toggle");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == "Third row" && ui_document.QueryRows(0, 1).rows.front().text == original,
+				"One Undo did not restore every row written by the multi-row toggle");
+		// Each toggle is its own undo entry, so the checks end with unsaved edits; queue
+		// the discard the shutdown guard will ask for.
+		Require(ui_document.IsModified(), "The style toggles left the document clean");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorStyleToggleButtonsEditSelectionAndUndo");
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -916,6 +1010,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorDraftAndLoadGuards();
 				EditorSaveAndCloseGuards();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
+				EditorStyleToggleButtonsEditSelectionAndUndo();
 				completed = true;
 				window->Close();
 			}

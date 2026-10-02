@@ -36,7 +36,7 @@
             <Cell Site="row:2 column:0">
               <Table ref.Name="workTable" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
                 <att.Rows>
-                  <CellOption>composeType:Absolute absolute:480</CellOption>
+                  <CellOption>composeType:Absolute absolute:520</CellOption>
                   <CellOption>composeType:Percentage percentage:1.0</CellOption>
                 </att.Rows>
                 <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>

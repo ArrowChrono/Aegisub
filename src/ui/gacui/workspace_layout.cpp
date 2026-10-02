@@ -8,10 +8,11 @@ using namespace vl::presentation;
 using namespace vl::presentation::compositions;
 
 constexpr vl::vint SplitterSize = 6;
-// The editor pane also holds the metadata rows (comment/style/actor/effect and
-// layer/margins) above the timing, command and body rows, so its minimum must
-// cover them without squeezing the body below its own preferred minimum.
-constexpr vl::vint EditorMinHeight = 260;
+// The editor pane also holds the metadata rows (comment/style/actor/effect,
+// timing, margins and the style toggles) above the command and body rows, so its
+// minimum must cover them without squeezing the body below its own preferred
+// minimum.
+constexpr vl::vint EditorMinHeight = 296;
 constexpr vl::vint AudioMinHeight = 180;
 constexpr vl::vint VideoMinHeight = 320;
 constexpr vl::vint GridMinHeight = 140;

@@ -553,7 +553,9 @@ class WorkspaceSmoke {
 		subtitle_only_height = layout->GetWorkTable()->GetRowOption(0).absolute;
 		workspace->SetDisplayMode(true, true);
 		CheckDisplayGeometry(true, true);
-		Require(layout->GetWorkTable()->GetRowOption(0).absolute == 480 && layout->GetMediaTable()->GetColumnOption(0).absolute == 400 &&
+		// The initial media split must stay above the edit box's own minimum: the six
+		// dialogue rows plus the body editor need more than the audio pane leaves here.
+		Require(layout->GetWorkTable()->GetRowOption(0).absolute == 520 && layout->GetMediaTable()->GetColumnOption(0).absolute == 400 &&
 					layout->GetAudioTable()->GetRowOption(0).absolute == 210,
 				"Explicitly showing empty media panes lost their initial split dimensions");
 		auto const initial = WorkspaceGeometry();

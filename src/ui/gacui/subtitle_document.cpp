@@ -4,10 +4,13 @@
 #include "ass_file.h"
 #include "ass_file_app.h"
 #include "ass_io_core.h"
+#include "ass_style.h"
+#include "ass_style_resolution.h"
 #include "ass_time_projection.h"
 #include "options.h"
 #include "presentation/subtitle_grid_projection.h"
 #include "subtitle_editor_ops.h"
+#include "subtitle_edit_ops.h"
 #include "subtitle_grid_ops.h"
 #include "subtitle_timing_ops.h"
 
@@ -70,6 +73,54 @@ std::string NormalizeDialogueText(std::string_view text) {
 			normalized += character;
 	}
 	return normalized;
+}
+
+// Committed-text offsets count UTF-16 units (GacUI caret positions; an ASS \N
+// escape is its two bytes) while the shared tag editor addresses raw UTF-8
+// bytes. The two scales only differ across a supplementary codepoint, and its
+// four UTF-8 bytes are exactly the two units it contributes, so the decoded
+// codepoint alone decides the step.
+int ByteOffsetOf(std::string const& text, int text_offset) {
+	std::size_t byte = 0;
+	int units = 0;
+	while (byte < text.size()) {
+		if (units >= text_offset)
+			break;
+		UChar32 character;
+		U8_NEXT(text.data(), byte, text.size(), character);
+		units += character > 0xFFFF ? 2 : 1;
+	}
+	return static_cast<int>(byte);
+}
+
+int TextOffsetOf(std::string const& text, int byte_offset) {
+	std::size_t const limit = std::clamp(static_cast<std::size_t>(std::max(byte_offset, 0)), std::size_t(), text.size());
+	std::size_t byte = 0;
+	int units = 0;
+	while (byte < limit) {
+		UChar32 character;
+		U8_NEXT(text.data(), byte, text.size(), character);
+		units += character > 0xFFFF ? 2 : 1;
+	}
+	return units;
+}
+
+struct StyleOverrideInfo {
+	char const *tag;
+	bool AssStyle::*field;
+	char const *description;
+};
+
+// The four edit-box toggles: the tag written, the style field whose value is
+// the state to invert, and the undo message the wx commands register.
+StyleOverrideInfo StyleOverrideDetails(StyleOverride style_override) {
+	switch (style_override) {
+		case StyleOverride::Bold: return {"\\b", &AssStyle::bold, "toggle bold"};
+		case StyleOverride::Italic: return {"\\i", &AssStyle::italic, "toggle italic"};
+		case StyleOverride::Underline: return {"\\u", &AssStyle::underline, "toggle underline"};
+		case StyleOverride::Strikeout: return {"\\s", &AssStyle::strikeout, "toggle strikeout"};
+	}
+	throw agi::InvalidInputException("Unknown subtitle style override");
 }
 
 void ValidateTimingRange(std::int64_t start_ms, std::int64_t end_ms) {
@@ -476,6 +527,71 @@ bool SubtitleDocument::ApplyMetadata(SubtitleMetadataEdit const& edit, bool coal
 				line->Margin[index] = clamp_margin(edit.margins->at(index));
 	}
 	RecordChange(changed, AssFile::COMMIT_DIAG_META, "edit subtitle metadata", coalesce ? &metadata_commit_id : nullptr);
+	return true;
+}
+
+bool SubtitleDocument::ToggleStyleOverride(StyleOverride style_override) {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active || selected_rows.empty())
+		return false;
+
+	auto const details = StyleOverrideDetails(style_override);
+	std::string const tag(details.tag);
+	AssStyle const fallback_style;
+	subtitle_edit_ops::ResetStyleResolver const resolve_reset = [this](std::string_view name) -> AssStyle const * {
+		return ass_style_resolution::ResolveResetStyle(*file, std::string(name));
+	};
+
+	std::string const source = active->Text.get();
+	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
+	int const raw_end = ByteOffsetOf(source, text_selection.selection_end);
+	int const norm_start = subtitle_edit_ops::NormalizePos(source, raw_start);
+	int const norm_end = subtitle_edit_ops::NormalizePos(source, raw_end);
+	auto const chars_start = subtitle_edit_ops::CharacterPos(source, raw_start);
+	auto const chars_end = subtitle_edit_ops::CharacterPos(source, raw_end);
+
+	// The bookmark describes the pre-edit state, so history is prepared before
+	// any row is touched.
+	EnsureHistory();
+	UpdateHistoryBookmark();
+
+	std::vector<AssDialogue const *> changed;
+	int active_shift = 0;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		int line_raw_start = raw_start;
+		int line_raw_end = raw_end;
+		int line_norm_start = norm_start;
+		int line_norm_end = norm_end;
+		if (line != active) {
+			// Another row is addressed by the same codepoint range, not by the
+			// active row's byte offsets.
+			auto const start = subtitle_edit_ops::RemapPosForLine(line, chars_start);
+			auto const end = subtitle_edit_ops::RemapPosForLine(line, chars_end);
+			line_raw_start = start.raw;
+			line_raw_end = end.raw;
+			line_norm_start = start.plain;
+			line_norm_end = end.plain;
+		}
+		AssStyle const *style = file->GetStyle(line->Style);
+		AssStyle const& event_style = style ? *style : fallback_style;
+		std::string const before = line->Text.get();
+		int const shift = subtitle_edit_ops::ToggleStyleTag(*line, event_style, resolve_reset, details.field, tag, line_raw_start, line_raw_end, line_norm_start, line_norm_end);
+		if (line->Text.get() != before)
+			changed.push_back(line);
+		if (line == active)
+			active_shift = shift;
+	}
+	if (changed.empty())
+		return false;
+
+	// Only the tag written before the span moves it; the closing tag lands on the
+	// end itself, which is also how the shared command shifts a wx selection.
+	int const new_start = TextOffsetOf(active->Text.get(), raw_start + active_shift);
+	int const new_end = TextOffsetOf(active->Text.get(), raw_end + active_shift);
+	text_selection = {.insertion_point = new_end, .selection_start = new_start, .selection_end = new_end};
+	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, details.description);
+	UpdateHistoryBookmark();
 	return true;
 }
 
