@@ -213,6 +213,7 @@ try {
         'PASS WorkspaceNativeSplittersResizeIndependentRegions',
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
         'PASS WorkspaceDisplayModesPreserveDocumentDraftAndVideo',
         'PASS WorkspaceRejectsAlreadyQueuedSubtitlePacketAfterNewEdit',

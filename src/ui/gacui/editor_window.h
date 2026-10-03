@@ -7,6 +7,8 @@
 
 #include <GacUI.h>
 
+#include <libaegisub/signal.h>
+
 #include <array>
 #include <cstdint>
 #include <exception>
@@ -122,6 +124,7 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
+	std::vector<agi::signal::Connection> option_connections;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
@@ -196,6 +199,9 @@ class EditorWindow {
 
 	void RunAction(std::function<void()> const& action);
 	void RefreshState();
+	// The edit-box font options are a point size and an optional face; an empty
+	// face means the platform's own GUI font.
+	void ApplyEditorFont();
 	void LoadEditor();
 	// The three time fields are authoritative only as a set: the duration is
 	// derived from the range, so a load that moved start or end has to move it too.

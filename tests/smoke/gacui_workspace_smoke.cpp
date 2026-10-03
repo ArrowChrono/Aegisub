@@ -1,5 +1,7 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "app_runtime.h"
+#include "options.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
@@ -572,6 +574,23 @@ class WorkspaceSmoke {
 		Pass("WorkspaceCompiledXmlPreservesNamedMountsAndGeometry");
 	}
 
+	// The edit-box font options hold a UTF-8 face and a point size, and an empty
+	// face means the platform font rather than whatever was displayed last.
+	void EditBoxFontFollowsOptions() {
+		auto& editor = workspace->Editor();
+		auto const body = editor.GetTextEditor()->GetDisplayFont();
+		Require(body.fontFamily == vl::WString(L"Arial") && body.size == 19 && editor.GetOriginalEditor()->GetDisplayFont().size == 19,
+				"The edit-box font options did not reach the body and the original text at the converted size");
+		aegisub::gacui::smoke::CaptureWindow(*window, "editbox-font.bmp");
+		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(9);
+		Require(editor.GetTextEditor()->GetDisplayFont().size == 12, "A changed edit-box font size did not apply live");
+		OPT_SET("Subtitle/Edit Box/Font Face")->SetString("");
+		Require(editor.GetTextEditor()->GetDisplayFont().fontFamily == GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily,
+				"Clearing the edit-box face did not fall back to the platform font");
+		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(10);
+		Pass("WorkspaceEditBoxFontFollowsOptions");
+	}
+
 	void MinimumWindowStatus() {
 		workspace->SetDisplayMode(true, true);
 		for (auto size : {Size(1280, 800), Size(1040, 740)}) {
@@ -1067,6 +1086,11 @@ class WorkspaceSmoke {
 		// Use a deterministic test viewport for raster and splitter assertions,
 		// independently of the main application's startup size.
 		window->SetClientSize(Size(1100, 1040));
+		// The edit-box font comes from the store, so the workspace is built with a
+		// distinctive face and size to check the point-to-pixel conversion, the
+		// control it lands on and the live update.
+		OPT_SET("Subtitle/Edit Box/Font Face")->SetString("Arial");
+		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(14);
 		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs,
 													  [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); });
 		io = std::make_unique<aegisub::gacui::smoke::OwnedKeyIo>(*window);
@@ -1077,6 +1101,7 @@ class WorkspaceSmoke {
 				IndependentNativeSplitters();
 				MinimumWindowStatus();
 				OpenCombinedDocuments();
+				EditBoxFontFollowsOptions();
 				AudioMountEvent();
 				DisplayModesPreserveWorkspace();
 				RejectQueuedOldOverlay();

@@ -462,6 +462,12 @@ character phase after a consumed key-down, so a command answering a text-produci
 to swallow that phase too; the flag that did this for Always chords now covers the body's
 Enter, and an unbound Enter still falls through to the newline it used to produce.
 
+The edit-box font options now reach the two controls wx applies them to: the body and the
+read-only original text. GacUI measures fonts in 96-dpi pixels while the option is a point
+size, so that conversion is fixed rather than dpi-dependent. An empty face has to fall back
+to the controller's default font rather than to `GetDisplayFont()`, because setting a font
+stops the control inheriting and the displayed font is then no longer the platform one.
+
 What the edit box still owes wx is the colour buttons' double-click pick-from-video
-gesture and its tooltip line, and the `Subtitle/Edit Box/Font Face` and `Font Size`
-settings, which neither the body nor the fields read.
+gesture and its tooltip line: the pick needs a frame readback and a cancellable session on
+the video display, which the host does not have yet.

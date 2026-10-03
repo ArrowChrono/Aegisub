@@ -359,6 +359,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	SetShowOriginal(show_initial);
 	LoadEditor();
 	RefreshState();
+	ApplyEditorFont();
+	if (config::opt)
+		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
 	// only, before text controls, so a physical gesture executes at most once.
 	keyboard = std::make_unique<KeyboardShortcuts>(window, [this](NativeWindowKeyInfo const& info) { return OnKey(info); });
@@ -374,6 +378,22 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   if (CommandsBlocked() || (popup && !IsFocusedComboPopup(this->window, popup)))
 				   args.handled = true;
 		   });
+}
+
+// wx applies the edit-box font to the body and to the read-only original-text control.
+void EditorWindow::ApplyEditorFont() {
+	// Setting a font stops the control inheriting, so clearing the face has to fall
+	// back to the controller's own default rather than to whatever was displayed last.
+	auto font = editor->GetDisplayFont();
+	if (auto const face = config::GetStringOptionOrDefault("Subtitle/Edit Box/Font Face", std::string{}); !face.empty())
+		font.fontFamily = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(face.data()), static_cast<vl::vint>(face.size())));
+	else
+		font.fontFamily = GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily;
+	// The option is a point size and GacUI measures fonts in 96-dpi pixels.
+	auto const points = config::GetIntOptionOrDefault("Subtitle/Edit Box/Font Size", 10);
+	font.size = std::max<vl::vint>(1, static_cast<vl::vint>((points * 96.0 / 72.0) + 0.5));
+	editor->SetFont(font);
+	original_editor->SetFont(font);
 }
 
 void EditorWindow::BuildMetadataControls() {
