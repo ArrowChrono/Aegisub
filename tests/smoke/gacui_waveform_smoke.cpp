@@ -1151,8 +1151,8 @@ void WaveformSmoke::DraftHistoryAndAudition() {
 	Require(!wave.Snapshot().dragging && editor.GetStartEditor()->GetText() == L"invalid timing draft" && editor.GetEndEditor()->GetText() == end_text && body->GetText() == L"new unsaved body" && document.Revision() == revision,
 			"Native capture loss changed an existing invalid editor draft or shared history");
 	native_mouse(WM_LBUTTONUP, 700, 0);
-	editor.GetStartEditor()->SetText(L"0:00:00.300");
-	editor.GetEndEditor()->SetText(L"0:00:00.700");
+	editor.GetStartEditor()->SetText(L"0:00:00.30");
+	editor.GetEndEditor()->SetText(L"0:00:00.70");
 	Require(wave.Snapshot().range == WaveformRange{300, 700}, "Typed valid timing did not update waveform markers");
 	editor.DiscardTiming();
 	Require(!editor.HasDraft() && wave.Snapshot().range == WaveformRange{250, 650} && document.Revision() == revision, "Discard did not restore committed waveform timing without new history");

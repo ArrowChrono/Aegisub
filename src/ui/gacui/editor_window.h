@@ -70,6 +70,7 @@ enum class EditorAction : std::uint8_t { Open,
 										 ColorSecondary,
 										 ColorOutline,
 										 ColorShadow,
+										 NextLine,
 										 Revert,
 										 Clear,
 										 ClearText,
@@ -121,7 +122,7 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 36> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
@@ -157,6 +158,9 @@ class EditorWindow {
 	SubtitleTextSelection before_selection;
 	bool updating_editor = false;
 	bool timing_draft = false;
+	// The milliseconds the time fields stand for, kept beside their text: a display
+	// mode that cannot name a stored value must not lose it.
+	std::optional<std::pair<std::int64_t, std::int64_t>> field_range;
 	std::map<int, std::pair<std::int64_t, std::int64_t>> audio_timing_drafts;
 	std::map<int, std::pair<std::int64_t, std::int64_t>> audio_drag_originals;
 	// The time fields and the grid's Start/End columns share one display mode.
@@ -248,6 +252,8 @@ class EditorWindow {
 	// writes whichever of the face and size tags actually changed.
 	void PickFont();
 	void ReloadBodyText();
+	// Every edit-box command returns the caret to the body, as wx's CallCommand does.
+	void FocusBody();
 	[[nodiscard]] static std::optional<int> ParseMetadataInteger(vl::WString const& text, int minimum, int maximum);
 	void MountWorkspaceControls(EditorMounts const& mounts);
 

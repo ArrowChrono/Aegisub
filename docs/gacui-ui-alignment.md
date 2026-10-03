@@ -407,9 +407,24 @@ and what wx's `Fit` plus parent relayout does. The UI-1 workspace capture assert
 three: the body keeps its share, the band returns to its exact previous height, and the
 grid is not left permanently shorter.
 
+A centisecond display cannot name a stored millisecond, and the host had been
+treating the field text as the value. That held while only exact milliseconds were
+shown and broke as soon as ASS mode arrived: a waveform drag lands on an arbitrary
+millisecond, the field then displayed the rounded value, and the next read of the
+fields appeared to be an unchanged or reversed range, so the gesture was rejected and
+the marker capture dropped. The time fields now carry the milliseconds they stand for
+beside their text, as wx's `TimeEdit` keeps its `agi::Time`, and a keystroke returns
+authority to the text. `SetAudioTimingDraft` and the commit path both read that value,
+which is why the audio suites are the ones that found it.
+
+The bar is otherwise complete: the create-and-advance button sits between the colours
+and the radios as in wx, every button command returns the caret to the body, and the
+Show Original switch is persisted through `Subtitle/Show Original` by a store-optional
+setter that leaves a host without an options store on its defaults.
+
 Still open from the same comparison, and not claimed as done: the four colour buttons
 are untinted letter badges where wx tints its glyph with the slot's effective colour,
-and the bar lacks wx's create-and-advance button between the colours and the radios.
+and every badge is text where wx shows its icons.
 
 Correction to an earlier note here: the vendored GacUI import is not header-only.
 `vendor/gacui/Import/GacUI.cpp` carries the amalgamated library source, and the public

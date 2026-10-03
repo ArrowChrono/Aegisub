@@ -203,6 +203,7 @@ try {
         'PASS EditorNumericFieldsStepWithArrowKeys',
         'PASS EditorDurationFieldMovesEachSelectedRowEnd',
         'PASS EditorShowOriginalRowEditsAndRestoresTheInitialText',
+        'PASS EditorNextLineButtonCommitsDraftAndAdvances',
         'PASS EditorColorButtonAppliesThroughThePicker',
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'

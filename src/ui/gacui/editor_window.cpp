@@ -276,6 +276,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("subtitle/save", GetButton(EditorAction::Save), [this] { Save(); });
 	BindCommand("subtitle/save/as", GetButton(EditorAction::SaveAs), [this] { Save(true); });
 	BindCommand("gacui/edit/apply", GetButton(EditorAction::Apply), [this] { ApplyText(); });
+	BindCommand("grid/line/next/create", GetButton(EditorAction::NextLine), [this] {
+		CommitTiming(true, false);
+		FocusBody();
+	});
 	BindCommand("gacui/edit/discard", GetButton(EditorAction::Discard), [this] { DiscardDraft(); });
 	BindCommand("edit/undo", GetButton(EditorAction::Undo), [this] { Undo(); });
 	BindCommand("edit/redo", GetButton(EditorAction::Redo), [this] { Redo(); });
@@ -292,7 +296,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("edit/color/secondary", GetButton(EditorAction::ColorSecondary), [this] { PickColor(ColorSlot::Secondary); });
 	BindCommand("edit/color/outline", GetButton(EditorAction::ColorOutline), [this] { PickColor(ColorSlot::Outline); });
 	BindCommand("edit/color/shadow", GetButton(EditorAction::ColorShadow), [this] { PickColor(ColorSlot::Shadow); });
-	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
+	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (!updating_editor)
+			field_range = std::nullopt;
+		UpdateDraft();
+	};
 	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
 	Listen(start_editor->TextChanged, changed);
 	Listen(end_editor->TextChanged, changed);
@@ -341,8 +349,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
-	// Deferred until every command is bound: the hidden row has to refresh state.
-	SetShowOriginal(false);
+	// Deferred until every command is bound: applying the switch refreshes state. wx
+	// persists it, so a session that left the original showing reopens that way.
+	auto const show_initial = config::GetBoolOptionOrDefault("Subtitle/Show Original", false);
+	show_original_check->SetSelected(show_initial);
+	SetShowOriginal(show_initial);
 	LoadEditor();
 	RefreshState();
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
@@ -418,7 +429,8 @@ void EditorWindow::BuildMetadataControls() {
 			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .caption = L"C1", .help = L"Set the primary fill color (\\c) at the cursor position"},
 			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .caption = L"C2", .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position"},
 			 StyleButtonSpec{.action = EditorAction::ColorOutline, .caption = L"C3", .help = L"Set the outline color (\\3c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorShadow, .caption = L"C4", .help = L"Set the shadow color (\\4c) at the cursor position"}}) {
+			 StyleButtonSpec{.action = EditorAction::ColorShadow, .caption = L"C4", .help = L"Set the shadow color (\\4c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::NextLine, .caption = L"\u21B5", .help = L"Move to the next subtitle line, creating a new one if needed"}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.caption);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
@@ -435,7 +447,7 @@ void EditorWindow::BuildMetadataControls() {
 	// controller is a separate object the framework expects to outlive the control,
 	// so the buttons do not toggle themselves and only the mode setter moves the
 	// selection; that also keeps a click on the selected radio from clearing it.
-	int mode_x = 354;
+	int mode_x = 392;
 	for (auto const& spec : std::array{
 			 std::pair{SubtitleTimeDisplayMode::Ass, std::pair{L"ASS", L"Display ASS storage timestamps (h:mm:ss.cs)"}},
 			 std::pair{SubtitleTimeDisplayMode::Exact, std::pair{L"Exact", L"Display exact timestamps (h:mm:ss.mmm)"}},
@@ -596,7 +608,12 @@ void EditorWindow::BuildOriginalControls() {
 
 	// The row starts hidden; the ctor applies that once the grid exists to refresh.
 	Listen(show_original_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-		RunAction([this] { SetShowOriginal(show_original_check->GetSelected()); });
+		RunAction([this] {
+			bool const show = show_original_check->GetSelected();
+			// The switch is a preference in wx, not just a view state.
+			config::SetBoolOptionOrDefault("Subtitle/Show Original", show);
+			SetShowOriginal(show);
+		});
 	});
 }
 
@@ -643,6 +660,7 @@ void EditorWindow::ApplyOriginalTextEdit(EditorAction action) {
 			return;
 		activity = L"Dialogue text updated from its original.";
 		RefreshRows(false);
+		FocusBody();
 	});
 }
 
@@ -733,6 +751,11 @@ void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
 	});
 }
 
+void EditorWindow::FocusBody() {
+	if (auto *focus = editor->GetFocusableComposition())
+		if (auto *host = focus->GetRelatedGraphicsHost())
+			host->SetFocus(focus);
+}
 
 void EditorWindow::ReloadBodyText() {
 	updating_editor = true;
@@ -752,9 +775,7 @@ void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
 		// user never typed. Reload it and return focus, as the wx edit box does
 		// after a button command runs.
 		ReloadBodyText();
-		if (auto *focus = editor->GetFocusableComposition())
-			if (auto *host = focus->GetRelatedGraphicsHost())
-				host->SetFocus(focus);
+		FocusBody();
 		activity = L"Style override updated.";
 		RefreshRows(false);
 		RefreshState();
@@ -779,9 +800,7 @@ void EditorWindow::PickColor(ColorSlot slot) {
 																	  if (!document.ApplyColorOverride(slot, *color))
 																		  return;
 																	  ReloadBodyText();
-																	  if (auto *focus = editor->GetFocusableComposition())
-																		  if (auto *host = focus->GetRelatedGraphicsHost())
-																			  host->SetFocus(focus);
+																	  FocusBody();
 																	  activity = L"Dialogue colour updated.";
 																	  RefreshRows(false);
 																	  RefreshState();
@@ -804,9 +823,7 @@ void EditorWindow::PickFont() {
 				if (!document.ApplyFontOverride(chosen->first, chosen->second))
 					return;
 				ReloadBodyText();
-				if (auto *focus = editor->GetFocusableComposition())
-					if (auto *host = focus->GetRelatedGraphicsHost())
-						host->SetFocus(focus);
+				FocusBody();
 				activity = L"Dialogue font updated.";
 				RefreshRows(false);
 				RefreshState();
@@ -909,7 +926,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	add_flow_item(margin_editors[2]);
 	for (auto action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout,
 						EditorAction::Font, EditorAction::ColorPrimary, EditorAction::ColorSecondary,
-						EditorAction::ColorOutline, EditorAction::ColorShadow})
+						EditorAction::ColorOutline, EditorAction::ColorShadow, EditorAction::NextLine})
 		add_flow_item(GetButton(action));
 	for (auto *button : mode_buttons)
 		add_flow_item(button);
@@ -957,6 +974,7 @@ void EditorWindow::RefreshState() {
 	GetButton(EditorAction::New)->SetEnabled(!loading);
 	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
 	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
+	GetButton(EditorAction::NextLine)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
 	GetButton(EditorAction::Delete)->SetEnabled(!loading && !invalid_timing && !document.SelectedRows().empty());
 	// A toggle rewrites the body text, so it needs an active row, a selected set
 	// to write, and a control whose text the document already mirrors. Staged
@@ -1113,6 +1131,7 @@ void EditorWindow::LoadEditor() {
 }
 
 void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
+	field_range = range;
 	start_editor->LoadTextAndClearUndoRedo(range ? FormatTimingValue(range->first, false) : vl::WString{});
 	end_editor->LoadTextAndClearUndoRedo(range ? FormatTimingValue(range->second, true) : vl::WString{});
 	duration_editor->LoadTextAndClearUndoRedo(range ? FormatDurationValue(range->first, range->second) : vl::WString{});
@@ -1332,8 +1351,12 @@ bool EditorWindow::ApplyDraft(bool coalesce) {
 	auto const selection = CaptureTextSelection();
 	document.SetTextSelection(selection);
 	bool changed;
-	if (audio_timing_drafts.empty())
-		changed = document.ApplyTiming(ParseTimingValue(start_editor->GetText(), false), ParseTimingValue(end_editor->GetText(), true));
+	if (audio_timing_drafts.empty()) {
+		auto const range = GetTimingRange();
+		if (!range)
+			throw agi::InvalidInputException("Commit needs a valid and ordered timing draft");
+		changed = document.ApplyTiming(range->first, range->second);
+	}
 	else {
 		std::vector<SubtitleTimingEdit> edits;
 		edits.reserve(audio_timing_drafts.size());
@@ -1538,8 +1561,11 @@ std::optional<std::pair<std::int64_t, std::int64_t>> EditorWindow::GetTimingRang
 	// A staged waveform range is exact milliseconds while the fields only hold the
 	// display mode's rounding of them, so the staged value wins for as long as it
 	// stands. Editing a field clears the staged ranges before this can disagree.
-	if (auto const staged = audio_timing_drafts.find(document.ActiveRow()); staged != audio_timing_drafts.end())
-		return staged->second;
+	// The fields hold the exact milliseconds they were last loaded with, so a display
+	// that cannot name them (centiseconds, or a frame boundary) does not round the
+	// staged value away. A keystroke clears it and puts the text back in charge.
+	if (field_range && field_range->first <= field_range->second)
+		return field_range;
 	try {
 		auto first = ParseTimingValue(start_editor->GetText(), false);
 		auto last = ParseTimingValue(end_editor->GetText(), true);

@@ -1289,6 +1289,35 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorDurationFieldMovesEachSelectedRowEnd");
 	}
 
+	// The create-and-advance button is the one gesture that commits the staged times,
+	// moves the selection past the end of the file and hands the caret back to the
+	// body, so it is checked as a whole rather than through its parts.
+	void EditorNextLineButtonCommitsDraftAndAdvances() {
+		Open("style-toggle.ass");
+		PumpCompletion();
+		auto *button = editor->GetButton(EditorAction::NextLine);
+		Require(button && button->GetEnabled(), "The create-and-advance button was unusable for an active row");
+		// Work the last row so advancing from it has to create one.
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.itemIndex = 2;
+		click.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		auto *start = editor->GetStartEditor();
+		start->SetText(L"0:00:06.00");
+		Require(editor->HasDraft() && ui_document.ActiveLine()->Start.GetMillisecond() == 7000,
+				"The staged start reached the document before the button was used");
+
+		GuiEventArgs event(button->GetBoundsComposition());
+		button->Clicked.Execute(event);
+		Require(ui_document.IsModified() && ui_document.RowCount() == 4 && ui_document.ActiveRow() == 3 &&
+					ui_document.TimingRange(2) == std::optional{std::pair{std::int64_t{6000}, std::int64_t{8000}}} &&
+					editor->GetTimingRange() == std::pair{std::int64_t{8000}, std::int64_t{11000}} &&
+					window->GetGraphicsHost()->GetFocusedComposition() == editor->GetTextEditor()->GetFocusableComposition(),
+				"The create-and-advance button did not commit, append, stage the default range and refocus");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorNextLineButtonCommitsDraftAndAdvances");
+	}
+
 	// The colour buttons write through the shared colour path, so the seed, the
 	// alpha that appears only when it changes, and the caret that parks past the
 	// written tag all follow the same rules the wx commands use.
@@ -1386,6 +1415,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorNumericFieldsStepWithArrowKeys();
 				EditorDurationFieldMovesEachSelectedRowEnd();
 				EditorShowOriginalRowEditsAndRestoresTheInitialText();
+				EditorNextLineButtonCommitsDraftAndAdvances();
 				EditorColorButtonAppliesThroughThePicker();
 				if (picker_pending)
 					return;

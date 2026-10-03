@@ -79,6 +79,18 @@ namespace config {
 	inline std::string GetStringOptionOrDefault(std::string const& name, std::string default_value) {
 		return GetStringOptionOrDefault(name.c_str(), std::move(default_value));
 	}
+
+	// Mirrors the safe getters on the write side: a host that runs without an
+	// options store keeps its defaults instead of faulting on OPT_SET.
+	inline void SetBoolOptionOrDefault(char const *name, bool value) {
+		if (!opt)
+			return;
+		try {
+			opt->Get(name)->SetBool(value);
+		}
+		catch (...) {
+		}
+	}
 }
 
 /// Macro to get OptionValue object

@@ -1010,24 +1010,26 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	// Revealing the original text must give it a share of the pane below the body
 	// rather than let it overlap, and hiding it again must restore the geometry.
 	window->SetClientSize(Size(1280, 800));
+	// A nested flow re-wraps on a later pass than the resize that triggered it, so read
+	// the baseline only once the layout has settled.
+	window->ForceCalculateSizeImmediately();
+	window->ForceCalculateSizeImmediately();
 	auto const pane_height = [&] { return layout->GetEditorMount()->GetBoundsComposition()->GetGlobalBounds().Height(); };
-	auto const body_height = [&] { return Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds().Height(); };
-	auto const hidden = Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds();
+	auto const body_bounds = [&] { return Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds(); };
+	auto const hidden = body_bounds();
 	auto const band = pane_height();
 	Editor().GetShowOriginalCheck()->SetSelected(true);
 	window->ForceCalculateSizeImmediately();
-	auto const body_bounds = Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds();
 	auto const shown = Editor().GetOriginalEditor()->GetBoundsComposition()->GetGlobalBounds();
-	Require(shown.Height() > 0 && shown.y1 >= body_bounds.y2 && body_bounds.Height() < hidden.Height(),
-			"The revealed original editor did not take its own row below the body");
-	// The extra rows cannot fit in the pane's standing minimum: the band has to grow
-	// for as long as they are shown, or the body collapses below its own floor.
-	Require(pane_height() > band && body_height() * 2 > hidden.Height(),
+	Require(shown.Height() > 0 && shown.y1 >= body_bounds().y2, "The revealed original editor did not take its own row below the body");
+	// The extra rows cannot fit in the pane's standing minimum, so the band grows to
+	// hold them and the body keeps its height instead of collapsing to its floor.
+	Require(pane_height() > band && body_bounds().Height() * 2 > hidden.Height(),
 			"Showing the original row squeezed the body instead of growing the editor pane");
 	smoke::CaptureWindow(*window, "ui1-show-original.bmp");
 	Editor().GetShowOriginalCheck()->SetSelected(false);
 	window->ForceCalculateSizeImmediately();
-	auto const restored = Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds();
+	auto const restored = body_bounds();
 	Require(restored.x1 == hidden.x1 && restored.y1 == hidden.y1 && restored.x2 == hidden.x2 && restored.y2 == hidden.y2 && pane_height() == band,
 			"Hiding the original editor did not restore the body's geometry and the band height");
 	Require(State() == stable, "Toggling the original text row modified dialogue, selection, timing or history");
