@@ -204,6 +204,7 @@ try {
         'PASS EditorDurationFieldMovesEachSelectedRowEnd',
         'PASS EditorShowOriginalRowEditsAndRestoresTheInitialText',
         'PASS EditorNextLineButtonCommitsDraftAndAdvances',
+        'PASS EditorEnterInBodyCreatesAndAdvances',
         'PASS EditorColorButtonAppliesThroughThePicker',
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'

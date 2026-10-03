@@ -44,6 +44,12 @@ enum class KeyboardFocus { Other,
 [[nodiscard]] KeyboardFocus GetKeyboardFocus(vl::presentation::controls::GuiWindow& window,
 											 vl::presentation::controls::GuiControl const *grid);
 
+// The dialogue body is the one text editor whose Enter belongs to a command
+// rather than to the control itself, so its caller names it instead of every
+// multiline editor being assumed to be it.
+[[nodiscard]] bool IsBodyEditorFocused(vl::presentation::controls::GuiWindow& window,
+									   vl::presentation::controls::GuiControl const *body);
+
 // Empty means the native key has no supported stored chord representation.
 // Pinned GacUI does not retain scan/extended bits, so Enter cannot distinguish
 // keypad Enter and navigation cannot distinguish NumLock-off keypad keys.

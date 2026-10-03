@@ -447,8 +447,21 @@ retires the earlier claim that wx tints its colour buttons: `MakeColorButton` se
 command's icon bundle once and never touches it again, so the four `AB` glyphs keep their
 fixed red marks and the letter badges, not their colour, were the deviation.
 
-What the edit box still owes wx is not the icons: the colour buttons answer only a single
-click, so the double-click pick-from-video gesture and its tooltip line have no host
-equivalent, the body and fields ignore `Subtitle/Edit Box/Font Face` and `Font Size`, and
-create-and-advance has no Enter or KP_Enter binding in the subtitle-edit-box hotkey
-context.
+Giving the same bridge to the command bar under the menu is not the remaining icon work it
+appears to be: that bar holds a host-chosen set of commands, while wx's `main` toolbar
+(`src/libresrc/default_toolbar.json`) is a different inventory whose commands the host does
+not all implement. The icons there follow the toolbar inventory, not the other way round.
+
+The edit box now answers Enter the way wx does. `PreserveTextInput` had been keeping every
+unmodified Return away from the hotkey table so a text control could take its own key,
+which is right for the single-line fields — each commits its staged value on Enter — but it
+also left the body's Enter as a plain newline. wx binds that key to create-and-advance and
+its users type `\N` for a line break, so the exception is drawn by control rather than by
+key: only the dialogue body lets Return reach the table. GacUI also dispatches the
+character phase after a consumed key-down, so a command answering a text-producing key has
+to swallow that phase too; the flag that did this for Always chords now covers the body's
+Enter, and an unbound Enter still falls through to the newline it used to produce.
+
+What the edit box still owes wx is the colour buttons' double-click pick-from-video
+gesture and its tooltip line, and the `Subtitle/Edit Box/Font Face` and `Font Size`
+settings, which neither the body nor the fields read.

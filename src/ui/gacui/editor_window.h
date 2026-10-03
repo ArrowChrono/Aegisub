@@ -185,7 +185,7 @@ class EditorWindow {
 	bool show_original = false;
 	bool refreshing_rows = false;
 	bool cancel_requested = false;
-	bool suppress_always_char = false;
+	bool suppress_command_char = false;
 	vl::WString activity;
 
 	template <typename Event, typename Callback>

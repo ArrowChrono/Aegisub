@@ -169,6 +169,14 @@ KeyboardFocus GetKeyboardFocus(GuiWindow& window, GuiControl const *grid) {
 	return in_grid ? KeyboardFocus::Grid : KeyboardFocus::Other;
 }
 
+bool IsBodyEditorFocused(GuiWindow& window, GuiControl const *body) {
+	auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
+	for (auto *control = focused ? focused->GetRelatedControl() : nullptr; control; control = control->GetParent())
+		if (control == body)
+			return true;
+	return false;
+}
+
 std::string KeyChord(NativeWindowKeyInfo const& info) {
 	if (info.osSuper)
 		return {};

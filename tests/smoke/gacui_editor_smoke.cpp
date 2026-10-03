@@ -1318,6 +1318,42 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorNextLineButtonCommitsDraftAndAdvances");
 	}
 
+	// wx hands Enter in the dialogue body to create-and-advance and leaves the
+	// line break to a typed \N, so the key has to reach the hotkey table while
+	// every single-line field keeps its own Enter commit.
+	void EditorEnterInBodyCreatesAndAdvances() {
+		Open("style-toggle.ass");
+		PumpCompletion();
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.itemIndex = 0;
+		click.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		auto *body = editor->GetTextEditor();
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the body for native Enter");
+		auto const text = ui_document.ActiveText();
+		auto const range = ui_document.TimingRange(0).value();
+		editor->GetStartEditor()->SetText(L"0:00:02.00");
+		Require(editor->HasDraft(), "The staged start did not become a timing draft");
+
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(L"!KeyPress:Enter");
+		Require(!editor->HasDraft() && ui_document.ActiveRow() == 1 && ui_document.RowCount() == 3,
+				"Enter in the body did not commit the staged timing and advance");
+		Require(ui_document.QueryRows(0, 1).rows.front().text == text, "Enter in the body still inserted a line break into the row's text");
+		Require(ui_document.TimingRange(0) == std::optional{std::pair{std::int64_t{2000}, range.second}},
+				"Enter in the body did not commit the staged start, or moved the end it should have left alone");
+		Require(FromGac(body->GetText()) == ui_document.ActiveText(), "Enter in the body left the editor showing the previous row");
+		// The time fields are single-line editors, so their Enter stays local: it
+		// commits the staged range and must not move the selection.
+		editor->GetStartEditor()->SetText(L"0:00:03.00");
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot focus a time field for native Enter");
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		io.Run(L"!KeyPress:Enter");
+		Require(!editor->HasDraft() && ui_document.ActiveRow() == 1 && ui_document.TimingRange(1)->first == 3000,
+				"Enter in a time field stopped committing only its own staged timing");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorEnterInBodyCreatesAndAdvances");
+	}
+
 	// The colour buttons write through the shared colour path, so the seed, the
 	// alpha that appears only when it changes, and the caret that parks past the
 	// written tag all follow the same rules the wx commands use.
@@ -1401,7 +1437,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 																	}
 																	catch (std::exception const& exception) {
 																		errors.emplace_back(exception.what());
-																	} }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
+																	} }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				EditorRefreshesRealizedCells();
@@ -1416,6 +1452,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorDurationFieldMovesEachSelectedRowEnd();
 				EditorShowOriginalRowEditsAndRestoresTheInitialText();
 				EditorNextLineButtonCommitsDraftAndAdvances();
+				EditorEnterInBodyCreatesAndAdvances();
 				EditorColorButtonAppliesThroughThePicker();
 				if (picker_pending)
 					return;

@@ -367,8 +367,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   // Native menus are non-activating. Their character phase must not
 			   // leak into the text control that retained the owner's focus.
 			   auto *popup = GetOwnedPopup(this->window);
-			   if (suppress_always_char) {
-				   suppress_always_char = false;
+			   if (suppress_command_char) {
+				   suppress_command_char = false;
 				   args.handled = true;
 			   }
 			   if (CommandsBlocked() || (popup && !IsFocusedComboPopup(this->window, popup)))
@@ -1933,7 +1933,7 @@ void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context
 }
 
 bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
-	suppress_always_char = false;
+	suppress_command_char = false;
 	if (CommandsBlocked())
 		return true;
 	if (auto *popup = GetOwnedPopup(window)) {
@@ -1957,7 +1957,13 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	auto command = always ? hotkeys->ScanExact("Always", chord) : std::string{};
 	bool const explicit_always = !command.empty();
 	auto const focus = GetKeyboardFocus(window, grid);
-	if (!explicit_always && focus == KeyboardFocus::Text && PreserveTextInput(info))
+	// wx gives the body's Enter to create-and-advance and leaves a line break to a
+	// typed \N, so that one key in that one editor has to reach the table. Every
+	// single-line field keeps its own Enter, and an unbound Enter still falls
+	// through to the native newline.
+	bool const body_return = info.code == VKEY::KEY_RETURN && !info.ctrl && !info.alt && !info.shift && !info.osSuper &&
+							 IsBodyEditorFocused(window, editor);
+	if (!explicit_always && !body_return && focus == KeyboardFocus::Text && PreserveTextInput(info))
 		return false;
 	std::string context = focus == KeyboardFocus::Text ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
 																											: "Default";
@@ -1981,10 +1987,12 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		handled = true;
 	else
 		handled = ExecuteCommand(command);
-	// GacUI dispatches native Char independently of the consumed KeyDown.
-	// Suppress only the printable phase of a recognized Always command.
-	suppress_always_char = handled && explicit_always && !info.ctrl && !info.alt &&
-						   (chord.size() == 1 || chord == "Space" || chord.starts_with("KP_"));
+	// GacUI dispatches native Char independently of the consumed KeyDown, so a
+	// command that answers a key the text control would have taken as text has to
+	// swallow the character phase too. Only Always chords and the body's Enter are
+	// recognized here: an ordinary text key stays with the control.
+	suppress_command_char = handled && !info.ctrl && !info.alt &&
+							((explicit_always && (chord.size() == 1 || chord == "Space" || chord.starts_with("KP_"))) || body_return);
 	return handled;
 }
 }
