@@ -650,6 +650,22 @@ add_custom_target(aegisub_generated_resources
         "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.h"
 )
 
+# The resource pack turns every bitmap into a byte array in one large
+# translation unit. Both hosts show those bitmaps and neither owns them, so
+# keep the array out of their source lists: a static library compiles it once
+# however many executables link it.
+add_library(aegisub_bitmaps STATIC
+    "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.cpp"
+)
+add_dependencies(aegisub_bitmaps aegisub_generated_resources)
+target_compile_features(aegisub_bitmaps PUBLIC cxx_std_20)
+target_include_directories(aegisub_bitmaps PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
+set_target_properties(aegisub_bitmaps PROPERTIES
+    CXX_CLANG_TIDY ""
+    CXX_EXTENSIONS OFF
+    UNITY_BUILD OFF
+)
+
 add_subdirectory("vendor/csri")
 target_sources(csri PRIVATE src/csri_native_library_bridge.cpp)
 target_include_directories(csri PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/libaegisub/include")
@@ -1295,7 +1311,6 @@ add_executable(Aegisub WIN32
     src/command/tool.cpp
     src/command/video.cpp
     src/command/vis_tool.cpp
-    "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.cpp"
     src/libresrc/libresrc.cpp
     src/dialog_about.cpp
     src/dialog_align.cpp
@@ -1515,7 +1530,7 @@ if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
 endif()
 # aegisub_core carries the framework-agnostic core (PUBLIC libaegisub + boost/...).
 # libass is runtime-loaded (headers via BUILD_INTERFACE only); see aegisub_stage_libass_runtime.
-target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_features luajit CLI11::CLI11)
+target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_bitmaps aegisub_features luajit CLI11::CLI11)
 if(WITH_DISCORD_PRESENCE)
     add_library(aegisub_discord_presence STATIC
         src/discord_presence_model.cpp

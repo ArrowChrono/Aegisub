@@ -10,6 +10,7 @@ add_library(aegisub_gacui_host STATIC
     color_picker_dialog.cpp
     font_picker_dialog.cpp
     keyboard_shortcuts.cpp
+    native_bitmaps.cpp
     progress_dialog.cpp
     font_check.cpp
     video_session.cpp
@@ -24,7 +25,7 @@ target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)
 target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_host PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_app_runtime aegisub_gacui_runtime)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_content)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_content aegisub_bitmaps)
 if(TARGET aegisub_audio_xaudio2)
     target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_xaudio2)
 endif()

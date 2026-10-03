@@ -422,17 +422,33 @@ and the radios as in wx, every button command returns the caret to the body, and
 Show Original switch is persisted through `Subtitle/Show Original` by a store-optional
 setter that leaves a host without an options store on its defaults.
 
-Still open from the same comparison, and not claimed as done: the four colour buttons
-are untinted letter badges where wx tints its glyph with the slot's effective colour,
-and every badge is text where wx shows its icons.
+The bar now shows wx's own bitmaps instead of letter badges. `src/bitmaps/manifest.respack`
+already compiles every PNG into a byte array, but only the wx executable listed that
+translation unit, so it moved to a shared `aegisub_bitmaps` library that both hosts link.
+An icon reaches a themed `GuiButton` the way GacUI's own templates do it: a
+`GuiImageFrameElement` owned by a child `GuiBoundsComposition` that is inset within the
+control's bounds composition. The plain button template has no image property — only the
+toolstrip one does — and the element is what the Windows Direct2D resource manager
+registers, so it renders in a local window; the same class name under
+`elements_remoteprotocol` serves remote hosts and is not the path taken here.
 
-Correction to an earlier note here: the vendored GacUI import is not header-only.
-`vendor/gacui/Import/GacUI.cpp` carries the amalgamated library source, and the public
-header declares `INativeImageService::CreateImageFromMemory(void*, vint)`. Decoding the
-project's own `src/bitmaps/button/*.png` into a `GuiImageData` is therefore reachable,
-so the letter badges are a decision to revisit rather than a hard blocker. What remains
-unproven is where an image attaches to a themed `GuiButton`: the toolstrip button
-template carries a `Ptr<GuiImageData> Image` property and the plain button template does
-not, so the icon path needs either a child `GuiImageDisplay` per button or a
-template-level image element, verified against the render target before it is committed
-to. The same source tree should settle the tinted-glyph question the same way.
+Two details are easy to get wrong. `SetStretch(true)` is required, because with stretch
+off the element's minimum size becomes the frame's pixel size and GacUI reads that as
+*logical* units: the 32-pixel frame chosen for a 120-dpi screen would have widened a
+28-pixel button to 32 logical, or 40 device, pixels. And the grayed look comes from
+`GuiImageFrameElement::SetEnabled(false)`, which makes the render target build a
+desaturated copy, so the element follows `GuiControl::VisuallyEnabledChanged` rather than
+`EnabledChanged` — the latter misses an ancestor disabling the control.
+
+The icon for a button is the icon of the command it invokes, which the paired capture
+caught: `grid/line/next/create` carries `button_audio_commit`, the green tick, while
+`button_next` belongs to `time/next` and is a fast-forward glyph. The same comparison
+retires the earlier claim that wx tints its colour buttons: `MakeColorButton` sets the
+command's icon bundle once and never touches it again, so the four `AB` glyphs keep their
+fixed red marks and the letter badges, not their colour, were the deviation.
+
+What the edit box still owes wx is not the icons: the colour buttons answer only a single
+click, so the double-click pick-from-video gesture and its tooltip line have no host
+equivalent, the body and fields ignore `Subtitle/Edit Box/Font Face` and `Font Size`, and
+create-and-advance has no Enter or KP_Enter binding in the subtitle-edit-box hotkey
+context.

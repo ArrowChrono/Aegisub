@@ -2,6 +2,9 @@
 
 #include "color_picker_dialog.h"
 #include "font_picker_dialog.h"
+#include "native_bitmaps.h"
+
+#include "libresrc/bitmap.h"
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
@@ -416,28 +419,28 @@ void EditorWindow::BuildMetadataControls() {
 	// their own below them, in the same order and with the same help texts.
 	struct StyleButtonSpec {
 		EditorAction action;
-		wchar_t const *caption;
+		NativeBitmapFrames icon;
 		wchar_t const *help;
 	};
 	int style_x = 12;
 	for (auto const& spec : std::array{
-			 StyleButtonSpec{.action = EditorAction::Bold, .caption = L"B", .help = L"Toggle bold (\\b) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Italic, .caption = L"I", .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Underline, .caption = L"U", .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Strikeout, .caption = L"S", .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Font, .caption = L"\u0192n", .help = L"Select a font face and size"},
-			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .caption = L"C1", .help = L"Set the primary fill color (\\c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .caption = L"C2", .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorOutline, .caption = L"C3", .help = L"Set the outline color (\\3c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorShadow, .caption = L"C4", .help = L"Set the shadow color (\\4c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::NextLine, .caption = L"\u21B5", .help = L"Move to the next subtitle line, creating a new one if needed"}}) {
+			 StyleButtonSpec{.action = EditorAction::Bold, .icon = AEGISUB_NATIVE_BITMAP(button_bold), .help = L"Toggle bold (\\b) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Italic, .icon = AEGISUB_NATIVE_BITMAP(button_italics), .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Underline, .icon = AEGISUB_NATIVE_BITMAP(button_underline), .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Strikeout, .icon = AEGISUB_NATIVE_BITMAP(button_strikeout), .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"},
+			 StyleButtonSpec{.action = EditorAction::Font, .icon = AEGISUB_NATIVE_BITMAP(button_fontname), .help = L"Select a font face and size"},
+			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .icon = AEGISUB_NATIVE_BITMAP(button_color_one), .help = L"Set the primary fill color (\\c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .icon = AEGISUB_NATIVE_BITMAP(button_color_two), .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = L"Set the outline color (\\3c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = L"Set the shadow color (\\4c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::NextLine, .icon = AEGISUB_NATIVE_BITMAP(button_audio_commit), .help = L"Move to the next subtitle line, creating a new one if needed"}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(spec.caption);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
 		help->SetText(spec.help);
 		button->SetTooltipControl(help);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
 		button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
+		SetControlBitmap(*button, spec.icon, 2);
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 		style_x += 38;
