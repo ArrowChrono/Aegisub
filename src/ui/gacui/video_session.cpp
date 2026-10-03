@@ -529,6 +529,20 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
+	std::optional<SourceFrameGeometry> FrameGeometry() const {
+		if (!provider || shut_down)
+			return std::nullopt;
+		return provider->GetFrameGeometry();
+	}
+
+	// The time comes from the session's own timecodes so the frame and time
+	// handed to the provider cannot disagree with what is on screen.
+	std::shared_ptr<VideoFrame> RawFrame(int frame) {
+		if (!provider || shut_down || frame < 0)
+			return nullptr;
+		return provider->GetFrameBgra(frame, snapshot.summary.timecodes.TimeAtFrame(frame), true);
+	}
+
 	bool QueuePlaybackFrame() {
 		if (!provider || shut_down || snapshot.subtitles_pending || snapshot.desired_playback_frame < 0 || snapshot.playback_request_pending)
 			return false;
@@ -662,4 +676,15 @@ VideoSessionSnapshot const& VideoSession::Snapshot() const {
 	return impl->snapshot;
 }
 
+std::optional<SourceFrameGeometry> VideoSession::FrameGeometry() const {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->FrameGeometry();
+}
+
+std::shared_ptr<VideoFrame> VideoSession::RawFrame(int frame) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->RawFrame(frame);
+}
 }

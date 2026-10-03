@@ -101,6 +101,13 @@ class VideoSession {
 	// a decoder that cannot interrupt an in-flight native call may delay the join.
 	void Shutdown();
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
+	// Sampling a colour out of the video needs the geometry that maps a displayed
+	// point onto storage pixels, and the unsubtitled frame the provider decoded so
+	// a pick never reads a baked-in subtitle. Both block on the provider's worker
+	// and belong on the UI thread, which is where a pick completes. The frame time
+	// is taken from the session's own timecodes.
+	[[nodiscard]] std::optional<SourceFrameGeometry> FrameGeometry() const;
+	[[nodiscard]] std::shared_ptr<VideoFrame> RawFrame(int frame);
 };
 
 }

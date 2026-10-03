@@ -367,6 +367,7 @@ try {
         'PASS TimingControlsTimeByFrameAndFallBackWithoutMedia',
         'STATUS passed'
     ) } elseif ($Suite -eq 'video-session') { @(
+        'PASS VideoSessionRawFramesFeedColorPicking',
         'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',
         'PASS VideoSessionSelectsFFmpegSourceAndSeeksRealAviContainer',
         'PASS VideoSessionSelectsLsmasNativeAndSeeksRealAviContainer',

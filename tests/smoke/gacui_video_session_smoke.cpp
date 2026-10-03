@@ -310,19 +310,24 @@ void WriteFixtures() {
 	Require(static_cast<bool>(out), "Could not write the generated AVI fixture");
 }
 
-void RequirePixels(VideoRenderPacket const& packet, std::array<int, 3> expected) {
-	auto frame = packet.DisplayFrame();
-	Require(frame && frame->width == 8 && frame->height == 4 && frame->pitch >= 32,
-			"The delivered frame lost its storage or dimensions");
-	for (std::size_t y = 0; y < frame->height; ++y) {
-		for (std::size_t x = 0; x < frame->width; ++x) {
+void RequireFramePixels(VideoFrame const& frame, std::array<int, 3> expected) {
+	Require(frame.width == 8 && frame.height == 4 && frame.pitch >= 32,
+			"The decoded frame lost its storage or dimensions");
+	for (std::size_t y = 0; y < frame.height; ++y) {
+		for (std::size_t x = 0; x < frame.width; ++x) {
 			for (std::size_t channel = 0; channel < expected.size(); ++channel) {
-				auto actual = frame->data[y * frame->pitch + x * 4 + channel];
+				auto actual = frame.data[y * frame.pitch + x * 4 + channel];
 				Require(std::abs(static_cast<int>(actual) - expected[channel]) <= 1,
 						"The decoded fixture frame has unexpected BGR pixels");
 			}
 		}
 	}
+}
+
+void RequirePixels(VideoRenderPacket const& packet, std::array<int, 3> expected) {
+	auto frame = packet.DisplayFrame();
+	Require(frame != nullptr, "The delivered packet carried no display frame");
+	RequireFramePixels(*frame, expected);
 }
 
 class SessionSmoke {
@@ -340,6 +345,29 @@ class SessionSmoke {
 		auto const& state = session.Snapshot();
 		Require(state.loaded && state.path == path && state.last_open.opened && state.displayed_frame == 0,
 				"Opening did not install the requested video and its first frame: " + state.last_open.error);
+	}
+
+	// Sampling a colour out of the video reads the frame the provider decoded, not
+	// the one the surface holds, so the session has to hand out storage geometry
+	// and an on-demand raw BGRA frame for any frame number.
+	void RawFramesFeedColorPicking() {
+		WriteFixtures();
+		Observer observer;
+		VideoSession session(observer.Callbacks());
+		Require(!session.FrameGeometry() && !session.RawFrame(0),
+				"A session with no video invented storage geometry or a frame");
+		session.Open("session.y4m", "y4m");
+		WaitOpened(session, "session.y4m");
+		auto const geometry = session.FrameGeometry();
+		Require(geometry && geometry->storage_width == 8 && geometry->storage_height == 4,
+				"The provider's storage geometry did not reach the session");
+		auto const raw = session.RawFrame(1);
+		Require(raw && session.Snapshot().displayed_frame == 0,
+				"A raw frame request did not answer while a different frame was displayed");
+		RequireFramePixels(*raw, {255, 255, 255});
+		RequireFramePixels(*session.RawFrame(0), {0, 0, 0});
+		Require(!session.RawFrame(-1), "A negative frame number produced a frame");
+		Pass("VideoSessionRawFramesFeedColorPicking");
 	}
 
 	void RealFactoryFormats() {
@@ -808,6 +836,7 @@ class SessionSmoke {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the isolated video-session runtime: " + error);
+		RawFramesFeedColorPicking();
 		RealFactoryFormats();
 		ProgressCancellationAndFailure();
 		SupersedingOpenAndQueuedCancellation();
