@@ -32,6 +32,8 @@ class SubtitleGrid;
 class SubtitleLoader;
 class RowClipboard;
 class PasteOverDialog;
+
+class ColorPickerDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -60,7 +62,11 @@ enum class EditorAction : std::uint8_t { Open,
 										 Bold,
 										 Italic,
 										 Underline,
-										 Strikeout };
+										 Strikeout,
+										 ColorPrimary,
+										 ColorSecondary,
+										 ColorOutline,
+										 ColorShadow };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -108,8 +114,10 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 27> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 31> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
+
+	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
@@ -181,6 +189,10 @@ class EditorWindow {
 	// control is reloaded afterwards: the document, not the control, produced the
 	// new text.
 	void ToggleStyleOverride(StyleOverride style_override);
+
+	// Opens the colour entry with the value in effect at the caret, then writes it
+	// through the shared colour path when a colour is accepted.
+	void PickColor(ColorSlot slot);
 	void ReloadBodyText();
 	[[nodiscard]] static std::optional<int> ParseMetadataInteger(vl::WString const& text, int minimum, int maximum);
 	void MountWorkspaceControls(EditorMounts const& mounts,
@@ -255,6 +267,7 @@ class EditorWindow {
 	[[nodiscard]] std::shared_ptr<agi::hotkey::Hotkey> GetHotkeys() const { return hotkeys; }
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
+	[[nodiscard]] ColorPickerDialog *GetColorPickerDialog() const { return color_picker_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetStatusLabel() const { return status; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetSummaryLabel() const { return summary; }

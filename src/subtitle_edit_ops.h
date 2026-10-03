@@ -396,4 +396,44 @@ int ToggleStyleTag(
 	int raw_sel_end,
 	int norm_sel_start,
 	int norm_sel_end);
+
+/// Which colour a colour-editing entry point manipulates: the ASS style field
+/// holding the default, and the override tags carrying it (colour, alternate
+/// spelling, alpha).
+struct ColorEditTarget {
+	agi::Color AssStyle::*field;
+	std::string tag;
+	std::string alt;
+	std::string alpha;
+};
+
+/// The colour in effect at `blockn`, including its alpha: the tag's value when one
+/// is found before any `\\r` reset, otherwise the base style's field. Colour and
+/// alpha are read apart because ParseOverrideColor assigns all four bytes, so a
+/// colour tag would clobber the alpha the same block carries.
+agi::Color ReadEffectiveColor(
+	const ParsedLine& parsed,
+	int blockn,
+	const ColorEditTarget& target,
+	AssStyle const& event_style,
+	ResetStyleResolver const& resolve_reset);
+
+/// The result of writing a colour at the caret: the byte shift the line grew by,
+/// and the block the colour landed in so the caller can find the tag in the final
+/// text without re-resolving a now-stale caret.
+struct ColorTagWrite {
+	int shift = 0;
+	int written_block = -1;
+};
+
+/// Write `target`'s colour at the caret, followed by its alpha only when that
+/// changes. Alpha goes last because the colour write replaces the parameter the
+/// alpha read would otherwise share.
+ColorTagWrite ApplyColorTag(
+	ParsedLine& parsed,
+	const ColorEditTarget& target,
+	agi::Color applied,
+	agi::Color previous,
+	int norm_sel_start,
+	int raw_sel_start);
 }

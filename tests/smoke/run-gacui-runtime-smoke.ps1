@@ -184,6 +184,7 @@ try {
         'PASS ModelSaveRejectsExternalChangesWithoutLosingEdits',
         'PASS ModelNormalizesLineBreaksWithoutEditingEmptyDocuments',
         'PASS ModelSsaRequiresExplicitAssSaveAs',
+        'PASS ModelColorOverrideWritesColorAlphaAndCaret',
         'PASS EditorApplyRefreshesRealizedCellsWithoutJumpingViewport',
         'PASS EditorControlsApplyUndoRedoSaveFullUnicodeText',
         'PASS EditorMultilineShortcutsRestoreReverseUtf16Bookmark',
@@ -199,6 +200,7 @@ try {
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
+        'PASS EditorColorButtonAppliesThroughThePicker',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',

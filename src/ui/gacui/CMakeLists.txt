@@ -7,6 +7,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
+    color_picker_dialog.cpp
     keyboard_shortcuts.cpp
     progress_dialog.cpp
     font_check.cpp

@@ -1311,4 +1311,37 @@ int ToggleStyleTag(
 		parsed.set_tag(tag, state ? "1" : "0", norm_sel_end, raw_sel_end + shift);
 	return shift;
 }
+
+agi::Color ReadEffectiveColor(
+	const ParsedLine& parsed,
+	int blockn,
+	const ColorEditTarget& target,
+	AssStyle const& event_style,
+	ResetStyleResolver const& resolve_reset) {
+	auto const lookup = parsed.find_tag_with_reset(blockn, target.tag, event_style, resolve_reset, target.alt);
+	auto const lookup_a = parsed.find_tag_with_reset(blockn, target.alpha, event_style, resolve_reset, "\\alpha");
+	AssStyle const& base = *lookup.base;
+	AssStyle const& base_a = *lookup_a.base;
+
+	agi::Color color = base.*target.field;
+	if (lookup.tag)
+		color = lookup.tag->Params[0].Get<agi::Color>(color);
+	int const default_a = (base_a.*target.field).a;
+	color.a = static_cast<unsigned char>(lookup_a.tag ? lookup_a.tag->Params[0].Get<int>(default_a) : default_a);
+	return color;
+}
+
+ColorTagWrite ApplyColorTag(
+	ParsedLine& parsed,
+	const ColorEditTarget& target,
+	agi::Color applied,
+	agi::Color previous,
+	int norm_sel_start,
+	int raw_sel_start) {
+	ColorTagWrite write;
+	write.shift = parsed.set_tag(target.tag, AssCompat::FormatOverrideColor(applied), norm_sel_start, raw_sel_start, &write.written_block);
+	if (applied.a != previous.a)
+		write.shift += parsed.set_tag(target.alpha, AssCompat::FormatOverrideAlpha(applied.a), norm_sel_start, raw_sel_start + write.shift);
+	return write;
+}
 }

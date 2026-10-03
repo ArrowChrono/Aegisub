@@ -6,6 +6,7 @@
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
 
+#include <libaegisub/color.h>
 #include <libaegisub/fs_fwd.h>
 #include <libaegisub/signal.h>
 
@@ -67,6 +68,13 @@ enum class StyleOverride { Bold,
 						   Italic,
 						   Underline,
 						   Strikeout };
+
+// An edit-box colour button, in wx's order. Each names the style field holding
+// the default colour and the override tags that carry it.
+enum class ColorSlot { Primary,
+					   Secondary,
+					   Outline,
+					   Shadow };
 
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
@@ -178,6 +186,13 @@ class SubtitleDocument {
 	// nonempty selection flips only the selected span, and one undo entry covers
 	// every row. The active row's selection moves past the tags written before it.
 	bool ToggleStyleOverride(StyleOverride style_override);
+	// The colour a slot's button offers: the value in effect at the active row's
+	// caret including its alpha, so a preceding \r reset decides the seed.
+	[[nodiscard]] std::optional<agi::Color> EffectiveColorAtCaret(ColorSlot slot) const;
+	// Write a colour at the caret of every selected row, with its alpha tag only
+	// when the alpha changes. The active row's selection parks just past the
+	// written tag, as it does under wx, and one Undo reverses the whole set.
+	bool ApplyColorOverride(ColorSlot slot, agi::Color color);
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert

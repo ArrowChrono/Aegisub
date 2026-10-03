@@ -123,6 +123,24 @@ StyleOverrideInfo StyleOverrideDetails(StyleOverride style_override) {
 	throw agi::InvalidInputException("Unknown subtitle style override");
 }
 
+struct ColorSlotDetails {
+	subtitle_edit_ops::ColorEditTarget target;
+	char const *description;
+};
+
+// The four edit-box colour buttons. Primary keeps \c as its written name and
+// \1c as the alternate spelling it also replaces, matching what the renderer
+// accepts; the other slots have no alternate.
+ColorSlotDetails ColorSlotInfo(ColorSlot slot) {
+	switch (slot) {
+		case ColorSlot::Primary: return {{&AssStyle::primary, "\\c", "\\1c", "\\1a"}, "set subtitle primary color"};
+		case ColorSlot::Secondary: return {{&AssStyle::secondary, "\\2c", "", "\\2a"}, "set subtitle secondary color"};
+		case ColorSlot::Outline: return {{&AssStyle::outline, "\\3c", "", "\\3a"}, "set subtitle outline color"};
+		case ColorSlot::Shadow: return {{&AssStyle::shadow, "\\4c", "", "\\4a"}, "set subtitle shadow color"};
+	}
+	throw agi::InvalidInputException("Unknown subtitle colour slot");
+}
+
 void ValidateTimingRange(std::int64_t start_ms, std::int64_t end_ms) {
 	if (start_ms < 0 || end_ms < start_ms || end_ms > std::numeric_limits<int>::max())
 		throw agi::InvalidInputException("Subtitle timing must be a nonnegative, ordered range of 32-bit milliseconds");
@@ -590,6 +608,86 @@ bool SubtitleDocument::ToggleStyleOverride(StyleOverride style_override) {
 	int const new_start = TextOffsetOf(active->Text.get(), raw_start + active_shift);
 	int const new_end = TextOffsetOf(active->Text.get(), raw_end + active_shift);
 	text_selection = {.insertion_point = new_end, .selection_start = new_start, .selection_end = new_end};
+	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, details.description);
+	UpdateHistoryBookmark();
+	return true;
+}
+
+std::optional<agi::Color> SubtitleDocument::EffectiveColorAtCaret(ColorSlot slot) const {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active || selected_rows.empty())
+		return std::nullopt;
+	auto const details = ColorSlotInfo(slot);
+	AssStyle const fallback_style;
+	subtitle_edit_ops::ResetStyleResolver const resolve_reset = [this](std::string_view name) -> AssStyle const * {
+		return ass_style_resolution::ResolveResetStyle(*file, std::string(name));
+	};
+	auto const *style = file->GetStyle(active->Style);
+	subtitle_edit_ops::ParsedLine parsed(active);
+	int const raw_start = ByteOffsetOf(active->Text.get(), text_selection.selection_start);
+	return subtitle_edit_ops::ReadEffectiveColor(parsed, parsed.block_for_read(raw_start), details.target, style ? *style : fallback_style, resolve_reset);
+}
+
+bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active || selected_rows.empty())
+		return false;
+	auto const details = ColorSlotInfo(slot);
+	AssStyle const fallback_style;
+	subtitle_edit_ops::ResetStyleResolver const resolve_reset = [this](std::string_view name) -> AssStyle const * {
+		return ass_style_resolution::ResolveResetStyle(*file, std::string(name));
+	};
+
+	std::string const source = active->Text.get();
+	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
+	int const norm_start = subtitle_edit_ops::NormalizePos(source, raw_start);
+	auto const chars_start = subtitle_edit_ops::CharacterPos(source, raw_start);
+
+	EnsureHistory();
+	UpdateHistoryBookmark();
+
+	std::vector<AssDialogue const *> changed;
+	std::optional<int> written_block;
+	int active_shift = 0;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		int line_raw_start = raw_start;
+		int line_norm_start = norm_start;
+		if (line != active) {
+			auto const start = subtitle_edit_ops::RemapPosForLine(line, chars_start);
+			line_raw_start = start.raw;
+			line_norm_start = start.plain;
+		}
+		AssStyle const *style = file->GetStyle(line->Style);
+		AssStyle const& event_style = style ? *style : fallback_style;
+		std::string const before = line->Text.get();
+		subtitle_edit_ops::ParsedLine parsed(line);
+		// The alpha is written only when it changes, so the value in effect at this
+		// row's caret has to be read before the colour write replaces it.
+		agi::Color const previous = subtitle_edit_ops::ReadEffectiveColor(parsed, parsed.block_for_read(line_raw_start), details.target, event_style, resolve_reset);
+		auto const write = subtitle_edit_ops::ApplyColorTag(parsed, details.target, color, previous, line_norm_start, line_raw_start);
+		if (line->Text.get() != before)
+			changed.push_back(line);
+		if (line == active) {
+			active_shift = write.shift;
+			written_block = write.written_block;
+		}
+	}
+	if (changed.empty())
+		return false;
+
+	// Park just past the written tag on the final text. An in-place value
+	// replacement has a zero length delta and re-serialization can move positions
+	// by more than that, so the block the write reported wins over the caret.
+	std::string const final_text = active->Text.get();
+	auto const blocks = active->ParseTags();
+	auto caret = written_block && *written_block >= 0
+					 ? subtitle_edit_ops::GetTagEndInWrittenBlock(blocks, *written_block, details.target.tag, details.target.alt)
+					 : std::nullopt;
+	if (!caret)
+		caret = subtitle_edit_ops::GetTagEndInBlock(blocks, raw_start + active_shift, details.target.tag, details.target.alt);
+	int const caret_offset = TextOffsetOf(final_text, caret ? *caret : raw_start + active_shift);
+	text_selection = {.insertion_point = caret_offset, .selection_start = caret_offset, .selection_end = caret_offset};
 	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, details.description);
 	UpdateHistoryBookmark();
 	return true;

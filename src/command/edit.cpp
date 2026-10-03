@@ -267,9 +267,12 @@ AssDialogue *paste_over(wxWindow *parent, std::vector<bool>& pasteOverOptions, A
 
 // The tag-writing and position helpers moved to subtitle_edit_ops so both hosts
 // edit overrides through one implementation of reset shadowing and targeting.
+using aegisub::subtitle_edit_ops::ApplyColorTag;
 using aegisub::subtitle_edit_ops::CharacterPos;
+using aegisub::subtitle_edit_ops::ColorEditTarget;
 using aegisub::subtitle_edit_ops::NormalizePos;
 using aegisub::subtitle_edit_ops::ParsedLine;
+using aegisub::subtitle_edit_ops::ReadEffectiveColor;
 using aegisub::subtitle_edit_ops::RemapPosForLine;
 using aegisub::subtitle_edit_ops::ToggleStyleTag;
 
@@ -324,16 +327,6 @@ void toggle_override_tag(const agi::Context *c, bool (AssStyle::*field), const c
 	});
 }
 
-/// Which colour a colour-editing entry point manipulates: the ASS style field
-/// holding the default, and the override tags carrying it (colour, alternate
-/// spelling, alpha).
-struct ColorEditTarget {
-	agi::Color AssStyle::*field;
-	const char *tag;
-	const char *alt;
-	const char *alpha;
-};
-
 struct PreparedColorEdit {
 	struct LineState {
 		agi::Color color; ///< Effective colour at this line's caret, incl. alpha
@@ -382,27 +375,11 @@ PreparedColorEdit PrepareColorEdit(agi::Context *c, ColorEditTarget target) {
 
 		AssStyle const* const style = core.ass->GetStyle(line->Style);
 		AssStyle const& event_style = style ? *style : fallback_style;
-		agi::Color color;
 
 		ParsedLine parsed(line);
 		// Read from the same raw caret location that set_tag will modify.
-		int blockn = parsed.block_for_read(line_sel_start);
-
-		// Honour \r reset semantics so the colour shown in the picker matches
-		// what renders at the cursor.
-		auto lookup = parsed.find_tag_with_reset(blockn, target.tag, event_style, resolve_reset, target.alt);
-		auto lookup_a = parsed.find_tag_with_reset(blockn, target.alpha, event_style, resolve_reset, "\\alpha");
-		AssStyle const& base = *lookup.base;
-		AssStyle const& base_a = *lookup_a.base;
-		// ParseOverrideColor unconditionally assigns all four bytes, so the colour
-		// tag would clobber alpha; apply alpha last and take its default from the
-		// style (not the just-overwritten colour).
-		color = base.*target.field;
-		if (lookup.tag)
-			color = lookup.tag->Params[0].Get<agi::Color>(color);
-		int default_a = (base_a.*target.field).a;
-		color.a = static_cast<unsigned char>(
-			lookup_a.tag ? lookup_a.tag->Params[0].Get<int>(default_a) : default_a);
+		int const blockn = parsed.block_for_read(line_sel_start);
+		agi::Color const color = ReadEffectiveColor(parsed, blockn, target, event_style, resolve_reset);
 
 		if (line == active_line)
 			edit.initial_color = color;
@@ -429,17 +406,14 @@ int ApplyPreparedColorEdit(
 									   ? agi::Color(new_color.r, new_color.g, new_color.b, line.color.a)
 									   : new_color;
 		bool const is_active = line.parsed.line == edit.active_line;
-		int shift = line.parsed.set_tag(
-			edit.target.tag, AssCompat::FormatOverrideColor(applied),
-			line.norm_sel_start, line.sel_start,
-			is_active ? &active_written_block : nullptr);
-		if (applied.a != line.color.a) {
-			shift += line.parsed.set_tag(edit.target.alpha, AssCompat::FormatOverrideAlpha(applied.a), line.norm_sel_start, line.sel_start + shift);
+		auto const write = ApplyColorTag(line.parsed, edit.target, applied, line.color, line.norm_sel_start, line.sel_start);
+		if (applied.a != line.color.a)
 			line.color.a = applied.a;
-		}
 
-		if (is_active)
-			active_shift = shift;
+		if (is_active) {
+			active_shift = write.shift;
+			active_written_block = write.written_block;
+		}
 	}
 
 	edit.commit_id = core.ass->Commit(

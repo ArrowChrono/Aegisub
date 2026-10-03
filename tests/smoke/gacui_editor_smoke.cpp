@@ -3,6 +3,7 @@
 #include "ass_file.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
+#include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
@@ -37,7 +38,11 @@
 
 namespace {
 
+using aegisub::gacui::ColorPickerAction;
+using aegisub::gacui::ColorSlot;
 using aegisub::gacui::EditorAction;
+using aegisub::gacui::FormatColorText;
+using aegisub::gacui::ParseColorText;
 using aegisub::gacui::SubtitleDocument;
 using aegisub::gacui::SubtitleTextSelection;
 using namespace vl::presentation;
@@ -199,6 +204,7 @@ class EditorSmoke {
 	std::thread::id gui_thread = std::this_thread::get_id();
 	bool dispatch_initialized = false;
 	bool completed = false;
+	bool picker_pending = false;
 	std::string ui_failure;
 
 	void Pass(char const *name) {
@@ -977,6 +983,123 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorStyleToggleButtonsEditSelectionAndUndo");
 	}
 
+	// Run everything the host posted to the main queue. PumpCompletion is specific
+	// to a loader completion and insists on exactly one queued task.
+	void DrainMainThreadQueue() {
+		for (;;) {
+			agi::dispatch::Thunk task;
+			{
+				std::scoped_lock lock(pending_mutex);
+				if (pending.empty())
+					return;
+				task = std::move(pending.front());
+				pending.pop_front();
+			}
+			task();
+		}
+	}
+
+	// The colour button opens a modal, so this task blocks inside ShowModal while
+	// the modal's own loop runs the deferred entry fill. The document edit happens
+	// in the modal's completion callback, which is only reached once this task
+	// returns, so the checks finish in a second deferred task and that task ends
+	// the run.
+	void EditorColorButtonAppliesThroughThePicker() {
+		WriteStyleOverrideFixture();
+		Open("style-toggle.ass");
+		PumpCompletion();
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.itemIndex = 0;
+		click.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		editor->GetTextEditor()->SetCaret(TextPos(0, 0), TextPos(0, 0));
+		Require(editor->GetButton(EditorAction::ColorPrimary)->GetEnabled(),
+				"The primary colour button was disabled for an active row");
+
+		GetApplication()->DelayExecuteInMainThread([this] {
+			auto *picker = editor->GetColorPickerDialog();
+			if (!picker)
+				return;
+			picker->GetValueEditor()->LoadTextAndClearUndoRedo(ToGac("&H40332211"));
+			auto *accept = picker->GetButton(ColorPickerAction::Accept);
+			GuiEventArgs event(accept->GetBoundsComposition());
+			accept->Clicked.Execute(event);
+		},
+												   10);
+
+		picker_pending = true;
+		Click(EditorAction::ColorPrimary);
+		GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 10);
+	}
+
+	void FinishPickerCheck() {
+		DrainMainThreadQueue();
+		try {
+			auto *picker = editor->GetColorPickerDialog();
+			Require(picker && !picker->IsOpen(), "The colour picker stayed open after it was accepted");
+			auto *body = editor->GetTextEditor();
+			Require(ui_document.ActiveText() == R"({\u1\c&H332211&\1a&H40&}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
+					"The accepted colour did not reach both the shared document and the body control");
+			Click(EditorAction::Undo);
+			Require(ui_document.ActiveText() == R"({\u1}你好 🌏\N日本語, café)", "Undo did not restore the row after the picker edit");
+			Pass("EditorColorButtonAppliesThroughThePicker");
+		}
+		catch (std::exception const& error) {
+			ui_failure = error.what();
+		}
+		catch (agi::Exception const& error) {
+			ui_failure = error.GetMessage();
+		}
+		// The accepted colour is unsaved work; queue the discard the shutdown
+		// guard asks for.
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		completed = true;
+		window->Close();
+	}
+
+	// The colour buttons write through the shared colour path, so the seed, the
+	// alpha that appears only when it changes, and the caret that parks past the
+	// written tag all follow the same rules the wx commands use.
+	void ModelColorOverrideWritesColorAlphaAndCaret() {
+		WriteStyleOverrideFixture();
+		// The colour entry is the only place these forms are read, so the accepted
+		// spellings and the refusals are checked here rather than through a modal.
+		auto const round_trip = ParseColorText(FormatColorText(agi::Color(0x11, 0x22, 0x33, 0x40)));
+		Require(round_trip && round_trip->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33, 0x40).GetAssStyleFormatted(),
+				"The colour entry did not round-trip its own form");
+		auto const no_alpha = ParseColorText("&H332211&");
+		Require(no_alpha && no_alpha->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33).GetAssStyleFormatted(),
+				"The six-digit colour form did not read as opaque");
+		Require(!ParseColorText("red") && !ParseColorText("&H12345&") && !ParseColorText("&H123456789&"),
+				"The colour entry accepted a value it cannot name");
+		SubtitleDocument document;
+		document.Load("style-toggle.ass");
+		document.SelectMouse(0);
+		document.SetTextSelection({});
+		auto const original = document.ActiveText();
+		auto const seed = document.EffectiveColorAtCaret(ColorSlot::Primary);
+		Require(seed && seed->GetAssStyleFormatted() == "&H00FFFFFF",
+				"The colour seed did not read the event style's primary colour");
+
+		Require(document.ApplyColorOverride(ColorSlot::Primary, agi::Color(0x11, 0x22, 0x33)),
+				"A primary colour edit was ignored");
+		std::string const colored = R"({\u1\c&H332211&}你好 🌏\N日本語, café)";
+		Require(document.ActiveText() == colored, "The colour tag was not written at the caret");
+		// The alpha byte is unchanged, so no alpha tag joins the block.
+		Require(document.ActiveText().find("\\1a") == std::string::npos, "An unchanged alpha wrote an alpha tag");
+		int const caret = static_cast<int>(colored.find("&H332211&")) + 9; // the value's own length
+		RequireBookmark(document, {.insertion_point = caret, .selection_start = caret, .selection_end = caret});
+
+		Require(document.ApplyColorOverride(ColorSlot::Primary, agi::Color(0x11, 0x22, 0x33, 0x40)),
+				"A colour edit that only changes alpha was ignored");
+		Require(document.ActiveText() == R"({\u1\c&H332211&\1a&H40&}你好 🌏\N日本語, café)",
+				"The alpha tag was not written after the colour");
+
+		Require(document.Undo() && document.ActiveText() == colored && document.Undo() && document.ActiveText() == original,
+				"Colour edits did not undo back to the loaded row");
+		Pass("ModelColorOverrideWritesColorAlphaAndCaret");
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -1011,6 +1134,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorSaveAndCloseGuards();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
+				EditorColorButtonAppliesThroughThePicker();
+				if (picker_pending)
+					return;
 				completed = true;
 				window->Close();
 			}
@@ -1047,6 +1173,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		BranchingAndExternalChanges();
 		ModelLineBreaksAndEmptyDocument();
 		ModelSsaRequiresAssSaveAs();
+		ModelColorOverrideWritesColorAlphaAndCaret();
 		RunEditorWindow();
 		report << "STATUS passed\n"
 			   << std::flush;

@@ -1,5 +1,7 @@
 #include "editor_window.h"
 
+#include "color_picker_dialog.h"
+
 #include "ass_compat.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -274,6 +276,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("edit/style/italic", GetButton(EditorAction::Italic), [this] { ToggleStyleOverride(StyleOverride::Italic); });
 	BindCommand("edit/style/underline", GetButton(EditorAction::Underline), [this] { ToggleStyleOverride(StyleOverride::Underline); });
 	BindCommand("edit/style/strikeout", GetButton(EditorAction::Strikeout), [this] { ToggleStyleOverride(StyleOverride::Strikeout); });
+	BindCommand("edit/color/primary", GetButton(EditorAction::ColorPrimary), [this] { PickColor(ColorSlot::Primary); });
+	BindCommand("edit/color/secondary", GetButton(EditorAction::ColorSecondary), [this] { PickColor(ColorSlot::Secondary); });
+	BindCommand("edit/color/outline", GetButton(EditorAction::ColorOutline), [this] { PickColor(ColorSlot::Outline); });
+	BindCommand("edit/color/shadow", GetButton(EditorAction::ColorShadow), [this] { PickColor(ColorSlot::Shadow); });
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateDraft(); };
 	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
 	Listen(start_editor->TextChanged, changed);
@@ -394,7 +400,13 @@ void EditorWindow::BuildMetadataControls() {
 			 StyleButtonSpec{.action = EditorAction::Bold, .caption = L"B", .help = L"Toggle bold (\\b) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Italic, .caption = L"I", .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Underline, .caption = L"U", .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Strikeout, .caption = L"S", .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"}}) {
+			 StyleButtonSpec{.action = EditorAction::Strikeout, .caption = L"S", .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"},
+			 // wx puts a font button and a gap between the toggles and the colours;
+			 // the colours follow the toggles until the font control lands.
+			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .caption = L"C1", .help = L"Set the primary fill color (\\c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .caption = L"C2", .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorOutline, .caption = L"C3", .help = L"Set the outline color (\\3c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorShadow, .caption = L"C4", .help = L"Set the shadow color (\\4c) at the cursor position"}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.caption);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
@@ -568,6 +580,35 @@ void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
 	});
 }
 
+void EditorWindow::PickColor(ColorSlot slot) {
+	if (loader.IsLoading() || !document.ActiveLine() || (color_picker_dialog && color_picker_dialog->IsOpen()))
+		return;
+	// The entry starts from the colour in effect at the caret, so a preceding
+	// reset decides the seed instead of a shadowed earlier tag.
+	auto const seed = document.EffectiveColorAtCaret(slot);
+	if (!seed)
+		return;
+	static constexpr std::array titles{std::pair{ColorSlot::Primary, L"Primary Color"}, std::pair{ColorSlot::Secondary, L"Secondary Color"},
+									   std::pair{ColorSlot::Outline, L"Outline Color"}, std::pair{ColorSlot::Shadow, L"Shadow Color"}};
+	color_picker_dialog = std::make_unique<ColorPickerDialog>(titles[static_cast<std::size_t>(slot)].second, *seed,
+															  [this, weak = activation.GetLifetime(), slot](std::optional<agi::Color> const& color) {
+																  if (weak.expired() || !color)
+																	  return;
+																  RunAction([this, slot, color] {
+																	  if (!document.ApplyColorOverride(slot, *color))
+																		  return;
+																	  ReloadBodyText();
+																	  if (auto *focus = editor->GetFocusableComposition())
+																		  if (auto *host = focus->GetRelatedGraphicsHost())
+																			  host->SetFocus(focus);
+																	  activity = L"Dialogue colour updated.";
+																	  RefreshRows(false);
+																	  RefreshState();
+																  });
+															  });
+	color_picker_dialog->Show(window);
+}
+
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array<GuiLabel *, 2> const& time_labels) {
 	// Reuse the controls, event bindings and shared document. Only their visual
 	// parents change, before keyboard routing or editor selection is initialized.
@@ -667,15 +708,19 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 	// wx button bar, continued: the style toggles follow the numeric rows. The
 	// trailing percentage column soaks up the slack so the buttons stay packed at
 	// the left instead of the last one stretching across the row.
-	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 3, 0), 1, 5);
+	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 3, 0), 1, 9);
 	style_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	for (int column = 0; column < 4; ++column)
+	for (int column = 0; column < 8; ++column)
 		style_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	style_row->SetColumnOption(4, GuiCellOption::PercentageOption(1));
+	style_row->SetColumnOption(8, GuiCellOption::PercentageOption(1));
 	MoveEditorControl(GetButton(EditorAction::Bold), AddEditorCell(style_row, 0, 0));
 	MoveEditorControl(GetButton(EditorAction::Italic), AddEditorCell(style_row, 0, 1));
 	MoveEditorControl(GetButton(EditorAction::Underline), AddEditorCell(style_row, 0, 2));
 	MoveEditorControl(GetButton(EditorAction::Strikeout), AddEditorCell(style_row, 0, 3));
+	MoveEditorControl(GetButton(EditorAction::ColorPrimary), AddEditorCell(style_row, 0, 4));
+	MoveEditorControl(GetButton(EditorAction::ColorSecondary), AddEditorCell(style_row, 0, 5));
+	MoveEditorControl(GetButton(EditorAction::ColorOutline), AddEditorCell(style_row, 0, 6));
+	MoveEditorControl(GetButton(EditorAction::ColorShadow), AddEditorCell(style_row, 0, 7));
 	auto *command_row = MakeEditorTable(AddEditorCell(edit_table, 4, 0), 1, 2);
 	command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
@@ -720,7 +765,8 @@ void EditorWindow::RefreshState() {
 	// to write, and a control whose text the document already mirrors. Staged
 	// timing is untouched, so an uncommitted timing draft does not block it.
 	bool const style_toggle = loaded && !loading && !incomplete_body && document.ActiveLine() && !document.SelectedRows().empty();
-	for (auto const action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout})
+	for (auto const action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout,
+							  EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
 		GetButton(action)->SetEnabled(style_toggle);
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
@@ -747,6 +793,10 @@ void EditorWindow::RefreshState() {
 	commands.at("edit/style/italic").enabled = flag(style_toggle);
 	commands.at("edit/style/underline").enabled = flag(style_toggle);
 	commands.at("edit/style/strikeout").enabled = flag(style_toggle);
+	commands.at("edit/color/primary").enabled = flag(style_toggle);
+	commands.at("edit/color/secondary").enabled = flag(style_toggle);
+	commands.at("edit/color/outline").enabled = flag(style_toggle);
+	commands.at("edit/color/shadow").enabled = flag(style_toggle);
 	commands.at("gacui/edit/apply").enabled = flag(timing_draft && !loading);
 	commands.at("gacui/edit/discard").enabled = flag(timing_draft && !loading);
 	for (auto& [name, entry] : commands)
@@ -1456,7 +1506,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
-		   (paste_over_dialog && paste_over_dialog->IsOpen());
+		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
