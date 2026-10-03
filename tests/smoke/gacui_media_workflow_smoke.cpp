@@ -953,10 +953,10 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	Require(document.ActiveText() == "Edited — 中文 / 日本語 / café" && document.CanUndo() && document.IsModified(), "UI-1 native body input did not enter the shared document history");
 	Focus(Editor().GetStartEditor());
 	io->Run(L"!KeyPress:Ctrl+A");
-	io->Run(L"!Type:0:00:00.480");
+	io->Run(L"!Type:0:00:00.48");
 	Focus(Editor().GetEndEditor());
 	io->Run(L"!KeyPress:Ctrl+A");
-	io->Run(L"!Type:0:00:00.920");
+	io->Run(L"!Type:0:00:00.92");
 	Require(Editor().HasDraft() && document.ActiveLine()->Start.GetMillisecond() == 400 && document.ActiveLine()->End.GetMillisecond() == 800, "UI-1 time input bypassed timing draft isolation");
 	io->Run(L"!KeyPress:Enter");
 	Require(!Editor().HasDraft() && document.ActiveLine()->Start.GetMillisecond() == 480 && document.ActiveLine()->End.GetMillisecond() == 920, "UI-1 Enter did not commit both time fields");

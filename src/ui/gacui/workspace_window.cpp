@@ -82,6 +82,11 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 			return std::nullopt;
 		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes};
 	});
+	// Frame timing needs the rate itself, not just a frame that happens to be shown.
+	editor->SetTimecodesCallback([this]() -> agi::vfr::Framerate const * {
+		auto const& state = video->Snapshot();
+		return state.loaded ? &state.summary.timecodes : nullptr;
+	});
 	video->SetStateChangedCallback([this] {
 		auto const& state = video->Snapshot();
 		audio->SetVideoPosition(state.loaded && state.displayed_frame >= 0 ? std::optional<std::int64_t>(state.summary.timecodes.TimeAtFrame(state.displayed_frame)) : std::nullopt);

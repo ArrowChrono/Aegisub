@@ -384,12 +384,14 @@ class TimingSmoke {
 		OpenVideo();
 		Pixels(true);
 		auto& editor = workspace->Editor();
-		Require(editor.GetStartEditor()->GetText() == L"0:00:00.400" && editor.GetEndEditor()->GetText() == L"0:00:00.800",
-				"Timing controls did not display exact millisecond values");
+		Require(editor.GetStartEditor()->GetText() == L"0:00:00.40" && editor.GetEndEditor()->GetText() == L"0:00:00.80",
+				"Timing controls did not display the stored centisecond timestamps");
 		SetText(L"Invalid mixed draft");
 		auto revision = document.Revision();
 		auto original_bytes = ReadBytes("timing-ui.ass");
-		for (auto const *invalid : {L"not a time", L"596:31:23.648", L"0:60:00.000", L"0:00:60.000", L"0:00:00.4", L"-0:00:00.001", L"0:00:00.0000"}) {
+		// The exact-millisecond spelling is not the storage format, so it is refused
+		// here rather than silently accepted and rounded.
+		for (auto const *invalid : {L"not a time", L"596:31:23.648", L"0:60:00.00", L"0:00:60.00", L"0:00:00.4", L"-0:00:00.00", L"0:00:00.0000", L"0:00:00.400"}) {
 			editor.GetStartEditor()->SetText(invalid);
 			Click(EditorAction::Apply);
 			++expected_errors;
@@ -397,16 +399,16 @@ class TimingSmoke {
 					"An invalid canonical timestamp partially committed or erased the mixed draft");
 			Times(document, 0, 400, 800);
 		}
-		editor.GetStartEditor()->SetText(L"0:00:00.900");
+		editor.GetStartEditor()->SetText(L"0:00:00.90");
 		Click(EditorAction::Save);
 		++expected_errors;
 		Require(errors.size() == expected_errors && document.Revision() == revision && document.ActiveText() == "Invalid mixed draft" && editor.HasDraft() && ReadBytes("timing-ui.ass") == original_bytes,
 				"Save of a reversed canonical range committed text or modified the original subtitle bytes");
 		Times(document, 0, 400, 800);
-		editor.GetStartEditor()->SetText(L"0:00:00.700");
-		editor.GetEndEditor()->SetText(L"0:00:00.900");
+		editor.GetStartEditor()->SetText(L"0:00:00.70");
+		editor.GetEndEditor()->SetText(L"0:00:00.90");
 		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
-		Require(!editor.RequestClose() && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.700",
+		Require(!editor.RequestClose() && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.70",
 				"Cancelling close discarded the timing draft");
 		dialogs->decisions.push_back(agi::InteractionResult::No);
 		Require(editor.RequestClose() && document.Revision() == revision && ReadBytes("timing-ui.ass") == original_bytes,
@@ -416,7 +418,7 @@ class TimingSmoke {
 		Click(EditorAction::Open);
 		queue.Until([&] { return !loader.IsLoading(); });
 		++expected_errors;
-		Require(errors.size() == expected_errors && document.Path() == "timing-ui.ass" && document.Revision() == revision && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.700" && editor.GetEndEditor()->GetText() == L"0:00:00.900", "Failed replacement lost the timing draft or document");
+		Require(errors.size() == expected_errors && document.Path() == "timing-ui.ass" && document.Revision() == revision && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.70" && editor.GetEndEditor()->GetText() == L"0:00:00.90", "Failed replacement lost the timing draft or document");
 		queue.Flush();
 		dialogs->path = "timing-replacement.ass";
 		dialogs->decisions.push_back(agi::InteractionResult::No);
@@ -425,10 +427,10 @@ class TimingSmoke {
 		Click(EditorAction::CancelLoad);
 		loader.CancelAndWait();
 		queue.Until([&] { return !loader.IsLoading(); });
-		Require(errors.size() == expected_errors && document.Path() == "timing-ui.ass" && document.Revision() == revision && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.700" && editor.GetEndEditor()->GetText() == L"0:00:00.900", "Cancelling queued replacement lost the timing draft or document");
+		Require(errors.size() == expected_errors && document.Path() == "timing-ui.ass" && document.Revision() == revision && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.70" && editor.GetEndEditor()->GetText() == L"0:00:00.90", "Cancelling queued replacement lost the timing draft or document");
 		Times(document, 0, 400, 800);
 		Click(EditorAction::Discard);
-		Require(!editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.400", "Discard did not restore the committed timing fields");
+		Require(!editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:00.40", "Discard did not restore the committed timing fields");
 		auto reset_frame = workspace->Video().DebugAcceptedFrameCount();
 		editor.Undo();
 		WaitFrame(reset_frame, 10);
@@ -441,8 +443,18 @@ class TimingSmoke {
 			aegisub::gacui::SubtitleLoader unused_loader;
 			aegisub::gacui::EditorWindow exact_editor(owner, precise, unused_loader, dialogs, dialogs,
 													  [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); });
-			Require(exact_editor.GetStartEditor()->GetText() == L"0:00:00.001" && exact_editor.GetEndEditor()->GetText() == L"0:00:00.014",
-					"Loading precise endpoints rounded untouched milliseconds in the timing fields");
+			// The same stored milliseconds are two different views: the storage mode
+			// shows what an ASS file can hold, exact mode shows what it cannot.
+			Require(exact_editor.GetTimeModeButton(SubtitleTimeDisplayMode::Frame)->GetEnabled() == false,
+					"Frame timing was selectable without any timecodes");
+			Require(exact_editor.GetStartEditor()->GetText() == L"0:00:00.00" && exact_editor.GetEndEditor()->GetText() == L"0:00:00.01",
+					"The storage mode did not show centisecond timestamps for millisecond endpoints");
+			auto *exact_mode = exact_editor.GetTimeModeButton(SubtitleTimeDisplayMode::Exact);
+			GuiEventArgs select_exact(exact_mode->GetBoundsComposition());
+			exact_mode->Clicked.Execute(select_exact);
+			Require(exact_editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Exact &&
+						exact_editor.GetStartEditor()->GetText() == L"0:00:00.001" && exact_editor.GetEndEditor()->GetText() == L"0:00:00.014",
+					"Exact timing rounded untouched milliseconds in the timing fields");
 			exact_editor.GetStartEditor()->SelectAll();
 			exact_editor.GetStartEditor()->SetSelectionText(L"0:00:00.002");
 			Require(!exact_editor.GetStartEditor()->CanUndo() && !exact_editor.GetStartEditor()->CanRedo() && !exact_editor.GetEndEditor()->CanUndo() && !exact_editor.GetEndEditor()->CanRedo(),
@@ -455,8 +467,8 @@ class TimingSmoke {
 			Times(precise, 0, 2, 14);
 		}
 		SetText(LR"({\an7\pos(30,35)\fs40}NNNN)");
-		editor.GetStartEditor()->SetText(L"0:00:00.600");
-		editor.GetEndEditor()->SetText(L"0:00:00.880");
+		editor.GetStartEditor()->SetText(L"0:00:00.60");
+		editor.GetEndEditor()->SetText(L"0:00:00.88");
 		Require(editor.HasDraft() && editor.GetGrid()->GetEnabled(),
 				"A valid audio timing draft unexpectedly blocked row navigation");
 		Times(document, 0, 400, 800);
@@ -528,6 +540,62 @@ class TimingSmoke {
 		Pass("TimingControlsRenderFrameBoundariesAndPersistSnappedTiming");
 	}
 
+	// The three modes are three views of the same stored milliseconds. Frame mode
+	// names the boundaries of the opened video's real timecodes, and when the media
+	// goes away the mode goes with it and the fields fall back to the view it
+	// replaced rather than to a fixed default.
+	void ControlsTimeByFrameAndFallBackWithoutMedia() {
+		auto& editor = workspace->Editor();
+		auto select_mode = [&](SubtitleTimeDisplayMode value) {
+			auto *button = editor.GetTimeModeButton(value);
+			GuiEventArgs event(button->GetBoundsComposition());
+			button->Clicked.Execute(event);
+			queue.Flush();
+		};
+		auto press_return = [&](GuiSinglelineTextBox *control) {
+			GuiKeyEventArgs event(control->GetFocusableComposition());
+			event.code = VKEY::KEY_RETURN;
+			control->GetFocusableComposition()->GetEventReceiver()->keyDown.Execute(event);
+			Require(event.handled, "A timing field ignored its Return key");
+			queue.Flush();
+		};
+		auto const& fps = workspace->Video().Snapshot().summary.timecodes;
+		Require(fps.IsLoaded(), "The timing video did not supply frame rate information");
+		Require(editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass, "An ASS document did not open in its storage time display");
+		// Put the endpoints exactly on frame boundaries of the fixture's CFR 25, so
+		// the frame view can be checked against the numbers that produced them.
+		document.ApplyTiming(380, 820);
+		auto *frame_button = editor.GetTimeModeButton(SubtitleTimeDisplayMode::Frame);
+		Require(frame_button->GetEnabled(), "Frame timing stayed disabled while the video supplied timecodes");
+		select_mode(SubtitleTimeDisplayMode::Frame);
+		Require(editor.GetStartEditor()->GetText() == L"10" && editor.GetEndEditor()->GetText() == L"20" &&
+					editor.GetDurationEditor()->GetText() == L"11",
+				"Frame timing did not name the boundaries the stored milliseconds sit on");
+		editor.GetStartEditor()->SetText(L"12");
+		Click(EditorAction::Apply);
+		Times(document, 0, 460, 820);
+		Require(editor.GetStartEditor()->GetText() == L"12", "A committed frame number did not stay in its field");
+		editor.GetDurationEditor()->SetText(L"5");
+		press_return(editor.GetDurationEditor());
+		// Five frames counted from frame 12 end on frame 16.
+		Times(document, 0, 460, 660);
+		Click(EditorAction::Undo);
+		Click(EditorAction::Undo);
+		Times(document, 0, 380, 820);
+		Click(EditorAction::Undo);
+		queue.Flush();
+		Times(document, 0, 400, 820);
+		Require(!document.IsModified(), "Frame timing edits did not undo back to the saved checkpoint");
+		auto *close = workspace->Video().GetButton(VideoAction::Close);
+		GuiEventArgs close_event(close->GetBoundsComposition());
+		close->Clicked.Execute(close_event);
+		queue.Until([&] { return !workspace->Video().Snapshot().loaded; });
+		Require(!frame_button->GetEnabled() && !frame_button->GetSelected() && editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass &&
+					editor.GetStartEditor()->GetText() == L"0:00:00.40" && editor.GetEndEditor()->GetText() == L"0:00:00.82",
+				"Losing the timecodes did not return the timing fields to the mode frame timing replaced");
+		Pass("TimingControlsTimeByFrameAndFallBackWithoutMedia");
+	}
+
 	public:
 	~TimingSmoke() {
 		loader.CancelAndWait();
@@ -569,6 +637,7 @@ class TimingSmoke {
 				ControlsDraftAndAtomicHistory();
 				ControlsUseDisplayedFrame();
 				FrameBoundaryPixelsAndSave();
+				ControlsTimeByFrameAndFallBackWithoutMedia();
 				completed = true;
 			}
 			catch (...) {

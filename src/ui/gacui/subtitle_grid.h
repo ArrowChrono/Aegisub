@@ -1,6 +1,7 @@
 #pragma once
 
 #include "presentation/presentation_contract.h"
+#include "presentation/subtitle_grid_display.h"
 
 #include <GacUI.h>
 
@@ -61,6 +62,9 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 
 	// Call after atomically replacing the document on the UI thread.
 	void RefreshDocument();
+	// Start and End follow the edit box's time display mode. Frame mode needs the
+	// loaded timecodes; without them the shared formatter leaves the cells empty.
+	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options);
 	// Notify structural row-count changes before refreshing native properties.
 	// Same-count edits preserve native rows; neither path resets the viewport.
 	void RefreshRows(bool ensure_active_visible = false);

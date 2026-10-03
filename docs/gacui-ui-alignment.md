@@ -352,15 +352,39 @@ is the two-row shape this port already has.
 
 The duration field that comparison found as a read-only label is now the editable
 time control wx has: it sits between end and the margins with the same width and
-box, takes the same `h:mm:ss.mmm` entry and Enter-to-commit gesture, and moves each
-selected row's end to that row's own start plus the entered length. A duration is
-relative, so it is the one time field that cannot reuse the absolute range commit:
-it writes per-row edits, and it first commits a start or end still staged in its own
-field, because deriving ends from the document rather than the controls would
-otherwise silently discard the value on screen. `EditorDurationFieldMovesEachSelectedRowEnd`
-covers the single-row, multi-row, staged-start and malformed-entry paths.
+box, takes the same entry and Enter-to-commit gesture, and moves each selected row's
+end to that row's own start plus the entered length. A duration is relative, so it is
+the one time field that cannot reuse the absolute range commit: it writes per-row
+edits, and it first commits a start or end still staged in its own field, because
+deriving ends from the document rather than the controls would otherwise silently
+discard the value on screen. `EditorDurationFieldMovesEachSelectedRowEnd` covers the
+single-row, multi-row, staged-start and malformed-entry paths.
 
-Still open from the same comparison, and not claimed as done: the four colour
-buttons are untinted letter badges where wx tints its glyph with the slot's
-effective colour; and the time fields display exact milliseconds while wx's default
-mode is ASS storage (`h:mm:ss.cs`), which the ASS/Exact/Frame radio increment owns.
+The three time display modes close the display difference that comparison left open.
+They end the same bar wx puts them on, and the mode is one view of one stored clock:
+ASS storage names `h:mm:ss.cs`, exact names `h:mm:ss.mmm`, and frame names the
+boundary of the opened media's timecodes that the stored millisecond falls on, with
+the duration counting frames inclusive of the start. The fields, the derived duration
+and the grid's Start/End columns all follow it, the last through the shared
+`FormatSubtitleGridCell` the wx grid already uses. An ASS document opens in storage
+mode, so the fields now read `0:00:00.40` where they previously read `0:00:00.400`;
+each entry accepts only the spelling its current mode shows, which is why the timing
+suite's invalid-input list gained an exact-millisecond value.
+
+Two details the wx reference does not have to solve. GacUI's radio group controller is
+a separate object whose lifetime the framework does not define, so the buttons do not
+toggle themselves and only the mode setter moves the selection; that also makes a
+click on the selected radio a no-op, as it is in wx. And because the host commits a
+field on Enter rather than as it is typed, switching modes re-renders from the stored
+milliseconds rather than from the fields: the previous mode's own text cannot name a
+value it rounds, so reading it back would have moved the clock the switch is only
+supposed to relabel. Frame timing exists only while something supplies timecodes, so
+the radio is disabled without media and, when the media goes, the mode gives way to
+the one it replaced rather than to a fixed default. `TimingControlsTimeByFrameAndFallBackWithoutMedia`
+and the storage/exact case in `TimingControlsSeparateLiveBodyFromValidatedTimingTransactions`
+cover those paths.
+
+Still open from the same comparison, and not claimed as done: the four colour buttons
+are untinted letter badges where wx tints its glyph with the slot's effective colour;
+and the bar still lacks wx's create-and-advance button and its Show Original
+checkbox.

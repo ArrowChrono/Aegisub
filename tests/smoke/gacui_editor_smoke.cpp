@@ -877,7 +877,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 					FromGac(layer->GetText()) == "2" && FromGac(margin_l->GetText()) == "11" && FromGac(margin_r->GetText()) == "22" &&
 					FromGac(margin_v->GetText()) == "33",
 				"The metadata controls did not project the active row's layer, actor, effect or margins");
-		Require(style->GetSelectedIndex() == 1 && FromGac(duration->GetText()) == "0:00:03.330",
+		Require(style->GetSelectedIndex() == 1 && FromGac(duration->GetText()) == "0:00:03.33",
 				"The metadata controls did not project the active row's style or duration");
 		Require(FromGac(count->GetText()) == std::to_string(agi::MaxLineLength(ui_document.ActiveText(), agi::IGNORE_BLOCKS)),
 				"The character counter did not measure the committed body under the default options");
@@ -1183,17 +1183,17 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto const range = [](std::int64_t first, std::int64_t last) { return std::optional{std::pair{first, last}}; };
 
 		click_row(0, false);
-		Require(FromGac(duration->GetText()) == "0:00:03.000", "The duration field did not project the active row's length");
+		Require(FromGac(duration->GetText()) == "0:00:03.00", "The duration field did not project the active row's length");
 
-		duration->LoadTextAndClearUndoRedo(L"0:00:05.000");
+		duration->LoadTextAndClearUndoRedo(L"0:00:05.00");
 		PressReturn(duration);
 		Require(ui_document.TimingRange(0) == range(1000, 6000) && ui_document.TimingRange(2) == range(7000, 8000),
 				"Entering a duration did not move the active row's end while keeping its start");
-		Require(FromGac(duration->GetText()) == "0:00:05.000", "The duration field did not keep the committed length");
+		Require(FromGac(duration->GetText()) == "0:00:05.00", "The duration field did not keep the committed length");
 
 		click_row(2, true);
 		Require(ui_document.SelectedRows() == std::vector<int>{0, 2}, "The duration fixture did not spread its selection across two rows");
-		duration->LoadTextAndClearUndoRedo(L"0:00:02.000");
+		duration->LoadTextAndClearUndoRedo(L"0:00:02.00");
 		PressReturn(duration);
 		Require(ui_document.TimingRange(0) == range(1000, 3000) && ui_document.TimingRange(2) == range(7000, 9000),
 				"A duration did not move each selected row from its own start");
@@ -1202,8 +1202,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"One Undo did not restore both rows written by the duration");
 
 		click_row(0, false);
-		start->LoadTextAndClearUndoRedo(L"0:00:00.500");
-		duration->LoadTextAndClearUndoRedo(L"0:00:01.500");
+		start->LoadTextAndClearUndoRedo(L"0:00:00.50");
+		duration->LoadTextAndClearUndoRedo(L"0:00:01.50");
 		PressReturn(duration);
 		Require(ui_document.TimingRange(0) == range(500, 2000), "The duration was derived from the stale start, not the staged one");
 

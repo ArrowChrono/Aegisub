@@ -14,6 +14,7 @@
 #include "row_clipboard.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
+#include "time_display_mode.h"
 #include "ui_services.h"
 
 #include <libaegisub/character_count.h>
@@ -68,14 +69,16 @@ BodyTextState InspectBodyText(vl::WString const& text) {
 	return pending ? BodyTextState::PendingSurrogate : BodyTextState::Ready;
 }
 
-int ParseEditorTime(vl::WString const& value) {
+int ParseEditorTime(vl::WString const& value, bool exact) {
 	auto text = ToUtf8(value);
 	int milliseconds = 0;
-	// Bound the compatibility parser before calling it, then require its exact
-	// millisecond format. This rejects signs, overflow and normalized components.
-	if (text.size() < 11 || text.size() > 13 || text[text.size() - 4] != '.' ||
-		!AssCompat::ParseTime(text, milliseconds) || AssCompat::FormatTime(milliseconds, true) != text)
-		throw agi::InvalidInputException("Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647");
+	auto const digits = exact ? 3 : 2;
+	// Bound the compatibility parser before calling it, then require the format the
+	// field actually shows. This rejects signs, overflow and normalized components.
+	if (text.size() < 8 + digits || text.size() > 10 + digits || text[text.size() - digits - 1] != '.' ||
+		!AssCompat::ParseTime(text, milliseconds) || AssCompat::FormatTime(milliseconds, exact) != text)
+		throw agi::InvalidInputException(exact ? "Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647"
+											   : "Use h:mm:ss.cs timing between 0:00:00.00 and 596:31:23.64");
 	return milliseconds;
 }
 
@@ -412,6 +415,32 @@ void EditorWindow::BuildMetadataControls() {
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 		style_x += 38;
+	}
+
+	// wx ends the same bar with the three time display modes. GacUI's radio group
+	// controller is a separate object the framework expects to outlive the control,
+	// so the buttons do not toggle themselves and only the mode setter moves the
+	// selection; that also keeps a click on the selected radio from clearing it.
+	int mode_x = 354;
+	for (auto const& spec : std::array{
+			 std::pair{SubtitleTimeDisplayMode::Ass, std::pair{L"ASS", L"Display ASS storage timestamps (h:mm:ss.cs)"}},
+			 std::pair{SubtitleTimeDisplayMode::Exact, std::pair{L"Exact", L"Display exact timestamps (h:mm:ss.mmm)"}},
+			 std::pair{SubtitleTimeDisplayMode::Frame, std::pair{L"Frame", L"Time by frame number"}}}) {
+		auto *button = new GuiSelectableButton(theme::ThemeName::RadioButton);
+		button->SetText(spec.second.first);
+		button->SetAutoSelection(false);
+		auto *help = new GuiLabel(theme::ThemeName::Label);
+		help->SetText(spec.second.second);
+		button->SetTooltipControl(help);
+		auto const width = spec.first == SubtitleTimeDisplayMode::Ass ? 52 : 58;
+		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(width, 24)));
+		button->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
+		this->container.AddChild(button);
+		mode_buttons[static_cast<std::size_t>(spec.first)] = button;
+		Listen(button->Clicked, [this, mode = spec.first](GuiGraphicsComposition *, GuiEventArgs&) {
+			RunAction([this, mode] { ApplyTimeDisplayMode(mode); });
+		});
+		mode_x += width + 6;
 	}
 
 	Listen(comment_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -759,6 +788,8 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 						EditorAction::Font, EditorAction::ColorPrimary, EditorAction::ColorSecondary,
 						EditorAction::ColorOutline, EditorAction::ColorShadow})
 		add_flow_item(GetButton(action));
+	for (auto *button : mode_buttons)
+		add_flow_item(button);
 	// wx keeps the frame-snap commands on the toolbars and the Timing menu, not in
 	// the edit box. The buttons stay bound so their hotkey and menu state keep
 	// working; they no longer occupy a row of the pane.
@@ -940,10 +971,114 @@ void EditorWindow::LoadEditor() {
 }
 
 void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
-	auto format = [](std::int64_t ms) { return ToGac(AssCompat::FormatTime(static_cast<int>(ms), true)); };
-	start_editor->LoadTextAndClearUndoRedo(range ? format(range->first) : vl::WString{});
-	end_editor->LoadTextAndClearUndoRedo(range ? format(range->second) : vl::WString{});
-	duration_editor->LoadTextAndClearUndoRedo(range ? format(range->second - range->first) : vl::WString{});
+	start_editor->LoadTextAndClearUndoRedo(range ? FormatTimingValue(range->first, false) : vl::WString{});
+	end_editor->LoadTextAndClearUndoRedo(range ? FormatTimingValue(range->second, true) : vl::WString{});
+	duration_editor->LoadTextAndClearUndoRedo(range ? FormatDurationValue(range->first, range->second) : vl::WString{});
+}
+
+agi::vfr::Framerate const *EditorWindow::TimingFramerate() const {
+	auto const *fps = timecodes ? timecodes() : nullptr;
+	return fps && fps->IsLoaded() ? fps : nullptr;
+}
+
+vl::WString EditorWindow::FormatTimingValue(std::int64_t ms, bool is_end) const {
+	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame)
+		return vl::itow(fps->FrameAtTime(static_cast<int>(ms), is_end ? agi::vfr::END : agi::vfr::START));
+	return ToGac(FormatTimeForDisplay(static_cast<int>(ms), time_display_mode));
+}
+
+vl::WString EditorWindow::FormatDurationValue(std::int64_t start_ms, std::int64_t end_ms) const {
+	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame) {
+		// A line shown from frame f to frame g occupies g - f + 1 frames, so the
+		// count the field holds is one more than the difference of the boundaries.
+		auto const first = fps->FrameAtTime(static_cast<int>(start_ms), agi::vfr::START);
+		auto const last = fps->FrameAtTime(static_cast<int>(end_ms), agi::vfr::END);
+		return vl::itow(std::max(1, last - first + 1));
+	}
+	return ToGac(FormatTimeForDisplay(GetDurationForDisplay(agi::Time(static_cast<int>(start_ms)), agi::Time(static_cast<int>(end_ms)), time_display_mode, TimingFramerate()),
+									  time_display_mode));
+}
+
+std::int64_t EditorWindow::ParseTimingValue(vl::WString const& text, bool is_end) const {
+	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame) {
+		auto const frame = ParseMetadataInteger(text, 0, std::numeric_limits<int>::max());
+		if (!frame)
+			throw agi::InvalidInputException("Use a frame number from the loaded timecodes");
+		return fps->TimeAtFrame(*frame, is_end ? agi::vfr::END : agi::vfr::START);
+	}
+	return ParseEditorTime(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
+}
+
+std::int64_t EditorWindow::ParseDurationValue(vl::WString const& text) const {
+	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame) {
+		auto const frames = ParseMetadataInteger(text, 1, std::numeric_limits<int>::max());
+		if (!frames)
+			throw agi::InvalidInputException("Use a frame count of at least one");
+		return *frames;
+	}
+	return ParseEditorTime(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
+}
+
+std::int64_t EditorWindow::EndForDisplayedDuration(std::int64_t start_ms, std::int64_t current_end_ms, std::int64_t displayed) const {
+	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame) {
+		// The entered count includes the start frame, matching the display.
+		auto const first = fps->FrameAtTime(static_cast<int>(start_ms), agi::vfr::START);
+		auto const target = static_cast<std::int64_t>(first) + displayed - 1;
+		auto const end = fps->TimeAtFrame(static_cast<int>(std::min<std::int64_t>(target, std::numeric_limits<int>::max())), agi::vfr::END);
+		// A count past the end of the 32-bit millisecond range wraps; saturate it
+		// rather than writing an end that precedes the start.
+		return std::max(start_ms, static_cast<std::int64_t>(end));
+	}
+	// The shared helper keeps the current end when the entered length displays the
+	// same value, so a centisecond mode never truncates a stored millisecond.
+	return GetEndTimeForDisplayedDuration(agi::Time(static_cast<int>(start_ms)), agi::Time(static_cast<int>(current_end_ms)),
+										  agi::Time(static_cast<int>(displayed)), time_display_mode, TimingFramerate())
+		.GetMillisecond();
+}
+
+void EditorWindow::ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode) {
+	if (mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate())
+		mode = non_frame_display_mode;
+	if (mode == time_display_mode)
+		return;
+	// Without a pending edit the fields mirror the document, so re-render from the
+	// stored milliseconds: reading the previous mode's text back would lose whatever
+	// that mode cannot name. A draft is the user's own input, so it is read under the
+	// mode it was typed in, and an entry that is not yet valid keeps its text.
+	auto const range = timing_draft ? GetTimingRange(document.ActiveRow()) : document.TimingRange(document.ActiveRow());
+	if (mode != SubtitleTimeDisplayMode::Frame)
+		non_frame_display_mode = mode;
+	time_display_mode = mode;
+	if (range) {
+		updating_editor = true;
+		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+		LoadTimingFields(range);
+	}
+	RefreshState();
+}
+
+void EditorWindow::SyncTimeDisplayModeFromFile(bool force) {
+	auto const default_mode = DefaultTimeDisplayModeForFile(document.Path());
+	auto const follow_default = time_display_mode == file_default_display_mode;
+	auto const follow_frame = time_display_mode == SubtitleTimeDisplayMode::Frame && non_frame_display_mode == file_default_display_mode;
+	file_default_display_mode = default_mode;
+	if (time_display_mode == SubtitleTimeDisplayMode::Frame) {
+		if (force || follow_frame)
+			non_frame_display_mode = default_mode;
+		return;
+	}
+	if (force || follow_default)
+		ApplyTimeDisplayMode(default_mode);
+}
+
+void EditorWindow::RefreshTimeModeControls() {
+	auto const *fps = TimingFramerate();
+	for (std::size_t index = 0; index < mode_buttons.size(); ++index) {
+		auto const mode = static_cast<SubtitleTimeDisplayMode>(index);
+		mode_buttons[index]->SetSelected(mode == time_display_mode);
+		mode_buttons[index]->SetEnabled(mode != SubtitleTimeDisplayMode::Frame || fps != nullptr);
+	}
+	grid->SetDisplayOptions({.time_display_mode = time_display_mode, .timecodes = fps});
 }
 
 void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
@@ -955,8 +1090,8 @@ void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
 		document.EndTimingEdit();
 	}
 	auto const *line = document.ActiveLine();
-	timing_draft = line && (ToUtf8(start_editor->GetText()) != AssCompat::FormatTime(line->Start.GetMillisecond(), true) ||
-							ToUtf8(end_editor->GetText()) != AssCompat::FormatTime(line->End.GetMillisecond(), true));
+	timing_draft = line && (start_editor->GetText() != FormatTimingValue(line->Start.GetMillisecond(), false) ||
+							end_editor->GetText() != FormatTimingValue(line->End.GetMillisecond(), true));
 	timing_draft = timing_draft || !audio_timing_drafts.empty();
 	activity = {};
 	RefreshState();
@@ -1005,6 +1140,17 @@ void EditorWindow::RefreshVideoState() {
 				   frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
 	GetButton(EditorAction::SnapStart)->SetEnabled(enabled);
 	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled);
+	// Frame timing cannot be shown without timecodes, so the mode gives way to the
+	// one it replaced as soon as the media stops supplying them.
+	if (time_display_mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate())
+		ApplyTimeDisplayMode(non_frame_display_mode);
+	else
+		RefreshTimeModeControls();
+}
+
+void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback) {
+	timecodes = std::move(callback);
+	RefreshVideoState();
 }
 
 bool EditorWindow::SnapTiming(bool set_start) {
@@ -1041,7 +1187,7 @@ bool EditorWindow::ApplyDraft(bool coalesce) {
 	document.SetTextSelection(selection);
 	bool changed;
 	if (audio_timing_drafts.empty())
-		changed = document.ApplyTiming(ParseEditorTime(start_editor->GetText()), ParseEditorTime(end_editor->GetText()));
+		changed = document.ApplyTiming(ParseTimingValue(start_editor->GetText(), false), ParseTimingValue(end_editor->GetText(), true));
 	else {
 		std::vector<SubtitleTimingEdit> edits;
 		edits.reserve(audio_timing_drafts.size());
@@ -1083,7 +1229,7 @@ bool EditorWindow::CommitTiming(bool next_line, bool coalesce) {
 bool EditorWindow::CommitDuration() {
 	if (loader.IsLoading() || !document.ActiveLine())
 		return false;
-	auto const duration_ms = ParseEditorTime(duration_editor->GetText());
+	auto const displayed_duration = ParseDurationValue(duration_editor->GetText());
 	// The wx time fields commit as they are typed, so a pending start or end edit is
 	// already in the document by the time a duration applies. This host commits on
 	// Enter instead, so write the draft first: the ends below are derived from the
@@ -1097,7 +1243,7 @@ bool EditorWindow::CommitDuration() {
 		auto const range = *document.TimingRange(row);
 		edits.push_back({.row = row,
 						 .start_ms = range.first,
-						 .end_ms = std::min<std::int64_t>(range.first + duration_ms, std::numeric_limits<int>::max())});
+						 .end_ms = EndForDisplayedDuration(range.first, range.second, displayed_duration)});
 	}
 	if (document.ApplyTiming(edits, false)) {
 		activity = L"Dialogue duration updated.";
@@ -1243,9 +1389,14 @@ bool EditorWindow::SetAudioTimingDraft(AudioTimingEdit const& edit, std::vector<
 std::optional<std::pair<std::int64_t, std::int64_t>> EditorWindow::GetTimingRange() const {
 	if (loader.IsLoading() || !document.ActiveLine())
 		return std::nullopt;
+	// A staged waveform range is exact milliseconds while the fields only hold the
+	// display mode's rounding of them, so the staged value wins for as long as it
+	// stands. Editing a field clears the staged ranges before this can disagree.
+	if (auto const staged = audio_timing_drafts.find(document.ActiveRow()); staged != audio_timing_drafts.end())
+		return staged->second;
 	try {
-		auto first = ParseEditorTime(start_editor->GetText());
-		auto last = ParseEditorTime(end_editor->GetText());
+		auto first = ParseTimingValue(start_editor->GetText(), false);
+		auto last = ParseTimingValue(end_editor->GetText(), true);
 		if (last >= first)
 			return std::pair<std::int64_t, std::int64_t>{first, last};
 	}
@@ -1316,6 +1467,9 @@ bool EditorWindow::SaveDocument(bool save_as) {
 		document.Save();
 	}
 	activity = L"Saved as ASS (UTF-8).";
+	// Saving re-derives the mode from the written file, but only while the user has
+	// not chosen one: an explicit pick survives a save.
+	SyncTimeDisplayModeFromFile(false);
 	RefreshState();
 	return true;
 }
@@ -1342,6 +1496,7 @@ bool EditorWindow::New() {
 	document.New();
 	activity = L"New subtitle document. Save to choose an ASS filename.";
 	grid->RefreshDocument();
+	SyncTimeDisplayModeFromFile(true);
 	RefreshState();
 	return true;
 }
@@ -1519,6 +1674,8 @@ void EditorWindow::Open() {
 				document.Adopt(std::move(*result.document));
 				activity = L"Loaded. Body edits are written to the document immediately.";
 				grid->RefreshDocument();
+				// A replaced document restarts from its format's own default mode.
+				SyncTimeDisplayModeFromFile(true);
 			}
 			RefreshState();
 		});

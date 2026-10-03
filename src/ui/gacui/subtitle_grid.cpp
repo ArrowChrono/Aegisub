@@ -3,8 +3,6 @@
 #include "subtitle_document.h"
 #include "grid_core/grid_layout.h"
 
-#include <libaegisub/ass/time.h>
-
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -26,6 +24,7 @@ vl::WString ToGac(std::string const& text) {
 class SubtitleGrid::Provider final : public list::ItemProviderBase, public list::IListViewItemView, public list::IColumnItemView {
 	SubtitleDocument& document;
 	presentation::SubtitleGridWindow cache;
+	presentation::SubtitleGridDisplayOptions display_options;
 	std::array<vint, 7> column_widths{65, 60, 110, 110, 130, 120, 600};
 	vl::collections::List<list::IColumnItemViewCallback *> column_callbacks;
 	int notified_rows;
@@ -44,6 +43,13 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	explicit Provider(SubtitleDocument& document) : document(document), notified_rows(document.RowCount()) {}
 
 	void SetWindowSize(int rows) { window_size = std::clamp(rows, 1, SubtitleDocument::MaxWindowRows); }
+	// True when the cells have to be re-read for a different time display.
+	bool SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& value) {
+		if (display_options.time_display_mode == value.time_display_mode && display_options.timecodes == value.timecodes)
+			return false;
+		display_options = value;
+		return true;
+	}
 	int CachedRows() const { return static_cast<int>(cache.rows.size()); }
 	bool RowCountChanged() const { return notified_rows != document.RowCount(); }
 	void RefreshDocument() {
@@ -70,8 +76,8 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 		auto const& row = Row(index);
 		switch (column) {
 			case 0: return vl::itow(row.layer);
-			case 1: return ToGac(agi::Time(row.start_ms).GetAssFormatted());
-			case 2: return ToGac(agi::Time(row.end_ms).GetAssFormatted());
+			case 1: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdStart, display_options));
+			case 2: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdEnd, display_options));
 			case 3: return ToGac(row.style);
 			case 4: return ToGac(row.actor);
 			case 5: return ToGac(row.text);
@@ -169,6 +175,16 @@ void SubtitleGrid::RefreshDocument() {
 	RefreshSelection();
 	if (selection_changed)
 		selection_changed();
+}
+
+void SubtitleGrid::SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options) {
+	// Re-read the realized cells only. A row refresh would notify the selection
+	// listener, and a display mode is not a document change.
+	if (!provider->SetDisplayOptions(options))
+		return;
+	for (auto *style : visibleStyles.Keys())
+		OnStyleInstalled(style->GetIndex(), style, true);
+	GetContainerComposition()->ForceCalculateSizeImmediately();
 }
 
 void SubtitleGrid::RefreshRows(bool ensure_active_visible) {

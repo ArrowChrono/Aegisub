@@ -360,6 +360,7 @@ try {
         'PASS TimingControlsSeparateLiveBodyFromValidatedTimingTransactions',
         'PASS TimingControlsSnapDisplayedFrameInsteadOfQueuedSeekTarget',
         'PASS TimingControlsRenderFrameBoundariesAndPersistSnappedTiming',
+        'PASS TimingControlsTimeByFrameAndFallBackWithoutMedia',
         'STATUS passed'
     ) } elseif ($Suite -eq 'video-session') { @(
         'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',

@@ -2,6 +2,7 @@
 
 #include "audio_timing_edit.h"
 #include "subtitle_document.h"
+#include "time_display_mode.h"
 #include "ui_dispatch.h"
 
 #include <GacUI.h>
@@ -153,6 +154,15 @@ class EditorWindow {
 	bool timing_draft = false;
 	std::map<int, std::pair<std::int64_t, std::int64_t>> audio_timing_drafts;
 	std::map<int, std::pair<std::int64_t, std::int64_t>> audio_drag_originals;
+	// The time fields and the grid's Start/End columns share one display mode.
+	// Frame mode needs loaded timecodes and keeps the mode it replaced, so losing
+	// the media returns to that rather than to a fixed default.
+	SubtitleTimeDisplayMode time_display_mode = SubtitleTimeDisplayMode::Ass;
+	SubtitleTimeDisplayMode non_frame_display_mode = SubtitleTimeDisplayMode::Ass;
+	SubtitleTimeDisplayMode file_default_display_mode = SubtitleTimeDisplayMode::Ass;
+	std::function<agi::vfr::Framerate const *()> timecodes;
+	std::array<vl::presentation::controls::GuiSelectableButton *, 3> mode_buttons{};
+	bool updating_time_mode = false;
 	bool refreshing_rows = false;
 	bool cancel_requested = false;
 	bool suppress_always_char = false;
@@ -170,6 +180,20 @@ class EditorWindow {
 	// The three time fields are authoritative only as a set: the duration is
 	// derived from the range, so a load that moved start or end has to move it too.
 	void LoadTimingFields(std::optional<std::pair<std::int64_t, std::int64_t>> const& range);
+	// Field text follows the display mode: ASS storage centiseconds, exact
+	// milliseconds, or a frame number read from the loaded timecodes.
+	[[nodiscard]] vl::WString FormatTimingValue(std::int64_t ms, bool is_end) const;
+	[[nodiscard]] vl::WString FormatDurationValue(std::int64_t start_ms, std::int64_t end_ms) const;
+	[[nodiscard]] std::int64_t ParseTimingValue(vl::WString const& text, bool is_end) const;
+	// The duration field holds a frame count in frame mode and a time otherwise.
+	[[nodiscard]] std::int64_t ParseDurationValue(vl::WString const& text) const;
+	// The end a displayed duration selects under the current mode.
+	[[nodiscard]] std::int64_t EndForDisplayedDuration(std::int64_t start_ms, std::int64_t current_end_ms, std::int64_t displayed_duration) const;
+	// The frame rate the display may use, or null when the media has none.
+	[[nodiscard]] agi::vfr::Framerate const *TimingFramerate() const;
+	void ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode);
+	void SyncTimeDisplayModeFromFile(bool force);
+	void RefreshTimeModeControls();
 	void UpdateDraft(bool clear_audio_ranges = true);
 	void UpdateBody();
 	bool HasUncommittableInput() const;
@@ -253,6 +277,8 @@ class EditorWindow {
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
+	// Frame timing is available only while the media supplies timecodes.
+	void SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback);
 	void RefreshVideoState();
 	void DiscardDraft();
 	void Undo();
@@ -295,6 +321,8 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetLayerEditor() const { return layer_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetMarginEditor(int index) const { return margin_editors.at(static_cast<std::size_t>(index)); }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetDurationEditor() const { return duration_editor; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetTimeModeButton(SubtitleTimeDisplayMode mode) const { return mode_buttons[static_cast<std::size_t>(mode)]; }
+	[[nodiscard]] SubtitleTimeDisplayMode GetTimeDisplayMode() const { return time_display_mode; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {
