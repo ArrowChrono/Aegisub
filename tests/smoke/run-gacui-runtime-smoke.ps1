@@ -200,6 +200,7 @@ try {
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
+        'PASS EditorNumericFieldsStepWithArrowKeys',
         'PASS EditorColorButtonAppliesThroughThePicker',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(

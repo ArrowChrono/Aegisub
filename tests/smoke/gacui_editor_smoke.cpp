@@ -205,6 +205,7 @@ class EditorSmoke {
 	bool dispatch_initialized = false;
 	bool completed = false;
 	bool picker_pending = false;
+	int picker_retries = 0;
 	std::string ui_failure;
 
 	void Pass(char const *name) {
@@ -832,6 +833,13 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorSaveAsCancelAndRecoveryPreserveCurrentDocument");
 	}
 
+	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
+		GuiKeyEventArgs args(control->GetFocusableComposition());
+		args.code = key;
+		control->GetFocusableComposition()->GetEventReceiver()->keyDown.Execute(args);
+		Require(args.handled, "A numeric field did not consume its arrow key");
+	}
+
 	void PressReturn(GuiSinglelineTextBox *control) {
 		GuiKeyEventArgs args(control->GetFocusableComposition());
 		args.code = VKEY::KEY_RETURN;
@@ -1034,6 +1042,14 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 	void FinishPickerCheck() {
 		DrainMainThreadQueue();
+		// The document edit runs in the modal's completion callback, which the host
+		// queue reaches only on a later turn. Retry a bounded number of times before
+		// declaring the accept lost rather than sleeping on the GUI thread.
+		if (auto *picker = editor->GetColorPickerDialog(); picker && picker->IsOpen() && picker_retries < 20) {
+			++picker_retries;
+			GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 20);
+			return;
+		}
 		try {
 			auto *picker = editor->GetColorPickerDialog();
 			Require(picker && !picker->IsOpen(), "The colour picker stayed open after it was accepted");
@@ -1055,6 +1071,44 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		dialogs->decisions.push_back(agi::InteractionResult::No);
 		completed = true;
 		window->Close();
+	}
+
+	// The numeric fields carry wx's spin-control keyboard behaviour: Up and Down
+	// step by the control's increment, write at once instead of waiting for Enter,
+	// clamp at the bounds, and step from the row's value when the text is not a
+	// number. The margin step comes from "Subtitle/Edit Box/Margin Spin Step",
+	// whose default of one is what this checks.
+	void EditorNumericFieldsStepWithArrowKeys() {
+		Open("style-toggle.ass");
+		PumpCompletion();
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.itemIndex = 0;
+		click.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		auto *layer = editor->GetLayerEditor();
+		auto *margin_l = editor->GetMarginEditor(0);
+		Require(ui_document.ActiveLine()->Layer == 0 && ui_document.ActiveLine()->Margin[0] == 0,
+				"The stepping fixture did not activate its zeroed row");
+
+		PressArrow(layer, VKEY::KEY_UP);
+		Require(ui_document.ActiveLine()->Layer == 1 && FromGac(layer->GetText()) == "1",
+				"Up did not step and immediately commit the layer");
+		PressArrow(layer, VKEY::KEY_DOWN);
+		PressArrow(layer, VKEY::KEY_DOWN);
+		Require(ui_document.ActiveLine()->Layer == 0,
+				"The layer field did not clamp at its lower bound");
+
+		layer->LoadTextAndClearUndoRedo(L"not a number");
+		PressArrow(layer, VKEY::KEY_UP);
+		Require(ui_document.ActiveLine()->Layer == 1 && FromGac(layer->GetText()) == "1",
+				"A non-numeric entry did not step from the committed row value");
+
+		PressArrow(margin_l, VKEY::KEY_UP);
+		Require(ui_document.ActiveLine()->Margin[0] == 1 && ui_document.ActiveLine()->Margin[1] == 0,
+				"Up did not step only the left margin");
+		// The row keeps unsaved steps; the next test's Open discards them.
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorNumericFieldsStepWithArrowKeys");
 	}
 
 	// The colour buttons write through the shared colour path, so the seed, the
@@ -1134,6 +1188,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorSaveAndCloseGuards();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
+				EditorNumericFieldsStepWithArrowKeys();
 				EditorColorButtonAppliesThroughThePicker();
 				if (picker_pending)
 					return;

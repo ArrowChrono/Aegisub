@@ -444,6 +444,44 @@ void EditorWindow::BuildMetadataControls() {
 	};
 	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
 		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown, commit_text);
+
+	// wx's spin controls carry wxSP_ARROW_KEYS and commit on the spinctrl event, so
+	// an arrow key steps the value and writes it at once rather than waiting for
+	// Enter. GacUI's theme has no spin control at all, so these fields keep the
+	// text-box appearance and take only the keyboard half of that behaviour; the
+	// visible arrows are recorded as an open item in docs/gacui-ui-alignment.md.
+	// The safe wrapper tolerates a host with no options store, unlike OPT_GET.
+	auto const margin_step = std::clamp(config::GetIntOptionOrDefault("Subtitle/Edit Box/Margin Spin Step", 1), 1, 10000);
+	auto step_field = [this](GuiSinglelineTextBox *control, int minimum, int maximum, int step,
+							 std::function<int()> committed, std::function<void(int)> write) {
+		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown,
+			   [this, control, minimum, maximum, step, committed = std::move(committed), write = std::move(write)](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+				   int const direction = args.code == VKEY::KEY_UP ? 1 : args.code == VKEY::KEY_DOWN ? -1
+																									 : 0;
+				   if (!direction || args.ctrl || args.alt || args.shift || args.osSuper)
+					   return;
+				   args.handled = true;
+				   // A field whose text is not a number still holds the row's value in
+				   // a spin control, so step from that rather than from nothing.
+				   int const from = ParseMetadataInteger(control->GetText(), minimum, maximum).value_or(committed());
+				   int const next = std::clamp(from + direction * step, minimum, maximum);
+				   control->LoadTextAndClearUndoRedo(vl::itow(next));
+				   write(next);
+			   });
+	};
+	step_field(layer_editor, 0, 0x7fffffff, 1, [this] {
+				   auto const *line = document.ActiveLine();
+				   return line ? line->Layer : 0; }, [this](int value) { CommitMetadataField(SubtitleMetadataEdit{.layer = value}); });
+	for (std::size_t index = 0; index < margin_editors.size(); ++index)
+		step_field(margin_editors[index], -10000, 10000, margin_step, [this, index] {
+					   auto const *line = document.ActiveLine();
+					   return line ? line->Margin[index] : 0; }, [this, index](int value) {
+					   auto const *line = document.ActiveLine();
+					   if (!line)
+						   return;
+					   auto margins = line->Margin;
+					   margins[index] = value;
+					   CommitMetadataField(SubtitleMetadataEdit{.margins = margins}); });
 }
 
 std::optional<int> EditorWindow::ParseMetadataInteger(vl::WString const& text, int minimum, int maximum) {

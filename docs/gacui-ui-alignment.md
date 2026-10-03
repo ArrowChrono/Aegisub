@@ -318,3 +318,42 @@ clamps), verifies the grid projection sees them, and confirms one Undo restores
 the whole transaction and the controls. The
 `EditorMetadataControlsProjectEditAndUndoActiveRow` assertion is part of the
 `editor` suite's expected list.
+
+## Paired visual comparison and the remaining edit-box gaps
+
+The edit box is now compared against the wx reference rather than against the
+written report alone: the GacUI workspace frame (captured from the owned Direct2D
+target before Present) and the retained subtitles-only wx reference are both
+normalized from 120 DPI device pixels to logical pixels before cropping. That
+comparison removed three host inventions: the Layer/Start/End/L/R/V captions, the
+split numeric rows, and the frame-snap row inside the pane. The fields now sit on
+one caption-free middle-left row like wx, each keeps its width as a preferred
+minimum so the workspace table move cannot collapse it, and each row ends in a
+filler column so the last field stops absorbing the leftover space.
+
+**Open gap: no spin control exists in GacUI's theme.** The pinned framework
+headers contain no spin, numeric-up-down or equivalent control, so wx's arrow
+widgets cannot be themed into existence. The port took only the keyboard half of
+wx's `wxSP_ARROW_KEYS` plus `EVT_SPINCTRL` contract: Up and Down step and commit
+immediately, layer clamps to `[0, 0x7fffffff]` and margins to `[-10000, 10000]`,
+a field whose text is not a number steps from the row's committed value, and the
+margin increment follows `Subtitle/Edit Box/Margin Spin Step` through the
+store-optional wrapper so a host with no options store still works.
+`EditorNumericFieldsStepWithArrowKeys` covers that path.
+
+Visible arrows remain undecided, and the measurement is the reason. Drawing them
+inside the current field widths keeps the row at 575 logical px but leaves layer a
+32 px text area and each margin 36 px, which cannot display the clamped extremes
+`2147483647` and `-10000`. Drawing them beside the fields makes the row 639 px
+against the 620 px `EditorMinWidth`, so either the supported window minimum rises
+or the three time fields shrink to pay for it. wx itself does not face this choice
+because it wraps its button bar onto a second line when the pane is narrow, which
+is the two-row shape this port already has.
+
+Still open from the same comparison, and not claimed as done: the duration field
+is a read-only label where wx offers an editable time control that commits
+`end = start + duration`; the four colour buttons are untinted letter badges where
+wx tints its glyph with the slot's effective colour; and the time fields display
+exact milliseconds while wx's default mode is ASS storage (`h:mm:ss.cs`), which the
+ASS/Exact/Frame radio increment owns. The font/size control is likewise still
+absent, so the button bar order differs from wx by that one missing entry.
