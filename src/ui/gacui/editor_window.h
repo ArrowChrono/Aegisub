@@ -129,6 +129,9 @@ class EditorWindow {
 	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *start_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *end_editor = nullptr;
+	// Derived from the pair above, but writable: entering a duration moves the end
+	// while every selected row keeps its own start, as in the wx edit box.
+	vl::presentation::controls::GuiSinglelineTextBox *duration_editor = nullptr;
 	// Dialogue metadata controls mirroring the wx edit box. Style is a fixed
 	// choice list; actor, effect, layer and the three margins are free text that
 	// commits through the shared metadata transaction.
@@ -139,7 +142,6 @@ class EditorWindow {
 	vl::presentation::controls::GuiSinglelineTextBox *effect_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margin_editors{};
-	vl::presentation::controls::GuiLabel *duration_label = nullptr;
 	vl::presentation::controls::GuiLabel *char_count_label = nullptr;
 	std::vector<std::string> style_names;
 	bool updating_metadata = false;
@@ -165,6 +167,9 @@ class EditorWindow {
 	void RunAction(std::function<void()> const& action);
 	void RefreshState();
 	void LoadEditor();
+	// The three time fields are authoritative only as a set: the duration is
+	// derived from the range, so a load that moved start or end has to move it too.
+	void LoadTimingFields(std::optional<std::pair<std::int64_t, std::int64_t>> const& range);
 	void UpdateDraft(bool clear_audio_ranges = true);
 	void UpdateBody();
 	bool HasUncommittableInput() const;
@@ -235,6 +240,8 @@ class EditorWindow {
 	// Compatibility command for committing only the audio timing draft.
 	bool ApplyText();
 	bool CommitTiming(bool next_line = false, bool coalesce = false);
+	// Applies an entered duration as end = start + duration per selected row.
+	bool CommitDuration();
 	void DiscardTiming();
 	bool NavigateTiming(int direction, bool reset_default = false, bool create = false);
 	// Stage audio timing without changing the committed body or its caret.
@@ -287,7 +294,7 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEffectEditor() const { return effect_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetLayerEditor() const { return layer_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetMarginEditor(int index) const { return margin_editors.at(static_cast<std::size_t>(index)); }
-	[[nodiscard]] vl::presentation::controls::GuiLabel *GetDurationLabel() const { return duration_label; }
+	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetDurationEditor() const { return duration_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {

@@ -201,6 +201,7 @@ try {
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',
+        'PASS EditorDurationFieldMovesEachSelectedRowEnd',
         'PASS EditorColorButtonAppliesThroughThePicker',
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'

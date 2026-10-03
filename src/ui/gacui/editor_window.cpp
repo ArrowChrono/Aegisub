@@ -293,6 +293,18 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 				   }
 			   });
 	}
+	// The duration field takes the same Enter gesture but writes a relative edit:
+	// it moves each selected row's end rather than its own value.
+	Listen(duration_editor->GetFocusableComposition()->GetEventReceiver()->keyDown,
+		   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+			   if (args.code == VKEY::KEY_RETURN && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+				   args.handled = true;
+				   RunAction([this] {
+					   CommitDuration();
+					   NotifyCommandChanged();
+				   });
+			   }
+		   });
 	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (!updating_editor && !this->loader.IsLoading() && InspectBodyText(editor->GetText()) == BodyTextState::Ready) {
 			auto const selection = CaptureTextSelection();
@@ -308,6 +320,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { editor->ClearUndoRedo(); });
 	Listen(start_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { start_editor->ClearUndoRedo(); });
 	Listen(end_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { end_editor->ClearUndoRedo(); });
+	Listen(duration_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { duration_editor->ClearUndoRedo(); });
 	Listen(window.WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
 		args.cancel = true;
 		RunAction([&] { args.cancel = !RequestClose(); });
@@ -365,12 +378,10 @@ void EditorWindow::BuildMetadataControls() {
 	// wx middle-left order on that one row: layer, then start and end from the
 	// constructor, then the duration and the three left/right/vertical margins.
 	layer_editor = make_text_field(12, 48, 116);
+	duration_editor = make_text_field(264, 96, 116);
 	margin_editors[0] = make_text_field(364, 52, 116);
 	margin_editors[1] = make_text_field(420, 52, 116);
 	margin_editors[2] = make_text_field(476, 52, 116);
-	duration_label = new GuiLabel(theme::ThemeName::Label);
-	duration_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(264, 116), Size(96, 24)));
-	this->container.AddChild(duration_label);
 
 	// wx keeps the style toggles in a button bar beside the middle-left row. The
 	// pane has no width for a bar beside two numeric rows, so they take a row of
@@ -546,8 +557,6 @@ void EditorWindow::RefreshMetadata() {
 		set_text(margin_editors[index], line ? vl::itow(line->Margin[index]) : vl::WString{});
 	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
 		control->SetEnabled(!loader.IsLoading() && line != nullptr);
-	auto range = line ? document.TimingRange(document.ActiveRow()) : std::nullopt;
-	duration_label->SetText(range ? ToGac(AssCompat::FormatTime(static_cast<int>(range->second - range->first), true)) : vl::WString{});
 	auto const text = ToUtf8(editor->GetText());
 	// The safe config wrappers tolerate a host without an initialized options
 	// store, unlike OPT_GET, which the standalone editor must not require.
@@ -742,7 +751,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	add_flow_item(layer_editor);
 	add_flow_item(start_editor);
 	add_flow_item(end_editor);
-	add_flow_item(duration_label);
+	add_flow_item(duration_editor);
 	add_flow_item(margin_editors[0]);
 	add_flow_item(margin_editors[1]);
 	add_flow_item(margin_editors[2]);
@@ -871,6 +880,7 @@ void EditorWindow::RefreshState() {
 	editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
+	duration_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
 	NotifyCommandChanged();
 	RefreshMetadata();
@@ -919,14 +929,21 @@ void EditorWindow::LoadEditor() {
 	// Grid projection strings are bounded; the editor must never use them.
 	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
 	auto const *line = document.ActiveLine();
-	start_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)) : vl::WString{});
-	end_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)) : vl::WString{});
+	LoadTimingFields(line ? std::optional{std::pair<std::int64_t, std::int64_t>{line->Start.GetMillisecond(), line->End.GetMillisecond()}}
+						  : std::optional<std::pair<std::int64_t, std::int64_t>>{});
 	timing_draft = false;
 	audio_timing_drafts.clear();
 	audio_drag_originals.clear();
 	document.EndTimingEdit();
 	before_selection = document.TextSelection();
 	RestoreTextSelection(before_selection);
+}
+
+void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
+	auto format = [](std::int64_t ms) { return ToGac(AssCompat::FormatTime(static_cast<int>(ms), true)); };
+	start_editor->LoadTextAndClearUndoRedo(range ? format(range->first) : vl::WString{});
+	end_editor->LoadTextAndClearUndoRedo(range ? format(range->second) : vl::WString{});
+	duration_editor->LoadTextAndClearUndoRedo(range ? format(range->second - range->first) : vl::WString{});
 }
 
 void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
@@ -1036,8 +1053,7 @@ bool EditorWindow::ApplyDraft(bool coalesce) {
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 	auto const *line = document.ActiveLine();
-	start_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)));
-	end_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)));
+	LoadTimingFields(std::pair<std::int64_t, std::int64_t>{line->Start.GetMillisecond(), line->End.GetMillisecond()});
 	timing_draft = false;
 	audio_timing_drafts.clear();
 	refreshing_rows = true;
@@ -1062,6 +1078,41 @@ bool EditorWindow::CommitTiming(bool next_line, bool coalesce) {
 	if (next_line)
 		return NavigateTiming(1, false, true) || changed;
 	return changed;
+}
+
+bool EditorWindow::CommitDuration() {
+	if (loader.IsLoading() || !document.ActiveLine())
+		return false;
+	auto const duration_ms = ParseEditorTime(duration_editor->GetText());
+	// The wx time fields commit as they are typed, so a pending start or end edit is
+	// already in the document by the time a duration applies. This host commits on
+	// Enter instead, so write the draft first: the ends below are derived from the
+	// document, and a row would otherwise keep an end computed from a stale start.
+	if (timing_draft)
+		CommitTiming(false, false);
+	// A duration is relative, so unlike start and end it does not put every
+	// selected row at the same time: each row keeps its own start.
+	std::vector<SubtitleTimingEdit> edits;
+	for (int const row : document.SelectedRows()) {
+		auto const range = *document.TimingRange(row);
+		edits.push_back({.row = row,
+						 .start_ms = range.first,
+						 .end_ms = std::min<std::int64_t>(range.first + duration_ms, std::numeric_limits<int>::max())});
+	}
+	if (document.ApplyTiming(edits, false)) {
+		activity = L"Dialogue duration updated.";
+		RefreshRows(false);
+		return true;
+	}
+	// Nothing moved: show the duration the rows already hold rather than the text
+	// that produced no change.
+	{
+		updating_editor = true;
+		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+		LoadTimingFields(document.TimingRange(document.ActiveRow()));
+	}
+	RefreshState();
+	return false;
 }
 
 bool EditorWindow::NavigateTiming(int direction, bool reset_default, bool create) {
@@ -1093,8 +1144,7 @@ bool EditorWindow::SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms) {
 	{
 		updating_editor = true;
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
-		start_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(start_ms), true)));
-		end_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(end_ms), true)));
+		LoadTimingFields(std::pair<std::int64_t, std::int64_t>{start_ms, end_ms});
 	}
 	UpdateDraft();
 	return true;
@@ -1178,8 +1228,7 @@ bool EditorWindow::SetAudioTimingDraft(AudioTimingEdit const& edit, std::vector<
 	{
 		updating_editor = true;
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
-		start_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(range.first), true)));
-		end_editor->LoadTextAndClearUndoRedo(ToGac(AssCompat::FormatTime(static_cast<int>(range.second), true)));
+		LoadTimingFields(std::pair<std::int64_t, std::int64_t>{range.first, range.second});
 	}
 	UpdateDraft(false);
 	if (config::GetBoolOptionOrDefault("Audio/Auto/Commit", false))
@@ -1218,8 +1267,8 @@ void EditorWindow::DiscardTiming() {
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 	auto const *line = document.ActiveLine();
-	start_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->Start.GetMillisecond(), true)) : vl::WString{});
-	end_editor->LoadTextAndClearUndoRedo(line ? ToGac(AssCompat::FormatTime(line->End.GetMillisecond(), true)) : vl::WString{});
+	LoadTimingFields(line ? std::optional{std::pair<std::int64_t, std::int64_t>{line->Start.GetMillisecond(), line->End.GetMillisecond()}}
+						  : std::optional<std::pair<std::int64_t, std::int64_t>>{});
 	timing_draft = false;
 	audio_timing_drafts.clear();
 	audio_drag_originals.clear();

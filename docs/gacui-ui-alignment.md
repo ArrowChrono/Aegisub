@@ -350,10 +350,17 @@ or the three time fields shrink to pay for it. wx itself does not face this choi
 because it wraps its button bar onto a second line when the pane is narrow, which
 is the two-row shape this port already has.
 
-Still open from the same comparison, and not claimed as done: the duration field
-is a read-only label where wx offers an editable time control that commits
-`end = start + duration`; the four colour buttons are untinted letter badges where
-wx tints its glyph with the slot's effective colour; and the time fields display
-exact milliseconds while wx's default mode is ASS storage (`h:mm:ss.cs`), which the
-ASS/Exact/Frame radio increment owns. The font/size control is likewise still
-absent, so the button bar order differs from wx by that one missing entry.
+The duration field that comparison found as a read-only label is now the editable
+time control wx has: it sits between end and the margins with the same width and
+box, takes the same `h:mm:ss.mmm` entry and Enter-to-commit gesture, and moves each
+selected row's end to that row's own start plus the entered length. A duration is
+relative, so it is the one time field that cannot reuse the absolute range commit:
+it writes per-row edits, and it first commits a start or end still staged in its own
+field, because deriving ends from the document rather than the controls would
+otherwise silently discard the value on screen. `EditorDurationFieldMovesEachSelectedRowEnd`
+covers the single-row, multi-row, staged-start and malformed-entry paths.
+
+Still open from the same comparison, and not claimed as done: the four colour
+buttons are untinted letter badges where wx tints its glyph with the slot's
+effective colour; and the time fields display exact milliseconds while wx's default
+mode is ASS storage (`h:mm:ss.cs`), which the ASS/Exact/Frame radio increment owns.

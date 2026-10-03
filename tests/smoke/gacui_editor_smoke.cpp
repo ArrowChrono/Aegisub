@@ -858,7 +858,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto *margin_l = editor->GetMarginEditor(0);
 		auto *margin_r = editor->GetMarginEditor(1);
 		auto *margin_v = editor->GetMarginEditor(2);
-		auto *duration = editor->GetDurationLabel();
+		auto *duration = editor->GetDurationEditor();
 		auto *count = editor->GetCharCountLabel();
 		Require(comment && style && actor && effect && layer && margin_l && margin_r && margin_v && duration && count,
 				"The editor did not build its dialogue metadata controls");
@@ -1164,6 +1164,61 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorNumericFieldsStepWithArrowKeys");
 	}
 
+	// A duration is relative, so writing one is not the same operation as writing a
+	// start or an end: each selected row keeps its own start and only its end moves.
+	// A start staged in its own field commits first, so the new end derives from the
+	// value on screen rather than from the row's older start.
+	void EditorDurationFieldMovesEachSelectedRowEnd() {
+		Open("style-toggle.ass");
+		PumpCompletion();
+		auto *duration = editor->GetDurationEditor();
+		auto *start = editor->GetStartEditor();
+		auto const click_row = [&](int row, bool ctrl) {
+			GuiItemMouseEventArgs args(editor->GetGrid()->GetBoundsComposition());
+			args.itemIndex = row;
+			args.left = true;
+			args.ctrl = ctrl;
+			editor->GetGrid()->ItemLeftButtonDown.Execute(args);
+		};
+		auto const range = [](std::int64_t first, std::int64_t last) { return std::optional{std::pair{first, last}}; };
+
+		click_row(0, false);
+		Require(FromGac(duration->GetText()) == "0:00:03.000", "The duration field did not project the active row's length");
+
+		duration->LoadTextAndClearUndoRedo(L"0:00:05.000");
+		PressReturn(duration);
+		Require(ui_document.TimingRange(0) == range(1000, 6000) && ui_document.TimingRange(2) == range(7000, 8000),
+				"Entering a duration did not move the active row's end while keeping its start");
+		Require(FromGac(duration->GetText()) == "0:00:05.000", "The duration field did not keep the committed length");
+
+		click_row(2, true);
+		Require(ui_document.SelectedRows() == std::vector<int>{0, 2}, "The duration fixture did not spread its selection across two rows");
+		duration->LoadTextAndClearUndoRedo(L"0:00:02.000");
+		PressReturn(duration);
+		Require(ui_document.TimingRange(0) == range(1000, 3000) && ui_document.TimingRange(2) == range(7000, 9000),
+				"A duration did not move each selected row from its own start");
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(0) == range(1000, 6000) && ui_document.TimingRange(2) == range(7000, 8000),
+				"One Undo did not restore both rows written by the duration");
+
+		click_row(0, false);
+		start->LoadTextAndClearUndoRedo(L"0:00:00.500");
+		duration->LoadTextAndClearUndoRedo(L"0:00:01.500");
+		PressReturn(duration);
+		Require(ui_document.TimingRange(0) == range(500, 2000), "The duration was derived from the stale start, not the staged one");
+
+		// The field takes the time format only; a bare count of milliseconds is
+		// refused and leaves both the row and the entry untouched.
+		auto const errors_before = errors.size();
+		duration->LoadTextAndClearUndoRedo(L"1500");
+		PressReturn(duration);
+		Require(errors.size() == errors_before + 1 && ui_document.TimingRange(0) == range(500, 2000) && FromGac(duration->GetText()) == "1500",
+				"A malformed duration was accepted or cleared its field");
+		// The rows keep unsaved timing; the next test's Open discards them.
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorDurationFieldMovesEachSelectedRowEnd");
+	}
+
 	// The colour buttons write through the shared colour path, so the seed, the
 	// alpha that appears only when it changes, and the caret that parks past the
 	// written tag all follow the same rules the wx commands use.
@@ -1259,6 +1314,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
+				EditorDurationFieldMovesEachSelectedRowEnd();
 				EditorColorButtonAppliesThroughThePicker();
 				if (picker_pending)
 					return;
