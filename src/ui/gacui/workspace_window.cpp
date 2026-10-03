@@ -47,6 +47,9 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true);
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true);
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), EditorMounts{.grid = layout->GetGridMount(), .toolbar = layout->GetToolbarMount(), .status = layout->GetStatusMount()});
+	// A double-clicked colour button samples the frame this pane is showing.
+	editor->SetVideoColorPick([this](VideoColorPickCallback done) { return video->BeginColorPick(std::move(done)); },
+							  [this] { video->CancelColorPick(); });
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
 	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); RefreshAudioMarkers(); });
@@ -145,6 +148,9 @@ WorkspaceWindow::~WorkspaceWindow() {
 	audio->SetBeforeCommandCallback({});
 	audio->SetSeekCallback({});
 	playback.reset();
+	// The edit box holds no session of its own; unmount the pane it picks from
+	// before the pane goes.
+	editor->SetVideoColorPick({}, {});
 	// Stop media producers before destroying editor callbacks; AppRuntime remains
 	// installed until the owner has joined the subtitle loader and drained jobs.
 	audio.reset();

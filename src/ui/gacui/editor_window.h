@@ -1,7 +1,9 @@
 #pragma once
 
 #include "audio_timing_edit.h"
+#include "color_pick_result.h"
 #include "subtitle_document.h"
+#include "subtitle_edit_box_color_click.h"
 #include "time_display_mode.h"
 #include "ui_dispatch.h"
 
@@ -13,8 +15,8 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
-#include <memory>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -130,6 +132,29 @@ class EditorWindow {
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
 	std::unique_ptr<FontPickerDialog> font_picker_dialog;
+	// The video pane samples the colour and the edit box owns the rows it lands on,
+	// so neither learns the other's types: the workspace wires the two together.
+	// Arming answers false when the pane has no frame to sample; cancelling gives up
+	// a pick that is still waiting.
+	std::function<bool(VideoColorPickCallback)> video_pick;
+	std::function<void()> video_pick_cancel;
+	// Everything an armed video pick has to still find unchanged. The pick waits
+	// for a click on another pane, so the row, the selected set and the caret must
+	// still be where the button was when the colour goes in. A pick whose video was
+	// replaced is ended by the pane itself; the document half is checked here.
+	struct ColorPickTarget {
+		presentation::Revision revision = 0;
+		int active_row = -1;
+		std::vector<int> selected_rows;
+		SubtitleTextSelection selection;
+	};
+	// The click a colour button reported, waiting out the double-click window in
+	// which a second press reroutes it to a video pick. The sequencer remembers
+	// which, so a rerouted click never also opens the dialog.
+	std::optional<ColorSlot> deferred_color_open;
+	subtitle_edit_box_color_click::ColorClickSequencer color_click;
+	std::optional<ColorPickTarget> color_pick_target;
+	std::vector<agi::signal::Connection> document_connections;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
@@ -232,6 +257,10 @@ class EditorWindow {
 	bool ApplyDraft(bool coalesce = false);
 	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,
 					 std::function<void()> action, bool grid_only = false);
+	// Registers a command for menus, hotkeys and direct dispatch without touching the
+	// button's click. A button that resolves its own gesture owns the click instead.
+	void RegisterCommand(std::string name, vl::presentation::controls::GuiButton *button,
+						 std::function<void()> action, bool grid_only = false);
 	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
 	// Metadata controls are created once and moved into either the standalone
@@ -254,6 +283,24 @@ class EditorWindow {
 	// Opens the colour entry with the value in effect at the caret, then writes it
 	// through the shared colour path when a colour is accepted.
 	void PickColor(ColorSlot slot);
+	// A colour button resolves wx's single-versus-double press gesture: the click
+	// a lone press reports stays deferred for one double-click window, and a
+	// paired second press reroutes to sampling the video instead.
+	// `pick_command` is the literal naming the rerouted command and identifies the
+	// button whose click is deferred, exactly as it does under wx.
+	void BindColorButton(std::string open_command, char const *pick_command, ColorSlot slot,
+						 vl::presentation::controls::GuiButton *button);
+	// Ends the deferred window. Without a second press the dialog opens after all.
+	void ConfirmPendingColorClick();
+	// Arms a pick on the host's video pane for the slot's colour, remembering the
+	// row, selection and caret the colour belongs to.
+	void ArmVideoColorPick(ColorSlot slot);
+	// Writes a sampled colour over the remembered target, or explains why the pick
+	// ended without one.
+	void FinishVideoColorPick(ColorSlot slot, VideoColorPickResult const& result);
+	// Gives up a waiting pick because the document it was armed against changed.
+	// Ending the pick reports it, so this only hands the video pane back.
+	void CancelVideoColorPick();
 	// Opens the font entry with the face and size in effect at the caret, then
 	// writes whichever of the face and size tags actually changed.
 	void PickFont();
@@ -310,6 +357,11 @@ class EditorWindow {
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
+	// Mounts the video pane's pick operations for a double-clicked colour button.
+	// The standalone edit box has none, and its buttons say so instead of going
+	// quiet. Arming returns false when the pane cannot sample; cancelling gives up a
+	// pick that is still waiting.
+	void SetVideoColorPick(std::function<bool(VideoColorPickCallback)> arm, std::function<void()> cancel);
 	// Frame timing is available only while the media supplies timecodes.
 	void SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback);
 	// Asks the workspace for extra pane height while the original-text row is shown.

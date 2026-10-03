@@ -240,6 +240,7 @@ try {
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',
         'PASS RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize',
+        'PASS RealWorkflowColorButtonsSampleTheDisplayedFrame',
         'PASS RealWorkflowShutdownRevokesQueuedRealMediaCallbacks',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-seek') { @(

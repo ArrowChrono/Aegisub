@@ -468,6 +468,29 @@ size, so that conversion is fixed rather than dpi-dependent. An empty face has t
 to the controller's default font rather than to `GetDisplayFont()`, because setting a font
 stops the control inheriting and the displayed font is then no longer the platform one.
 
-What the edit box still owes wx is the colour buttons' double-click pick-from-video
-gesture and its tooltip line: the pick needs a frame readback and a cancellable session on
-the video display, which the host does not have yet.
+The colour buttons now pick from the video the way wx's do. A lone press defers its dialog
+for one system double-click window, a paired second press reroutes to sampling the frame on
+screen, and the release that follows a rerouted press is swallowed so it cannot re-arm the
+dialog. GacUI delivers that pair the same way wxMSW does — `WM_LBUTTONDBLCLK` raises a mouse
+down and a double click, so the shared `ColorClickSequencer` retires stale swallow debt on the
+unpaired press and reroutes only the paired one — and the four `edit/color/*/pick/video`
+commands are registered so a hotkey or menu can reach the pick too. The edit box owns which
+row the colour belongs to and the video pane owns reading it: arming takes the display's focus
+so Escape can answer, shows a cross while the pick waits, and samples on the press rather than
+the release, as wx does. The pane's letterbox is in device pixels and its pointer input in
+96-dpi units, so the viewport is compared to the click in the click's own space before the
+shared `MapDisplayPointToStorage` turns it into raw-frame pixels.
+
+Three differences remain, all of them the video pane's rather than the gesture's. wx shows an
+eyedropper cursor; GacUI's system cursor set has none, so the armed mode shows a cross. wx
+magnifies the pixels under the pointer while the pick waits, and keeps that magnifier live: it
+re-reads its cached raw frame whenever a frame is presented while playback is stopped, so
+keyboard frame stepping steps the grid, and it freezes the cache and says so while playing. The
+host shows no magnifier, so the armed hint says only what the pane answers. And a tooltip in this
+host does not reach a size at all: GacUI measures a label only against a render target, and the
+tooltip control is never in a rendered tree before the popup sizes itself, so the popup stays a
+stub. That affects every tooltip the host installs, not just the colour buttons' new second
+line, and it is why the paired check for the hint is its text rather than a screenshot.
+
+What the edit box still owes wx is that magnifier beside the pick, and the toolbar inventory that
+would carry the pick's icon into the command bar.

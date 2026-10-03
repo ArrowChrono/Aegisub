@@ -29,9 +29,16 @@
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+
 #include <algorithm>
+#include <iomanip>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -49,6 +56,45 @@ vl::WString ToGac(std::string const& text) {
 std::string ToUtf8(vl::WString const& text) {
 	auto bytes = vl::wtou8(text);
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+// The colour buttons defer the dialog a lone click reports for exactly as long as
+// the port pairs two presses into a double click.
+int ColorDoubleClickIntervalMs() {
+	auto const ms = static_cast<int>(::GetDoubleClickTime());
+	return ms > 0 ? ms : 400;
+}
+
+// wx names the command the pick runs in its armed hint. The magnifier that follows
+// the pointer there has no host counterpart yet, so the hint promises only what the
+// video pane actually answers.
+wchar_t const *ColorPickModeName(ColorSlot slot) {
+	switch (slot) {
+		case ColorSlot::Primary: return L"Primary Color from Video";
+		case ColorSlot::Secondary: return L"Secondary Color from Video";
+		case ColorSlot::Outline: return L"Outline Color from Video";
+		case ColorSlot::Shadow: return L"Shadow Color from Video";
+	}
+	return L"Color from Video";
+}
+
+// One status line for a sampled colour: what went in, where it came from and how
+// steady the picker judged it.
+vl::WString DescribeColorPick(VideoColorSample const& sample) {
+	std::wostringstream confidence;
+	confidence << std::fixed << std::setprecision(2) << sample.confidence;
+	auto text = ToGac(sample.color.GetHexFormatted());
+	text += L" @ " + vl::itow(sample.x) + L"," + vl::itow(sample.y);
+	text += L" - video color pick: region " + vl::itow(sample.pixels) + L" px (" +
+			vl::itow(sample.region_width) + L"x" + vl::itow(sample.region_height) + L")";
+	text += L", confidence " + vl::WString(confidence.str().c_str());
+	if (sample.edge_snapped)
+		text += L", edge snapped";
+	if (sample.fallback)
+		text += L", region unstable, using local median";
+	if (sample.capped)
+		text += L", capped at size limit";
+	return text;
 }
 
 enum class BodyTextState : std::uint8_t { Ready,
@@ -295,10 +341,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("edit/style/underline", GetButton(EditorAction::Underline), [this] { ToggleStyleOverride(StyleOverride::Underline); });
 	BindCommand("edit/style/strikeout", GetButton(EditorAction::Strikeout), [this] { ToggleStyleOverride(StyleOverride::Strikeout); });
 	BindCommand("edit/font", GetButton(EditorAction::Font), [this] { PickFont(); });
-	BindCommand("edit/color/primary", GetButton(EditorAction::ColorPrimary), [this] { PickColor(ColorSlot::Primary); });
-	BindCommand("edit/color/secondary", GetButton(EditorAction::ColorSecondary), [this] { PickColor(ColorSlot::Secondary); });
-	BindCommand("edit/color/outline", GetButton(EditorAction::ColorOutline), [this] { PickColor(ColorSlot::Outline); });
-	BindCommand("edit/color/shadow", GetButton(EditorAction::ColorShadow), [this] { PickColor(ColorSlot::Shadow); });
+	// The four colour buttons answer a double click with a video sample, so their
+	// clicks belong to the gesture sequencer rather than to BindCommand.
+	BindColorButton("edit/color/primary", "edit/color/primary/pick/video", ColorSlot::Primary, GetButton(EditorAction::ColorPrimary));
+	BindColorButton("edit/color/secondary", "edit/color/secondary/pick/video", ColorSlot::Secondary, GetButton(EditorAction::ColorSecondary));
+	BindColorButton("edit/color/outline", "edit/color/outline/pick/video", ColorSlot::Outline, GetButton(EditorAction::ColorOutline));
+	BindColorButton("edit/color/shadow", "edit/color/shadow/pick/video", ColorSlot::Shadow, GetButton(EditorAction::ColorShadow));
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (!updating_editor)
 			field_range = std::nullopt;
@@ -360,6 +408,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	LoadEditor();
 	RefreshState();
 	ApplyEditorFont();
+	// A pick writes into the row it was armed against, so a commit, a row change or
+	// an undo while it waits ends the wait instead of tagging wherever the caret has
+	// since wandered. wx invalidates its session through the same signals.
+	document_connections.emplace_back(document.AddContentChangedListener([this] { CancelVideoColorPick(); }));
+	document_connections.emplace_back(document.AddActiveLineChangedListener([this] { CancelVideoColorPick(); }));
 	if (config::opt)
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
@@ -441,6 +494,9 @@ void EditorWindow::BuildMetadataControls() {
 		EditorAction action;
 		NativeBitmapFrames icon;
 		wchar_t const *help;
+		// The colour buttons answer a second press with a video sample, and wx says
+		// so in their tooltip.
+		bool video_pick = false;
 	};
 	int style_x = 12;
 	for (auto const& spec : std::array{
@@ -449,14 +505,17 @@ void EditorWindow::BuildMetadataControls() {
 			 StyleButtonSpec{.action = EditorAction::Underline, .icon = AEGISUB_NATIVE_BITMAP(button_underline), .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Strikeout, .icon = AEGISUB_NATIVE_BITMAP(button_strikeout), .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Font, .icon = AEGISUB_NATIVE_BITMAP(button_fontname), .help = L"Select a font face and size"},
-			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .icon = AEGISUB_NATIVE_BITMAP(button_color_one), .help = L"Set the primary fill color (\\c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .icon = AEGISUB_NATIVE_BITMAP(button_color_two), .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = L"Set the outline color (\\3c) at the cursor position"},
-			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = L"Set the shadow color (\\4c) at the cursor position"},
+			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .icon = AEGISUB_NATIVE_BITMAP(button_color_one), .help = L"Set the primary fill color (\\c) at the cursor position", .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .icon = AEGISUB_NATIVE_BITMAP(button_color_two), .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position", .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = L"Set the outline color (\\3c) at the cursor position", .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = L"Set the shadow color (\\4c) at the cursor position", .video_pick = true},
 			 StyleButtonSpec{.action = EditorAction::NextLine, .icon = AEGISUB_NATIVE_BITMAP(button_audio_commit), .help = L"Move to the next subtitle line, creating a new one if needed"}}) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
-		help->SetText(spec.help);
+		auto text = vl::WString(spec.help);
+		if (spec.video_pick)
+			text += L"\nDouble-click to pick this color straight from the video.";
+		help->SetText(text);
 		button->SetTooltipControl(help);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
 		button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
@@ -1904,9 +1963,133 @@ bool EditorWindow::RequestClose() {
 	return ConfirmDiscardChanges(true);
 }
 
+void EditorWindow::RegisterCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
+	commands.emplace(std::move(name), CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only});
+}
+
 void EditorWindow::BindCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
-	commands.emplace(name, CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only});
+	RegisterCommand(name, button, std::move(action), grid_only);
 	Listen(button->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
+}
+
+void EditorWindow::SetVideoColorPick(std::function<bool(VideoColorPickCallback)> arm, std::function<void()> cancel) {
+	video_pick = std::move(arm);
+	video_pick_cancel = std::move(cancel);
+}
+
+void EditorWindow::BindColorButton(std::string open_command, char const *pick_command, ColorSlot slot, GuiButton *button) {
+	// The dialog a single click opens and the pick a double click runs share one
+	// button, so neither command may bind the click itself: the gesture owns it.
+	RegisterCommand(std::move(open_command), button, [this, slot] { PickColor(slot); });
+	RegisterCommand(pick_command, button, [this, slot] { ArmVideoColorPick(slot); });
+	auto *receiver = button->GetBoundsComposition()->GetEventReceiver();
+	// A press the framework did not pair only retires the swallow debt a rerouted
+	// press left, which would otherwise eat the next ordinary click.
+	Listen(receiver->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		if (args.button == NativeMouseButton::Left)
+			color_click.OnPlainPress();
+	});
+	Listen(receiver->mouseDoubleClick, [this, pick_command, slot](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		if (args.button != NativeMouseButton::Left || color_click.OnDoublePress(pick_command) != subtitle_edit_box_color_click::Action::RunPick)
+			return;
+		// The rerouted press stops here. Letting it reach the button would push it
+		// again and pull the keyboard back from the video pane, which is what answers
+		// the pick's Escape.
+		args.handled = true;
+		RunAction([this, slot] { ArmVideoColorPick(slot); });
+	});
+	Listen(button->Clicked, [this, pick_command, slot](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (color_click.OnButtonClick(pick_command) != subtitle_edit_box_color_click::Action::DeferOpen)
+			return;
+		deferred_color_open = slot;
+		GetApplication()->DelayExecuteInMainThread([this, weak = activation.GetLifetime()] {
+			if (!weak.expired())
+				ConfirmPendingColorClick();
+		},
+												   ColorDoubleClickIntervalMs());
+	});
+}
+
+void EditorWindow::ConfirmPendingColorClick() {
+	// A second press either rerouted the click or retired the pending one, and the
+	// sequencer knows which. Only an expired window opens the dialog after all.
+	if (color_click.OnWindowExpired() != subtitle_edit_box_color_click::Action::OpenDialog)
+		return;
+	auto const slot = deferred_color_open;
+	deferred_color_open = {};
+	if (slot) {
+		auto const deferred = *slot;
+		RunAction([this, deferred] { PickColor(deferred); });
+	}
+}
+
+void EditorWindow::ArmVideoColorPick(ColorSlot slot) {
+	// The pick writes a tag into the row the button was pressed over, so it needs what
+	// the dialog needs. Whether a frame can be read at all is the pane's decision, and
+	// the double click that cannot pick is told so rather than left silent.
+	if (!video_pick || loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty()) {
+		activity = L"Video color picking needs a loaded video and an active subtitle line.";
+		RefreshState();
+		return;
+	}
+	color_pick_target = ColorPickTarget{
+		.revision = document.Revision(),
+		.active_row = document.ActiveRow(),
+		.selected_rows = document.SelectedRows(),
+		.selection = document.TextSelection(),
+	};
+	auto const weak = activation.GetLifetime();
+	if (!video_pick([this, weak, slot](VideoColorPickResult const& result) {
+			if (!weak.expired())
+				RunAction([this, slot, result] { FinishVideoColorPick(slot, result); });
+		})) {
+		color_pick_target = {};
+		activity = L"Video color picking needs a loaded video and an active subtitle line.";
+		RefreshState();
+		return;
+	}
+	activity = vl::WString(ColorPickModeName(slot)) + L": click the video to sample; Escape or right-click cancels.";
+	RefreshState();
+}
+
+void EditorWindow::FinishVideoColorPick(ColorSlot slot, VideoColorPickResult const& result) {
+	// Clear the wait first: the colour write below commits the document, and the
+	// commit that invalidates a pick must not invalidate the one that just landed.
+	auto const target = color_pick_target;
+	color_pick_target = {};
+	if (!target)
+		return;
+	if (!result.sample) {
+		activity = result.message.empty() ? vl::WString() : ToGac(result.message);
+		// A cancelled pick took the keyboard from the body; hand it back. A failed
+		// sample leaves the focus where the pane put it and only says why.
+		FocusBody();
+		RefreshState();
+		return;
+	}
+	auto const& selection = document.TextSelection();
+	bool const moved = document.Revision() != target->revision || document.ActiveRow() != target->active_row ||
+					   document.SelectedRows() != target->selected_rows ||
+					   selection.insertion_point != target->selection.insertion_point ||
+					   selection.selection_start != target->selection.selection_start ||
+					   selection.selection_end != target->selection.selection_end;
+	if (moved || !document.ApplyColorOverride(slot, result.sample->color)) {
+		activity = L"Video color pick cancelled: subtitles or video changed meanwhile.";
+		RefreshState();
+		return;
+	}
+	ReloadBodyText();
+	FocusBody();
+	activity = DescribeColorPick(*result.sample);
+	RefreshRows(false);
+	RefreshState();
+}
+
+void EditorWindow::CancelVideoColorPick() {
+	// The document moved under a waiting pick. Ending it reports the cancellation and
+	// clears the target, so this only hands the request to the pane.
+	if (color_pick_target && video_pick_cancel)
+		video_pick_cancel();
 }
 
 EditorCommandState EditorWindow::QueryCommand(std::string_view name) const {

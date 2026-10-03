@@ -3,8 +3,13 @@
 #include "composited_video_surface.h"
 #include "options.h"
 #include "resize_repaint.h"
+#include "video_color_pick.h"
 #include "video_provider_manager.h"
 
+#include "source_frame.h"
+#include "video_frame.h"
+
+#include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
 
@@ -20,6 +25,29 @@ using namespace vl::presentation::compositions;
 
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
+
+// The picker's viewport is measured in device pixels while GacUI reports pointer
+// positions in 96-dpi units, so the rectangle is compared in the pointer's space.
+// Outside the image yields nothing: a click on the letterbox leaves the pick
+// waiting rather than sampling a colour the user never pointed at.
+std::optional<std::pair<double, double>> MapDisplayPoint(GuiGraphicsComposition& display, CompositedVideoSurfaceSnapshot const& surface, vl::vint pointer_x, vl::vint pointer_y, double target_width, double target_height) {
+	auto const area = display.GetCachedClientArea();
+	auto const logical_width = static_cast<double>(std::max<vl::vint>(1, area.Width()));
+	auto const logical_height = static_cast<double>(std::max<vl::vint>(1, area.Height()));
+	if (surface.width <= 0 || surface.height <= 0 || surface.viewport.width <= 0 || surface.viewport.height <= 0 || target_width <= 0.0 || target_height <= 0.0)
+		return {};
+	auto const scale_x = logical_width / surface.width;
+	auto const scale_y = logical_height / surface.height;
+	auto const left = static_cast<double>(surface.viewport.x) * scale_x;
+	auto const top = static_cast<double>(surface.viewport.y) * scale_y;
+	auto const width = static_cast<double>(surface.viewport.width) * scale_x;
+	auto const height = static_cast<double>(surface.viewport.height) * scale_y;
+	auto const x = static_cast<double>(pointer_x);
+	auto const y = static_cast<double>(pointer_y);
+	if (x < left || y < top || x > left + width || y > top + height)
+		return {};
+	return std::pair{((x - left) * target_width) / width, ((y - top) * target_height) / height};
 }
 
 }
@@ -155,10 +183,32 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-		if (args.button == NativeMouseButton::Left) {
-			this->window->GetGraphicsHost()->SetFocus(display);
-			args.handled = true;
+		if (args.button == NativeMouseButton::Right) {
+			// A context menu has no meaning behind a waiting pick, and the usual way
+			// out of a mode is the button that would otherwise open one.
+			if (color_pick) {
+				FinishColorPick({});
+				args.handled = true;
+			}
+			return;
 		}
+		if (args.button != NativeMouseButton::Left)
+			return;
+		this->window->GetGraphicsHost()->SetFocus(display);
+		// The pick reads the pressed point, not the released one: a press that
+		// lands on a pixel answers with that pixel even if the finger drifts.
+		if (color_pick)
+			RunAction([this, x = args.x, y = args.y] { SampleColorPick(x, y); });
+		args.handled = true;
+	});
+	Listen(display->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		if (args.code != VKEY::KEY_ESCAPE || args.ctrl || args.alt || args.shift || args.osSuper)
+			return;
+		if (!color_pick)
+			return;
+		// Arming took the focus precisely so this key has somewhere to be answered.
+		args.handled = true;
+		FinishColorPick({});
 	});
 	auto listen_button = [this](VideoAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
@@ -249,6 +299,10 @@ void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 }
 
 void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
+	// A pick belongs to the video it was armed against, so a replaced source ends
+	// it rather than sampling a frame nobody pointed at.
+	if (color_pick && state.source_generation != color_pick_generation)
+		FinishColorPick({});
 	if (!state.opening)
 		DismissChoice();
 	GetButton(VideoAction::Previous)->SetEnabled(state.loaded && state.requested_frame > 0);
@@ -314,6 +368,8 @@ void VideoWindow::Open() {
 	auto path = files->RequestOpenFile(request);
 	if (path.empty())
 		return;
+	// A second source replaces the image a waiting pick was aimed at.
+	CancelColorPick();
 	if (before_source_change)
 		before_source_change();
 	video_error.clear();
@@ -327,6 +383,8 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Close() {
+	// A pick waits for a frame that is about to stop existing.
+	CancelColorPick();
 	if (before_source_change)
 		before_source_change();
 	DismissChoice();
@@ -367,6 +425,94 @@ void VideoWindow::SetSubtitles(AssFile const *file) {
 	if (before_source_change)
 		before_source_change();
 	session->SetSubtitles(file);
+}
+
+bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {
+	auto const& state = Snapshot();
+	auto const surface = DebugSurfaceSnapshot();
+	// A pick needs more than a loaded video: the frame the user can see has to be
+	// the frame that gets read, and the letterbox it was drawn in has to be known.
+	if (!on_result || !state.loaded || state.opening || state.displayed_frame < 0 || !session->FrameGeometry() ||
+		surface.frame_number != state.displayed_frame)
+		return false;
+	// Replacing a waiting pick ends the old one as cancelled, so its owner can hand
+	// back whatever focus and cursor the armed mode took.
+	FinishColorPick({});
+	color_pick = std::move(on_result);
+	color_pick_generation = state.source_generation;
+	display->SetAssociatedCursor(GetCurrentController()->ResourceService()->GetSystemCursor(INativeCursor::Cross));
+	// The escape hatch belongs to the pane, so the pane keeps the keyboard.
+	this->window->GetGraphicsHost()->SetFocus(display);
+	return true;
+}
+
+void VideoWindow::CancelColorPick() {
+	FinishColorPick({});
+}
+
+void VideoWindow::FinishColorPick(VideoColorPickResult const& result) {
+	if (!color_pick)
+		return;
+	auto callback = std::move(color_pick);
+	display->SetAssociatedCursor(nullptr);
+	callback(result);
+}
+
+void VideoWindow::SampleColorPick(vl::vint x, vl::vint y) {
+	auto const& state = Snapshot();
+	auto const geometry = session->FrameGeometry();
+	auto const point = MapDisplayPoint(*display, DebugSurfaceSnapshot(), x, y, state.width, state.height);
+	if (!geometry || !point) {
+		FinishColorPick({.message = "Could not sample a colour at the clicked point."});
+		return;
+	}
+	// The clicked point names the provider's displayed image; a raw frame still
+	// carries any clean-aperture margin around it.
+	auto const storage = color_pick::MapDisplayPointToStorage(*geometry, point->first, point->second);
+	if (storage.first < 0 || storage.second < 0) {
+		FinishColorPick({.message = "Could not sample a colour at the clicked point."});
+		return;
+	}
+	std::shared_ptr<VideoFrame> frame;
+	try {
+		frame = session->RawFrame(state.displayed_frame);
+	}
+	// agi::Exception deliberately does not derive from std::exception; uncaught, an
+	// ordinary decode failure would reach the application handler as a crash.
+	catch (agi::Exception const& error) {
+		FinishColorPick({.message = "Could not read the video frame for color picking: " + error.GetMessage()});
+		return;
+	}
+	catch (std::exception const& error) {
+		FinishColorPick({.message = "Could not read the video frame for color picking: " + std::string(error.what())});
+		return;
+	}
+	if (!frame || frame->data.empty()) {
+		FinishColorPick({.message = "Could not read the video frame for color picking."});
+		return;
+	}
+	auto const pixel_x = std::clamp(storage.first, 0, static_cast<int>(frame->width) - 1);
+	auto const pixel_y = std::clamp(storage.second, 0, static_cast<int>(frame->height) - 1);
+	auto const picked = color_pick::PickColor(*frame, pixel_x, pixel_y, {});
+	if (!picked.pixels) {
+		FinishColorPick({.message = "Could not sample a colour at the clicked point."});
+		return;
+	}
+	VideoColorPickResult result;
+	result.sample = VideoColorSample{
+		.color = agi::Color{picked.color.r, picked.color.g, picked.color.b, 0},
+		.frame = state.displayed_frame,
+		.x = pixel_x,
+		.y = pixel_y,
+		.pixels = picked.pixels,
+		.region_width = picked.bbox_w,
+		.region_height = picked.bbox_h,
+		.confidence = picked.confidence,
+		.edge_snapped = picked.edge_snapped,
+		.fallback = picked.fallback,
+		.capped = picked.capped,
+	};
+	FinishColorPick(result);
 }
 
 void VideoWindow::SetOpenedCallback(std::function<void()> callback) { on_opened = std::move(callback); }

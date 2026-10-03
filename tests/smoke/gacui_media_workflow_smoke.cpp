@@ -40,6 +40,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -387,6 +388,17 @@ class WorkflowSmoke {
 		auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
 		Mouse(button->GetBoundsComposition(), L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
 	}
+	// The Windows button class pairs the second press, which is what the colour
+	// buttons read as "sample this colour from the video".
+	void DoubleClick(GuiButton *button) {
+		Require(button->GetEnabled() && button->GetVisible(), "Required real-workflow colour button is unavailable");
+		auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+		Mouse(button->GetBoundsComposition(), L"!LeftDbClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
+	}
+	[[nodiscard]] std::string StatusText() {
+		auto value = vl::wtou8(Editor().GetStatusLabel()->GetText());
+		return {reinterpret_cast<char const *>(value.Buffer()), static_cast<std::size_t>(value.Length())};
+	}
 	void Focus(GuiControl *control) { Require(window->GetGraphicsHost()->SetFocus(control->GetFocusableComposition()), "Cannot focus owned workflow control"); }
 	void MakeHost();
 	EditorState State();
@@ -407,6 +419,7 @@ class WorkflowSmoke {
 	void NativeRange();
 	void Replacement();
 	void UiAlignment();
+	void ColorPick();
 	void Shutdown();
 
 	public:
@@ -1063,6 +1076,136 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	window->SetClientSize(Size(1400, 1040));
 	Pass("RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize");
 }
+void WorkflowSmoke::ColorPick() {
+	// Row 0 starts at 0 ms, so navigating there is also the seek whose frame the pick
+	// reads, and the pane keeps its letterbox from the UI-1 resize.
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Home");
+	WaitFrame(0);
+	auto const initial = Draw(0, true);
+	Focus(Editor().GetTextEditor());
+	io->Run(L"!KeyPress:Home");
+	auto const baseline = document.ActiveText();
+	Require(baseline == "English: opening line — café" && Video().Snapshot().width == 320 && Video().Snapshot().height == 180,
+			"Video color picking started from an unexpected row or displayed extent");
+	auto *display = Video().GetDisplayComposition();
+	auto const pane = display->GetCachedBounds();
+	auto const surface = Video().DebugSurfaceSnapshot();
+	// The surface reports its letterbox in device pixels while pointer input arrives
+	// in the pane's 96-dpi units, so the sample points are named in the input space.
+	auto const scale_x = static_cast<double>(pane.Width()) / surface.width;
+	auto const scale_y = static_cast<double>(pane.Height()) / surface.height;
+	auto image_point = [&](double fraction_x, double fraction_y) {
+		return std::pair{static_cast<int>((surface.viewport.x + fraction_x * surface.viewport.width) * scale_x),
+						 static_cast<int>((surface.viewport.y + fraction_y * surface.viewport.height) * scale_y)};
+	};
+	// The frame is one flat colour, so the pixel the pick reports is what shows the
+	// click was mapped through the letterbox instead of read off the pane.
+	auto require_pixel = [](std::string const& status, double fraction_x, double fraction_y) {
+		auto const at = status.find("@ ");
+		Require(at != std::string::npos, "The finished pick reported no pixel: " + status);
+		std::istringstream pixel(status.substr(at + 2));
+		int x = 0, y = 0;
+		char comma = 0;
+		pixel >> x >> comma >> y;
+		Require(comma == ',' && std::abs(x - static_cast<int>(fraction_x * 320)) <= 3 && std::abs(y - static_cast<int>(fraction_y * 180)) <= 3,
+				"The reported pixel does not follow the letterboxed frame: " + status);
+	};
+	auto const nominal = Color(0, true);
+	auto require_tag = [&](std::string const& tag) {
+		auto const text = document.ActiveText();
+		auto const found = text.find(tag + "&H");
+		Require(found != std::string::npos, "The pick wrote no " + tag + " colour tag: " + text);
+		auto const value = text.substr(found + tag.size() + 2, 6);
+		auto byte = [&](int index) { return std::stoi(value.substr(index * 2, 2), nullptr, 16); };
+		// The tag orders blue, green, red; the fixture names the frame's RGB.
+		for (int channel = 0; channel < 3; ++channel)
+			Require(std::abs(byte(2 - channel) - static_cast<int>(nominal[channel])) <= 2,
+					"The sampled colour differs from the real frame at channel " + std::to_string(channel) + ": " + value);
+	};
+	auto sample = [&](EditorAction action, std::string const& tag, double fraction_x, double fraction_y, char const *armed_artifact) {
+		auto const before = document.ActiveText();
+		DoubleClick(Editor().GetButton(action));
+		Require(Video().IsColorPickArmed(), "A double-clicked colour button did not arm a video pick");
+		Require(window->GetGraphicsHost()->GetFocusedComposition() == display, "Arming a video pick left the keyboard with the edit box");
+		Require(StatusText().find("click the video to sample") != std::string::npos, "An armed video pick did not say how to use it");
+		Require(document.ActiveText() == before, "Arming a pick wrote a colour before a pixel was read");
+		// The armed hint is the only visible sign of the waiting pick, so it is
+		// recorded with the video pane the user is about to click.
+		if (armed_artifact)
+			smoke::CaptureWindow(*window, armed_artifact);
+		auto const point = image_point(fraction_x, fraction_y);
+		Mouse(display, L"!LeftClick:", point.first, point.second);
+		Require(!Video().IsColorPickArmed(), "Sampling the video left the pick armed");
+		require_tag(tag);
+		Require(StatusText().find("video color pick: region") != std::string::npos, "The finished pick reported no region: " + StatusText());
+		require_pixel(StatusText(), fraction_x, fraction_y);
+		// The colour write re-renders the overlay, which the next arm must not race.
+		WaitFrame(0);
+	};
+	sample(EditorAction::ColorPrimary, "\\c", .5, .5, "color-pick-armed.bmp");
+	sample(EditorAction::ColorSecondary, "\\2c", .5, .75, nullptr);
+	sample(EditorAction::ColorOutline, "\\3c", .25, .5, nullptr);
+	sample(EditorAction::ColorShadow, "\\4c", .75, .5, nullptr);
+	auto const tagged = document.ActiveText();
+	// A row selection move also advances the document revision, so the committed rows
+	// are what shows a cancelled pick never wrote a colour.
+	auto const committed = State().rows;
+	smoke::CaptureWindow(*window, "color-picked.bmp");
+
+	// Escape and right-click are the two ways out of the armed mode, and neither may
+	// leave a colour behind.
+	DoubleClick(Editor().GetButton(EditorAction::ColorPrimary));
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	Require(!Video().IsColorPickArmed(), "Escape did not cancel the video pick");
+	Require(window->GetGraphicsHost()->GetFocusedComposition() == Editor().GetTextEditor()->GetFocusableComposition(), "A cancelled pick did not return the keyboard to the body");
+	DoubleClick(Editor().GetButton(EditorAction::ColorPrimary));
+	auto const middle = image_point(.5, .25);
+	Mouse(display, L"!RightClick:", middle.first, middle.second);
+	Require(!Video().IsColorPickArmed(), "A right click did not cancel the video pick");
+	Require(document.ActiveText() == tagged && State().rows == committed, "Cancelling a video pick wrote a colour");
+
+	// A pick writes where the button was pressed. A moved caret makes the waiting
+	// click stale, and a moved active row ends the wait through the document.
+	DoubleClick(Editor().GetButton(EditorAction::ColorOutline));
+	Focus(Editor().GetTextEditor());
+	io->Run(L"!KeyPress:Right");
+	auto const stale = image_point(.5, .5);
+	Mouse(display, L"!LeftClick:", stale.first, stale.second);
+	Require(!Video().IsColorPickArmed() && document.ActiveText() == tagged && State().rows == committed, "A pick whose caret moved wrote a colour anyway");
+	Require(StatusText().find("changed meanwhile") != std::string::npos, "The stale pick did not say why it wrote nothing: " + StatusText());
+	DoubleClick(Editor().GetButton(EditorAction::ColorOutline));
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Down");
+	Require(!Video().IsColorPickArmed() && State().rows == committed, "Changing the active row left the video pick armed or wrote a colour");
+
+	// Undo retires each pick as its own history entry and the overlay returns to the
+	// frame the phase found. The cancel above returned the keyboard to the body, so
+	// the grid is focused again before the row is put back.
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Home");
+	WaitFrame(0);
+	for (int step = 0; step < 4; ++step) {
+		auto const accepted = Video().DebugAcceptedFrameCount();
+		Click(Editor().GetButton(EditorAction::Undo));
+		WaitFrame(0, accepted);
+	}
+	Require(document.ActiveText() == baseline && document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0}, "Undo did not retire the four video picks");
+	Require(Draw(0, true) == initial, "Undo did not restore the overlay the picks were written into");
+	// wx's colour tooltip carries a second line telling the user the button also picks
+	// from the video. The host's tooltip popups do not size to their text yet, so what
+	// is verified here is that the hint reached the button's tooltip control.
+	auto const hint = vl::wtou8(Editor().GetButton(EditorAction::ColorPrimary)->GetTooltipControl()->GetText());
+	Require(std::string_view(reinterpret_cast<char const *>(hint.Buffer()), static_cast<std::size_t>(hint.Length())).find("Double-click to pick this color straight from the video.") != std::string_view::npos,
+			"The colour tooltip lost wx's double-click hint");
+	smoke::CaptureWindow(*window, "color-pick.bmp");
+	std::ofstream oracle("color-pick.txt");
+	oracle << "video=replacement.mkv\nprovider=" << Video().Snapshot().selected_provider << "\nframe=0\nrow=0\nnominal_rgb="
+		   << static_cast<int>(nominal[0]) << ',' << static_cast<int>(nominal[1]) << ',' << static_cast<int>(nominal[2])
+		   << "\ntags=\\c,\\2c,\\3c,\\4c\nsamples=center,low,west,east\ncancels=escape,right-click,stale-caret,row-change\nrestored_by_undo=true\n";
+	Require(static_cast<bool>(oracle) && errors.empty(), "Video color pick artifacts failed or the workspace reported errors");
+	Pass("RealWorkflowColorButtonsSampleTheDisplayedFrame");
+}
 void WorkflowSmoke::Shutdown() {
 	auto before = State();
 	auto error_count = errors.size();
@@ -1154,6 +1297,8 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c
 			Replacement();
 			phase = "UI-1 multilingual dialogue and layout";
 			UiAlignment();
+			phase = "double-click colour pick from real video";
+			ColorPick();
 			phase = "real pending callback shutdown";
 			Shutdown();
 			completed = true;

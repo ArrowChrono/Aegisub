@@ -1058,11 +1058,11 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		window->Close();
 	}
 
-	// The colour button opens a modal, so this task blocks inside ShowModal while
-	// the modal's own loop runs the deferred entry fill. The document edit happens
-	// in the modal's completion callback, which is only reached once this task
-	// returns, so the checks finish in a second deferred task and that task ends
-	// the run.
+	// The colour button opens a modal, but only after its click has waited out the
+	// system double-click window: a second press on that button samples the colour
+	// from the video instead. The entry is filled from a task that waits for the
+	// deferred click, runs inside the modal's own loop, and the result is checked in
+	// a later task once the modal's completion has reached the document.
 	void EditorColorButtonAppliesThroughThePicker() {
 		WriteStyleOverrideFixture();
 		Open("style-toggle.ass");
@@ -1075,20 +1075,38 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(editor->GetButton(EditorAction::ColorPrimary)->GetEnabled(),
 				"The primary colour button was disabled for an active row");
 
-		GetApplication()->DelayExecuteInMainThread([this] {
-			auto *picker = editor->GetColorPickerDialog();
-			if (!picker)
-				return;
-			picker->GetValueEditor()->LoadTextAndClearUndoRedo(ToGac("&H40332211"));
-			auto *accept = picker->GetButton(ColorPickerAction::Accept);
-			GuiEventArgs event(accept->GetBoundsComposition());
-			accept->Clicked.Execute(event);
-		},
-												   10);
-
 		picker_pending = true;
 		Click(EditorAction::ColorPrimary);
-		GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 10);
+		FillDeferredColorPicker(0);
+	}
+
+	void FillDeferredColorPicker(int attempt) {
+		try {
+			auto *picker = editor->GetColorPickerDialog();
+			if (picker && picker->IsOpen()) {
+				picker->GetValueEditor()->LoadTextAndClearUndoRedo(ToGac("&H40332211"));
+				auto *accept = picker->GetButton(ColorPickerAction::Accept);
+				GuiEventArgs event(accept->GetBoundsComposition());
+				accept->Clicked.Execute(event);
+				GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 10);
+				return;
+			}
+			// Bounded at several times the double-click window, so a click that never
+			// defers into a dialog fails the smoke instead of waiting without end.
+			Require(attempt < 100, "The deferred colour click never opened its picker");
+			GetApplication()->DelayExecuteInMainThread([this, attempt] { FillDeferredColorPicker(attempt + 1); }, 20);
+		}
+		catch (std::exception const& error) {
+			ui_failure = error.what();
+		}
+		catch (agi::Exception const& error) {
+			ui_failure = error.GetMessage();
+		}
+		if (!ui_failure.empty()) {
+			dialogs->decisions.push_back(agi::InteractionResult::No);
+			completed = true;
+			window->Close();
+		}
 	}
 
 	void FinishPickerCheck() {

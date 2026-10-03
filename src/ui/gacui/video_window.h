@@ -1,5 +1,6 @@
 #pragma once
 
+#include "color_pick_result.h"
 #include "video_session.h"
 
 #include <GacUI.h>
@@ -8,6 +9,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace aegisub::gacui {
@@ -51,6 +53,10 @@ class VideoWindow {
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
 	std::string video_error;
+	// The armed pick's callback, cleared once it ends. The generation it was armed
+	// against belongs to one video only: replacing the source ends the wait.
+	VideoColorPickCallback color_pick;
+	std::uint64_t color_pick_generation = 0;
 	bool updating_seek = false;
 	bool opening = false;
 	std::function<void()> on_opened;
@@ -75,6 +81,13 @@ class VideoWindow {
 	void DismissChoice();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
+	// A pick ends exactly once, whether the sample landed, the user backed out or
+	// the video went away. Clearing the callback first keeps a re-entrant
+	// FinishColorPick from reporting the same pick twice.
+	void FinishColorPick(VideoColorPickResult const& result);
+	// Sample the frame that is on screen under a point in the display's own
+	// coordinates. A click outside the image leaves the pick armed.
+	void SampleColorPick(vl::vint x, vl::vint y);
 
 	public:
 	VideoWindow(vl::presentation::controls::GuiWindow& window,
@@ -98,6 +111,15 @@ class VideoWindow {
 	void CancelPlaybackFrames();
 	void SeekTime(int milliseconds);
 	void SetSubtitles(AssFile const *file);
+	// Arms a one-shot colour sample on the display. The pane owns the pointer
+	// while the pick waits: it takes the focus that answers Escape, shows a
+	// cross, and samples the frame on screen under the next left click. A click
+	// outside the image leaves the pick armed; Escape or a right click cancels.
+	// Returns false when there is no frame to sample. A second request ends a
+	// pending pick as cancelled, as does closing the video.
+	bool BeginColorPick(VideoColorPickCallback on_result);
+	void CancelColorPick();
+	[[nodiscard]] bool IsColorPickArmed() const { return static_cast<bool>(color_pick); }
 	void SetOpenedCallback(std::function<void()> callback);
 	void SetStateChangedCallback(std::function<void()> callback);
 	void SetSeekCallback(std::function<void(int)> callback);
