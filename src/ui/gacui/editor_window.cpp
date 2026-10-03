@@ -1,6 +1,7 @@
 #include "editor_window.h"
 
 #include "color_picker_dialog.h"
+#include "font_picker_dialog.h"
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
@@ -271,6 +272,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("edit/style/italic", GetButton(EditorAction::Italic), [this] { ToggleStyleOverride(StyleOverride::Italic); });
 	BindCommand("edit/style/underline", GetButton(EditorAction::Underline), [this] { ToggleStyleOverride(StyleOverride::Underline); });
 	BindCommand("edit/style/strikeout", GetButton(EditorAction::Strikeout), [this] { ToggleStyleOverride(StyleOverride::Strikeout); });
+	BindCommand("edit/font", GetButton(EditorAction::Font), [this] { PickFont(); });
 	BindCommand("edit/color/primary", GetButton(EditorAction::ColorPrimary), [this] { PickColor(ColorSlot::Primary); });
 	BindCommand("edit/color/secondary", GetButton(EditorAction::ColorSecondary), [this] { PickColor(ColorSlot::Secondary); });
 	BindCommand("edit/color/outline", GetButton(EditorAction::ColorOutline), [this] { PickColor(ColorSlot::Outline); });
@@ -384,8 +386,7 @@ void EditorWindow::BuildMetadataControls() {
 			 StyleButtonSpec{.action = EditorAction::Italic, .caption = L"I", .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Underline, .caption = L"U", .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Strikeout, .caption = L"S", .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"},
-			 // wx puts a font button and a gap between the toggles and the colours;
-			 // the colours follow the toggles until the font control lands.
+			 StyleButtonSpec{.action = EditorAction::Font, .caption = L"\u0192n", .help = L"Select a font face and size"},
 			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .caption = L"C1", .help = L"Set the primary fill color (\\c) at the cursor position"},
 			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .caption = L"C2", .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position"},
 			 StyleButtonSpec{.action = EditorAction::ColorOutline, .caption = L"C3", .help = L"Set the outline color (\\3c) at the cursor position"},
@@ -630,6 +631,31 @@ void EditorWindow::PickColor(ColorSlot slot) {
 	color_picker_dialog->Show(window);
 }
 
+void EditorWindow::PickFont() {
+	if (loader.IsLoading() || !document.ActiveLine() || (font_picker_dialog && font_picker_dialog->IsOpen()))
+		return;
+	auto const seed = document.EffectiveFontAtCaret();
+	if (!seed)
+		return;
+	font_picker_dialog = std::make_unique<FontPickerDialog>(
+		seed->first, seed->second, [this, weak = activation.GetLifetime()](std::optional<std::pair<std::string, int>> const& chosen) {
+			if (weak.expired() || !chosen)
+				return;
+			RunAction([this, chosen] {
+				if (!document.ApplyFontOverride(chosen->first, chosen->second))
+					return;
+				ReloadBodyText();
+				if (auto *focus = editor->GetFocusableComposition())
+					if (auto *host = focus->GetRelatedGraphicsHost())
+						host->SetFocus(focus);
+				activity = L"Dialogue font updated.";
+				RefreshRows(false);
+				RefreshState();
+			});
+		});
+	font_picker_dialog->Show(window);
+}
+
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	// Reuse the controls, event bindings and shared document. Only their visual
 	// parents change, before keyboard routing or editor selection is initialized.
@@ -712,19 +738,20 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	MoveEditorControl(margin_editors[2], AddEditorCell(numeric_row, 0, 6));
 	// wx button bar: the style and colour commands follow the numeric row. The same
 	// filler column keeps the buttons packed at the left.
-	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 9);
+	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 10);
 	style_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	for (int column = 0; column < 8; ++column)
+	for (int column = 0; column < 9; ++column)
 		style_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	style_row->SetColumnOption(8, GuiCellOption::PercentageOption(1));
+	style_row->SetColumnOption(9, GuiCellOption::PercentageOption(1));
 	MoveEditorControl(GetButton(EditorAction::Bold), AddEditorCell(style_row, 0, 0));
 	MoveEditorControl(GetButton(EditorAction::Italic), AddEditorCell(style_row, 0, 1));
 	MoveEditorControl(GetButton(EditorAction::Underline), AddEditorCell(style_row, 0, 2));
 	MoveEditorControl(GetButton(EditorAction::Strikeout), AddEditorCell(style_row, 0, 3));
-	MoveEditorControl(GetButton(EditorAction::ColorPrimary), AddEditorCell(style_row, 0, 4));
-	MoveEditorControl(GetButton(EditorAction::ColorSecondary), AddEditorCell(style_row, 0, 5));
-	MoveEditorControl(GetButton(EditorAction::ColorOutline), AddEditorCell(style_row, 0, 6));
-	MoveEditorControl(GetButton(EditorAction::ColorShadow), AddEditorCell(style_row, 0, 7));
+	MoveEditorControl(GetButton(EditorAction::Font), AddEditorCell(style_row, 0, 4));
+	MoveEditorControl(GetButton(EditorAction::ColorPrimary), AddEditorCell(style_row, 0, 5));
+	MoveEditorControl(GetButton(EditorAction::ColorSecondary), AddEditorCell(style_row, 0, 6));
+	MoveEditorControl(GetButton(EditorAction::ColorOutline), AddEditorCell(style_row, 0, 7));
+	MoveEditorControl(GetButton(EditorAction::ColorShadow), AddEditorCell(style_row, 0, 8));
 	// wx keeps the frame-snap commands on the toolbars and the Timing menu, not in
 	// the edit box. The buttons stay bound so their hotkey and menu state keep
 	// working; they no longer occupy a row of the pane.
@@ -769,8 +796,9 @@ void EditorWindow::RefreshState() {
 	// to write, and a control whose text the document already mirrors. Staged
 	// timing is untouched, so an uncommitted timing draft does not block it.
 	bool const style_toggle = loaded && !loading && !incomplete_body && document.ActiveLine() && !document.SelectedRows().empty();
-	for (auto const action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout,
-							  EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
+	for (auto const action : {
+			 EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout, EditorAction::Font,
+			 EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
 		GetButton(action)->SetEnabled(style_toggle);
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
@@ -797,6 +825,7 @@ void EditorWindow::RefreshState() {
 	commands.at("edit/style/italic").enabled = flag(style_toggle);
 	commands.at("edit/style/underline").enabled = flag(style_toggle);
 	commands.at("edit/style/strikeout").enabled = flag(style_toggle);
+	commands.at("edit/font").enabled = flag(style_toggle);
 	commands.at("edit/color/primary").enabled = flag(style_toggle);
 	commands.at("edit/color/secondary").enabled = flag(style_toggle);
 	commands.at("edit/color/outline").enabled = flag(style_toggle);
@@ -1510,7 +1539,8 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
-		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen());
+		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
+		   (font_picker_dialog && font_picker_dialog->IsOpen());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,

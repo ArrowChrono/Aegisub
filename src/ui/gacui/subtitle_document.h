@@ -193,6 +193,13 @@ class SubtitleDocument {
 	// when the alpha changes. The active row's selection parks just past the
 	// written tag, as it does under wx, and one Undo reverses the whole set.
 	bool ApplyColorOverride(ColorSlot slot, agi::Color color);
+	// The face and point size in effect at the active row's caret, resolved with
+	// reset tags and the face/size overrides, to seed the font dialog.
+	[[nodiscard]] std::optional<std::pair<std::string, int>> EffectiveFontAtCaret() const;
+	// Write the chosen face and size at the caret of every selected row, tagging
+	// only the part that actually differs so a selection that keeps the style's own
+	// font gains no redundant override.
+	bool ApplyFontOverride(std::string const& face, int point_size);
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert

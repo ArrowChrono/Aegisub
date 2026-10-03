@@ -202,6 +202,7 @@ try {
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',
         'PASS EditorColorButtonAppliesThroughThePicker',
+        'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',

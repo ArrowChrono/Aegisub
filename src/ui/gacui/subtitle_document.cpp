@@ -3,6 +3,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_file_app.h"
+#include "ass_font_state.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
@@ -121,6 +122,25 @@ StyleOverrideInfo StyleOverrideDetails(StyleOverride style_override) {
 		case StyleOverride::Strikeout: return {"\\s", &AssStyle::strikeout, "toggle strikeout"};
 	}
 	throw agi::InvalidInputException("Unknown subtitle style override");
+}
+
+// The face and point size in effect at one raw caret position of one parsed line.
+// The shared font-state evaluator owns the reset and face/size tag resolution, so
+// the seed the dialog shows is the value the renderer would use.
+std::pair<std::string, int> EffectiveFontAt(AssFile const& file, subtitle_edit_ops::ParsedLine const& parsed, int raw_pos, AssStyle const& event_style) {
+	ass::AssFontStateEvaluator evaluator(ass::MakeAssFontStyleBaseline(event_style));
+	ass::AssFontResetStyleResolver const resolve_reset = [&file](std::string_view name) -> std::optional<ass::AssFontStyleBaseline> {
+		auto const *reset = ass_style_resolution::ResolveResetStyle(file, std::string(name));
+		if (!reset)
+			return std::nullopt;
+		return ass::MakeAssFontStyleBaseline(*reset);
+	};
+	int const blockn = parsed.block_for_read(raw_pos);
+	for (int index = 0; index <= blockn && index < static_cast<int>(parsed.blocks.size()); ++index)
+		if (auto const *override_block = dynamic_cast<AssDialogueBlockOverride const *>(parsed.blocks[index].get()))
+			evaluator.ApplyBlock(*override_block, resolve_reset);
+	auto const& request = evaluator.Request();
+	return {request.family, static_cast<int>(std::lround(request.height))};
 }
 
 struct ColorSlotDetails {
@@ -545,6 +565,69 @@ bool SubtitleDocument::ApplyMetadata(SubtitleMetadataEdit const& edit, bool coal
 				line->Margin[index] = clamp_margin(edit.margins->at(index));
 	}
 	RecordChange(changed, AssFile::COMMIT_DIAG_META, "edit subtitle metadata", coalesce ? &metadata_commit_id : nullptr);
+	return true;
+}
+
+std::optional<std::pair<std::string, int>> SubtitleDocument::EffectiveFontAtCaret() const {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active || selected_rows.empty())
+		return std::nullopt;
+	AssStyle const fallback_style;
+	AssStyle const *style = file->GetStyle(active->Style);
+	subtitle_edit_ops::ParsedLine parsed(active);
+	int const raw_start = ByteOffsetOf(active->Text.get(), text_selection.selection_start);
+	return EffectiveFontAt(*file, parsed, raw_start, style ? *style : fallback_style);
+}
+
+bool SubtitleDocument::ApplyFontOverride(std::string const& face, int point_size) {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active || selected_rows.empty() || face.empty() || point_size <= 0)
+		return false;
+	AssStyle const fallback_style;
+
+	std::string const source = active->Text.get();
+	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
+	int const norm_start = subtitle_edit_ops::NormalizePos(source, raw_start);
+	auto const chars_start = subtitle_edit_ops::CharacterPos(source, raw_start);
+
+	EnsureHistory();
+	UpdateHistoryBookmark();
+
+	std::vector<AssDialogue const *> changed;
+	int active_shift = 0;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		int line_raw_start = raw_start;
+		int line_norm_start = norm_start;
+		if (line != active) {
+			auto const start = subtitle_edit_ops::RemapPosForLine(line, chars_start);
+			line_raw_start = start.raw;
+			line_norm_start = start.plain;
+		}
+		AssStyle const *style = file->GetStyle(line->Style);
+		AssStyle const& event_style = style ? *style : fallback_style;
+		std::string const before = line->Text.get();
+		subtitle_edit_ops::ParsedLine parsed(line);
+		auto const [current_face, current_size] = EffectiveFontAt(*file, parsed, line_raw_start, event_style);
+		int shift = 0;
+		if (current_face != face)
+			shift += parsed.set_tag("\\fn", face, line_norm_start, line_raw_start + shift);
+		if (current_size != point_size)
+			shift += parsed.set_tag("\\fs", std::to_string(point_size), line_norm_start, line_raw_start + shift);
+		if (line->Text.get() != before)
+			changed.push_back(line);
+		if (line == active)
+			active_shift = shift;
+	}
+	if (changed.empty())
+		return false;
+
+	std::string const final_text = active->Text.get();
+	int const new_start = TextOffsetOf(final_text, raw_start + active_shift);
+	int const new_end = TextOffsetOf(final_text, text_selection.selection_end + active_shift);
+	text_selection = {.insertion_point = new_end, .selection_start = new_start, .selection_end = new_end};
+	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "set subtitle font");
+	UpdateHistoryBookmark();
 	return true;
 }
 

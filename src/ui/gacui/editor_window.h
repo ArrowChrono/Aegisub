@@ -34,6 +34,7 @@ class RowClipboard;
 class PasteOverDialog;
 
 class ColorPickerDialog;
+class FontPickerDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -63,6 +64,7 @@ enum class EditorAction : std::uint8_t { Open,
 										 Italic,
 										 Underline,
 										 Strikeout,
+										 Font,
 										 ColorPrimary,
 										 ColorSecondary,
 										 ColorOutline,
@@ -114,10 +116,11 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 31> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 32> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
+	std::unique_ptr<FontPickerDialog> font_picker_dialog;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
@@ -191,6 +194,9 @@ class EditorWindow {
 	// Opens the colour entry with the value in effect at the caret, then writes it
 	// through the shared colour path when a colour is accepted.
 	void PickColor(ColorSlot slot);
+	// Opens the font entry with the face and size in effect at the caret, then
+	// writes whichever of the face and size tags actually changed.
+	void PickFont();
 	void ReloadBodyText();
 	[[nodiscard]] static std::optional<int> ParseMetadataInteger(vl::WString const& text, int minimum, int maximum);
 	void MountWorkspaceControls(EditorMounts const& mounts);
@@ -265,6 +271,7 @@ class EditorWindow {
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
 	[[nodiscard]] ColorPickerDialog *GetColorPickerDialog() const { return color_picker_dialog.get(); }
+	[[nodiscard]] FontPickerDialog *GetFontPickerDialog() const { return font_picker_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetStatusLabel() const { return status; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetSummaryLabel() const { return summary; }

@@ -4,6 +4,7 @@
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "ui/gacui/color_picker_dialog.h"
+#include "ui/gacui/font_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
@@ -41,6 +42,7 @@ namespace {
 using aegisub::gacui::ColorPickerAction;
 using aegisub::gacui::ColorSlot;
 using aegisub::gacui::EditorAction;
+using aegisub::gacui::FontPickerAction;
 using aegisub::gacui::FormatColorText;
 using aegisub::gacui::ParseColorText;
 using aegisub::gacui::SubtitleDocument;
@@ -1007,6 +1009,55 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		}
 	}
 
+	// The font button opens the same kind of modal: the entry is filled from a
+	// deferred task that the modal loop runs, and the result is checked in a
+	// third task once the dialog's completion has reached the document.
+	void StartFontFlow() {
+		GetApplication()->DelayExecuteInMainThread([this] {
+			auto *dialog = editor->GetFontPickerDialog();
+			if (!dialog)
+				return;
+			dialog->GetFaceEditor()->LoadTextAndClearUndoRedo(ToGac("Times New Roman"));
+			dialog->GetSizeEditor()->LoadTextAndClearUndoRedo(ToGac("28"));
+			auto *accept = dialog->GetButton(FontPickerAction::Accept);
+			GuiEventArgs event(accept->GetBoundsComposition());
+			accept->Clicked.Execute(event);
+		},
+												   10);
+		// ShowModal blocks this task while the modal loop runs the fill above.
+		Click(EditorAction::Font);
+		GetApplication()->DelayExecuteInMainThread([this] { FinishFontCheck(); }, 20);
+	}
+
+	void FinishFontCheck() {
+		DrainMainThreadQueue();
+		if (auto *dialog = editor->GetFontPickerDialog(); dialog && dialog->IsOpen() && picker_retries < 60) {
+			++picker_retries;
+			GetApplication()->DelayExecuteInMainThread([this] { FinishFontCheck(); }, 20);
+			return;
+		}
+		try {
+			auto *dialog = editor->GetFontPickerDialog();
+			Require(dialog && !dialog->IsOpen(), "The font dialog stayed open after it was accepted");
+			// The caret sits inside the row's existing override block, so both tags
+			// join that block rather than opening a new one.
+			Require(ui_document.ActiveText() == R"({\u1\fnTimes New Roman\fs28}你好 🌏\N日本語, café)",
+					"The accepted font did not reach the shared document as one block");
+			Require(FromGac(editor->GetTextEditor()->GetText()) == ui_document.ActiveText(),
+					"The body control did not follow the accepted font");
+			Pass("EditorFontButtonAppliesThroughTheDialog");
+		}
+		catch (std::exception const& error) {
+			ui_failure = error.what();
+		}
+		catch (agi::Exception const& error) {
+			ui_failure = error.GetMessage();
+		}
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		completed = true;
+		window->Close();
+	}
+
 	// The colour button opens a modal, so this task blocks inside ShowModal while
 	// the modal's own loop runs the deferred entry fill. The document edit happens
 	// in the modal's completion callback, which is only reached once this task
@@ -1059,6 +1110,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			Click(EditorAction::Undo);
 			Require(ui_document.ActiveText() == R"({\u1}你好 🌏\N日本語, café)", "Undo did not restore the row after the picker edit");
 			Pass("EditorColorButtonAppliesThroughThePicker");
+			StartFontFlow();
+			return;
 		}
 		catch (std::exception const& error) {
 			ui_failure = error.what();
@@ -1151,6 +1204,23 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 		Require(document.Undo() && document.ActiveText() == colored && document.Undo() && document.ActiveText() == original,
 				"Colour edits did not undo back to the loaded row");
+
+		// The font entry seeds from the face and size in effect at the caret and
+		// writes only the part that differs, so a no-change selection gains no tags.
+		// Undo restored an earlier bookmark, so address the row from its start.
+		document.SetTextSelection({});
+		auto const font_seed = document.EffectiveFontAtCaret();
+		Require(font_seed && font_seed->first == "Arial" && font_seed->second == 24,
+				"The font seed did not read the event style's face and size");
+		Require(!document.ApplyFontOverride("Arial", 24) && document.ActiveText() == original,
+				"A no-change font edit still wrote tags");
+		Require(document.ApplyFontOverride("Arial", 30) && document.ActiveText() == R"({\u1\fs30}你好 🌏\N日本語, café)",
+				"The font size was not written on its own");
+		Require(document.ApplyFontOverride("Times New Roman", 30) &&
+					document.ActiveText() == R"({\u1\fs30\fnTimes New Roman}你好 🌏\N日本語, café)",
+				"The font face was not added beside the existing size");
+		Require(document.Undo() && document.Undo() && document.ActiveText() == original,
+				"Font edits did not undo back to the loaded row");
 		Pass("ModelColorOverrideWritesColorAlphaAndCaret");
 	}
 
