@@ -1007,6 +1007,30 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 		record("ui1-" + std::to_string(size.x) + "x" + std::to_string(size.y));
 		Require(State() == stable, "UI-1 resizing modified dialogue, selection, timing or history");
 	}
+	// Revealing the original text must give it a share of the pane below the body
+	// rather than let it overlap, and hiding it again must restore the geometry.
+	window->SetClientSize(Size(1280, 800));
+	auto const pane_height = [&] { return layout->GetEditorMount()->GetBoundsComposition()->GetGlobalBounds().Height(); };
+	auto const body_height = [&] { return Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds().Height(); };
+	auto const hidden = Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds();
+	auto const band = pane_height();
+	Editor().GetShowOriginalCheck()->SetSelected(true);
+	window->ForceCalculateSizeImmediately();
+	auto const body_bounds = Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds();
+	auto const shown = Editor().GetOriginalEditor()->GetBoundsComposition()->GetGlobalBounds();
+	Require(shown.Height() > 0 && shown.y1 >= body_bounds.y2 && body_bounds.Height() < hidden.Height(),
+			"The revealed original editor did not take its own row below the body");
+	// The extra rows cannot fit in the pane's standing minimum: the band has to grow
+	// for as long as they are shown, or the body collapses below its own floor.
+	Require(pane_height() > band && body_height() * 2 > hidden.Height(),
+			"Showing the original row squeezed the body instead of growing the editor pane");
+	smoke::CaptureWindow(*window, "ui1-show-original.bmp");
+	Editor().GetShowOriginalCheck()->SetSelected(false);
+	window->ForceCalculateSizeImmediately();
+	auto const restored = Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds();
+	Require(restored.x1 == hidden.x1 && restored.y1 == hidden.y1 && restored.x2 == hidden.x2 && restored.y2 == hidden.y2 && pane_height() == band,
+			"Hiding the original editor did not restore the body's geometry and the band height");
+	Require(State() == stable, "Toggling the original text row modified dialogue, selection, timing or history");
 	std::ofstream state("ui1-state.txt");
 	state << "rows=24\nactive=2\nstart_ms=480\nend_ms=920\ntext=" << document.ActiveText() << "\nsaved_checkpoint=true\nreal_video=replacement.mkv\nreal_audio=replacement.mkv\nsilent_pcm_audition=true\n";
 	state << "tab_focus=";

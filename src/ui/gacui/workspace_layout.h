@@ -17,6 +17,11 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	vl::vint audio_height = 210;
 	vl::vint media_height = 480;
 	vl::vint subtitles_height = 210;
+	// Extra the editor pane asks for while its original-text row is shown, and the
+	// band height to return to when that row goes away.
+	vl::vint editor_extra_height = 0;
+	vl::vint band_before_extra = 0;
+	vl::vint audio_before_extra = 0;
 	std::vector<std::function<void()>> disconnect;
 
 	void ClampSizes();
@@ -25,6 +30,9 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	WorkspaceLayout();
 	~WorkspaceLayout();
 	void SetMediaVisible(bool video, bool audio);
+	// wx fits its edit box to the revealed controls; the splitter here has to give
+	// the media band the same room and take it back afterwards.
+	void SetEditorExtraHeight(vl::vint extra);
 	[[nodiscard]] bool IsVideoVisible() const { return video_visible; }
 	[[nodiscard]] bool IsAudioVisible() const { return audio_visible; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetMenuMount() const { return menuMount; }

@@ -160,6 +160,9 @@ class SubtitleDocument {
 	// Before/after offsets refer to committed, normalized text (physical line
 	// breaks in the draft count as two UTF-16 units after conversion to ASS \N).
 	bool ApplyText(std::string const& text, SubtitleTextSelection const& before = {}, SubtitleTextSelection const& after = {});
+	// Splices text over the current selection and leaves the selection covering the
+	// inserted text, as the insert-original command does.
+	bool ReplaceSelectionWithText(std::string const& replacement);
 	// Live body updates follow the selected rows and coalesce until navigation,
 	// another edit kind, Save, or 30 seconds without typing.
 	bool UpdateText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after);

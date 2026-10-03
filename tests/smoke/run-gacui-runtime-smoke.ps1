@@ -202,6 +202,7 @@ try {
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',
         'PASS EditorDurationFieldMovesEachSelectedRowEnd',
+        'PASS EditorShowOriginalRowEditsAndRestoresTheInitialText',
         'PASS EditorColorButtonAppliesThroughThePicker',
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'

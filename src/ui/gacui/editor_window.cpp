@@ -12,6 +12,7 @@
 #include "paste_over_dialog.h"
 #include "progress_dialog.h"
 #include "row_clipboard.h"
+#include "subtitle_edit_ops.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
 #include "time_display_mode.h"
@@ -69,6 +70,10 @@ BodyTextState InspectBodyText(vl::WString const& text) {
 	return pending ? BodyTextState::PendingSurrogate : BodyTextState::Ready;
 }
 
+// What the original-text row demands while it is shown: the read-only editor's
+// floor, the button row and the cell padding between them.
+constexpr vl::vint OriginalRowHeight = 100 + 28 + 6;
+
 int ParseEditorTime(vl::WString const& value, bool exact) {
 	auto text = ToUtf8(value);
 	int milliseconds = 0;
@@ -110,6 +115,12 @@ void MoveEditorControl(GuiControl *control, GuiGraphicsComposition *parent) {
 	bounds->SetExpectedBounds({});
 	bounds->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	parent->AddChild(bounds);
+}
+
+void MoveEditorComposition(GuiBoundsComposition *composition, GuiGraphicsComposition *parent) {
+	composition->GetParent()->RemoveChild(composition);
+	composition->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	parent->AddChild(composition);
 }
 }
 
@@ -243,6 +254,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	start_editor = make_time_editor(64);
 	end_editor = make_time_editor(164);
 	BuildMetadataControls();
+	BuildOriginalControls();
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 180, 12, 250));
 	this->container.AddChild(grid);
@@ -329,6 +341,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
+	// Deferred until every command is bound: the hidden row has to refresh state.
+	SetShowOriginal(false);
 	LoadEditor();
 	RefreshState();
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
@@ -443,6 +457,17 @@ void EditorWindow::BuildMetadataControls() {
 		mode_x += width + 6;
 	}
 
+	// wx closes the bar with the switch that reveals the original text and the four
+	// commands built on it.
+	show_original_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
+	show_original_check->SetText(L"Show Original");
+	auto *show_help = new GuiLabel(theme::ThemeName::Label);
+	show_help->SetText(L"Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.");
+	show_original_check->SetTooltipControl(show_help);
+	show_original_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(124, 24)));
+	show_original_check->GetBoundsComposition()->SetPreferredMinSize(Size(124, 24));
+	this->container.AddChild(show_original_check);
+
 	Listen(comment_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (updating_metadata)
 			return;
@@ -523,6 +548,102 @@ void EditorWindow::BuildMetadataControls() {
 					   auto margins = line->Margin;
 					   margins[index] = value;
 					   CommitMetadataField(SubtitleMetadataEdit{.margins = margins}); });
+}
+
+void EditorWindow::BuildOriginalControls() {
+	// wx keeps the original text in a second, read-only editor and the four commands
+	// that act on it in a row under that. Both start hidden and appear together.
+	original_editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
+	// Selectable, not ViewOnly: the original is there to be read and copied.
+	original_editor->SetEditMode(GuiDocumentEditMode::Selectable);
+	original_editor->SetAcceptTabInput(false);
+	original_editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 74));
+	original_editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 100));
+	this->container.AddChild(original_editor);
+
+	original_row = new GuiFlowComposition;
+	original_row->SetAlignmentToParent(Margin(12, -1, 12, 40));
+	original_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+	original_row->SetRowPadding(6);
+	original_row->SetColumnPadding(6);
+	this->container.GetContainerComposition()->AddChild(original_row);
+
+	struct OriginalSpec {
+		EditorAction action;
+		wchar_t const *text;
+		char const *command;
+		wchar_t const *help;
+	};
+	for (auto const& spec : std::array{
+			 OriginalSpec{.action = EditorAction::Revert, .text = L"Revert", .command = "edit/revert", .help = L"Revert the active line to its initial state (shown in the upper editor)"},
+			 OriginalSpec{.action = EditorAction::Clear, .text = L"Clear", .command = "edit/clear", .help = L"Clear the current line's text"},
+			 OriginalSpec{.action = EditorAction::ClearText, .text = L"Clear Text", .command = "edit/clear/text", .help = L"Clear the current line's text, leaving override tags"},
+			 OriginalSpec{.action = EditorAction::InsertOriginal, .text = L"Insert Original", .command = "edit/insert_original", .help = L"Insert the original line text at the cursor"}}) {
+		auto *button = new GuiButton(theme::ThemeName::Button);
+		button->SetText(spec.text);
+		auto *help = new GuiLabel(theme::ThemeName::Label);
+		help->SetText(spec.help);
+		button->SetTooltipControl(help);
+		button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
+		this->container.AddChild(button);
+		buttons.at(static_cast<std::size_t>(spec.action)) = button;
+		auto *item = new GuiFlowItemComposition;
+		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+		original_row->AddChild(item);
+		MoveEditorControl(button, item);
+		BindCommand(spec.command, button, [this, action = spec.action] { ApplyOriginalTextEdit(action); }, true);
+	}
+
+	// The row starts hidden; the ctor applies that once the grid exists to refresh.
+	Listen(show_original_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		RunAction([this] { SetShowOriginal(show_original_check->GetSelected()); });
+	});
+}
+
+void EditorWindow::SetShowOriginal(bool show) {
+	show_original = show;
+	// Hidden controls must also leave the tab chain, or Tab from the body lands on a
+	// widget the user cannot see.
+	original_editor->SetEnabled(show);
+	original_editor->SetVisible(show);
+	original_row->SetVisible(show);
+	if (editor_height_request)
+		editor_height_request(show ? OriginalRowHeight : 0);
+	if (edit_table) {
+		// Hiding the controls is not enough: an invisible child still contributes its
+		// preferred minimum to the table's minimum, which left the body editor pinned
+		// at its own floor for the rest of the session. A hidden row is pinned to zero
+		// instead, and only the shown state asks for space.
+		edit_table->SetRowOption(3, show ? GuiCellOption::PercentageOption(1) : GuiCellOption::AbsoluteOption(0));
+		edit_table->SetRowOption(4, show ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
+	}
+	else
+		editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, show ? 180 : 40));
+	RefreshState();
+}
+
+void EditorWindow::ApplyOriginalTextEdit(EditorAction action) {
+	if (loader.IsLoading() || !document.ActiveLine())
+		return;
+	RunAction([this, action] {
+		// The commands address the caret the control actually shows, not whatever
+		// the document last recorded.
+		document.SetTextSelection(CaptureTextSelection());
+		auto const *line = document.ActiveLine();
+		std::string text;
+		switch (action) {
+			case EditorAction::Revert: text = initial_text; break;
+			case EditorAction::Clear: break;
+			case EditorAction::ClearText: text = subtitle_edit_ops::BuildTagOnlyText(*line); break;
+			default: break;
+		}
+		bool const changed = action == EditorAction::InsertOriginal ? document.ReplaceSelectionWithText(initial_text)
+																	: document.ApplyText(text);
+		if (!changed)
+			return;
+		activity = L"Dialogue text updated from its original.";
+		RefreshRows(false);
+	});
 }
 
 std::optional<int> EditorWindow::ParseMetadataInteger(vl::WString const& text, int minimum, int maximum) {
@@ -743,7 +864,9 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 			Listen(button->VisibleChanged, [button, item](auto *, auto&) { item->SetVisible(button->GetVisible()); });
 	}
 
-	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 3, 1);
+	// `edit_table` is the member: SetShowOriginal switches its original-text row
+	// between a share of the pane and no space at all.
+	edit_table = MakeEditorTable(container.GetContainerComposition(), 5, 1);
 	edit_table->SetRowOption(2, GuiCellOption::PercentageOption(1));
 	// Metadata row: comment, style, actor, effect and the character count mirror
 	// the wx top row, including its style:actor:effect 2:2:3 proportions.
@@ -790,6 +913,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		add_flow_item(GetButton(action));
 	for (auto *button : mode_buttons)
 		add_flow_item(button);
+	add_flow_item(show_original_check);
 	// wx keeps the frame-snap commands on the toolbars and the Timing menu, not in
 	// the edit box. The buttons stay bound so their hotkey and menu state keep
 	// working; they no longer occupy a row of the pane.
@@ -797,6 +921,10 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	GetButton(EditorAction::SnapEnd)->SetVisible(false);
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
 	MoveEditorControl(editor, AddEditorCell(edit_table, 2, 0));
+	// wx reveals the read-only original and its command row together: the editor
+	// shares the body's space only while it is shown, and the row is fixed height.
+	MoveEditorControl(original_editor, AddEditorCell(edit_table, 3, 0));
+	MoveEditorComposition(original_row, AddEditorCell(edit_table, 4, 0));
 }
 
 EditorWindow::~EditorWindow() {
@@ -838,6 +966,11 @@ void EditorWindow::RefreshState() {
 			 EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout, EditorAction::Font,
 			 EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
 		GetButton(action)->SetEnabled(style_toggle);
+	// The original-text commands rewrite the active line through the same text
+	// transaction, so they need the same authority over the body control.
+	for (auto const action : {EditorAction::Revert, EditorAction::Clear, EditorAction::ClearText, EditorAction::InsertOriginal})
+		GetButton(action)->SetEnabled(style_toggle && show_original);
+	show_original_check->SetEnabled(loaded && !loading && document.ActiveLine());
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
@@ -960,6 +1093,15 @@ void EditorWindow::LoadEditor() {
 	// Grid projection strings are bounded; the editor must never use them.
 	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
 	auto const *line = document.ActiveLine();
+	// The original is captured once per line, as in wx: returning to a line keeps the
+	// text it had when it was first selected, not the edit it now holds.
+	if (!line)
+		initial_text.clear();
+	else if (line->Id != initial_line_id) {
+		initial_line_id = line->Id;
+		initial_text = line->Text.get();
+	}
+	original_editor->LoadTextAndClearUndoRedo(ToGac(initial_text));
 	LoadTimingFields(line ? std::optional{std::pair<std::int64_t, std::int64_t>{line->Start.GetMillisecond(), line->End.GetMillisecond()}}
 						  : std::optional<std::pair<std::int64_t, std::int64_t>>{});
 	timing_draft = false;
@@ -1151,6 +1293,10 @@ void EditorWindow::RefreshVideoState() {
 void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback) {
 	timecodes = std::move(callback);
 	RefreshVideoState();
+}
+
+void EditorWindow::SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback) {
+	editor_height_request = std::move(callback);
 }
 
 bool EditorWindow::SnapTiming(bool set_start) {
@@ -1495,6 +1641,7 @@ bool EditorWindow::New() {
 		return false;
 	document.New();
 	activity = L"New subtitle document. Save to choose an ASS filename.";
+	initial_line_id = 0;
 	grid->RefreshDocument();
 	SyncTimeDisplayModeFromFile(true);
 	RefreshState();
@@ -1673,6 +1820,9 @@ void EditorWindow::Open() {
 			else {
 				document.Adopt(std::move(*result.document));
 				activity = L"Loaded. Body edits are written to the document immediately.";
+				// Line ids are per file, so a replaced document must not inherit the
+				// original text captured for the one it replaced.
+				initial_line_id = 0;
 				grid->RefreshDocument();
 				// A replaced document restarts from its format's own default mode.
 				SyncTimeDisplayModeFromFile(true);

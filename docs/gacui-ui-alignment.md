@@ -384,7 +384,40 @@ the one it replaced rather than to a fixed default. `TimingControlsTimeByFrameAn
 and the storage/exact case in `TimingControlsSeparateLiveBodyFromValidatedTimingTransactions`
 cover those paths.
 
+The bar's last switch and the row it reveals are now in place. Show Original sits at
+the end of the bar as in wx, and below the body it reveals a read-only second editor
+and the four commands that act on the original: Revert, Clear, Clear Text and Insert
+Original. The original is the text the line had when it was selected, cached for one
+line at a time exactly as wx does it, so reselecting a line re-takes what it holds
+then rather than remembering an older edit. Insert Original splices at the caret and
+leaves the selection over what it inserted; it goes through the document layer because
+the shared splicer addresses UTF-8 bytes while the host's bookmark addresses UTF-16
+units.
+
+Three things the row needs beyond drawing itself, each found by measuring rather than by
+looking. A hidden control still contributes its preferred minimum to the table's
+minimum, so hiding the two new rows by visibility alone left the body editor pinned at
+its own floor for the rest of the session; a hidden row is now pinned to an absolute
+height of zero instead. A hidden control also stays in the tab chain, so it is disabled
+as well, or Tab from the body stops on a widget the user cannot see. And the row does not
+fit in the editor pane's standing 240 px minimum, so the workspace grows the media band
+by the row's height while it is shown and gives both the band and the audio height back
+when it is hidden — the same shape as the media visibility code's remembered geometry,
+and what wx's `Fit` plus parent relayout does. The UI-1 workspace capture asserts all
+three: the body keeps its share, the band returns to its exact previous height, and the
+grid is not left permanently shorter.
+
 Still open from the same comparison, and not claimed as done: the four colour buttons
-are untinted letter badges where wx tints its glyph with the slot's effective colour;
-and the bar still lacks wx's create-and-advance button and its Show Original
-checkbox.
+are untinted letter badges where wx tints its glyph with the slot's effective colour,
+and the bar lacks wx's create-and-advance button between the colours and the radios.
+
+Correction to an earlier note here: the vendored GacUI import is not header-only.
+`vendor/gacui/Import/GacUI.cpp` carries the amalgamated library source, and the public
+header declares `INativeImageService::CreateImageFromMemory(void*, vint)`. Decoding the
+project's own `src/bitmaps/button/*.png` into a `GuiImageData` is therefore reachable,
+so the letter badges are a decision to revisit rather than a hard blocker. What remains
+unproven is where an image attaches to a themed `GuiButton`: the toolstrip button
+template carries a `Ptr<GuiImageData> Image` property and the plain button template does
+not, so the icon path needs either a child `GuiImageDisplay` per button or a
+template-level image element, verified against the render target before it is committed
+to. The same source tree should settle the tinted-glyph question the same way.

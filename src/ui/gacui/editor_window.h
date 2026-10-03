@@ -69,7 +69,11 @@ enum class EditorAction : std::uint8_t { Open,
 										 ColorPrimary,
 										 ColorSecondary,
 										 ColorOutline,
-										 ColorShadow };
+										 ColorShadow,
+										 Revert,
+										 Clear,
+										 ClearText,
+										 InsertOriginal };
 
 // Borrowed only for the synchronous snap operation on the UI thread.
 struct DisplayedVideoFrame {
@@ -117,7 +121,7 @@ class EditorWindow {
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
-	std::array<vl::presentation::controls::GuiButton *, 32> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 36> buttons{};
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
@@ -147,6 +151,7 @@ class EditorWindow {
 	std::vector<std::string> style_names;
 	bool updating_metadata = false;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
+	std::function<void(vl::vint)> editor_height_request;
 	std::function<void()> timing_state_changed;
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
@@ -162,7 +167,18 @@ class EditorWindow {
 	SubtitleTimeDisplayMode file_default_display_mode = SubtitleTimeDisplayMode::Ass;
 	std::function<agi::vfr::Framerate const *()> timecodes;
 	std::array<vl::presentation::controls::GuiSelectableButton *, 3> mode_buttons{};
-	bool updating_time_mode = false;
+	// The text the active line had when it was first selected. wx keeps it per line
+	// id, so returning to a line shows the same original rather than the edit that
+	// is currently on screen.
+	int initial_line_id = 0;
+	std::string initial_text;
+	vl::presentation::controls::GuiSelectableButton *show_original_check = nullptr;
+	vl::presentation::controls::GuiMultilineTextBox *original_editor = nullptr;
+	// Hosts the four original-text commands. It is a bottom-anchored row in the
+	// standalone pane and a table row in the workspace.
+	vl::presentation::compositions::GuiFlowComposition *original_row = nullptr;
+	vl::presentation::compositions::GuiTableComposition *edit_table = nullptr;
+	bool show_original = false;
 	bool refreshing_rows = false;
 	bool cancel_requested = false;
 	bool suppress_always_char = false;
@@ -211,6 +227,11 @@ class EditorWindow {
 	// Metadata controls are created once and moved into either the standalone
 	// absolute layout or the workspace edit table.
 	void BuildMetadataControls();
+	// The read-only original text and the four commands that act on it. wx reveals
+	// both together with its Show Original checkbox.
+	void BuildOriginalControls();
+	void SetShowOriginal(bool show);
+	void ApplyOriginalTextEdit(EditorAction action);
 	void RefreshMetadata();
 	void CommitMetadataField(SubtitleMetadataEdit const& edit);
 	void RefreshStyleChoices();
@@ -279,6 +300,8 @@ class EditorWindow {
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
 	// Frame timing is available only while the media supplies timecodes.
 	void SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback);
+	// Asks the workspace for extra pane height while the original-text row is shown.
+	void SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback);
 	void RefreshVideoState();
 	void DiscardDraft();
 	void Undo();
@@ -322,6 +345,9 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetMarginEditor(int index) const { return margin_editors.at(static_cast<std::size_t>(index)); }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetDurationEditor() const { return duration_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetTimeModeButton(SubtitleTimeDisplayMode mode) const { return mode_buttons[static_cast<std::size_t>(mode)]; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetShowOriginalCheck() const { return show_original_check; }
+	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetOriginalEditor() const { return original_editor; }
+	[[nodiscard]] std::string const& GetInitialText() const { return initial_text; }
 	[[nodiscard]] SubtitleTimeDisplayMode GetTimeDisplayMode() const { return time_display_mode; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }

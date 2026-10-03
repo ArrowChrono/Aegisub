@@ -1164,6 +1164,76 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorNumericFieldsStepWithArrowKeys");
 	}
 
+	// Show Original reveals a read-only copy of the text the line had when it was
+	// first selected, plus the four commands that act on it. The original is keyed to
+	// the line, so navigating away and back keeps showing that text rather than the
+	// edit currently on screen.
+	void EditorShowOriginalRowEditsAndRestoresTheInitialText() {
+		constexpr auto FixtureText = R"({\u1}你好 🌏\N日本語, café)";
+		Open("style-toggle.ass");
+		PumpCompletion();
+		auto *check = editor->GetShowOriginalCheck();
+		auto *original = editor->GetOriginalEditor();
+		auto *body = editor->GetTextEditor();
+		Require(check && original, "The editor did not build its original-text controls");
+		Require(!original->GetVisible(), "The original editor was shown before its switch was set");
+		auto const click_row = [&](int row) {
+			GuiItemMouseEventArgs args(editor->GetGrid()->GetBoundsComposition());
+			args.itemIndex = row;
+			args.left = true;
+			editor->GetGrid()->ItemLeftButtonDown.Execute(args);
+		};
+		auto const set_body = [&](vl::WString const& text) {
+			body->SelectAll();
+			body->SetSelectionText(text);
+		};
+		auto const click_original = [&](EditorAction action) {
+			auto *button = editor->GetButton(action);
+			Require(button->GetEnabled(), "An original-text command was disabled while its row was shown");
+			GuiEventArgs event(button->GetBoundsComposition());
+			button->Clicked.Execute(event);
+		};
+
+		click_row(0);
+		check->SetSelected(true);
+		Require(original->GetVisible(), "Setting the switch did not reveal the original editor");
+		Require(FromGac(original->GetText()) == FixtureText, "The original editor did not show the line as first selected");
+
+		set_body(L"Edited line");
+		Require(ui_document.ActiveText() == "Edited line" && FromGac(original->GetText()) == FixtureText,
+				"Editing the body changed the original text");
+		click_original(EditorAction::Revert);
+		Require(ui_document.ActiveText() == FixtureText && FromGac(body->GetText()) == FixtureText,
+				"Revert did not restore the initial text in both the document and the control");
+		click_original(EditorAction::Clear);
+		Require(ui_document.ActiveText().empty() && FromGac(original->GetText()) == FixtureText,
+				"Clear did not empty the line or kept the wrong original");
+		set_body(L"{\\i1}translated text");
+		click_original(EditorAction::ClearText);
+		Require(ui_document.ActiveText() == R"({\i1})", "Clear Text did not leave the override tags");
+		body->SetCaret(TextPos(0, 5), TextPos(0, 5));
+		click_original(EditorAction::InsertOriginal);
+		Require(ui_document.ActiveText() == R"({\i1}{\u1}你好 🌏\N日本語, café)", "Insert Original did not splice the initial text at the caret");
+		auto const selection = ui_document.TextSelection();
+		Require(selection.selection_start == 5 && selection.insertion_point > selection.selection_start,
+				"Insert Original did not leave the selection over the text it inserted");
+
+		click_row(2);
+		Require(FromGac(original->GetText()) == "Third row", "The original editor did not follow the active line");
+		// One line's original is cached and re-taken on every switch, as in wx, so
+		// coming back shows what the line holds now rather than what it held before
+		// the edits above.
+		click_row(0);
+		Require(FromGac(original->GetText()) == R"({\i1}{\u1}你好 🌏\N日本語, café)",
+				"The original editor did not re-take the reselected line's text");
+
+		check->SetSelected(false);
+		Require(!original->GetVisible(), "Clearing the switch did not hide the original editor and its row");
+		// The line keeps unsaved text; the next test's Open discards it.
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorShowOriginalRowEditsAndRestoresTheInitialText");
+	}
+
 	// A duration is relative, so writing one is not the same operation as writing a
 	// start or an end: each selected row keeps its own start and only its end moves.
 	// A start staged in its own field commits first, so the new end derives from the
@@ -1315,6 +1385,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
 				EditorDurationFieldMovesEachSelectedRowEnd();
+				EditorShowOriginalRowEditsAndRestoresTheInitialText();
 				EditorColorButtonAppliesThroughThePicker();
 				if (picker_pending)
 					return;

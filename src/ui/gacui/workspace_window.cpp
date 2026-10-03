@@ -87,6 +87,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		return state.loaded ? &state.summary.timecodes : nullptr;
 	});
+	editor->SetEditorHeightRequestCallback([this](vl::vint extra) { layout->SetEditorExtraHeight(extra); });
 	video->SetStateChangedCallback([this] {
 		auto const& state = video->Snapshot();
 		audio->SetVideoPosition(state.loaded && state.displayed_frame >= 0 ? std::optional<std::int64_t>(state.summary.timecodes.TimeAtFrame(state.displayed_frame)) : std::nullopt);

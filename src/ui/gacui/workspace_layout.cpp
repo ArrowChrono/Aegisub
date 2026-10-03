@@ -39,16 +39,17 @@ void WorkspaceLayout::ClampSizes() {
 	if (adjusting)
 		return;
 	adjusting = true;
+	auto const editor_min = EditorMinHeight + editor_extra_height;
 	auto height = workTable->GetCachedBounds().Height();
 	if (height > 0) {
 		auto minimum = std::max(video_visible ? VideoMinHeight : vl::vint{0},
-								EditorMinHeight + (audio_visible ? AudioMinHeight + SplitterSize : 0));
+								editor_min + (audio_visible ? AudioMinHeight + SplitterSize : 0));
 		auto upper = std::clamp(workTable->GetRowOption(0).absolute, minimum,
 								std::max(minimum, height - SplitterSize - GridMinHeight));
 		workTable->SetRowOption(0, GuiCellOption::AbsoluteOption(upper));
 		if (audio_visible) {
 			auto audio = std::clamp(audioTable->GetRowOption(0).absolute, AudioMinHeight,
-									std::max(AudioMinHeight, upper - SplitterSize - EditorMinHeight));
+									std::max(AudioMinHeight, upper - SplitterSize - editor_min));
 			audioTable->SetRowOption(0, GuiCellOption::AbsoluteOption(audio));
 		}
 	}
@@ -90,6 +91,25 @@ void WorkspaceLayout::SetMediaVisible(bool video, bool audio) {
 	if (had_media != has_media)
 		workTable->SetRowOption(0, GuiCellOption::AbsoluteOption(has_media ? media_height : subtitles_height));
 	adjusting = false;
+	ClampSizes();
+}
+
+void WorkspaceLayout::SetEditorExtraHeight(vl::vint extra) {
+	extra = std::max<vl::vint>(extra, 0);
+	if (extra == editor_extra_height)
+		return;
+	// The band height is remembered when the row appears, so hiding it gives back
+	// exactly what the reveal took rather than leaving the grid permanently shorter.
+	if (extra > 0) {
+		band_before_extra = workTable->GetRowOption(0).absolute;
+		audio_before_extra = audioTable->GetRowOption(0).absolute;
+	}
+	editor_extra_height = extra;
+	if (extra == 0) {
+		workTable->SetRowOption(0, GuiCellOption::AbsoluteOption(band_before_extra));
+		if (audio_visible)
+			audioTable->SetRowOption(0, GuiCellOption::AbsoluteOption(audio_before_extra));
+	}
 	ClampSizes();
 }
 

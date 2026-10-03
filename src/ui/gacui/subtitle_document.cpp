@@ -354,6 +354,25 @@ bool SubtitleDocument::ApplyText(std::string const& text, SubtitleTextSelection 
 	return ApplyEdit(text, before, after);
 }
 
+bool SubtitleDocument::ReplaceSelectionWithText(std::string const& replacement) {
+	auto const *active = ActiveLine();
+	if (!active)
+		return false;
+	auto const text = active->Text.get();
+	auto const first = std::min(text_selection.selection_start, text_selection.selection_end);
+	auto const last = std::max(text_selection.selection_start, text_selection.selection_end);
+	// The shared splicer addresses raw UTF-8 bytes, while the bookmark and the
+	// callers address UTF-16 units, so both ends of the result are converted back.
+	auto const byte_first = ByteOffsetOf(text, first);
+	auto const byte_last = ByteOffsetOf(text, last);
+	auto const next = subtitle_edit_ops::ReplaceRangeWithText(text, byte_first, byte_last, replacement);
+	SubtitleTextSelection after;
+	after.selection_start = TextOffsetOf(next, byte_first);
+	after.selection_end = TextOffsetOf(next, byte_first + static_cast<int>(replacement.size()));
+	after.insertion_point = after.selection_end;
+	return ApplyText(next, text_selection, after);
+}
+
 bool SubtitleDocument::UpdateText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after) {
 	if (!ActiveLine())
 		return false;
