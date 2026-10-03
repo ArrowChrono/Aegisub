@@ -705,8 +705,8 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 			Listen(button->VisibleChanged, [button, item](auto *, auto&) { item->SetVisible(button->GetVisible()); });
 	}
 
-	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 4, 1);
-	edit_table->SetRowOption(3, GuiCellOption::PercentageOption(1));
+	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 3, 1);
+	edit_table->SetRowOption(2, GuiCellOption::PercentageOption(1));
 	// Metadata row: comment, style, actor, effect and the character count mirror
 	// the wx top row, including its style:actor:effect 2:2:3 proportions.
 	auto *metadata_row = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 5);
@@ -721,44 +721,42 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	MoveEditorControl(actor_editor, AddEditorCell(metadata_row, 0, 2));
 	MoveEditorControl(effect_editor, AddEditorCell(metadata_row, 0, 3));
 	MoveEditorControl(char_count_label, AddEditorCell(metadata_row, 0, 4));
-	// wx middle-left row: layer, start, end, duration and the three margins on one
-	// caption-free line. The trailing percentage column soaks up the slack so the
-	// last field keeps its measured width instead of stretching across the row.
-	auto *numeric_row = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 8);
-	numeric_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	for (int column = 0; column < 7; ++column)
-		numeric_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	numeric_row->SetColumnOption(7, GuiCellOption::PercentageOption(1));
-	MoveEditorControl(layer_editor, AddEditorCell(numeric_row, 0, 0));
-	MoveEditorControl(start_editor, AddEditorCell(numeric_row, 0, 1));
-	MoveEditorControl(end_editor, AddEditorCell(numeric_row, 0, 2));
-	MoveEditorControl(duration_label, AddEditorCell(numeric_row, 0, 3));
-	MoveEditorControl(margin_editors[0], AddEditorCell(numeric_row, 0, 4));
-	MoveEditorControl(margin_editors[1], AddEditorCell(numeric_row, 0, 5));
-	MoveEditorControl(margin_editors[2], AddEditorCell(numeric_row, 0, 6));
-	// wx button bar: the style and colour commands follow the numeric row. The same
-	// filler column keeps the buttons packed at the left.
-	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 10);
-	style_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	for (int column = 0; column < 9; ++column)
-		style_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	style_row->SetColumnOption(9, GuiCellOption::PercentageOption(1));
-	MoveEditorControl(GetButton(EditorAction::Bold), AddEditorCell(style_row, 0, 0));
-	MoveEditorControl(GetButton(EditorAction::Italic), AddEditorCell(style_row, 0, 1));
-	MoveEditorControl(GetButton(EditorAction::Underline), AddEditorCell(style_row, 0, 2));
-	MoveEditorControl(GetButton(EditorAction::Strikeout), AddEditorCell(style_row, 0, 3));
-	MoveEditorControl(GetButton(EditorAction::Font), AddEditorCell(style_row, 0, 4));
-	MoveEditorControl(GetButton(EditorAction::ColorPrimary), AddEditorCell(style_row, 0, 5));
-	MoveEditorControl(GetButton(EditorAction::ColorSecondary), AddEditorCell(style_row, 0, 6));
-	MoveEditorControl(GetButton(EditorAction::ColorOutline), AddEditorCell(style_row, 0, 7));
-	MoveEditorControl(GetButton(EditorAction::ColorShadow), AddEditorCell(style_row, 0, 8));
+	// wx keeps the caption-free numeric row and the button bar on one line and
+	// moves the bar onto a line of its own only when the pane is too narrow. The
+	// fields need 576 px and the bar 360 px, so a fixed single line would overflow
+	// the 620 px pane minimum while a fixed two lines still split them on a 1180 px
+	// pane. A flow composition reproduces the adaptive behaviour without size
+	// logic: it joins on a wide pane and wraps on a narrow one.
+	auto *fields_bar = new GuiFlowComposition;
+	fields_bar->SetAlignmentToParent(Margin(6, 6, 6, 6));
+	fields_bar->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+	fields_bar->SetRowPadding(6);
+	fields_bar->SetColumnPadding(6);
+	AddEditorCell(edit_table, 1, 0)->AddChild(fields_bar);
+	auto add_flow_item = [fields_bar](GuiControl *control) {
+		auto *item = new GuiFlowItemComposition;
+		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+		fields_bar->AddChild(item);
+		MoveEditorControl(control, item);
+	};
+	add_flow_item(layer_editor);
+	add_flow_item(start_editor);
+	add_flow_item(end_editor);
+	add_flow_item(duration_label);
+	add_flow_item(margin_editors[0]);
+	add_flow_item(margin_editors[1]);
+	add_flow_item(margin_editors[2]);
+	for (auto action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout,
+						EditorAction::Font, EditorAction::ColorPrimary, EditorAction::ColorSecondary,
+						EditorAction::ColorOutline, EditorAction::ColorShadow})
+		add_flow_item(GetButton(action));
 	// wx keeps the frame-snap commands on the toolbars and the Timing menu, not in
 	// the edit box. The buttons stay bound so their hotkey and menu state keep
 	// working; they no longer occupy a row of the pane.
 	GetButton(EditorAction::SnapStart)->SetVisible(false);
 	GetButton(EditorAction::SnapEnd)->SetVisible(false);
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
-	MoveEditorControl(editor, AddEditorCell(edit_table, 3, 0));
+	MoveEditorControl(editor, AddEditorCell(edit_table, 2, 0));
 }
 
 EditorWindow::~EditorWindow() {
