@@ -224,31 +224,26 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
 	this->container.AddChild(editor);
-	std::array<GuiLabel *, 2> time_labels{};
-	// Standalone times sit in the wx middle-left row (layer, start, end, then
-	// duration and the margins; see BuildMetadataControls). The workspace moves
-	// them into its timing table; only the wx-sized minimum measured from
-	// "0:00:00.000" survives that move.
-	auto make_time_editor = [&](wchar_t const *label_text, int label_x, int label_width, int x, GuiLabel *& label) {
-		label = new GuiLabel(theme::ThemeName::Label);
-		label->SetText(label_text);
-		label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(label_x, 116), Size(label_width, 24)));
-		this->container.AddChild(label);
+	// wx puts layer, start, end, duration and the three margins on one caption-free
+	// middle-left row: each control is identified by its tooltip and by the value
+	// it holds, so no captions are created here or in BuildMetadataControls. Only
+	// the minimum measured from "0:00:00.000" survives the workspace move.
+	auto make_time_editor = [&](int x) {
 		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
 		control->SetAcceptTabInput(false);
-		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(110, 24)));
-		control->GetBoundsComposition()->SetPreferredMinSize(Size(110, 24));
+		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(96, 24)));
+		control->GetBoundsComposition()->SetPreferredMinSize(Size(96, 24));
 		this->container.AddChild(control);
 		return control;
 	};
-	start_editor = make_time_editor(L"Start", 132, 40, 176, time_labels[0]);
-	end_editor = make_time_editor(L"End", 294, 40, 338, time_labels[1]);
+	start_editor = make_time_editor(64);
+	end_editor = make_time_editor(164);
 	BuildMetadataControls();
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 180, 12, 250));
 	this->container.AddChild(grid);
 	if (mounts.grid)
-		MountWorkspaceControls(mounts, time_labels);
+		MountWorkspaceControls(mounts);
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	BindCommand("subtitle/new", GetButton(EditorAction::New), [this] { New(); });
@@ -337,13 +332,6 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 
 void EditorWindow::BuildMetadataControls() {
 	// Standalone geometry only; the workspace moves these into its edit table.
-	auto make_label = [this](wchar_t const *text, int x, int width) {
-		auto *label = new GuiLabel(theme::ThemeName::Label);
-		label->SetText(text);
-		label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(width, 24)));
-		this->container.AddChild(label);
-		return label;
-	};
 	auto make_text_field = [this](int x, int width, int y) {
 		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
 		control->SetAcceptTabInput(false);
@@ -372,19 +360,14 @@ void EditorWindow::BuildMetadataControls() {
 	char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
 	this->container.AddChild(char_count_label);
 
-	// wx middle-left order: layer, start, end (created by the constructor),
-	// duration, then the three margins. The standalone second row keeps that
-	// sequence; the workspace splits it in two (see MountWorkspaceControls).
-	metadata_labels[0] = make_label(L"Layer", 12, 44);
-	layer_editor = make_text_field(60, 64, 116);
-	metadata_labels[1] = make_label(L"L", 578, 14);
-	margin_editors[0] = make_text_field(600, 64, 116);
-	metadata_labels[2] = make_label(L"R", 672, 14);
-	margin_editors[1] = make_text_field(694, 64, 116);
-	metadata_labels[3] = make_label(L"V", 766, 14);
-	margin_editors[2] = make_text_field(788, 64, 116);
+	// wx middle-left order on that one row: layer, then start and end from the
+	// constructor, then the duration and the three left/right/vertical margins.
+	layer_editor = make_text_field(12, 48, 116);
+	margin_editors[0] = make_text_field(364, 52, 116);
+	margin_editors[1] = make_text_field(420, 52, 116);
+	margin_editors[2] = make_text_field(476, 52, 116);
 	duration_label = new GuiLabel(theme::ThemeName::Label);
-	duration_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(456, 116), Size(110, 24)));
+	duration_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(264, 116), Size(96, 24)));
 	this->container.AddChild(duration_label);
 
 	// wx keeps the style toggles in a button bar beside the middle-left row. The
@@ -609,7 +592,7 @@ void EditorWindow::PickColor(ColorSlot slot) {
 	color_picker_dialog->Show(window);
 }
 
-void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array<GuiLabel *, 2> const& time_labels) {
+void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	// Reuse the controls, event bindings and shared document. Only their visual
 	// parents change, before keyboard routing or editor selection is initialized.
 	int const grid_row = mounts.toolbar ? 0 : 1;
@@ -658,10 +641,8 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 			Listen(button->VisibleChanged, [button, item](auto *, auto&) { item->SetVisible(button->GetVisible()); });
 	}
 
-	// Keep each command pair on its own row: the former 700+ px absolute row
-	// cannot fit beside the video, while these rows fit a roughly 560 px editor.
-	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 6, 1);
-	edit_table->SetRowOption(5, GuiCellOption::PercentageOption(1));
+	auto *edit_table = MakeEditorTable(container.GetContainerComposition(), 4, 1);
+	edit_table->SetRowOption(3, GuiCellOption::PercentageOption(1));
 	// Metadata row: comment, style, actor, effect and the character count mirror
 	// the wx top row, including its style:actor:effect 2:2:3 proportions.
 	auto *metadata_row = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 5);
@@ -676,39 +657,24 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 	MoveEditorControl(actor_editor, AddEditorCell(metadata_row, 0, 2));
 	MoveEditorControl(effect_editor, AddEditorCell(metadata_row, 0, 3));
 	MoveEditorControl(char_count_label, AddEditorCell(metadata_row, 0, 4));
-	// wx packs layer, start, end, duration and the three margins into one
-	// middle-left row. The ~620 px editor pane cannot fit that single row, so it
-	// is split in two while keeping the wx sequence: layer, start, end first.
-	// Each row ends with a percentage filler so the fields keep their wx widths
-	// instead of the last one stretching across the leftover space.
-	auto *timing = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 7);
-	timing->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	for (int column = 0; column < 6; ++column)
-		timing->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	timing->SetColumnOption(6, GuiCellOption::PercentageOption(1));
-	MoveEditorControl(metadata_labels[0], AddEditorCell(timing, 0, 0));
-	MoveEditorControl(layer_editor, AddEditorCell(timing, 0, 1));
-	MoveEditorControl(time_labels[0], AddEditorCell(timing, 0, 2));
-	MoveEditorControl(start_editor, AddEditorCell(timing, 0, 3));
-	MoveEditorControl(time_labels[1], AddEditorCell(timing, 0, 4));
-	MoveEditorControl(end_editor, AddEditorCell(timing, 0, 5));
-	// wx middle-left sequence continued: duration, then the three margins.
-	auto *margin_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 8);
-	margin_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	// wx middle-left row: layer, start, end, duration and the three margins on one
+	// caption-free line. The trailing percentage column soaks up the slack so the
+	// last field keeps its measured width instead of stretching across the row.
+	auto *numeric_row = MakeEditorTable(AddEditorCell(edit_table, 1, 0), 1, 8);
+	numeric_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	for (int column = 0; column < 7; ++column)
-		margin_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
-	margin_row->SetColumnOption(7, GuiCellOption::PercentageOption(1));
-	MoveEditorControl(duration_label, AddEditorCell(margin_row, 0, 0));
-	MoveEditorControl(metadata_labels[1], AddEditorCell(margin_row, 0, 1));
-	MoveEditorControl(margin_editors[0], AddEditorCell(margin_row, 0, 2));
-	MoveEditorControl(metadata_labels[2], AddEditorCell(margin_row, 0, 3));
-	MoveEditorControl(margin_editors[1], AddEditorCell(margin_row, 0, 4));
-	MoveEditorControl(metadata_labels[3], AddEditorCell(margin_row, 0, 5));
-	MoveEditorControl(margin_editors[2], AddEditorCell(margin_row, 0, 6));
-	// wx button bar, continued: the style toggles follow the numeric rows. The
-	// trailing percentage column soaks up the slack so the buttons stay packed at
-	// the left instead of the last one stretching across the row.
-	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 3, 0), 1, 9);
+		numeric_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
+	numeric_row->SetColumnOption(7, GuiCellOption::PercentageOption(1));
+	MoveEditorControl(layer_editor, AddEditorCell(numeric_row, 0, 0));
+	MoveEditorControl(start_editor, AddEditorCell(numeric_row, 0, 1));
+	MoveEditorControl(end_editor, AddEditorCell(numeric_row, 0, 2));
+	MoveEditorControl(duration_label, AddEditorCell(numeric_row, 0, 3));
+	MoveEditorControl(margin_editors[0], AddEditorCell(numeric_row, 0, 4));
+	MoveEditorControl(margin_editors[1], AddEditorCell(numeric_row, 0, 5));
+	MoveEditorControl(margin_editors[2], AddEditorCell(numeric_row, 0, 6));
+	// wx button bar: the style and colour commands follow the numeric row. The same
+	// filler column keeps the buttons packed at the left.
+	auto *style_row = MakeEditorTable(AddEditorCell(edit_table, 2, 0), 1, 9);
 	style_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	for (int column = 0; column < 8; ++column)
 		style_row->SetColumnOption(column, GuiCellOption::MinSizeOption());
@@ -721,13 +687,13 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts, std::array
 	MoveEditorControl(GetButton(EditorAction::ColorSecondary), AddEditorCell(style_row, 0, 5));
 	MoveEditorControl(GetButton(EditorAction::ColorOutline), AddEditorCell(style_row, 0, 6));
 	MoveEditorControl(GetButton(EditorAction::ColorShadow), AddEditorCell(style_row, 0, 7));
-	auto *command_row = MakeEditorTable(AddEditorCell(edit_table, 4, 0), 1, 2);
-	command_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	command_row->SetRowOption(0, GuiCellOption::AbsoluteOption(32));
-	MoveEditorControl(GetButton(EditorAction::SnapStart), AddEditorCell(command_row, 0, 0));
-	MoveEditorControl(GetButton(EditorAction::SnapEnd), AddEditorCell(command_row, 0, 1));
+	// wx keeps the frame-snap commands on the toolbars and the Timing menu, not in
+	// the edit box. The buttons stay bound so their hotkey and menu state keep
+	// working; they no longer occupy a row of the pane.
+	GetButton(EditorAction::SnapStart)->SetVisible(false);
+	GetButton(EditorAction::SnapEnd)->SetVisible(false);
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
-	MoveEditorControl(editor, AddEditorCell(edit_table, 5, 0));
+	MoveEditorControl(editor, AddEditorCell(edit_table, 3, 0));
 }
 
 EditorWindow::~EditorWindow() {

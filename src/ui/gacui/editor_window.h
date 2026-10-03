@@ -138,8 +138,6 @@ class EditorWindow {
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margin_editors{};
 	vl::presentation::controls::GuiLabel *duration_label = nullptr;
 	vl::presentation::controls::GuiLabel *char_count_label = nullptr;
-	// Short inline captions: Layer, L, R, V.
-	std::array<vl::presentation::controls::GuiLabel *, 4> metadata_labels{};
 	std::vector<std::string> style_names;
 	bool updating_metadata = false;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
@@ -195,8 +193,7 @@ class EditorWindow {
 	void PickColor(ColorSlot slot);
 	void ReloadBodyText();
 	[[nodiscard]] static std::optional<int> ParseMetadataInteger(vl::WString const& text, int minimum, int maximum);
-	void MountWorkspaceControls(EditorMounts const& mounts,
-								std::array<vl::presentation::controls::GuiLabel *, 2> const& time_labels);
+	void MountWorkspaceControls(EditorMounts const& mounts);
 
 	public:
 	EditorWindow(vl::presentation::controls::GuiWindow& window, SubtitleDocument& document,
