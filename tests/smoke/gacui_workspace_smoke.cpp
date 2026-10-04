@@ -7,6 +7,7 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/tooltip_label.h"
 #include "ui/gacui/video_window.h"
 #include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/workspace_media_commands.h"
@@ -591,6 +592,55 @@ class WorkspaceSmoke {
 		Pass("WorkspaceEditBoxFontFollowsOptions");
 	}
 
+	void TooltipsWrapAndRefitToTheirText() {
+		auto find_popup = [&] {
+			for (auto *candidate : GetApplication()->GetWindows()) {
+				if (auto *found = dynamic_cast<GuiTooltip *>(candidate))
+					return found;
+			}
+			return static_cast<GuiTooltip *>(nullptr);
+		};
+		// Three edit-box help strings, ordered by how many lines they wrap into. One
+		// popup window serves them all, so a popup that kept a former owner's size
+		// shows up as a later one measuring like an earlier one.
+		std::array<std::pair<char const *, GuiControl *>, 3> owners{
+			std::pair{"tooltip-show-original.bmp", static_cast<GuiControl *>(workspace->Editor().GetShowOriginalCheck())},
+			std::pair{"tooltip-color.bmp", static_cast<GuiControl *>(workspace->Editor().GetButton(EditorAction::ColorPrimary))},
+			std::pair{"tooltip-bold.bmp", static_cast<GuiControl *>(workspace->Editor().GetButton(EditorAction::Bold))}};
+		std::array<vl::vint, 3> heights{};
+		for (std::size_t index = 0; index < owners.size(); ++index) {
+			auto const [artifact, owner] = owners[index];
+			auto *content = owner->GetTooltipControl();
+			Require(content != nullptr, "An edit-box control lost its tooltip content");
+			owner->DisplayTooltip(Point(0, 0));
+			for (int i = 0; i < 6; ++i) {
+				window->ForceCalculateSizeImmediately();
+				if (auto *popup = find_popup())
+					popup->ForceCalculateSizeImmediately();
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+				std::this_thread::sleep_for(std::chrono::milliseconds(25));
+			}
+			auto *popup = find_popup();
+			Require(popup != nullptr, "Displaying an edit-box tooltip opened no popup window");
+			auto const client = popup->GetClientSize();
+			auto const text = content->GetBoundsComposition()->GetCachedMinSize();
+			Require(client.x == aegisub::gacui::TooltipContentWidth + 1,
+					"An edit-box tooltip popup is not the wrapped width: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
+						" text=" + std::to_string(text.x) + ',' + std::to_string(text.y));
+			Require(client.y == text.y + 1, "An edit-box tooltip popup does not fit its wrapped text height");
+			heights[index] = client.y;
+			aegisub::gacui::smoke::CaptureWindow(*popup, artifact);
+			owner->CloseTooltip();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
+		// The last two share the popup the first one had already grown, so this chain
+		// is what fails when a popup is never re-fitted to its own text.
+		Require(heights[0] > heights[1] && heights[1] > heights[2],
+				"Edit-box tooltip popups did not shrink to fit successively shorter help text");
+		Pass("WorkspaceTooltipsWrapAndRefitToTheirText");
+	}
+
 	void MinimumWindowStatus() {
 		workspace->SetDisplayMode(true, true);
 		for (auto size : {Size(1280, 800), Size(1040, 740)}) {
@@ -1102,6 +1152,7 @@ class WorkspaceSmoke {
 				MinimumWindowStatus();
 				OpenCombinedDocuments();
 				EditBoxFontFollowsOptions();
+				TooltipsWrapAndRefitToTheirText();
 				AudioMountEvent();
 				DisplayModesPreserveWorkspace();
 				RejectQueuedOldOverlay();

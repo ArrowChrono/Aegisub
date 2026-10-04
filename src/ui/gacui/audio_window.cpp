@@ -9,6 +9,7 @@
 #include "audio_provider_factory.h"
 #include "audio_playback_section.h"
 #include "options.h"
+#include "tooltip_label.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
@@ -239,7 +240,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		button->SetText(spec.text);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
 		help->SetText(spec.help);
-		button->SetTooltipControl(help);
+		InstallTooltip(button, help);
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
 	}
@@ -280,7 +281,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		if (!button->GetTooltipControl()) {
 			auto *label = new GuiLabel(theme::ThemeName::Label);
 			label->SetText(help);
-			button->SetTooltipControl(label);
+			InstallTooltip(button, label);
 		}
 		auto *bounds = button->GetBoundsComposition();
 		bounds->GetParent()->RemoveChild(bounds);
@@ -302,7 +303,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		slider->SetBigMove(10);
 		auto *label = new GuiLabel(theme::ThemeName::Label);
 		label->SetText(help);
-		slider->SetTooltipControl(label);
+		InstallTooltip(slider, label);
 		slider->GetBoundsComposition()->SetPreferredMinSize(Size(22, 0));
 		slider->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, this->compact_layout ? 58 : 110, right, 78));
 		this->container.AddChild(slider);

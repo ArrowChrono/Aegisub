@@ -214,6 +214,7 @@ try {
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceEditBoxFontFollowsOptions',
+        'PASS WorkspaceTooltipsWrapAndRefitToTheirText',
         'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
         'PASS WorkspaceDisplayModesPreserveDocumentDraftAndVideo',
         'PASS WorkspaceRejectsAlreadyQueuedSubtitlePacketAfterNewEdit',

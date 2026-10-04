@@ -4,8 +4,9 @@ include_guard(GLOBAL)
 # callbacks. A callback entering the framework's own ShowModal/RunOneCycle loop
 # then strands those delays on its outer stack. Claim each delay immediately
 # before dispatch instead, just as the pinned runtime already does for tasks.
-# Also retire delayed tooltip callbacks with their host/control lifetime and
-# detach the shared popup's borrowed content before destroying either owner.
+# Also retire delayed tooltip callbacks with their host/control lifetime, detach
+# the shared popup's borrowed content before destroying either owner, and re-fit
+# that popup to its content, which a window that only ever grows never does.
 # References: Import/GacUI.cpp, SharedAsyncService::ExecuteAsyncTasks,
 # GuiControlHost, GuiTooltip and FakeDialogServiceBase::ShowModalDialogAndDelete.
 # Keep the submodule untouched; compile only a fingerprint-checked local copy.
@@ -206,6 +207,28 @@ function(aegisub_prepare_gacui_async_delay source output)
 				// window replaces the application's shared native tooltip.
 				SetTemporaryContentControl(nullptr);
 				GetCurrentController()->CallbackService()->UninstallListener(this);
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    # The shared popup is reused by every tooltip of a window, but a window only
+    # ever grows: the render pass keeps max(current bounds, content minimum).
+    # Re-applying the current size therefore leaves a longer help text's box
+    # around after a shorter one replaces it, so re-fit to the content instead.
+    set(before [=[
+			void GuiTooltip::GlobalTimer()
+			{
+				SetClientSize(GetClientSize());
+			}
+]=])
+    set(after [=[
+			void GuiTooltip::GlobalTimer()
+			{
+				auto size = containerComposition->GetCachedMinSize();
+				auto const preferred = containerComposition->GetPreferredMinSize();
+				if (size.x < preferred.x) size.x = preferred.x;
+				if (size.y < preferred.y) size.y = preferred.y;
+				if (size != GetClientSize()) SetClientSize(size);
+			}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 

@@ -481,16 +481,23 @@ the release, as wx does. The pane's letterbox is in device pixels and its pointe
 96-dpi units, so the viewport is compared to the click in the click's own space before the
 shared `MapDisplayPointToStorage` turns it into raw-frame pixels.
 
-Three differences remain, all of them the video pane's rather than the gesture's. wx shows an
+Two differences remain, both the video pane's rather than the gesture's. wx shows an
 eyedropper cursor; GacUI's system cursor set has none, so the armed mode shows a cross. wx
 magnifies the pixels under the pointer while the pick waits, and keeps that magnifier live: it
 re-reads its cached raw frame whenever a frame is presented while playback is stopped, so
 keyboard frame stepping steps the grid, and it freezes the cache and says so while playing. The
-host shows no magnifier, so the armed hint says only what the pane answers. And a tooltip in this
-host does not reach a size at all: GacUI measures a label only against a render target, and the
-tooltip control is never in a rendered tree before the popup sizes itself, so the popup stays a
-stub. That affects every tooltip the host installs, not just the colour buttons' new second
-line, and it is why the paired check for the hint is its text rather than a screenshot.
+host shows no magnifier, so the armed hint says only what the pane answers.
+
+The second help line the colour buttons gained also surfaced two real tooltip defects, now
+fixed. A GacUI tooltip popup sizes itself to the minimum its content asks for, and an unwrapped
+label reports its whole first line as that minimum, so a long help string stayed on one line —
+1273 logical pixels for the Show Original help, which no placement keeps beside a control near
+the screen edge. Every tooltip label the host installs now wraps at 300 pixels, the width wx's
+native control wraps at, and the popup grows vertically instead. And since one popup serves every
+tooltip of a window while a window only ever grows, a short help string inherited the box its
+longer predecessor had needed; the GacUI adaptation now re-fits the tooltip popup to its content
+on each timer tick. The workspace smoke opens three of these popups, checks each for the wrapped
+width and its own text height, and captures them beside the edit box's other screenshots.
 
 What the edit box still owes wx is that magnifier beside the pick, and the toolbar inventory that
 would carry the pick's icon into the command bar.

@@ -19,6 +19,7 @@
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
 #include "time_display_mode.h"
+#include "tooltip_label.h"
 #include "ui_services.h"
 
 #include <libaegisub/character_count.h>
@@ -516,7 +517,7 @@ void EditorWindow::BuildMetadataControls() {
 		if (spec.video_pick)
 			text += L"\nDouble-click to pick this color straight from the video.";
 		help->SetText(text);
-		button->SetTooltipControl(help);
+		InstallTooltip(button, help);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
 		button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
 		SetControlBitmap(*button, spec.icon, 2);
@@ -539,7 +540,7 @@ void EditorWindow::BuildMetadataControls() {
 		button->SetAutoSelection(false);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
 		help->SetText(spec.second.second);
-		button->SetTooltipControl(help);
+		InstallTooltip(button, help);
 		auto const width = spec.first == SubtitleTimeDisplayMode::Ass ? 52 : 58;
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(width, 24)));
 		button->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
@@ -557,7 +558,7 @@ void EditorWindow::BuildMetadataControls() {
 	show_original_check->SetText(L"Show Original");
 	auto *show_help = new GuiLabel(theme::ThemeName::Label);
 	show_help->SetText(L"Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.");
-	show_original_check->SetTooltipControl(show_help);
+	InstallTooltip(show_original_check, show_help);
 	show_original_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(124, 24)));
 	show_original_check->GetBoundsComposition()->SetPreferredMinSize(Size(124, 24));
 	this->container.AddChild(show_original_check);
@@ -677,7 +678,7 @@ void EditorWindow::BuildOriginalControls() {
 		button->SetText(spec.text);
 		auto *help = new GuiLabel(theme::ThemeName::Label);
 		help->SetText(spec.help);
-		button->SetTooltipControl(help);
+		InstallTooltip(button, help);
 		button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
 		this->container.AddChild(button);
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
