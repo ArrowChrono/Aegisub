@@ -17,6 +17,7 @@
 
 namespace aegisub::gacui {
 
+class SingleChoiceDialog;
 class AudioWaveform;
 class AudioSkiaView;
 class AudioSpectrumOptions;
@@ -86,6 +87,7 @@ enum class AudioPlaybackSection { Before,
 // The native window owns the controls. Join audio work before destroying it or
 // shutting down AppRuntime; the session never uses the UI thread for playback.
 class AudioWindow {
+	vl::presentation::controls::GuiWindow *window;
 	vl::presentation::controls::GuiControl& container;
 	bool compact_layout;
 	bool xml_panel;
@@ -110,6 +112,7 @@ class AudioWindow {
 	vl::presentation::controls::GuiLabel *activity = nullptr;
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
+	std::unique_ptr<SingleChoiceDialog> choice_dialog;
 	std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> line_range;
 	std::function<void()> before_command;
 	std::function<void()> on_state_changed;
@@ -196,6 +199,7 @@ class AudioWindow {
 	void SetStateChangedCallback(std::function<void()> callback);
 	void SetRangeCallback(std::function<std::optional<std::pair<std::int64_t, std::int64_t>>()> callback);
 	void RefreshRangeState();
+	[[nodiscard]] SingleChoiceDialog *GetChoiceDialog() const { return choice_dialog.get(); }
 	[[nodiscard]] AudioSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] AudioWaveformDataSnapshot const& WaveformData() const;
 	[[nodiscard]] AudioContentDataSnapshot const& ContentData() const;

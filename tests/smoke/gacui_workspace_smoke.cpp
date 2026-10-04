@@ -10,6 +10,9 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/tooltip_label.h"
 #include "ui/gacui/video_window.h"
+#include "ui/gacui/single_choice_dialog.h"
+#include "video_provider_manager.h"
+#include "include/aegisub/video_provider.h"
 #include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/workspace_window.h"
@@ -27,6 +30,7 @@
 #include <GacUI.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -66,6 +70,10 @@ std::string Describe(std::exception_ptr const& error) {
 	}
 	catch (agi::Exception const& exception) {
 		return exception.GetMessage();
+	}
+	catch (vl::Error const& exception) {
+		auto bytes = vl::wtou8(vl::WString(exception.Description()));
+		return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 	}
 	catch (std::exception const& exception) {
 		return exception.what();
@@ -234,6 +242,17 @@ void RequireBlack(std::vector<unsigned char> const& pixels, std::string_view des
 	}
 }
 
+struct ChoiceScenario {
+	std::mutex mutex;
+	std::optional<agi::SingleChoiceInteractionRequest> request;
+	std::atomic<int> answer{-2};
+	void Arm(agi::SingleChoiceInteractionRequest value) {
+		std::scoped_lock lock(mutex);
+		request = std::move(value);
+		answer = -2;
+	}
+};
+
 class WorkspaceSmoke {
 	std::ofstream report{"workspace-result.txt"};
 	MainQueue queue;
@@ -241,6 +260,7 @@ class WorkspaceSmoke {
 	SubtitleDocument document;
 	aegisub::gacui::SubtitleLoader loader;
 	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
+	std::shared_ptr<ChoiceScenario> choice_scenario = std::make_shared<ChoiceScenario>();
 	std::unique_ptr<GuiWindow> window;
 	std::unique_ptr<WorkspaceWindow> workspace;
 	std::unique_ptr<aegisub::gacui::smoke::OwnedKeyIo> io;
@@ -1323,6 +1343,154 @@ class WorkspaceSmoke {
 		aegisub::gacui::smoke::CaptureWindow(*window, "video-input-restored.bmp");
 	}
 
+	void NativeTrackChoiceInteraction() {
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto owner_handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto *restore_focus = workspace->Editor().GetTextEditor()->GetFocusableComposition();
+		auto begin = [&](int count, int default_choice) {
+			Require(window->GetGraphicsHost()->SetFocus(restore_focus), "Could not establish track-dialog return focus");
+			agi::SingleChoiceInteractionRequest request;
+			request.title = "Select a video track";
+			request.message = "Choose a video track to open:";
+			request.default_choice = default_choice;
+			request.request_id = "track_choice.video";
+			for (int index = 0; index < count; ++index)
+				request.choices.push_back("Track " + std::to_string(index + 1) + " — 中文 / 日本語 / café");
+			choice_scenario->Arm(std::move(request));
+			dialogs->open_path = "workspace.y4m";
+			Click(VideoAction::Open);
+			queue.Until([&] { auto *dialog = workspace->Video().GetChoiceDialog(); return dialog && dialog->IsOpen(); });
+			queue.Flush();
+			auto *dialog = workspace->Video().GetChoiceDialog();
+			dialog->GetWindow()->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*dialog->GetWindow());
+			std::ofstream layout_trace("track-choice-layout.tsv", std::ios::app);
+			auto const client = dialog->GetWindow()->GetClientSize();
+			auto const view_bounds = dialog->GetChoices()->GetBoundsComposition()->GetCachedBounds();
+			auto const view_min = dialog->GetChoices()->GetBoundsComposition()->GetCachedMinSize();
+			auto const container_min = dialog->GetWindow()->GetContainerComposition()->GetCachedMinSize();
+			auto const total = dialog->GetChoices()->GetArranger()->GetTotalSize();
+			layout_trace << count << '\t' << client.x << '\t' << client.y << '\t' << view_bounds.Width() << '\t' << view_bounds.Height()
+						 << '\t' << view_min.x << '\t' << view_min.y << '\t' << container_min.x << '\t' << container_min.y << '\t' << total.x << '\t' << total.y << '\n';
+			auto choice_handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+			Require(!IsWindowEnabled(owner_handle) && GetWindow(choice_handle, GW_OWNER) == owner_handle,
+					"Track choice is not a native owned modal window");
+			Require(!workspace->Video().GetButton(VideoAction::ChooseTrack)->GetVisible(), "Modal choice retained the inline Use track button");
+			Require(dialog->GetChoices()->GetItems().Count() == count && dialog->GetChoices()->GetSelectedItemIndex() == std::clamp(default_choice, 0, count - 1),
+					"Track choice lost items or its clamped default selection");
+			return dialog;
+		};
+		auto pump_close = [&](aegisub::gacui::SingleChoiceDialog& dialog) {
+			auto popup_handle = windows::GetWindowsForm(dialog.GetWindow()->GetNativeWindow())->GetWindowHandle();
+			auto const deadline = Clock::now() + std::chrono::seconds(2);
+			while (!IsWindowEnabled(owner_handle) && Clock::now() < deadline) {
+				MSG message{};
+				if (PeekMessageW(&message, popup_handle, WM_CLOSE, WM_CLOSE, PM_REMOVE))
+					DispatchMessageW(&message);
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			Require(IsWindowEnabled(owner_handle), "Track dialog did not restore its native owner after closing");
+		};
+		auto finish_open = [&] {
+			queue.Until([&] { return !workspace->Video().Snapshot().opening; });
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			Require(window->GetGraphicsHost()->GetFocusedComposition() == restore_focus, "Track dialog failed to restore the prior editor focus");
+			Require(document.Revision() == revision && document.SelectedRows() == selected && errors.empty(), "Track interaction changed the subtitle document or reported an unexpected error");
+		};
+		auto *choice_small = begin(3, 1);
+		Require(choice_small->GetChoices()->GetView() == TextListView::Radio, "Small wx-style track choices did not use radio presentation");
+		aegisub::gacui::smoke::CaptureWindow(*choice_small->GetWindow(), "track-choice-radio.bmp");
+		aegisub::gacui::smoke::OwnedKeyIo small_io(*choice_small->GetWindow());
+		auto *radio_style = choice_small->GetChoices()->GetArranger()->GetVisibleStyle(0);
+		Require(radio_style, "The first radio track row has no rendered item bounds");
+		auto const radio_bounds = radio_style->GetGlobalBounds();
+		small_io.Run(vl::WString(L"!LeftClick:") + vl::itow(radio_bounds.x1 + 10) + L"," + vl::itow((radio_bounds.y1 + radio_bounds.y2) / 2));
+		queue.Flush();
+		Require(choice_small->GetChoices()->GetSelectedItemIndex() == 0 && choice_small->GetChoices()->GetItems().Get(0)->GetChecked() &&
+					!choice_small->GetChoices()->GetItems().Get(1)->GetChecked() && !choice_small->GetChoices()->GetItems().Get(2)->GetChecked(),
+				"Native radio click did not select exactly one track");
+		small_io.Run(L"!KeyPress:Down");
+		small_io.Run(L"!KeyPress:Down");
+		queue.Flush();
+		small_io.Run(L"!KeyPress:Enter");
+		pump_close(*choice_small);
+		finish_open();
+		Require(choice_scenario->answer == 2 && workspace->Video().Snapshot().last_open.opened, "Modal radio Enter did not deliver one selected index to the waiting real-provider open");
+		auto before = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before, 0);
+		Require(Capture() == initial_pixels, "Accepted track choice changed the actual YUV/subtitle render");
+		auto *choice_large = begin(15, 99);
+		Require(choice_large->GetChoices()->GetView() == TextListView::Text, "Long track choices did not use the scrollable list presentation");
+		aegisub::gacui::smoke::CaptureWindow(*choice_large->GetWindow(), "track-choice-scroll.bmp");
+		aegisub::gacui::smoke::OwnedKeyIo large_io(*choice_large->GetWindow());
+		large_io.Run(L"!KeyPress:Home");
+		large_io.Run(L"!KeyPress:Down");
+		choice_large->GetWindow()->ForceCalculateSizeImmediately();
+		auto *list_style = choice_large->GetChoices()->GetArranger()->GetVisibleStyle(1);
+		Require(list_style, "The selected list track row has no rendered item bounds");
+		auto const list_bounds = list_style->GetGlobalBounds();
+		large_io.Run(vl::WString(L"!LeftDbClick:") + vl::itow((list_bounds.x1 + list_bounds.x2) / 2) + L"," + vl::itow((list_bounds.y1 + list_bounds.y2) / 2));
+		pump_close(*choice_large);
+		finish_open();
+		Require(choice_scenario->answer == 1 && workspace->Video().Snapshot().last_open.opened, "Scrollable track list keyboard selection did not reach the provider");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before, 0);
+		auto generation = workspace->Video().Snapshot().source_generation;
+		auto accepted = workspace->Video().DebugAcceptedFrameCount();
+		auto retained_pixels = Capture();
+		auto retained_surface = workspace->Video().DebugSurfaceSnapshot();
+		auto viewport_pixels = [](std::vector<unsigned char> const& pixels, aegisub::gacui::CompositedVideoSurfaceSnapshot const& surface) {
+			Require(pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4, "Source viewport crop used mismatched capture geometry");
+			auto const viewport = surface.viewport;
+			auto const top = surface.height - viewport.y - viewport.height;
+			Require(viewport.width > 0 && viewport.height > 0 && viewport.x >= 0 && top >= 0 && viewport.x + viewport.width <= surface.width && top + viewport.height <= surface.height,
+					"Retained source viewport is clipped or unavailable");
+			std::vector<unsigned char> crop;
+			crop.reserve(static_cast<std::size_t>(viewport.width) * viewport.height * 4);
+			for (int row = 0; row < viewport.height; ++row) {
+				auto start = (static_cast<std::size_t>(top + row) * surface.width + viewport.x) * 4;
+				crop.insert(crop.end(), pixels.begin() + start, pixels.begin() + start + static_cast<std::size_t>(viewport.width) * 4);
+			}
+			return crop;
+		};
+		auto const retained_viewport = viewport_pixels(retained_pixels, retained_surface);
+		auto *cancel = begin(3, 0);
+		aegisub::gacui::smoke::OwnedKeyIo(*cancel->GetWindow()).Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+		pump_close(*cancel);
+		finish_open();
+		auto const cancel_pixels = Capture();
+		auto const cancel_surface = workspace->Video().DebugSurfaceSnapshot();
+		std::ofstream cancel_trace("track-choice-cancel.tsv");
+		cancel_trace << "answer\tgeneration-before\tgeneration-after\taccepted-before\taccepted-after\tpixels-before\tpixels-after\twidth\theight\tframe\n"
+					 << choice_scenario->answer << '\t' << generation << '\t' << workspace->Video().Snapshot().source_generation << '\t' << accepted
+					 << '\t' << workspace->Video().DebugAcceptedFrameCount() << '\t' << initial_pixels.size() << '\t' << cancel_pixels.size()
+					 << '\t' << cancel_surface.width << '\t' << cancel_surface.height << '\t' << workspace->Video().Snapshot().displayed_frame << '\n';
+		aegisub::gacui::smoke::CaptureWindow(*window, "track-choice-cancel.bmp");
+		Require(choice_scenario->answer == -1 && workspace->Video().Snapshot().source_generation == generation &&
+					workspace->Video().DebugAcceptedFrameCount() == accepted && workspace->Video().Snapshot().displayed_frame == 0 &&
+					viewport_pixels(cancel_pixels, cancel_surface) == retained_viewport,
+				"Track Escape replaced or redrew the previously accepted media");
+		begin(15, 4);
+		workspace->Video().CancelOpen();
+		finish_open();
+		auto const pending_cancel_pixels = Capture();
+		auto const pending_cancel_surface = workspace->Video().DebugSurfaceSnapshot();
+		Require(IsWindowEnabled(owner_handle) && workspace->Video().Snapshot().source_generation == generation &&
+					viewport_pixels(pending_cancel_pixels, pending_cancel_surface) == retained_viewport,
+				"Cancelling a pending open left its modal choice or lost the accepted source");
+		dialogs->open_path = "workspace.y4m";
+		Click(VideoAction::Open);
+		queue.Until([&] { auto const& state = workspace->Video().Snapshot(); return !state.opening && state.subtitles_ready && !state.subtitles_pending; });
+		before = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before, 0);
+		Require(Capture() == initial_pixels, "Successful reopen did not clear transient feedback and restore the original canvas");
+	}
+
 	void AudioMountEvent() {
 		auto requests = dialogs->open_requests;
 		auto revision = document.Revision();
@@ -1698,8 +1866,21 @@ class WorkspaceSmoke {
 		// control it lands on and the live update.
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString("Arial");
 		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(14);
-		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs,
-													  [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); });
+		aegisub::gacui::VideoSessionSourceFactory video_source = [scenario = choice_scenario](auto const& request, auto *runner, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+			std::optional<agi::SingleChoiceInteractionRequest> choice;
+			{
+				std::scoped_lock lock(scenario->mutex);
+				choice = std::exchange(scenario->request, {});
+			}
+			if (choice) {
+				auto answer = choices->RequestSingleChoice(*choice);
+				scenario->answer = answer.value_or(-1);
+				if (!answer)
+					throw agi::UserCancelException("Track choice cancelled");
+			}
+			return VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
+		};
+		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, std::move(video_source));
 		io = std::make_unique<aegisub::gacui::smoke::OwnedKeyIo>(*window);
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
@@ -1711,6 +1892,7 @@ class WorkspaceSmoke {
 				OpenCombinedDocuments();
 				VideoPanelControls();
 				VideoInputInteraction();
+				NativeTrackChoiceInteraction();
 				MainToolbarSnapActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

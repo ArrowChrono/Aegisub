@@ -9,6 +9,7 @@ add_library(aegisub_gacui_host STATIC
     editor_window.cpp
     color_picker_dialog.cpp
     font_picker_dialog.cpp
+    single_choice_dialog.cpp
     keyboard_shortcuts.cpp
     native_bitmaps.cpp
     progress_dialog.cpp
@@ -29,6 +30,20 @@ target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_content aegisub_bi
 if(TARGET aegisub_audio_xaudio2)
     target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_xaudio2)
 endif()
+
+add_library(aegisub_gacui_choice_layout OBJECT)
+target_link_libraries(aegisub_gacui_choice_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_choice_layout
+    resources/single_choice.xml AegisubSingleChoice)
+target_compile_options(aegisub_gacui_choice_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_choice_layout PROPERTIES
+    CXX_CLANG_TIDY ""
+    CXX_EXTENSIONS OFF
+    UNITY_BUILD OFF
+)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_choice_layout)
+target_sources(aegisub_gacui_host INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_choice_layout>)
 
 add_executable(AegisubGac WIN32 main.cpp)
 target_compile_features(AegisubGac PRIVATE cxx_std_20)

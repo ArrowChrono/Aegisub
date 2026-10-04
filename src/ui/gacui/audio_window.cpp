@@ -1,4 +1,5 @@
 #include "audio_window.h"
+#include "single_choice_dialog.h"
 
 #include "audio_waveform.h"
 #include "audio_spectrum_options.h"
@@ -50,7 +51,7 @@ std::int64_t SampleTime(std::int64_t samples, int rate, bool round_up) {
 AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
 						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory, AudioDisplayBackend backend, bool compact_layout, AudioPanelView view)
-	: container(container ? *container : window), compact_layout(compact_layout), xml_panel(view.display != nullptr), files(std::move(files)), report_error(std::move(report_error)) {
+	: window(&window), container(container ? *container : window), compact_layout(compact_layout), xml_panel(view.display != nullptr), files(std::move(files)), report_error(std::move(report_error)) {
 	bool use_skia = false;
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	use_skia = backend == AudioDisplayBackend::Configured;
@@ -439,6 +440,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 AudioWindow::~AudioWindow() {
+	DismissChoice();
 	for (auto const& detach : disconnect) {
 		detach();
 	}
@@ -455,7 +457,10 @@ void AudioWindow::RunAction(std::function<void()> const& action) {
 }
 
 void AudioWindow::DismissChoice() {
-	choice_reply = {};
+	auto reply = std::move(choice_reply);
+	choice_dialog.reset();
+	if (reply)
+		reply(std::nullopt);
 	tracks->SetVisible(false);
 	GetButton(AudioAction::ChooseTrack)->SetVisible(false);
 	activity->SetVisible(true);
@@ -468,20 +473,19 @@ void AudioWindow::DismissChoice() {
 
 void AudioWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 								std::function<void(std::optional<int>)> reply) {
+	DismissChoice();
+	if (request.choices.empty()) {
+		reply(std::nullopt);
+		return;
+	}
 	choice_reply = std::move(reply);
-	track_items->GetItems().Clear();
-	for (auto const& item : request.choices) {
-		track_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(item))));
-	}
-	tracks->SetSelectedIndex(request.choices.empty() ? -1 : std::clamp(request.default_choice, 0, static_cast<int>(request.choices.size()) - 1));
-	tracks->SetVisible(true);
-	GetButton(AudioAction::ChooseTrack)->SetVisible(true);
-	activity->SetVisible(false);
-	if (compact_layout && !xml_panel) {
-		for (auto action : {AudioAction::Open, AudioAction::Close, AudioAction::CancelOpen})
-			GetButton(action)->SetVisible(false);
-		providers->SetVisible(false);
-	}
+	choice_dialog = std::make_unique<SingleChoiceDialog>(request, [this](std::optional<int> selected) {
+		auto finish = std::move(choice_reply);
+		choice_dialog.reset();
+		if (finish)
+			finish(selected);
+	});
+	choice_dialog->Show(*window);
 }
 
 void AudioWindow::Refresh(AudioSessionSnapshot const& state) {

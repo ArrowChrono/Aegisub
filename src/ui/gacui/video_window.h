@@ -16,6 +16,7 @@
 
 namespace aegisub::gacui {
 
+class SingleChoiceDialog;
 class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
@@ -79,6 +80,7 @@ class VideoWindow {
 	vl::presentation::controls::GuiLabel *transport_status = nullptr;
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
+	std::unique_ptr<SingleChoiceDialog> choice_dialog;
 	std::string video_error;
 	// The armed pick's callback, cleared once it ends. The generation it was armed
 	// against belongs to one video only: replacing the source ends the wait.
@@ -183,6 +185,7 @@ class VideoWindow {
 	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
 	std::vector<unsigned char> CaptureRgba();
+	[[nodiscard]] SingleChoiceDialog *GetChoiceDialog() const { return choice_dialog.get(); }
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(VideoAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));

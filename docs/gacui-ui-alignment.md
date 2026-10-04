@@ -1536,3 +1536,97 @@ Remaining interaction priorities are native track/file dialogs and focus/
 clipboard/IME parity beyond these fields. Secondary-subtitle behavior and
 keyframe time-field selection color are not implemented; full DPI/source-size
 limit transitions are not signed off by this fixture-based increment.
+
+## Owned modal media choices and native open-dialog E2E (2026-10-05)
+
+Inline track selectors introduced by `476a425ea4` (video) and `a2284cf34c`
+(audio) presented neither the request title/message nor wx's owned-modal choice
+interaction. AudioWindow and VideoWindow now use a shared SingleChoiceDialog.
+Its window/message/radio-list/scroll-list/OK/Cancel tree is declared in
+`resources/single_choice.xml`, with a dedicated Lite resource registration
+object forwarded through the host target. C++ only populates choices, selection,
+measured row sizing and behavior. It is a GacUI-styled native owned window,
+not a Windows built-in task dialog or a reused wx control.
+
+The shared wx-free PlanLayout policy selects Radio view for up to eight options
+and a resizable Text list for larger requests, with 8-12 target visible rows.
+Default selection is clamped; OK requires a valid index; Enter/OK accept, Escape
+and native window close cancel, and the long list supports double-click accept.
+The old inline dropdown and Use track remain hidden legacy accessors and are not
+shown during selection. Empty choices reply with cancellation immediately.
+
+The provider worker still waits on its existing cancellable reply, not a UI
+thread blocking loop. Modal completion restores owner state and previous control
+focus before replying asynchronously. CancelOpen/replacement/docking changes/
+shutdown destroy the owned dialog, invalidate queued work and cancel the old
+reply once. The owner must outlive its dialog, as in the existing picker hosts.
+Checked-radio synchronization is deferred until provider notifications return;
+synchronous writes were caught by the real pointer test as observable-data
+reentry. Layout minimum propagation and actual title/row/inset measurements
+replace the initial too-short height estimate. This increment accepts readable
+ordinary choices, not full wx pixel parity or every exceptionally long label/DPI.
+
+Fresh existing RelWithDebInfo/x64 validation:
+
+- AegisubGac and runtime/workspace/media-workflow/playback/media-commands/
+  video-session/audio smoke targets rebuilt successfully:
+  `build-gacui/native-choice-focus-final-build.log`; final native capture target:
+  `build-gacui/native-file-print-build.log`.
+- All seven existing E2E suites passed with private desktops and 90-second total
+  bounds. Logs `build-gacui/native-choice-final-{workspace,media-workflow,playback,
+  media-commands,video-session,audio}-e2e.log` and
+  `build-gacui/native-file-print-e2e.log` (runtime).
+- Full C++ suite passed afresh: 2825 cases, 2789 passed, 36 conditional skips,
+  zero failures/errors. Artifacts `build-dir/native-choice-accepted-desktop.json`
+  and `build-dir/tests-runtime/native-choice-accepted-results.xml`, 180-second
+  bound; gtest-run build log `build-dir/native-choice-tests-build.log`.
+- All five changed CPP files received valid clang-tidy coverage, including the
+  entire new CPP; logs under `build-tidy/native-choice-tidy`. Final logs include
+  `single_choice_dialog-owner-focus.log`, `workspace-smoke-accepted.log` and
+  `runtime-smoke-print-final.log`. No new modernize/performance warning.
+
+Workspace E2E adds controlled three- and fifteen-option multilingual requests
+before real YUV-provider decoding. It verifies actual owned native HWND/modal
+owner disablement, default clipping, native radio click and keyboard acceptance,
+list double-click, Escape, CancelOpen, exact original source-viewport pixels,
+source-generation/frame/counter retention and previous editor focus. Cancel
+feedback legitimately changes canvas allocation; its source viewport is compared
+rather than pretending the full canvas dimensions cannot change. Successful
+reopen must restore the original full canvas too. This verifies the dialog and
+video asynchronous request/reply boundary, not actual multi-stream-container
+track metadata/decoding for every backend. Existing audio backend cancellation
+and late-reply scenarios passed; an accepted real multitrack audio UI run remains
+further coverage rather than a claimed result.
+
+Main-agent reviewed radio/list/cancel/layout artifacts:
+`build-gacui/artifacts/gacui-workspace-b532ee6dd90b4bcba1145e721bce694e`.
+The native file-dialog acceptance/cancellation scene calls the real active
+CreateFileDialogService, proves the actual default directory and initial name,
+selects the relative `selected.ass`, checks its exact returned path, then cancels
+in a different subdirectory. Owner disablement/focus restoration, CWD preservation
+and acceptance-only Path/Last option updates are asserted.
+
+Windows brokered that dialog onto another thread in the same verified private
+desktop; caller-thread-only enumeration was invalid. Its visible broker window
+did not answer classic CDM_GETFOLDERPATH, so exact directory evidence comes from
+its read-only native address controls, not injected navigation. The isolated
+USERPROFILE needs its own Desktop folder; the initial OS popup reported that
+missing fixture, not a product media failure. Tests create only that verified
+artifact-local directory, never modify the real profile/registry or dismiss an
+unknown prompt to pass. Actual broker/helper/owner desktop equality is checked
+before native control messages.
+
+Final file-dialog artifacts:
+`build-gacui/artifacts/gacui-runtime-fb0cd9b62b7c4955ad32fd1f67e62770` contains
+accept/cancel BMPs and directory/filename/owner/focus/CWD/option evidence TSVs.
+Main-agent review confirms complete native controls and actual selected/cancel
+filenames. Captures use owned/private client-only PrintWindow with full content;
+raw GDI experiments that mixed in unrelated compositor underlay are not accepted.
+Failure artifacts and bounded CDB attempt are retained. The CDB symbol request
+only yielded a partial main-thread DialogBox stack before timing out; it is not
+claimed as an all-thread diagnosis, and all owned debugger processes were removed.
+
+No user desktop switch, global mouse/keyboard input or clipboard input was used.
+Remaining interaction priorities: actual multi-track container selection across
+backends, save/multi-open/directory dialogs, then broader keyboard/focus/clipboard/
+IME coverage. Secondary-subtitle and keyframe highlighting limits remain open.

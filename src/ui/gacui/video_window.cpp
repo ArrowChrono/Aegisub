@@ -1,4 +1,5 @@
 #include "video_window.h"
+#include "single_choice_dialog.h"
 
 #include "composited_video_surface.h"
 #include "options.h"
@@ -319,6 +320,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	DismissChoice();
 	for (auto const& detach : disconnect)
 		detach();
 	session->Shutdown();
@@ -327,6 +329,7 @@ VideoWindow::~VideoWindow() {
 void VideoWindow::RebindWindow(GuiWindow& owner) {
 	if (window == &owner)
 		return;
+	DismissChoice();
 	auto next_repaint = std::make_unique<ResizeRepaint>(owner, report_error);
 	surface->RebindWindow(owner);
 	repaint = std::move(next_repaint);
@@ -343,7 +346,10 @@ void VideoWindow::RunAction(std::function<void()> const& action) {
 }
 
 void VideoWindow::DismissChoice() {
-	choice_reply = {};
+	auto reply = std::move(choice_reply);
+	choice_dialog.reset();
+	if (reply)
+		reply(std::nullopt);
 	tracks->SetVisible(false);
 	GetButton(VideoAction::ChooseTrack)->SetVisible(false);
 	activity->SetVisible(!panel.display);
@@ -351,14 +357,19 @@ void VideoWindow::DismissChoice() {
 
 void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 								std::function<void(std::optional<int>)> reply) {
+	DismissChoice();
+	if (request.choices.empty()) {
+		reply(std::nullopt);
+		return;
+	}
 	choice_reply = std::move(reply);
-	track_items->GetItems().Clear();
-	for (auto const& item : request.choices)
-		track_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(item))));
-	tracks->SetSelectedIndex(request.choices.empty() ? -1 : std::clamp(request.default_choice, 0, static_cast<int>(request.choices.size()) - 1));
-	tracks->SetVisible(true);
-	GetButton(VideoAction::ChooseTrack)->SetVisible(true);
-	activity->SetVisible(false);
+	choice_dialog = std::make_unique<SingleChoiceDialog>(request, [this](std::optional<int> selected) {
+		auto finish = std::move(choice_reply);
+		choice_dialog.reset();
+		if (finish)
+			finish(selected);
+	});
+	choice_dialog->Show(*window);
 }
 
 void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
