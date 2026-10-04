@@ -385,6 +385,43 @@ class WorkflowSmoke {
 	}
 	void Click(GuiButton *button) {
 		Require(button->GetEnabled() && button->GetVisible(), "Required real-workflow button is unavailable");
+		if (auto *popup = dynamic_cast<GuiToolstripMenu *>(button->GetRelatedControlHost())) {
+			auto *tools = Editor().GetRowsMenuButton();
+			Click(tools);
+			Require(tools->GetSubMenuOpening(), "Native Tools input did not open its popup");
+			auto *tools_popup = tools->GetToolstripSubMenu();
+			tools_popup->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::OwnedKeyIo tools_io(*tools_popup);
+			if (popup != tools_popup) {
+				GuiToolstripButton *owner = nullptr;
+				for (auto *control : tools_popup->GetToolstripItems()) {
+					auto *item = dynamic_cast<GuiToolstripButton *>(control);
+					if (item && item->GetToolstripSubMenu() == popup)
+						owner = item;
+				}
+				Require(owner && owner->GetEnabled(), "The editor menu action has no actionable Tools owner");
+				auto bounds = owner->GetBoundsComposition()->GetGlobalBounds();
+				tools_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+				Require(owner->GetSubMenuOpening(), "Native Tools input did not open its nested popup");
+			}
+			popup->ForceCalculateSizeImmediately();
+			auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			Require(button->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+					"Native editor menu input addressed a hidden or empty item");
+			aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+			popup_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+			for (auto *closed : {popup, tools_popup}) {
+				if (auto *native = closed->GetNativeWindow()) {
+					auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+					MSG message{};
+					for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+						DispatchMessageW(&message);
+					Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Tools-popup close exceeded its finite bound");
+				}
+			}
+			Require(!tools->GetSubMenuOpening(), "Native editor menu action did not close Tools");
+			return;
+		}
 		auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
 		Mouse(button->GetBoundsComposition(), L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
 	}
@@ -1002,17 +1039,52 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	Require(layout != nullptr, "UI-1 cannot inspect the actual compiled workspace layout");
 	std::ofstream geometry("ui1-layout.tsv");
 	geometry << "capture\tdpi\tregion\tx1\ty1\tx2\ty2\n";
+	std::ofstream grid_probe("ui1-grid.tsv");
+	grid_probe << "capture\tphase\tclient_h\tgrid_h\tcontainer_h\tview_h\tvisible\trealized\tfirst\tlast\tfirst_y\tlast_y\tscroll_page\tscroll_total\n";
+	auto observe_grid = [&](std::string const& name, char const *phase) {
+		auto *grid = Editor().GetGrid();
+		auto const snapshot = grid->DebugSnapshot();
+		auto const first = snapshot.first_visible_row;
+		auto const last = snapshot.visible_row_indices.empty() ? -1 : snapshot.visible_row_indices.back();
+		auto *first_style = grid->GetArranger()->GetVisibleStyle(first);
+		auto *last_style = grid->GetArranger()->GetVisibleStyle(last);
+		grid_probe << name << '\t' << phase << '\t' << window->GetClientSize().y << '\t'
+				   << grid->GetBoundsComposition()->GetGlobalBounds().Height() << '\t'
+				   << grid->GetContainerComposition()->GetGlobalBounds().Height() << '\t'
+				   << grid->GetViewSize().y << '\t' << snapshot.visible_rows << '\t' << snapshot.realized_rows << '\t'
+				   << first << '\t' << last << '\t' << (first_style ? first_style->GetGlobalBounds().y1 : -1) << '\t'
+				   << (last_style ? last_style->GetGlobalBounds().y2 : -1) << '\t'
+				   << grid->GetVerticalScroll()->GetPageSize() << '\t' << grid->GetVerticalScroll()->GetTotalSize() << '\n';
+	};
 	auto record = [&](std::string const& name) {
+		observe_grid(name, "before-layout");
 		window->ForceCalculateSizeImmediately();
 		CheckAudioView();
 		auto native = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
 		auto dpi = GetDpiForWindow(native);
 		CheckProvider(false, "LsmasNative", "replacement.mkv");
+		smoke::CaptureWindow(*window, name + ".bmp");
 		for (auto const& [label, control] : std::array<std::pair<char const *, GuiControl *>, 8>{{{"workspace", layout}, {"toolbar", layout->GetToolbarMount()}, {"status", layout->GetStatusMount()}, {"video", layout->GetVideoMount()}, {"audio", layout->GetAudioMount()}, {"editor", layout->GetEditorMount()}, {"grid", layout->GetGridMount()}, {"body", Editor().GetTextEditor()}}}) {
 			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
 			geometry << name << '\t' << dpi << '\t' << label << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
 		}
-		smoke::CaptureWindow(*window, name + ".bmp");
+		observe_grid(name, "after-capture");
+		auto *grid = Editor().GetGrid();
+		auto const rows = grid->DebugSnapshot();
+		auto const viewport = grid->GetContainerComposition()->GetGlobalBounds();
+		Require(rows.first_visible_row == 0 && rows.visible_rows > 0,
+				"UI-1 capture lost the top of its subtitle grid");
+		auto const first = grid->GetArranger()->GetVisibleStyle(0)->GetGlobalBounds();
+		auto const last = grid->GetArranger()->GetVisibleStyle(rows.visible_row_indices.back())->GetGlobalBounds();
+		Require(first.Height() > 0 && first.y1 < viewport.y2,
+				"UI-1 capture has no measurable subtitle row viewport");
+		auto const expected_rows = std::min<vl::vint>(document.RowCount(), (viewport.y2 - first.y1 + first.Height() - 1) / first.Height());
+		Require(rows.visible_rows == expected_rows && grid->GetVerticalScroll()->GetPageSize() == grid->GetViewSize().y &&
+					last.y2 >= std::min(viewport.y2, first.y1 + document.RowCount() * first.Height()),
+				"UI-1 capture used stale grid arrangement or scroll geometry after resize");
+		for (int row = 0; row < rows.visible_rows; ++row)
+			Require(rows.visible_row_indices[static_cast<std::size_t>(row)] == row,
+					"UI-1 capture skipped a visible subtitle row");
 	};
 	auto stable = State();
 	for (auto const& size : {Size(1280, 800), Size(1040, 740), Size(1600, 1000)}) {

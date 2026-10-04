@@ -397,6 +397,45 @@ class PanelSmoke {
 		auto bounds = composition->GetGlobalBounds();
 		Mouse(io, composition, L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
 	}
+	void ClickEditor(smoke::OwnedKeyIo& io, EditorWindow& editor, GuiButton *button) {
+		auto *popup = dynamic_cast<GuiToolstripMenu *>(button->GetRelatedControlHost());
+		if (!popup) {
+			Click(io, button);
+			return;
+		}
+		Require(button->GetEnabled() && button->GetVisible(), "Required panel editor menu item disabled/hidden");
+		auto *tools = editor.GetRowsMenuButton();
+		Click(io, tools);
+		Require(tools->GetSubMenuOpening(), "Native panel Tools input did not open its popup");
+		auto *tools_popup = tools->GetToolstripSubMenu();
+		tools_popup->ForceCalculateSizeImmediately();
+		smoke::OwnedKeyIo tools_io(*tools_popup);
+		if (popup != tools_popup) {
+			GuiToolstripButton *owner = nullptr;
+			for (auto *control : tools_popup->GetToolstripItems()) {
+				auto *item = dynamic_cast<GuiToolstripButton *>(control);
+				if (item && item->GetToolstripSubMenu() == popup)
+					owner = item;
+			}
+			Require(owner && owner->GetEnabled(), "The panel editor menu action has no actionable Tools owner");
+			Click(tools_io, owner);
+			Require(owner->GetSubMenuOpening(), "Native panel Tools input did not open its nested popup");
+		}
+		popup->ForceCalculateSizeImmediately();
+		Require(button->GetBoundsComposition()->GetEventuallyVisible(), "Native panel editor menu input addressed a hidden item");
+		smoke::OwnedKeyIo popup_io(*popup);
+		Click(popup_io, button);
+		for (auto *closed : {popup, tools_popup}) {
+			if (auto *native = closed->GetNativeWindow()) {
+				auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+				MSG message{};
+				for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+					DispatchMessageW(&message);
+				Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Panel Tools-popup close exceeded its finite bound");
+			}
+		}
+		Require(!tools->GetSubMenuOpening(), "Native panel editor menu action did not close Tools");
+	}
 	void Open(Panel& panel, char const *path) {
 		panel.dialogs->path = path;
 		Click(panel.io, panel.audio->GetButton(AudioAction::Open));
@@ -816,7 +855,7 @@ void PanelSmoke::DraftInput() {
 	Draw(audio, window);
 	editor.CommitTiming(false);
 	Require(document.Revision() == revision + 1 && document.ActiveText() == "draft body from panel" && document.ActiveLine()->Start.GetMillisecond() == expected_start && document.ActiveLine()->End.GetMillisecond() == expected_end && !editor.HasDraft(), "Native Apply did not commit text/timing in one shared history transaction");
-	Click(io, editor.GetButton(EditorAction::Undo));
+	ClickEditor(io, editor, editor.GetButton(EditorAction::Undo));
 	Require(document.ActiveText() == "draft body from panel" && document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && document.IsModified() && wave.Snapshot().range == WaveformRange{100, 200}, "Native timing Undo did not preserve independent live body history");
 	Draw(audio, window);
 	selection_pixels(100, 200, 0, 1000);
@@ -918,14 +957,14 @@ void PanelSmoke::DraftInput() {
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", 320, 35);
 	Require(document.ActiveLine()->End.GetMillisecond() == routed_x(320) && wave.Snapshot().dragging, "Auto commit failed to update a continuing native marker drag");
 	Mouse(io, wave.GetComposition(), L"!RightUp:", 320, 35);
-	Click(io, editor.GetButton(EditorAction::Undo));
+	ClickEditor(io, editor, editor.GetButton(EditorAction::Undo));
 	Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && document.ActiveText() == "preserve invalid draft", "One Undo did not reverse the complete automatic drag while retaining live body history");
 	Mouse(io, wave.GetComposition(), L"!RightDown:", 300, 35);
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", 360, 35);
 	io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
 	Require(!wave.Snapshot().dragging && document.ActiveLine()->End.GetMillisecond() == routed_x(360), "Escape reverted already automatically committed marker timing");
 	Mouse(io, wave.GetComposition(), L"!RightUp:", 360, 35);
-	Click(io, editor.GetButton(EditorAction::Undo));
+	ClickEditor(io, editor, editor.GetButton(EditorAction::Undo));
 	Require(document.ActiveLine()->End.GetMillisecond() == 200, "Cancelled automatic gesture did not retain one reversible history entry");
 	audio.SetAutoCommit(false);
 	audio.SetAutoNext(false);
@@ -949,7 +988,7 @@ void PanelSmoke::DraftInput() {
 	Require(document.ActiveLine()->Start.GetMillisecond() == 110 && document.ActiveLine()->End.GetMillisecond() == 220,
 			"Native audio Commit button did not apply the pending timing transaction");
 	audition_keys();
-	Click(io, editor.GetButton(EditorAction::Undo));
+	ClickEditor(io, editor, editor.GetButton(EditorAction::Undo));
 	Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200, "Toolbar Commit Undo did not restore original timing");
 	committed_revision = document.Revision();
 	wave.SetViewport(0, 1000);

@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -13,6 +14,7 @@
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_media_commands.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui_timer.h"
 
@@ -53,6 +55,11 @@ void Require(bool value, std::string_view why) {
 	if (!value)
 		throw std::runtime_error(std::string(why));
 }
+std::string FromGac(vl::WString const& value) {
+	auto bytes = vl::wtou8(value);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
 std::string Describe(std::exception_ptr const& error) {
 	try {
 		std::rethrow_exception(error);
@@ -289,12 +296,18 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	public:
 	agi::fs::path path;
 	int opens = 0;
+	agi::fs::path save_path;
+	int saves = 0;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override {
 		++opens;
 		return path;
 	}
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected media multi-open"); }
-	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override { throw std::runtime_error("Unexpected media save"); }
+	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override {
+		Require(!save_path.empty(), "Unexpected media save");
+		++saves;
+		return save_path;
+	}
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected media directory chooser"); }
 	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Unexpected media discard prompt"); }
 };
@@ -410,6 +423,10 @@ class MediaSmoke {
 	void RangesAndSteps();
 	void DefaultDialogueKeys();
 	void NativeMenus();
+	void XmlMediaMenus();
+	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
+	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
+	void EditorMenus();
 	void PopupKeyboard();
 	void Guards();
 	void Lifetime();
@@ -538,6 +555,241 @@ void MediaSmoke::Leaf(bool audio, std::string const& command) {
 	DrainClose(*root->GetToolstripSubMenu());
 	Require(!root->GetSubMenuOpening(), "Native leaf click did not dismiss its popup");
 }
+void MediaSmoke::CheckMenuSelectionMark(std::string const& command, bool layout) {
+	auto *bar = Commands().GetMenuButton(false)->GetParent();
+	WorkspaceLayout *owner = nullptr;
+	for (GuiControl *control = bar; control && !owner; control = control->GetParent())
+		owner = dynamic_cast<WorkspaceLayout *>(control);
+	Require(owner, "Menu selection marks have no generated workspace view");
+	auto const marks = owner->GetMenuSelectionMarks();
+	Require(marks.size() == 13, "XML checked menu leaves lost their visible selection mark inventory");
+	auto const found = marks.find(command);
+	if (found == marks.end())
+		return;
+	auto *item = Commands().GetMenuItem(command);
+	auto *mark = found->second;
+	Require(item && mark && mark->GetParent() == item->GetContainerComposition() && mark->GetVisible() == item->GetSelected(),
+			"XML selection mark composition does not follow its actual menu leaf: " + command);
+	auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(mark->GetOwnedElement().Obj());
+	Require(label && (label->GetText() == L"✓" || label->GetText() == L"●") && label->GetFont() == item->GetDisplayFont() &&
+				label->GetColor() == (item->GetVisuallyEnabled() ? vl::presentation::Color(241, 241, 241) : vl::presentation::Color(109, 109, 109)),
+			"XML selection mark lost its actual glyph, font or enabled colour: " + command);
+	if (layout && mark->GetVisible()) {
+		auto const item_bounds = item->GetBoundsComposition()->GetGlobalBounds();
+		auto const mark_bounds = mark->GetGlobalBounds();
+		Require(mark_bounds.x1 >= item_bounds.x1 + 2 && mark_bounds.x2 <= item_bounds.x1 + 26 && mark_bounds.Width() == 20 &&
+					mark_bounds.y1 >= item_bounds.y1 && mark_bounds.y2 <= item_bounds.y2 && mark_bounds.Height() > 0,
+				"XML selection mark escapes the existing 24-pixel icon slot or overlaps its caption: " + command);
+	}
+}
+
+void MediaSmoke::EditorLeaf(std::string const& command, std::string const& artifact, std::string const& child_artifact) {
+	auto *leaf = Commands().GetMenuItem(command);
+	Require(leaf && leaf->GetEnabled(), "Required XML editor menu command is disabled or absent: " + command);
+	auto *popup = dynamic_cast<GuiToolstripMenu *>(leaf->GetRelatedControlHost());
+	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+	Require(bar, "XML editor menu path has no menu bar");
+	GuiToolstripButton *root = nullptr, *group = nullptr;
+	for (auto *control : bar->GetToolstripItems()) {
+		auto *candidate = dynamic_cast<GuiToolstripButton *>(control);
+		if (!candidate || !candidate->GetToolstripSubMenu())
+			continue;
+		auto *menu = candidate->GetToolstripSubMenu();
+		if (menu == popup)
+			root = candidate;
+		for (auto *child : menu->GetToolstripItems()) {
+			auto *owner = dynamic_cast<GuiToolstripButton *>(child);
+			if (owner && owner->GetToolstripSubMenu() == popup) {
+				root = candidate;
+				group = owner;
+			}
+		}
+	}
+	Require(root && popup, "An XML editor command has no actual owned menu path");
+	window->ForceCalculateSizeImmediately();
+	Click(root);
+	Require(root->GetSubMenuOpening(), "Native XML editor menu input did not open its root");
+	auto *root_popup = root->GetToolstripSubMenu();
+	root_popup->ForceCalculateSizeImmediately();
+	if (!artifact.empty())
+		smoke::CaptureWindow(*root_popup, artifact + ".bmp");
+	if (group) {
+		Require(group->GetEnabled(), "XML editor sort menu is disabled");
+		smoke::OwnedKeyIo root_io(*root_popup);
+		Click(root_io, group->GetBoundsComposition());
+		Require(group->GetSubMenuOpening(), "Native XML editor sort input did not open its child");
+		popup->ForceCalculateSizeImmediately();
+		if (!artifact.empty())
+			smoke::CaptureWindow(*popup, (child_artifact.empty() ? artifact + "-sort" : child_artifact) + ".bmp");
+	}
+	CheckMenuSelectionMark(command, true);
+	Require(leaf->GetBoundsComposition()->GetEventuallyVisible(), "Native XML editor menu input addressed a hidden leaf");
+	smoke::OwnedKeyIo popup_io(*popup);
+	Click(popup_io, leaf->GetBoundsComposition());
+	DrainClose(*popup);
+	DrainClose(*root_popup);
+	Require(!root->GetSubMenuOpening(), "Native XML editor menu leaf did not dismiss its root");
+	CheckMenuSelectionMark(command);
+}
+
+void MediaSmoke::EditorMenus() {
+	Reset(true, true, true);
+	dialogs->path = "editor-menu.ass";
+	EditorLeaf("subtitle/open", "editor-menu-file");
+	queue.Until([&] { return !loader.IsLoading() && !Video().Snapshot().subtitles_pending && !Video().Snapshot().frame_pending; });
+	Require(document.RowCount() == 3 && document.Path() == "editor-menu.ass" && !document.IsModified(), "Native XML File Open did not adopt its multilingual fixture");
+	auto const baseline = document.QueryRows(0, 3).rows;
+	auto same_content = [](auto const& left, auto const& right) {
+		if (left.size() != right.size())
+			return false;
+		for (std::size_t index = 0; index < left.size(); ++index) {
+			auto const& a = left[index];
+			auto const& b = right[index];
+			if (a.comment != b.comment || a.layer != b.layer || a.start_ms != b.start_ms || a.end_ms != b.end_ms ||
+				a.margins != b.margins || a.style != b.style || a.actor != b.actor || a.effect != b.effect || a.text != b.text)
+				return false;
+		}
+		return true;
+	};
+	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+	Require(bar, "XML editor menus have no menu bar");
+	WorkspaceLayout *view_owner = nullptr;
+	for (GuiControl *control = bar; control && !view_owner; control = control->GetParent())
+		view_owner = dynamic_cast<WorkspaceLayout *>(control);
+	Require(view_owner, "XML editor menu inventory has no generated workspace view");
+	auto const view = view_owner->GetMenuView();
+	Require(view.editor_items.size() == 31, "XML editor menu view lost its bound command inventory");
+	for (auto const& [command, item] : view.editor_items)
+		Require(Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
+	std::ofstream layout("editor-menu-layout.tsv");
+	layout << "menu\ttext\talt\tshortcut\tbinding\tenabled\tx1\ty1\tx2\ty2\n";
+	int disabled = 0;
+	for (vl::vint index = 0; index < 4; ++index) {
+		auto *root = dynamic_cast<GuiToolstripButton *>(bar->GetToolstripItems().Get(index));
+		Click(root);
+		auto *popup = root->GetToolstripSubMenu();
+		Require(root->GetSubMenuOpening(), "Native XML editor inventory input did not open its menu");
+		popup->ForceCalculateSizeImmediately();
+		smoke::OwnedKeyIo popup_io(*popup);
+		for (auto *control : popup->GetToolstripItems()) {
+			auto *item = dynamic_cast<GuiToolstripButton *>(control);
+			if (!item)
+				continue;
+			auto const bound = std::ranges::find_if(view.editor_items, [item](auto const& entry) { return entry.second == item; });
+			bool const registered = bound != view.editor_items.end();
+			bool const group = item->GetToolstripSubMenu() != nullptr;
+			if (registered) {
+				auto const state = Editor().QueryCommand(bound->first);
+				Require(state.exists && item->GetEnabled() == state.enabled, "An XML editor menu leaf disagrees with its live command guard");
+			}
+			else if (!group)
+				Require(!item->GetEnabled(), "An unimplemented XML editor menu leaf was enabled");
+			auto const bounds = item->GetBoundsComposition()->GetGlobalBounds();
+			layout << FromGac(root->GetText()) << '\t' << FromGac(item->GetText()) << '\t' << FromGac(item->GetAlt()) << '\t'
+				   << FromGac(item->GetShortcutText()) << '\t' << (registered ? bound->first : group ? "group"
+																									 : "unbound")
+				   << '\t' << item->GetEnabled() << '\t'
+				   << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+			if (!item->GetEnabled()) {
+				auto const before = State();
+				bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+				Click(popup_io, item->GetBoundsComposition());
+				Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+							same_content(document.QueryRows(0, 3).rows, baseline),
+						"Disabled XML editor menu input changed document or history");
+				if (!registered && !group)
+					++disabled;
+			}
+		}
+		root->SetSubMenuOpening(false);
+		DrainClose(*popup);
+	}
+	Require(disabled == 22 && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
+	auto const active_id = document.ActiveLine()->Id;
+	EditorLeaf("grid/sort/start", "editor-menu-subtitle");
+	auto sorted = document.QueryRows(0, 3).rows;
+	Require(sorted[0].line_id == baseline[1].line_id && sorted[1].line_id == baseline[2].line_id && sorted[2].line_id == baseline[0].line_id &&
+				document.ActiveLine()->Id == active_id && document.ActiveRow() == 2 && document.SelectedRows() == std::vector<int>{2} && document.IsModified(),
+			"Native XML sort-all did not reorder actual rows and preserve selected line identity");
+	EditorLeaf("edit/undo", "editor-menu-edit");
+	Require(same_content(document.QueryRows(0, 3).rows, baseline) && document.ActiveRow() == 0 && document.CanRedo(), "Native XML Edit Undo did not restore sort order and active row");
+	EditorLeaf("edit/redo");
+	Require(document.QueryRows(0, 3).rows[0].line_id == baseline[1].line_id && document.ActiveRow() == 2, "Native XML Edit Redo did not restore sorted rows");
+	EditorLeaf("edit/undo");
+	Focus(Editor().GetGrid());
+	Key(L"!KeyPress:Home");
+	Key(L"!KeyPress:Shift+Down");
+	Require(document.SelectedRows() == std::vector<int>({0, 1}) && document.ActiveRow() == 1,
+			"Native grid selection did not establish the XML selected-sort range");
+	EditorLeaf("grid/sort/start/selected");
+	sorted = document.QueryRows(0, 3).rows;
+	Require(sorted[0].line_id == baseline[1].line_id && sorted[1].line_id == baseline[0].line_id && sorted[2].line_id == baseline[2].line_id &&
+				document.SelectedRows() == std::vector<int>({0, 1}),
+			"Native XML selected-sort touched an unselected row or lost selection");
+	EditorLeaf("edit/undo");
+	Focus(Editor().GetGrid());
+	Key(L"!KeyPress:Home");
+	Require(document.SelectedRows() == std::vector<int>{0} && document.ActiveRow() == 0,
+			"Native grid selection did not restore the XML insertion target");
+	EditorLeaf("subtitle/insert/before");
+	Require(document.RowCount() == 4 && document.ActiveRow() == 0 && document.ActiveLine()->Id != active_id && document.ActiveText().empty(), "Native XML insert did not create and activate a new row");
+	auto inserted_id = document.ActiveLine()->Id;
+	EditorLeaf("edit/line/duplicate");
+	Require(document.RowCount() == 5 && document.ActiveLine()->Id != inserted_id && document.ActiveText().empty() && document.SelectedRows().size() == 1, "Native XML duplicate did not create a separately selected row");
+	EditorLeaf("edit/line/delete");
+	Require(document.RowCount() == 4 && document.CanUndo() && document.IsModified(), "Native XML delete did not remove the selected duplicate through history");
+	for (int undo = 0; undo < 3; ++undo)
+		EditorLeaf("edit/undo");
+	Require(document.RowCount() == 3 && same_content(document.QueryRows(0, 3).rows, baseline) && document.ActiveLine()->Id == active_id, "Native XML structural Undo did not restore all metadata and active identity");
+	for (auto const& [command, expected] : {std::pair{"time/snap/start_video", 180}, {"time/snap/end_video", 220}}) {
+		Video().Seek(5);
+		WaitFrame(5);
+		EditorLeaf(command, "editor-menu-timing");
+		Require((std::string_view(command) == "time/snap/start_video" ? document.ActiveLine()->Start.GetMillisecond() : document.ActiveLine()->End.GetMillisecond()) == expected && document.CanUndo(), "Native XML Timing snap did not use the displayed 25 fps frame boundary");
+		EditorLeaf("edit/undo");
+		Require(same_content(document.QueryRows(0, 3).rows, baseline), "Native XML Timing Undo did not restore untouched metadata and timing");
+	}
+	Editor().GetTextEditor()->SetText(L"Native File save 字幕 café");
+	Require(document.IsModified(), "XML File save scenario has no committed edit");
+	EditorLeaf("subtitle/save");
+	Require(!document.IsModified() && document.Path() == "editor-menu.ass" && Commands().GetMenuItem("subtitle/save")->GetEnabled() && Editor().GetButton(EditorAction::Save)->GetEnabled(), "Native XML File Save did not publish its shared checkpoint");
+	dialogs->save_path = "editor-menu-saved.ass";
+	auto const saves = dialogs->saves;
+	EditorLeaf("subtitle/save/as");
+	Require(dialogs->saves == saves + 1 && document.Path() == "editor-menu-saved.ass" && !document.IsModified() && document.CanUndo(), "Native XML File Save As did not choose a destination while retaining history");
+	SubtitleDocument reloaded;
+	reloaded.Load("editor-menu-saved.ass");
+	Require(same_content(reloaded.QueryRows(0, 3).rows, document.QueryRows(0, 3).rows), "Native XML File Save As did not persist all multilingual rows and metadata");
+	dialogs->save_path.clear();
+	auto const saved_rows = document.QueryRows(0, 3).rows;
+	auto *edit_menu = view.top_level.at("Edit");
+	Key(L"!KeyPress:Alt+E");
+	Require(edit_menu->GetSubMenuOpening(), "Native Alt-E did not open the XML Edit menu");
+	smoke::CaptureWindow(*edit_menu->GetToolstripSubMenu(), "editor-menu-alt-edit.bmp");
+	Key(L"!KeyPress:U");
+	DrainClose(*edit_menu->GetToolstripSubMenu());
+	Require(!edit_menu->GetSubMenuOpening() && document.IsModified() && document.CanRedo() &&
+				same_content(document.QueryRows(0, 3).rows, baseline),
+			"XML Undo access key did not restore all original rows through the native Alt menu");
+	Key(L"!KeyPress:Alt+E");
+	Require(edit_menu->GetSubMenuOpening(), "Native Alt-E did not reopen the XML Edit menu for Redo");
+	Key(L"!KeyPress:R");
+	DrainClose(*edit_menu->GetToolstripSubMenu());
+	Require(!edit_menu->GetSubMenuOpening() && !document.IsModified() &&
+				same_content(document.QueryRows(0, 3).rows, saved_rows),
+			"XML Redo access key did not restore the exact saved checkpoint through the native Alt menu");
+	auto const grid = Editor().GetGrid()->DebugSnapshot();
+	Require(grid.total_rows == document.RowCount() && grid.active_row == document.ActiveRow() && grid.selected_rows == document.SelectedRows() &&
+				FromGac(Editor().GetTextEditor()->GetText()) == document.ActiveText() &&
+				Commands().GetMenuItem("edit/undo")->GetEnabled() == document.CanUndo() &&
+				Commands().GetMenuItem("edit/redo")->GetEnabled() == document.CanRedo(),
+			"Native XML editor menu actions left stale grid, body or command state");
+	std::ofstream state("editor-menu-state.txt");
+	state << "rows=" << document.RowCount() << " dirty=" << document.IsModified() << " undo=" << document.CanUndo() << " active=" << document.ActiveRow() << " saves=" << dialogs->saves - saves << '\n';
+	Require(static_cast<bool>(state), "Could not write XML editor menu state evidence");
+	Pass("EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands");
+}
+
 void MediaSmoke::WaitStart(std::size_t before, std::pair<int64_t, int64_t> range) {
 	queue.Until([&] { return Audio().Snapshot().playing; });
 	auto starts = player->Starts();
@@ -833,6 +1085,43 @@ void MediaSmoke::RangesAndSteps() {
 }
 void MediaSmoke::NativeMenus() {
 	Reset(false, false);
+	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+	Require(bar && bar->GetToolstripItems().Count() == 9, "Workspace did not expose all nine wx top-level menus");
+	std::array names{L"File", L"Edit", L"Subtitle", L"Timing", L"Video", L"Audio", L"Automation", L"View", L"Help"};
+	std::array access_keys{L"F", L"E", L"S", L"T", L"V", L"A", L"U", L"W", L"H"};
+	for (std::size_t i = 0; i < names.size(); ++i) {
+		auto *menu = dynamic_cast<GuiToolstripButton *>(bar->GetToolstripItems().Get(static_cast<vl::vint>(i)));
+		Require(menu && menu->GetText() == names[i] && menu->GetAlt() == access_keys[i],
+				"Top-level menu order or access key differs from wx");
+	}
+	auto const before_unimplemented = State();
+	auto *automation = dynamic_cast<GuiToolstripButton *>(bar->GetToolstripItems().Get(6));
+	Require(!automation->GetEnabled(), "Unavailable automation host advertised an executable menu");
+	Click(automation);
+	Require(!automation->GetSubMenuOpening() && State() == before_unimplemented,
+			"Disabled Automation menu opened or changed the subtitle document");
+	auto *help = dynamic_cast<GuiToolstripButton *>(bar->GetToolstripItems().Get(8));
+	Click(help);
+	auto *help_popup = help->GetToolstripSubMenu();
+	Require(help->GetSubMenuOpening() && help_popup->GetOpening(), "Native Help click failed to open its owned popup");
+	help_popup->ForceCalculateSizeImmediately();
+	std::array help_labels{L"Contents", L"Changelog", L"Website", L"Forums", L"Bug Tracker...",
+						   L"Check for Updates...", L"About...", L"Log window"};
+	std::size_t help_index = 0;
+	smoke::OwnedKeyIo help_io(*help_popup);
+	for (auto *control : help_popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		if (!item)
+			continue;
+		Require(help_index < help_labels.size() && item->GetText() == help_labels[help_index++] && !item->GetEnabled(),
+				"Help menu omitted, reordered or enabled an unavailable operation");
+		Click(help_io, item->GetBoundsComposition());
+		Require(State() == before_unimplemented && help->GetSubMenuOpening(),
+				"Unavailable Help operation mutated the document or dismissed the popup");
+	}
+	Require(help_index == help_labels.size(), "Help menu did not contain all eight wx operations");
+	help->SetSubMenuOpening(false);
+	DrainClose(*help_popup);
 	OpenMenu(true);
 	Require(Commands().GetMenuItem("audio/open")->GetEnabled() && !Commands().GetMenuItem("audio/close")->GetEnabled() && !Commands().GetMenuItem("audio/play/line")->GetEnabled() && !Commands().GetMenuItem("gacui/audio/cancel-open")->GetEnabled(), "Empty-source audio menu enabled unavailable actions");
 	dialogs->path = "controlled.audio";
@@ -892,7 +1181,8 @@ void MediaSmoke::NativeMenus() {
 	auto *stale = Commands().GetMenuItem("audio/play/line");
 	Require(stale->GetEnabled(), "Stale-state fixture did not begin enabled");
 	Audio().Close();
-	Require(!Audio().Snapshot().loaded && stale->GetEnabled(), "Stale-state fixture unexpectedly refreshed menu instead of exercising execution recheck");
+	Require(!Audio().Snapshot().loaded && !stale->GetEnabled(), "Closed audio did not immediately disable its XML menu command");
+	stale->SetEnabled(true);
 	auto starts = player->Starts();
 	Leaf(true, "audio/play/line");
 	Require(player->Starts() == starts && !Audio().Snapshot().starting && !Audio().Snapshot().loaded, "Stale enabled Audio leaf started a closed source");
@@ -903,12 +1193,150 @@ void MediaSmoke::NativeMenus() {
 	auto *next = Commands().GetMenuItem("video/frame/next");
 	Require(next->GetEnabled(), "Video stale-state fixture did not begin enabled");
 	Video().Close();
+	Require(!next->GetEnabled(), "Closed video did not immediately disable its XML menu command");
+	next->SetEnabled(true);
 	auto calls = decode->Calls();
 	Leaf(false, "video/frame/next");
 	Require(!Video().Snapshot().loaded && decode->Calls() == calls, "Stale enabled Video leaf decoded after source close");
 	CheckDraft(before);
 	Pass("MediaMenusOpenNativePopupsAndRecheckLiveState");
 }
+void MediaSmoke::XmlMediaMenus() {
+	Reset(true, true, true);
+	auto const before = State();
+	auto const video_generation = Video().Snapshot().source_generation;
+	auto const audio_generation = Audio().Snapshot().source_generation;
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto unchanged = [&] {
+		Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().source_generation == video_generation && Audio().Snapshot().source_generation == audio_generation &&
+					!Audio().Snapshot().playing && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+				"Native XML media view/option actions changed shared subtitles, source identity or transport");
+	};
+	std::ofstream state("media-menu-state.tsv");
+	state << "action\tvideo\taudio\tdetached\tdirty\trevision\n";
+	auto record_state = [&](std::string const& action) {
+		state << action << '\t' << workspace->IsVideoVisible() << '\t' << workspace->IsAudioVisible() << '\t'
+			  << workspace->IsVideoDetached() << '\t' << document.IsModified() << '\t' << document.Revision() << '\n';
+	};
+	bool first_option = true;
+	for (auto const& [command, option] : {std::pair{"audio/opt/autocommit", "Audio/Auto/Commit"},
+										  {"audio/opt/autonext", "Audio/Next Line on Commit"},
+										  {"audio/opt/autoscroll", "Audio/Auto/Scroll"},
+										  {"audio/opt/vertical_link", "Audio/Link"},
+										  {"app/toggle/global_hotkeys", "Audio/Medusa Timing Hotkeys"}}) {
+		auto *item = Commands().GetMenuItem(command);
+		bool const original = OPT_GET(option)->GetBool();
+		Require(item && item->GetEnabled() && item->GetSelected() == original, "XML Audio Options initial checkmark disagrees with its profile");
+		EditorLeaf(command, first_option ? "media-menu-audio" : "", first_option ? "media-menu-audio-options" : "");
+		first_option = false;
+		Require(OPT_GET(option)->GetBool() == !original && item->GetSelected() == !original, "Native XML Audio Options did not toggle the profile and checkmark exactly once");
+		unchanged();
+		record_state(command);
+		EditorLeaf(command);
+		Require(OPT_GET(option)->GetBool() == original && item->GetSelected() == original, "Native XML Audio Options did not restore the profile and checkmark");
+		unchanged();
+	}
+	struct Mode {
+		char const *command;
+		bool video;
+		bool audio;
+	};
+	static constexpr std::array modes{
+		Mode{.command = "app/display/subs", .video = false, .audio = false}, Mode{.command = "app/display/audio_subs", .video = false, .audio = true},
+		Mode{.command = "app/display/video_subs", .video = true, .audio = false}, Mode{.command = "app/display/full", .video = true, .audio = true}};
+	for (auto const& mode : modes) {
+		EditorLeaf(mode.command, "media-menu-view");
+		Require(workspace->IsVideoVisible() == mode.video && workspace->IsAudioVisible() == mode.audio,
+				"Native XML View mode did not change the actual pane visibility");
+		for (auto const& candidate : modes)
+			CheckMenuSelectionMark(candidate.command);
+		for (auto const& candidate : modes)
+			Require(Commands().GetMenuItem(candidate.command)->GetSelected() == (std::string_view(candidate.command) == mode.command),
+					"Native XML View mode checkmarks are not mutually exclusive");
+		unchanged();
+		record_state(mode.command);
+	}
+	Video().Seek(3);
+	WaitFrame(3);
+	Draw(3);
+	EditorLeaf("video/detach");
+	auto *detached = workspace->GetDetachedVideoWindow();
+	Require(workspace->IsVideoDetached() && detached && detached->GetOpening() && &Video().GetWindow() == detached &&
+				detached->GetNativeWindow()->GetParent() == window->GetNativeWindow() && Commands().GetMenuItem("video/detach")->GetSelected(),
+			"Native XML View Detach did not transfer the existing video control into its owned window");
+	smoke::CaptureWindow(*detached, "media-menu-detached-video.bmp");
+	Draw(3);
+	unchanged();
+	record_state("video/detach");
+	EditorLeaf("video/detach");
+	Require(!workspace->IsVideoDetached() && &Video().GetWindow() == window.get() && !Commands().GetMenuItem("video/detach")->GetSelected() &&
+				workspace->IsVideoVisible() && workspace->IsAudioVisible(),
+			"Native XML View Dock did not return the video control and checkmark");
+	smoke::CaptureWindow(*window, "media-menu-docked-workspace.bmp");
+	Draw(3);
+	unchanged();
+	record_state("video/dock");
+	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+	WorkspaceLayout *view_owner = nullptr;
+	for (GuiControl *control = bar; control && !view_owner; control = control->GetParent())
+		view_owner = dynamic_cast<WorkspaceLayout *>(control);
+	Require(view_owner, "XML media menu inventory has no generated workspace view");
+	auto const view = view_owner->GetMenuView();
+	for (auto const& [command, item] : view.media_items)
+		Require(Commands().GetMenuItem(command) == item, "An XML media command is bound to the wrong generated leaf");
+	std::ofstream layout("media-menu-layout.tsv");
+	layout << "menu\tcommand\ttext\talt\tenabled\tchecked\tx1\ty1\tx2\ty2\tmark_visible\tmark_x1\tmark_y1\tmark_x2\tmark_y2\n";
+	std::vector<GuiToolstripButton *> recorded;
+	std::function<void(GuiToolstripButton *, std::string const&)> inspect = [&](GuiToolstripButton *root, std::string const& path) {
+		auto *popup = root->GetToolstripSubMenu();
+		Require(root->GetSubMenuOpening() && popup->GetOpening(), "Native XML media inventory input did not open its popup");
+		popup->ForceCalculateSizeImmediately();
+		smoke::OwnedKeyIo popup_io(*popup);
+		for (auto *control : popup->GetToolstripItems()) {
+			auto *item = dynamic_cast<GuiToolstripButton *>(control);
+			Require(item, "XML media menu contains an unexpected non-command control");
+			auto bound = std::ranges::find_if(view.media_items, [item](auto const& entry) { return entry.second == item; });
+			auto bounds = item->GetBoundsComposition()->GetGlobalBounds();
+			layout << path << '\t' << (bound == view.media_items.end() ? "group" : bound->first) << '\t'
+				   << FromGac(item->GetText()) << '\t' << FromGac(item->GetAlt()) << '\t' << item->GetEnabled() << '\t'
+				   << item->GetSelected() << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2;
+			auto const marks = view_owner->GetMenuSelectionMarks();
+			auto const mark = bound == view.media_items.end() ? marks.end() : marks.find(bound->first);
+			if (mark != marks.end()) {
+				auto const box = mark->second->GetGlobalBounds();
+				layout << '\t' << mark->second->GetVisible() << '\t' << box.x1 << '\t' << box.y1 << '\t' << box.x2 << '\t' << box.y2;
+			}
+			else
+				layout << "\t-\t-\t-\t-\t-";
+			layout << '\n';
+			if (item->GetToolstripSubMenu()) {
+				Click(popup_io, item->GetBoundsComposition());
+				inspect(item, path + '/' + FromGac(item->GetText()));
+				item->SetSubMenuOpening(false);
+				DrainClose(*item->GetToolstripSubMenu());
+				Require(root->GetSubMenuOpening(), "Closing a native XML media group also closed its root");
+			}
+			else {
+				Require(bound != view.media_items.end() && std::ranges::find(recorded, item) == recorded.end(), "XML media inventory contains an unbound or duplicate leaf");
+				CheckMenuSelectionMark(bound->first, true);
+				recorded.push_back(item);
+			}
+		}
+	};
+	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}}) {
+		Click(root);
+		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
+		smoke::CaptureWindow(*root->GetToolstripSubMenu(), std::string("media-menu-") + name + ".bmp");
+		inspect(root, name);
+		root->SetSubMenuOpening(false);
+		DrainClose(*root->GetToolstripSubMenu());
+	}
+	Require(recorded.size() == view.media_items.size() && static_cast<bool>(layout) && static_cast<bool>(state), "XML media menu layout/state artifact lost actual bound leaves");
+	unchanged();
+	Pass("MediaMenusUseXmlLeavesAndNativeViewState");
+}
+
 void MediaSmoke::PopupKeyboard() {
 	Reset();
 	auto before = State();
@@ -1078,6 +1506,10 @@ void MediaSmoke::Run() {
 	// Empty committed text keeps the independent solid-color video oracle clear
 	// of subtitle glyphs. Live text uses transparent ASS glyphs in these transport tests;
 	// the workspace/real-media suites independently assert visible live overlays.
+	std::ofstream("editor-menu.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n[Events]\n"
+									 << "Dialogue: 2,0:00:00.24,0:00:00.28,Default,Actor A,11,12,13,late,{\\alpha&HFF&}Alpha café\n"
+									 << "Comment: 4,0:00:00.08,0:00:00.12,Default,Actor B,21,22,23,early,{\\alpha&HFF&}字幕 日本語\n"
+									 << "Dialogue: 6,0:00:00.16,0:00:00.20,Default,Actor C,31,32,33,middle,{\\alpha&HFF&}مرحبا\n";
 	std::ofstream("media-commands.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
@@ -1093,6 +1525,10 @@ void MediaSmoke::Run() {
 			DefaultDialogueKeys();
 			phase = "native menus/live state";
 			NativeMenus();
+			phase = "XML media menu leaves";
+			XmlMediaMenus();
+			phase = "XML editor menu leaves";
+			EditorMenus();
 			phase = "owner popup keyboard";
 			PopupKeyboard();
 			phase = "modal/opening guards";

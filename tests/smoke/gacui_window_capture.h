@@ -22,6 +22,10 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 	using namespace vl::presentation::compositions;
 	using Microsoft::WRL::ComPtr;
 	RequireIsolatedKeyDesktop();
+	for (int phase = 0; phase < 2; ++phase) {
+		window.ForceCalculateSizeImmediately();
+		FlushOwnedWindowTasks(window);
+	}
 	auto check = [](HRESULT result) {
 		if (FAILED(result))
 			throw std::runtime_error("Could not capture the owned window's Direct2D composition");

@@ -45,6 +45,38 @@ inline void RequireIsolatedKeyDesktop() {
 		throw std::runtime_error("Refusing native key IO on the active input desktop");
 }
 
+inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window) {
+	using namespace vl::presentation;
+	RequireIsolatedKeyDesktop();
+	auto *native = window.GetNativeWindow();
+	auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
+	if (!native || !service || !service->IsInMainThread(native))
+		throw std::runtime_error("Owned task dispatch requires the native UI async service");
+	auto finished = std::make_shared<bool>(false);
+	vl::Func<void()> barrier = [finished] { *finished = true; };
+	try {
+		service->InvokeInMainThread(native, barrier);
+	}
+	catch (...) {
+		std::terminate();
+	}
+	auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	std::exception_ptr failure;
+	for (int attempt = 0; attempt < 32 && !*finished && std::chrono::steady_clock::now() < deadline; ++attempt) {
+		try {
+			service->ExecuteAsyncTasks();
+		}
+		catch (...) {
+			if (!failure)
+				failure = std::current_exception();
+		}
+	}
+	if (!*finished)
+		std::terminate();
+	if (failure)
+		std::rethrow_exception(failure);
+}
+
 class OwnedKeyIo {
 	vl::presentation::controls::GuiWindow& window;
 	vl::presentation::IoCommandState state;
@@ -60,39 +92,12 @@ class OwnedKeyIo {
 		auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
 		if (!native || !service || !service->IsInMainThread(native))
 			throw std::runtime_error("Owned key IO requires the native UI async service");
-		auto finished = std::make_shared<bool>(false);
-		vl::Func<void()> barrier = [finished] { *finished = true; };
 		auto result = windows::RunIOCommandOnWindowsNativeWindow(&state, native, command);
 		if (result != L"Queued") {
 			auto detail = vl::wtou8(vl::WString(L"Native key IO rejected [") + command + L"]: " + result);
 			throw std::runtime_error(std::string(reinterpret_cast<char const *>(detail.Buffer()), static_cast<std::size_t>(detail.Length())));
 		}
-		try {
-			service->InvokeInMainThread(native, barrier);
-		}
-		catch (...) {
-			std::terminate();
-		}
-		auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		std::exception_ptr failure;
-		// This drains native framework tasks, not Win32 mouse/keyboard messages.
-		// The FIFO sentinel proves dispatch finished; Queued alone is not evidence.
-		for (int attempt = 0; attempt < 32 && !*finished && std::chrono::steady_clock::now() < deadline; ++attempt) {
-			try {
-				service->ExecuteAsyncTasks();
-			}
-			catch (...) {
-				if (!failure)
-					failure = std::current_exception();
-			}
-		}
-		// An undrained IO task holds borrowed window/state pointers. Fail the smoke
-		// process rather than unwind and let that task access destroyed objects.
-		if (!*finished)
-			std::terminate();
-		if (failure)
-			std::rethrow_exception(failure);
+		FlushOwnedWindowTasks(window);
 	}
 };
-
 }

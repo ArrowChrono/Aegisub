@@ -26,11 +26,781 @@
             <Cell Site="row:0 column:0">
               <CustomControl ref.Name="menuMount">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                <ToolstripMenuBar ref.Name="mainMenuBar">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                  <MenuBarButton ref.Name="fileMenu" Text="File" Alt="F">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="fileNew" Text="New Subtitles" Alt="N" AutoSelection="false" ShortcutText="Ctrl-N"/>
+                      <MenuItemButton ref.Name="fileOpen" Text="Open Subtitles..." Alt="O" AutoSelection="false" ShortcutText="Ctrl-O"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="fileSave" Text="Save Subtitles" Alt="S" AutoSelection="false" ShortcutText="Ctrl-S"/>
+                      <MenuItemButton ref.Name="fileSaveAs" Text="Save Subtitles as..." Alt="A" AutoSelection="false" ShortcutText="Ctrl-Shift-S"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="fileUnbound0" Text="Open Subtitles with Charset..." Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound1" Text="Open Subtitles from Video" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound2" Text="Open Autosaved Subtitles..." Alt="U" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound3" Text="Export..." Alt="E" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound4" Text="Properties..." Alt="P" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound5" Text="Attachments..." Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound6" Text="Font Collector..." Alt="F" AutoSelection="false" Enabled="false"/>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="editMenu" Text="Edit" Alt="E">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="editUndo" Text="Undo" Alt="U" AutoSelection="false" ShortcutText="Ctrl-Z"/>
+                      <MenuItemButton ref.Name="editRedo" Text="Redo" Alt="R" AutoSelection="false" ShortcutText="Ctrl-Y"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="editCut" Text="Cut Lines" Alt="T" AutoSelection="false" ShortcutText="Ctrl-X"/>
+                      <MenuItemButton ref.Name="editCopy" Text="Copy Lines" Alt="C" AutoSelection="false" ShortcutText="Ctrl-C"/>
+                      <MenuItemButton ref.Name="editPaste" Text="Paste Lines" Alt="P" AutoSelection="false" ShortcutText="Ctrl-V"/>
+                      <MenuItemButton ref.Name="editPasteOver" Text="Paste Lines Over..." Alt="O" AutoSelection="false" ShortcutText="Ctrl-Shift-V"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="editUnbound0" Text="Find..." Alt="F" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound1" Text="Find Next" Alt="N" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound2" Text="Find All" Alt="A" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound3" Text="Find and Replace..." Alt="E" AutoSelection="false" Enabled="false"/>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="subtitleMenu" Text="Subtitle" Alt="S">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="subtitleUnbound0" Text="Styles Manager..." Alt="S" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound1" Text="Styling Assistant..." Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound2" Text="Translation Assistant..." Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound3" Text="Resample Resolution..." Alt="R" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound4" Text="Spell Checker..." Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="subtitleInsertBefore" Text="Insert (before)" Alt="I" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleInsertAfter" Text="Insert (after)" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleDuplicate" Text="Duplicate Lines" Alt="D" AutoSelection="false" ShortcutText="Ctrl-D"/>
+                      <MenuItemButton ref.Name="subtitleDelete" Text="Delete Lines" Alt="L" AutoSelection="false" ShortcutText="Ctrl-Delete"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="subtitleSortAll" Text="Sort all lines">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="subtitleSortAllStart" Text="Start Time" Alt="S" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllEnd" Text="End Time" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllStyle" Text="Style Name" Alt="Y" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllActor" Text="Actor Name" Alt="A" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllEffect" Text="Effect" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllLayer" Text="Layer" Alt="L" AutoSelection="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="subtitleSortSelected" Text="Sort selected lines">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="subtitleSortSelectedStart" Text="Start Time" Alt="S" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedEnd" Text="End Time" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedStyle" Text="Style Name" Alt="Y" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedActor" Text="Actor Name" Alt="A" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedEffect" Text="Effect" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedLayer" Text="Layer" Alt="L" AutoSelection="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="subtitleMoveUp" Text="Move line up" Alt="" AutoSelection="false" ShortcutText="Alt-Up"/>
+                      <MenuItemButton ref.Name="subtitleMoveDown" Text="Move line down" Alt="" AutoSelection="false" ShortcutText="Alt-Down"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="subtitleCheckFonts" Text="Check fonts for missing glyphs..." Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound5" Text="Join Lines" Alt="J" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound6" Text="Swap Lines" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound7" Text="Select All" Alt="A" AutoSelection="false" Enabled="false"/>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="timingMenu" Text="Timing" Alt="T">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="timingSnapStart" Text="Snap Start to Video" Alt="S" AutoSelection="false" ShortcutText="Ctrl-3"/>
+                      <MenuItemButton ref.Name="timingSnapEnd" Text="Snap End to Video" Alt="E" AutoSelection="false" ShortcutText="Ctrl-4"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="timingUnbound0" Text="Shift Times..." Alt="H" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="timingUnbound1" Text="Shift to Current Frame" Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="timingUnbound2" Text="Snap to Scene" Alt="C" AutoSelection="false" Enabled="false"/>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="videoMenu" Text="Video" Alt="V">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="mediaVideoOpen" Text="Open video..." Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoClose" Text="Close video" Alt="C" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiVideoCancelOpen" Text="Cancel video open" Alt="X" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoPlay" Text="Play or stop video" Alt="P" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoPlayLine" Text="Play applied line" Alt="L" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoStop" Text="Stop video" Alt="S" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoFramePrev" Text="Previous frame" Alt="R" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoFrameNext" Text="Next frame" Alt="N" AutoSelection="false"/>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="audioMenu" Text="Audio" Alt="A">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="mediaAudioOpen" Text="Open audio..." Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioClose" Text="Close audio" Alt="C" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioCancelOpen" Text="Cancel audio open" Alt="X" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioPlayLine" Text="Play current line" Alt="L" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioPlayCurrent" Text="Play frozen range" Alt="U" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioAuditionMenu" Text="Audition">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelection" Text="Play selection" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlayToggle" Text="Play selection or stop" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlayToEnd" Text="Play to end of file" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionBefore" Text="Play selection before" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionAfter" Text="Play selection after" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionBegin" Text="Play selection begin" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionEnd" Text="Play selection end" Alt="" AutoSelection="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAudioTimingMenu" Text="Timing">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaAudioCommit" Text="Commit timing" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommitStay" Text="Commit and stay" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommitNext" Text="Commit and next" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommitDefault" Text="Commit and reset next timing" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeNext" Text="Next line" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimePrev" Text="Previous line" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLeadIn" Text="Add lead in" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLeadOut" Text="Add lead out" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeStartDecrease" Text="Start -10 ms" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthDecrease" Text="Length -10 ms" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthDecreaseShift" Text="Length -10 ms" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeStartIncrease" Text="Start +10 ms" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthIncrease" Text="Length +10 ms" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthIncreaseShift" Text="Length +10 ms" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioScrollLeft" Text="Scroll left" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioScrollRight" Text="Scroll right" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioGoTo" Text="Go to selection" Alt="" AutoSelection="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAudioOptionsMenu" Text="Options">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaAudioOptAutocommit" Text="Automatically commit timing" Alt="" AutoSelection="false">
+                            <Bounds ref.Name="mediaAudioOptAutocommitMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutocommit.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaAudioOptAutocommit.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutocommit.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaAudioOptAutonext" Text="Next line on commit" Alt="" AutoSelection="false">
+                            <Bounds ref.Name="mediaAudioOptAutonextMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutonext.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaAudioOptAutonext.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutonext.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaAudioOptAutoscroll" Text="Auto scroll to selection" Alt="" AutoSelection="false">
+                            <Bounds ref.Name="mediaAudioOptAutoscrollMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutoscroll.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaAudioOptAutoscroll.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutoscroll.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaAudioOptVerticalLink" Text="Link amplitude and volume" Alt="" AutoSelection="false">
+                            <Bounds ref.Name="mediaAudioOptVerticalLinkMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptVerticalLink.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaAudioOptVerticalLink.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptVerticalLink.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaAppToggleGlobalHotkeys" Text="Enable timing hotkeys in other panels" Alt="" AutoSelection="false">
+                            <Bounds ref.Name="mediaAppToggleGlobalHotkeysMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppToggleGlobalHotkeys.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaAppToggleGlobalHotkeys.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaAppToggleGlobalHotkeys.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaGacuiAudioPlayAppliedLine" Text="Play applied line" Alt="D" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioStop" Text="Stop playback" Alt="S" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioPanLeft" Text="Pan left half a view" Alt="H" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioPanRight" Text="Pan right half a view" Alt="R" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioZoomIn" Text="Zoom in" Alt="I" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioZoomOut" Text="Zoom out" Alt="Z" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioFitSelection" Text="Fit current range" Alt="F" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioViewSpectrum" Text="Spectrum display" Alt="P" AutoSelection="false">
+                        <Bounds ref.Name="mediaAudioViewSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioViewSpectrum.Selected">
+                          <SolidLabel Text="●" Font-bind="mediaAudioViewSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAudioViewSpectrum.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAudioViewWaveform" Text="Waveform display" Alt="W" AutoSelection="false">
+                        <Bounds ref.Name="mediaAudioViewWaveformMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioViewWaveform.Selected">
+                          <SolidLabel Text="●" Font-bind="mediaAudioViewWaveform.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAudioViewWaveform.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAudioOptSpectrum" Text="Toggle spectrum" Alt="T" AutoSelection="false">
+                        <Bounds ref.Name="mediaAudioOptSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptSpectrum.Selected">
+                          <SolidLabel Text="✓" Font-bind="mediaAudioOptSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAudioOptSpectrum.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="automationMenu" Text="Automation" Alt="U" Enabled="false">
+                    <att.SubMenu-set>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="viewMenu" Text="View" Alt="W">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="mediaAppDisplaySubs" Text="Subtitles only" Alt="S" AutoSelection="false">
+                        <Bounds ref.Name="mediaAppDisplaySubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplaySubs.Selected">
+                          <SolidLabel Text="●" Font-bind="mediaAppDisplaySubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplaySubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAppDisplayAudioSubs" Text="Audio and subtitles" Alt="A" AutoSelection="false">
+                        <Bounds ref.Name="mediaAppDisplayAudioSubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayAudioSubs.Selected">
+                          <SolidLabel Text="●" Font-bind="mediaAppDisplayAudioSubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplayAudioSubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAppDisplayVideoSubs" Text="Video and subtitles" Alt="V" AutoSelection="false">
+                        <Bounds ref.Name="mediaAppDisplayVideoSubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayVideoSubs.Selected">
+                          <SolidLabel Text="●" Font-bind="mediaAppDisplayVideoSubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplayVideoSubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAppDisplayFull" Text="Video, audio and subtitles" Alt="F" AutoSelection="false">
+                        <Bounds ref.Name="mediaAppDisplayFullMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayFull.Selected">
+                          <SolidLabel Text="●" Font-bind="mediaAppDisplayFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplayFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoDetach" Text="Detach video" Alt="D" AutoSelection="false" Enabled="false">
+                        <Bounds ref.Name="mediaVideoDetachMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoDetach.Selected">
+                          <SolidLabel Text="✓" Font-bind="mediaVideoDetach.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaVideoDetach.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                  <MenuBarButton ref.Name="helpMenu" Text="Help" Alt="H">
+                    <att.SubMenu-set>
+                      <MenuItemButton ref.Name="helpItem0" Text="Contents" Alt="C" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem1" Text="Changelog" Alt="L" Enabled="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="helpItem3" Text="Website" Alt="W" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem4" Text="Forums" Alt="F" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem5" Text="Bug Tracker..." Alt="B" Enabled="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="helpItem7" Text="Check for Updates..." Alt="C" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem8" Text="About..." Alt="A" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem9" Text="Log window" Alt="L" Enabled="false"/>
+                    </att.SubMenu-set>
+                  </MenuBarButton>
+                </ToolstripMenuBar>
               </CustomControl>
             </Cell>
             <Cell Site="row:1 column:0">
               <CustomControl ref.Name="toolbarMount">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                <Flow ref.Name="mainToolbar" AlignmentToParent="left:6 top:4 right:6 bottom:4" MinSizeLimitation="LimitToElementAndChildren" RowPadding="2" ColumnPadding="2">
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton0" Enabled="true" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage0" Stretch="true" Enabled-bind="mainButton0.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="New subtitles">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="New subtitles" Font-bind="mainButton0.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton1" Enabled="true" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage1" Stretch="true" Enabled-bind="mainButton1.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open a subtitles file">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open a subtitles file" Font-bind="mainButton1.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton2" Enabled="true" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage2" Stretch="true" Enabled-bind="mainButton2.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Save the current subtitles">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Save the current subtitles" Font-bind="mainButton2.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton3" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage3" Stretch="true" Enabled-bind="mainButton3.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Jump to frame or time">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Jump to frame or time" Font-bind="mainButton3.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton4" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage4" Stretch="true" Enabled-bind="mainButton4.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Zoom video in">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Zoom video in" Font-bind="mainButton4.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton5" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage5" Stretch="true" Enabled-bind="mainButton5.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Zoom video out">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Zoom video out" Font-bind="mainButton5.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton6" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage6" Stretch="true" Enabled-bind="mainButton6.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Jump the video to the start frame of current subtitle">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Jump the video to the start frame of current subtitle" Font-bind="mainButton6.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton7" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage7" Stretch="true" Enabled-bind="mainButton7.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Jump the video to the end frame of current subtitle">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Jump the video to the end frame of current subtitle" Font-bind="mainButton7.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton8" Enabled="true" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage8" Stretch="true" Enabled-bind="mainButton8.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Set start of selected subtitles to current video frame">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Set start of selected subtitles to current video frame" Font-bind="mainButton8.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton9" Enabled="true" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage9" Stretch="true" Enabled-bind="mainButton9.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Set end of selected subtitles to current video frame">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Set end of selected subtitles to current video frame" Font-bind="mainButton9.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton10" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage10" Stretch="true" Enabled-bind="mainButton10.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Select all dialogue lines that are visible on the current video frame">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Select all dialogue lines that are visible on the current video frame" Font-bind="mainButton10.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton11" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage11" Stretch="true" Enabled-bind="mainButton11.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Set start and end of subtitles to the keyframes around current video frame">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Set start and end of subtitles to the keyframes around current video frame" Font-bind="mainButton11.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton12" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage12" Stretch="true" Enabled-bind="mainButton12.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Shift selection so that the active line starts at current frame">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Shift selection so that the active line starts at current frame" Font-bind="mainButton12.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton13" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage13" Stretch="true" Enabled-bind="mainButton13.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Align subtitle to video by key points">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Align subtitle to video by key points" Font-bind="mainButton13.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton14" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage14" Stretch="true" Enabled-bind="mainButton14.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open the styles manager">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open the styles manager" Font-bind="mainButton14.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton15" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage15" Stretch="true" Enabled-bind="mainButton15.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open script properties window">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open script properties window" Font-bind="mainButton15.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton16" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage16" Stretch="true" Enabled-bind="mainButton16.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open the attachment manager dialog">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open the attachment manager dialog" Font-bind="mainButton16.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton17" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage17" Stretch="true" Enabled-bind="mainButton17.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open fonts collector">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open fonts collector" Font-bind="mainButton17.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton18" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage18" Stretch="true" Enabled-bind="mainButton18.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open automation manager. Ctrl: Rescan autoload folder. Ctrl+Shift: Rescan autoload folder and reload all automation scripts">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open automation manager. Ctrl: Rescan autoload folder. Ctrl+Shift: Rescan autoload folder and reload all automation scripts" Font-bind="mainButton18.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton19" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage19" Stretch="true" Enabled-bind="mainButton19.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Launch the ASSDraw3 tool for vector drawing">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Launch the ASSDraw3 tool for vector drawing" Font-bind="mainButton19.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton20" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage20" Stretch="true" Enabled-bind="mainButton20.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Shift subtitles by time or frames">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Shift subtitles by time or frames" Font-bind="mainButton20.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton21" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage21" Stretch="true" Enabled-bind="mainButton21.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open styling assistant">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open styling assistant" Font-bind="mainButton21.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton22" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage22" Stretch="true" Enabled-bind="mainButton22.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open translation assistant">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open translation assistant" Font-bind="mainButton22.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton23" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage23" Stretch="true" Enabled-bind="mainButton23.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Resample subtitles to maintain their current appearance at a different script resolution">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Resample subtitles to maintain their current appearance at a different script resolution" Font-bind="mainButton23.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton24" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage24" Stretch="true" Enabled-bind="mainButton24.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Post-process the subtitle timing to add lead-ins and lead-outs, snap timing to scene changes, etc.">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Post-process the subtitle timing to add lead-ins and lead-outs, snap timing to scene changes, etc." Font-bind="mainButton24.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton25" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage25" Stretch="true" Enabled-bind="mainButton25.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open the Kanji timer copier">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open the Kanji timer copier" Font-bind="mainButton25.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton26" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage26" Stretch="true" Enabled-bind="mainButton26.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Open spell checker">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Open spell checker" Font-bind="mainButton26.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton27" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage27" Stretch="true" Enabled-bind="mainButton27.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Configure Aegisub">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Configure Aegisub" Font-bind="mainButton27.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="mainButton28" Enabled="false" TooltipWidth="300">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                      <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4">
+                        <ImageFrame ref.Name="mainImage28" Stretch="true" Enabled-bind="mainButton28.VisuallyEnabled"/>
+                      </Bounds>
+                      <att.TooltipControl>
+                        <CustomControl Text="Cycle through tag hiding modes">
+                          <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                            <SolidLabel Text="Cycle through tag hiding modes" Font-bind="mainButton28.DisplayFont" Color="#000000" WrapLine="true" WrapLineHeightCalculation="true"/>
+                          </Bounds>
+                        </CustomControl>
+                      </att.TooltipControl>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:24">
+                    <MenuBarButton ref.Name="toolsButton" Text="Tools">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      <att.SubMenu-set>
+                        <MenuItemButton ref.Name="toolSaveAs" Text="Save As..."/>
+                        <MenuItemButton ref.Name="toolUndo" Text="Undo"/>
+                        <MenuItemButton ref.Name="toolRedo" Text="Redo"/>
+                        <MenuItemButton ref.Name="toolInsertBefore" Text="Insert before"/>
+                        <MenuItemButton ref.Name="toolInsertAfter" Text="Insert after"/>
+                        <MenuItemButton ref.Name="toolDelete" Text="Delete lines"/>
+                        <MenuItemButton ref.Name="toolDuplicate" Text="Duplicate selected lines"/>
+                        <MenuItemButton ref.Name="toolMoveUp" Text="Move selected lines up"/>
+                        <MenuItemButton ref.Name="toolMoveDown" Text="Move selected lines down"/>
+                        <MenuItemButton ref.Name="sortMenu0" Text="Sort all lines">
+                          <att.SubMenu-set>
+                            <MenuItemButton ref.Name="sort0Start" Text="Start time"/>
+                            <MenuItemButton ref.Name="sort0End" Text="End time"/>
+                            <MenuItemButton ref.Name="sort0Style" Text="Style"/>
+                            <MenuItemButton ref.Name="sort0Actor" Text="Actor"/>
+                            <MenuItemButton ref.Name="sort0Effect" Text="Effect"/>
+                            <MenuItemButton ref.Name="sort0Layer" Text="Layer"/>
+                          </att.SubMenu-set>
+                        </MenuItemButton>
+                        <MenuItemButton ref.Name="sortMenu1" Text="Sort selected blocks">
+                          <att.SubMenu-set>
+                            <MenuItemButton ref.Name="sort1Start" Text="Start time"/>
+                            <MenuItemButton ref.Name="sort1End" Text="End time"/>
+                            <MenuItemButton ref.Name="sort1Style" Text="Style"/>
+                            <MenuItemButton ref.Name="sort1Actor" Text="Actor"/>
+                            <MenuItemButton ref.Name="sort1Effect" Text="Effect"/>
+                            <MenuItemButton ref.Name="sort1Layer" Text="Layer"/>
+                          </att.SubMenu-set>
+                        </MenuItemButton>
+                        <MenuItemButton ref.Name="toolCopyLines" Text="Copy selected lines"/>
+                        <MenuItemButton ref.Name="toolCutLines" Text="Cut selected lines"/>
+                        <MenuItemButton ref.Name="toolPasteLines" Text="Paste lines"/>
+                        <MenuItemButton ref.Name="toolPasteOver" Text="Paste lines over..."/>
+                        <MenuItemButton ref.Name="toolCheckFonts" Text="Check fonts..."/>
+                      </att.SubMenu-set>
+                    </MenuBarButton>
+                  </FlowItem>
+                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:24" Visible-bind="cancelButton.Visible">
+                    <Button ref.Name="cancelButton" Text="Cancel load" Visible="false">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                    </Button>
+                  </FlowItem>
+                </Flow>
               </CustomControl>
             </Cell>
             <Cell Site="row:2 column:0">

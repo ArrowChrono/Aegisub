@@ -1159,7 +1159,7 @@ TEST(host_boundary_policy, shared_app_runtime_is_compiled_once_and_linked_by_bot
 								  "target_link_libraries(aegisub_app_runtime PUBLIC aegisub_core PRIVATE \"Boost::locale\")")
 					  .size());
 	EXPECT_EQ(1u, FindLiteralHits(cmake_lists,
-								  "target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_features luajit CLI11::CLI11)")
+								  "target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_bitmaps aegisub_features luajit CLI11::CLI11)")
 					  .size());
 	EXPECT_EQ(1u, FindLiteralHits(gacui_lists,
 								  "target_link_libraries(aegisub_gacui_host PUBLIC aegisub_app_runtime aegisub_gacui_runtime)")

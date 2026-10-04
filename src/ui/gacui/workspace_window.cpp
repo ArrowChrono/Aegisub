@@ -40,13 +40,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend)
 	: window(window), layout(new WorkspaceLayout), document(document), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
-	auto *menu_panel = layout->GetMenuMount();
 	video_content = new GuiCustomControl(theme::ThemeName::CustomControl);
 	video_content->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	layout->GetVideoMount()->AddChild(video_content);
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true);
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true);
-	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), EditorMounts{.grid = layout->GetGridMount(), .toolbar = layout->GetToolbarMount(), .status = layout->GetStatusMount()});
+	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), layout->GetEditorMounts());
 	// A double-clicked colour button samples the frame this pane is showing.
 	editor->SetVideoColorPick([this](VideoColorPickCallback done) { return video->BeginColorPick(std::move(done)); },
 							  [this] { video->CancelColorPick(); });
@@ -114,7 +113,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
 		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));
 	UpdateSubtitles();
-	media_commands = std::make_unique<WorkspaceMediaCommands>(window, *menu_panel, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
+	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
 	audio->SetCommandCallback([this](std::string_view name) { media_commands->Execute(std::string(name)); });
@@ -292,9 +291,13 @@ void WorkspaceWindow::SetVideoDetached(bool detached) {
 		window.GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
 	}
 	window.ForceCalculateSizeImmediately();
+	if (media_commands)
+		media_commands->RefreshState();
 }
 
 void WorkspaceWindow::RefreshMediaVisibility() {
+	if (media_commands)
+		media_commands->RefreshState();
 	if (marker_video_generation != video->Snapshot().source_generation)
 		RefreshAudioMarkers();
 	auto needs_view = [](auto const& state) {

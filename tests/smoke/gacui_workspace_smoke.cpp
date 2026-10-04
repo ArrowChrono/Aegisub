@@ -1,6 +1,7 @@
 #include "gacui_owned_io.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
+#include "ass_dialogue.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/editor_window.h"
@@ -641,9 +642,123 @@ class WorkspaceSmoke {
 		Pass("WorkspaceTooltipsWrapAndRefitToTheirText");
 	}
 
+	void NativeToolbarClick(GuiButton *button) {
+		window->ForceCalculateSizeImmediately();
+		auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+		Require(button->GetVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+				"Native toolbar input addressed a hidden or empty control");
+		io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+	}
+
+	void MainToolbarInventory() {
+		static constexpr std::array expected{
+			"subtitle/new",
+			"subtitle/open",
+			"subtitle/save",
+			"video/jump",
+			"video/zoom/in",
+			"video/zoom/out",
+			"video/jump/start",
+			"video/jump/end",
+			"time/snap/start_video",
+			"time/snap/end_video",
+			"subtitle/select/visible",
+			"time/snap/scene",
+			"time/frame/current",
+			"time/align",
+			"tool/style/manager",
+			"subtitle/properties",
+			"subtitle/attachment",
+			"tool/font_collector",
+			"am/meta",
+			"tool/assdraw",
+			"time/shift",
+			"tool/style/assistant",
+			"tool/translation_assistant",
+			"tool/resampleres",
+			"tool/time/postprocess",
+			"tool/time/kanji",
+			"subtitle/spellcheck",
+			"app/options",
+			"grid/tag/cycle_hiding"};
+		auto const& buttons = workspace->Editor().GetMainToolbarButtons();
+		Require(buttons.size() == expected.size(), "The main toolbar is missing wx command inventory");
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto const modified = document.IsModified();
+		auto const undo = document.CanUndo(), redo = document.CanRedo();
+		int disabled = 0;
+		std::ofstream inventory("main-toolbar-inventory.tsv");
+		inventory << "command\tenabled\thelp\n";
+		for (std::size_t index = 0; index < expected.size(); ++index) {
+			auto const& [command, button] = buttons[index];
+			Require(command == expected[index] && button->GetVisible() && button->GetText().Length() == 0 &&
+						button->GetTooltipControl() != nullptr,
+					"The main toolbar lost wx ordering, icon-only shape or hover help");
+			bool const implemented = index == 0 || index == 1 || index == 2 || index == 8 || index == 9;
+			if (!implemented) {
+				Require(!button->GetEnabled(), "An unimplemented wx toolbar command was presented as operational");
+				NativeToolbarClick(button);
+				++disabled;
+			}
+			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
+		}
+		Require(disabled == 24 && document.Revision() == revision && document.SelectedRows() == selected &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+				"Disabled toolbar input changed shared document, selection or history");
+		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
+		NativeToolbarClick(workspace->Editor().GetButton(EditorAction::New));
+		Require(document.HasDocument() && document.Path().empty() && !document.CanUndo() &&
+					workspace->Editor().GetButton(EditorAction::Save)->GetEnabled() &&
+					!workspace->Editor().GetButton(EditorAction::SnapStart)->GetEnabled() &&
+					!workspace->Editor().GetButton(EditorAction::SnapEnd)->GetEnabled(),
+				"The native New toolbar command did not publish document and video guard states");
+		Pass("WorkspaceWxMainToolbarInventoryAndDisabledNativeInput");
+	}
+
+	void MainToolbarSnapActions() {
+		auto const start = document.ActiveLine()->Start.GetMillisecond();
+		auto const end = document.ActiveLine()->End.GetMillisecond();
+		for (auto action : {EditorAction::SnapStart, EditorAction::SnapEnd}) {
+			auto *button = workspace->Editor().GetButton(action);
+			Require(button->GetEnabled(), "A loaded displayed frame did not enable its toolbar snap action");
+			auto accepted = workspace->Video().DebugAcceptedFrameCount();
+			workspace->Video().Seek(10);
+			WaitFrame(accepted, 10);
+			auto const revision = document.Revision();
+			NativeToolbarClick(button);
+			Require(document.Revision() > revision && document.IsModified() && document.CanUndo() &&
+						(action == EditorAction::SnapStart ? document.ActiveLine()->Start.GetMillisecond() == 380 : document.ActiveLine()->End.GetMillisecond() == 420),
+					"Native toolbar frame snapping did not commit the displayed 25 fps frame boundary");
+			Click(EditorAction::Undo);
+			Require(document.ActiveLine()->Start.GetMillisecond() == start && document.ActiveLine()->End.GetMillisecond() == end,
+					"Undo did not restore the toolbar snap timing");
+		}
+		auto accepted = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(accepted, 0);
+		Pass("WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming");
+	}
+
+	void MainToolbarSave() {
+		Require(document.IsModified(), "The native toolbar save scenario has no unsaved edit");
+		auto const revision = document.Revision();
+		auto const text = document.ActiveText();
+		NativeToolbarClick(workspace->Editor().GetButton(EditorAction::Save));
+		Require(!document.IsModified() && document.Revision() == revision + 1 && document.ActiveText() == text,
+				"Native toolbar Save did not publish the saved document checkpoint");
+		SubtitleDocument reloaded;
+		reloaded.Load("workspace.ass");
+		Require(reloaded.RowCount() == document.RowCount() && reloaded.ActiveText() == text,
+				"Native toolbar Save did not persist the shared edited document");
+		Pass("WorkspaceNativeMainToolbarSavePersistsEditedDocument");
+	}
+
 	void MinimumWindowStatus() {
+		std::ofstream geometry("main-toolbar-layout.tsv");
+		geometry << "client_width\tclient_height\tdpi\tcommand\tx1\ty1\tx2\ty2\n";
 		workspace->SetDisplayMode(true, true);
-		for (auto size : {Size(1280, 800), Size(1040, 740)}) {
+		for (auto size : {Size(1280, 800), Size(1040, 740), Size(1600, 1000)}) {
 			window->SetClientSize(size);
 			CheckDisplayGeometry(true, true);
 			Require(window->GetClientSize() == size, "The status bar increased the supported window minimum size");
@@ -652,6 +767,17 @@ class WorkspaceSmoke {
 			auto toolbar = layout->GetToolbarMount()->GetBoundsComposition()->GetGlobalBounds();
 			Require(!workspace->Editor().GetButton(EditorAction::CancelLoad)->GetVisible() && tools.y1 == open.y1 && tools.x2 <= toolbar.x2,
 					"Idle toolbar commands overflowed into an isolated second row at the supported minimum width");
+			vl::vint right = toolbar.x1;
+			for (auto const& [command, button] : workspace->Editor().GetMainToolbarButtons()) {
+				auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+				Require(bounds.y1 == open.y1 && bounds.x1 >= right && bounds.x2 <= toolbar.x2 && bounds.Width() == 24,
+						"A wx main toolbar icon wrapped, overlapped or escaped its supported viewport: " + command);
+				right = bounds.x2;
+				geometry << size.x << '\t' << size.y << '\t'
+						 << GetDpiForWindow(windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle()) << '\t'
+						 << command << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+			}
+			aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-" + std::to_string(size.x) + "x" + std::to_string(size.y) + ".bmp");
 			auto bar = layout->GetStatusMount()->GetBoundsComposition()->GetGlobalBounds();
 			auto activity = workspace->Editor().GetStatusLabel()->GetBoundsComposition()->GetGlobalBounds();
 			auto summary = workspace->Editor().GetSummaryLabel()->GetBoundsComposition()->GetGlobalBounds();
@@ -662,6 +788,7 @@ class WorkspaceSmoke {
 		window->SetClientSize(Size(1100, 1040));
 		workspace->SetDisplayMode(false, false);
 		CheckDisplayGeometry(false, false);
+		Require(static_cast<bool>(geometry), "Could not write main toolbar layout evidence");
 		Pass("WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes");
 	}
 
@@ -745,7 +872,13 @@ class WorkspaceSmoke {
 
 	void OpenCombinedDocuments() {
 		dialogs->open_path = "workspace.ass";
-		Click(EditorAction::Open);
+		NativeToolbarClick(workspace->Editor().GetButton(EditorAction::Open));
+		Require(loader.IsLoading() && workspace->Editor().GetButton(EditorAction::CancelLoad)->GetVisible() &&
+					!workspace->Editor().GetButton(EditorAction::New)->GetEnabled() &&
+					!workspace->Editor().GetButton(EditorAction::Save)->GetEnabled() &&
+					!workspace->Editor().GetButton(EditorAction::SnapStart)->GetEnabled() &&
+					!workspace->Editor().GetButton(EditorAction::SnapEnd)->GetEnabled(),
+				"Native Open did not publish the loading toolbar guards and cancel action");
 		queue.Until([&] { return !loader.IsLoading(); });
 		Require(document.RowCount() == 2 && document.ActiveRow() == 0 && document.ActiveText() == InitialText && FromGac(workspace->Editor().GetTextEditor()->GetText()) == InitialText,
 				"The combined editor did not load the complete subtitle document");
@@ -1150,7 +1283,9 @@ class WorkspaceSmoke {
 				CompiledWorkspaceLayout();
 				IndependentNativeSplitters();
 				MinimumWindowStatus();
+				MainToolbarInventory();
 				OpenCombinedDocuments();
+				MainToolbarSnapActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();
 				AudioMountEvent();
@@ -1158,6 +1293,7 @@ class WorkspaceSmoke {
 				RejectQueuedOldOverlay();
 				ClearRestoreAndReopenOverlay();
 				LiveEditHistory();
+				MainToolbarSave();
 				ActiveLineSeeking();
 				FailedAndCancelledLoad();
 				PendingShutdown();

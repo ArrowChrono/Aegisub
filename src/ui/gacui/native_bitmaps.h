@@ -12,6 +12,8 @@ struct NativeBitmapFrames {
 	std::size_t length[5];
 };
 
+void SetBitmapImage(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames, vl::vint logical_width);
+
 // Replace a themed control's text with a resource pack bitmap that fills it,
 // inset by the given number of pixels on every side. The control keeps the
 // size it was given: the bitmap is stretched into the remaining box, and its

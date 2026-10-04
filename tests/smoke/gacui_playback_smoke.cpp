@@ -1086,7 +1086,7 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 	std::vector<std::pair<Rect, std::string>> rectangles;
 	for (auto *control : controls) {
 		// A collapsed media mount hides descendants without changing each control's flag.
-		if (!control->GetBoundsComposition()->GetEventuallyVisible()) {
+		if (control->GetRelatedControlHost() != window.get() || !control->GetBoundsComposition()->GetEventuallyVisible()) {
 			continue;
 		}
 		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();

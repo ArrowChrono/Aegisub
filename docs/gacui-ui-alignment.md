@@ -8,9 +8,11 @@ private-desktop review around them. It does not add optional application tools.
 
 The sections below mix method (the isolation contract, the operation inventory,
 Reproduce) with the work log in the order the work was done, so the last section is
-the current edge. Everything claimed in it is committed; nothing in the
-edit box is half-finished in the tree. See **Reproduce** for how to build and run
-the suites, and read the closing note there about what a green suite does not prove.
+the current edge. Earlier sections describe the preceding increments; the closing
+sections distinguish source migration, independent and integrated validation, and
+the remaining visual/interaction acceptance limits. See **Reproduce** for how
+to build and run the suites, and read the closing note there about what a green
+suite does not prove.
 
 Aligned and paired against wx so far: the edit box's whole middle band (metadata
 fields, the four style toggles, font face and size, the four colours, the
@@ -21,20 +23,26 @@ picking a colour out of the displayed video frame from a double-clicked colour
 button, that pick's hover magnifier, and hover help that wraps and re-fits to its
 text.
 
-What is still open, in the order to take it:
+Remaining work: command coverage, XML ownership and acceptance limits:
 
-1. **Main toolbar inventory.** wx's `main` bar (`src/libresrc/default_toolbar.json`)
-   names 29 commands and 24 of them have no host implementation to bind to; the
-   host's bar under the menu is its own chosen set rather than wx's. The `audio`
-   (20 names, 5 unbound) and `video` (5, 2) bars stand in the same relation. Icons
-   follow this inventory, not the other way round. The `visual_tools` toolbar is not
-   part of this work, since the Skia visual tools are a removal candidate.
-2. **Menu bar shape and coverage.** wx orders File, Edit, Subtitle, Timing, Video,
-   Audio, Automation, View, Help. The host has File, Edit, Subtitle, Timing, Audio,
-   Video, View: Video and Audio are swapped, and Automation (a `special` menu built
-   from the loaded scripts) and Help are absent. Of the 89 commands named under
-   `main`, once the 12 dynamic `grid/sort/*` entries are set aside, 64 appear nowhere
-   in `src/ui/gacui` and so have no implementation to attach to:
+1. **Main toolbar command coverage.** The XML view now declares wx's 29-command
+   `main` bar in its original order with its eight separators and resource-pack
+   icons. New/Open/Save and the two frame-snap operations bind to the existing
+   editor commands; the other 24 operations remain disabled until their host
+   implementations exist. The `audio` and `video` bars still use their preceding
+   host inventories. The `visual_tools` toolbar is not part of this work, since
+   the Skia visual tools are a removal candidate. The closing section records
+   what has and has not been validated for this source increment.
+2. **Menu command coverage and XML ownership.** The XML now orders the nine
+   top-level menus as File, Edit, Subtitle, Timing, Video, Audio, Automation,
+   View, Help. Automation stays disabled without a script host; Help's eight
+   operations are visible but disabled. File/Edit/Subtitle/Timing leaves, Tools
+   and Help are now XML-owned. Audio/Video/View leaves are also XML-owned;
+   the media/edit-pane controls still have imperative C++ view construction and should migrate
+   incrementally without changing their command behavior.
+   The table below is the **pre-XML-toolbar implementation inventory**, not a
+   current source-grep count. A toolbar name or disabled item is not a host
+   implementation:
 
    | Menu | Unbound commands |
    | --- | --- |
@@ -47,9 +55,11 @@ What is still open, in the order to take it:
    | View (6) | app/language, app/options, grid/tags/show, grid/tags/simplify, grid/tags/hide, app/toggle/toolbar |
    | Help (8) | help/contents, help/changelog, help/website, help/forums, help/bugs, app/updates, app/about, app/log |
 
-   The counts are reproducible by reading `src/libresrc/default_menu.json` and
-   grepping each name under `src/ui/gacui`; "referenced" there is only a proxy for
-   implemented, since a name can appear without any menu item.
+   The original counts came from `src/libresrc/default_menu.json` and command-name
+   searches under `src/ui/gacui`. After the XML conversion, that search is no
+   longer an implementation oracle: disabled toolbar entries deliberately carry
+   their command names. Use the actual command binding/state and the fresh
+   `main-toolbar-inventory.tsv` artifact instead.
 3. **Spin arrows, still undecided.** The measurement that makes it a trade rather
    than a cosmetic choice is in the edit-box gap section below.
 4. **Whole-workspace proportion review** at 120 DPI, and coverage beyond the single
@@ -572,3 +582,399 @@ width and its own text height, and captures them beside the edit box's other scr
 
 What the edit box still owes wx is the toolbar inventory that would carry the pick's icon into
 the command bar.
+
+
+## XML-owned main toolbar and menu shape (2026-10-04)
+
+This increment moves the main-toolbar view out of `EditorWindow` and into the
+self-contained `resources/workspace.xml`. XML owns the 29 buttons, their order,
+eight separators, 24-DIP bounds, 16-DIP image areas, wrapping tooltip content and
+the compact trailing Tools menu. It also owns Tools' existing host-extension
+leaves and sort groups, the nine top-level menus, and Help's eight disabled leaves.
+The extra Save As/Undo/Redo/Insert/Delete controls are actual Tools menu items,
+not enabled-but-hidden focus stops left behind in the editor pane.
+
+C++ supplies static references to the generated view, resource-pack image data,
+command actions and enabled/checked state. `ImageFrame`'s stretch and visually
+enabled binding are declared in XML rather than being built as a second visual
+tree by C++. The Lite host keeps its existing compile-time bridge; this is not a
+new reflective binding framework, nor a claim that every existing host control
+already follows MVVM. In particular, most main-menu leaves and the edit/audio/
+video panes still need the same view-ownership treatment in future increments.
+
+The menu adapter no longer constructs top-level menus or a special menu-button
+subclass. State is projected when editor/media/playback/options change, before
+Alt access-key collection, rather than only when a popup is about to open. The
+execution dispatcher retains its own guard, so a stale enabled leaf still cannot
+operate a closed media source. The E2E scenario keeps that stale-view test by
+explicitly perturbing the leaf after verifying its immediate disabled state.
+
+The original main-toolbar choice was introduced by `e15066a5f6`; `feb9b3ae5a`
+fixed its text-width wrapping but not the inventory. The Audio-before-Video menu
+order originates in `bd8fb264ce` and was retained when `aa0cc5f183` added the
+leading editor menus. The fix separates view definition from command coverage:
+drawing the wx icon does not pretend that the missing operation exists.
+
+### Verification scope for this increment
+
+The shared vcpkg installation is being rebuilt by another task. Do not modify
+its settings or run old host executables as evidence for these changes. The
+independent XML preview uses freshly generated classes, the prebuilt pure-vendor
+GacUI runtime and the real bitmap resource pack on an owned private desktop;
+it does not link the Aegisub document/media adapters. Consequently its screenshots
+can establish view composition, icon rendering and containment only, not host
+command execution, live media behavior or full workspace parity.
+
+The integrated scenarios have been extended, but their execution remains pending
+until the dependencies are available:
+
+- `gacui_workspace_smoke`: native input across all disabled toolbar operations,
+  native New/Open/Save and both frame snaps, existing document/media/undo oracles,
+  and 1040/1280/1600-DIP toolbar containment. It writes a command/help/state TSV.
+- `gacui_media_commands_smoke`: nine-menu order/access keys, native Help popup and
+  disabled leaves, unavailable Automation input, immediate closed-source state,
+  stale-leaf execution guards and existing Alt/focus/playback paths.
+- `gacui_media_workflow_smoke`: existing real-media multilingual 24-row UI-1
+  workflow and final full-workspace captures; this is the integrated visual gate.
+- The directly related editor/timing/hotkey/paste-over suites and full C++ runner
+  are also pending; resource compilation is not a substitute for these runs.
+
+Rebuild the affected targets in their existing RelWithDebInfo build trees, then
+run the suites from **Reproduce** plus `gacui_media_commands_smoke` and
+`gacui_paste_over_smoke`. Retain fresh failed runs as well as final screenshots.
+Do not close UI-1, the 24 unimplemented toolbar operations, other DPI acceptance,
+physical presentation, native clipboard or IME on the strength of an XML preview.
+
+
+Independent view validation for the source XML completed successfully:
+
+- Fresh GacGen output and a newly compiled preview executable (RelWithDebInfo,
+  x64, pure-vendor GacUI runtime plus the actual bitmap pack), not an older host.
+- Actual DPI: **120**. Preview logical window sizes: **1040x900, 1280x900,
+  1600x900**; device captures: 1300x1125, 1600x1125, 2000x1125. These are not
+  the integrated host's 1040x740/1280x800/1600x1000 acceptance sizes.
+- Final artifacts: `build-gacui/artifacts/xml-main-toolbar-preview/run-20261004-final`.
+  The three width BMPs, recursive control TSVs, explicit 29-icon geometry TSVs,
+  result, XML input snapshot/hash and compilation logs are retained there.
+  XML SHA256: `B6DDDD14CF7F9E2EF1F7827A7A30D9B2A7240B98AEBCA337ED091B9F316F912C`.
+- The main agent reviewed the 1040 and 1600 original captures against the retained
+  wx toolbar reference. All 29 icons, their separators, nine-menu order and the
+  trailing Tools menu are visible. Geometry checks independently confirm each
+  image decoded, positive button widths, no overlap and viewport containment.
+- The private desktop was never switched to the input desktop; capture observed
+  the owned Direct2D target before Present. No global mouse/keyboard or clipboard
+  input was used. Generation and compilation each have a 120-second limit and
+  the render process has a 45-second total limit.
+- Reproduce from the repository root with
+  `& build-gacui/artifacts/xml-main-toolbar-preview/build.ps1 -RunName run-new-unique-name`;
+  the build-local README documents its dependencies and deliberately narrow scope.
+
+`git diff --check` passed. The initial tidy attempt failed while the shared
+installation lacked Boost headers; that diagnostic is retained. After the headers
+became available, all five changed production `.cpp` files completed usable
+`clang-tidy` analysis against `build-tidy` with the fresh generated XML headers.
+No own-source modernize/performance diagnostics were emitted; pre-existing header
+and readability warnings remain. Logs are under `build-tidy/main-toolbar-tidy`.
+
+The formal RelWithDebInfo build of `AegisubGac` and the directly related smoke
+targets was attempted again, but CMake regeneration failed because the actively
+rebuilt shared installation still lacked the pugixml package configuration.
+The failure is retained in `build-gacui/main-toolbar-build.log`. Full host build,
+E2E and the complete C++ test runner remain **unverified**, not passed.
+
+On 2026-10-04 the user explicitly authorized a source-checkpoint commit before
+those integration gates, temporarily excepting the usual pre-commit build/test
+requirement. This checkpoint must not be treated as an integration sign-off.
+Before committing, the native Save assertion was corrected to the model's saved
+revision transition, and the existing real-media and Skia-audio Undo/Redo input
+paths were adapted to click the actual Tools popup on its owned desktop rather
+than obsolete main-window coordinates. Their behavioral assertions are unchanged.
+
+### Next increment
+
+First finish the deferred integration gate: rebuild the affected host targets,
+run workspace/media-commands/media-workflow/editor/timing/hotkey/paste-over and
+Skia-audio-window scenarios on private desktops, inspect new full-workspace media
+captures, and run the full C++ suite. Keep failed runs and fix this checkpoint's
+regressions before extending the UI.
+
+Then migrate the remaining main-menu leaf trees into XML. Bind the same command
+registry and state projections instead of changing behavior while moving views.
+After that, apply the same separation to the edit/audio/video panes one coherent
+pane at a time. The 24 disabled toolbar operations are a separate capability
+backlog; displaying their icons does not require implementing them all at once.
+
+
+## Restored-dependency integration validation (2026-10-04)
+
+The source checkpoint's deferred integration gate has now been exercised with
+fresh RelWithDebInfo/x64 executables. `AegisubGac` and the eight directly related
+smoke targets built successfully in `build-gacui`; the full `gtest-run` was rebuilt
+in the existing `build-dir` without changing either build tree's configuration.
+
+The first run exposed three checkpoint integration defects, now corrected:
+
+- The XML flow inherited GacUI's `FromBottom` baseline. A 24-DIP icon button and
+  the theme's 26-DIP Tools button therefore had different top edges despite
+  occupying one row. All main-toolbar flow items now explicitly use `FromTop`
+  with zero distance; icon sizes and containment assertions are unchanged.
+- Paste Over's old menu test assumed ten Tools items and a fixed ninth ordinal.
+  The expanded XML menu invalidated that layout assumption. The scenario now
+  opens Tools and selects Paste Over with owned native input, verifies unique
+  command identity, enabled state and actual popup ownership, and retains its
+  original field/history/media/guard assertions.
+- The supervisor's expected assertion list placed the three added toolbar
+  operations ahead of their actual scenario stages. It now matches the exact
+  stage order; the worker's full assertion list and strict supervisor check stay
+  intact. Failed private-desktop runs are retained under the normal artifacts.
+
+The complete C++ run also exposed a pre-existing expectation missed by
+`11646b3edb`: wx's shared-runtime link declaration gained `aegisub_bitmaps`, but
+`host_boundary_policy.shared_app_runtime_is_compiled_once_and_linked_by_both_hosts`
+still expected the old declaration. Its exact dependency expectation now includes
+that library; the boundary assertion is not removed or made permissive.
+
+Validation of this restored source state:
+
+- All eight relevant suites passed: workspace, media-commands, media-workflow,
+  editor, timing, hotkey, paste-over and Skia-audio-window. Seven suites passed
+  together in `build-gacui/main-toolbar-e2e-alignment.log`; workspace's successful
+  strict-supervisor rerun is `build-gacui/main-toolbar-workspace-accepted.log`.
+- Full C++ runner: **2825 cases, 2789 passed, 36 conditional skips, zero failures
+  and errors**, with a 180-second total bound on a private desktop. Accepted XML
+  and supervisor metadata are copied to
+  `build-dir/artifacts/xml-toolbar-validation/accepted-full-results.xml` and
+  `accepted-supervisor.json`. The first failed runner's observed summary is also
+  retained there; its original XML filename was unfortunately reused, so that
+  summary must not be described as an original full failed XML artifact.
+- Real-media capture:
+  `build-gacui/artifacts/gacui-media-workflow-df68cf2928bb427cac1de94c590233fb`.
+  The main agent reviewed the actual 1040x740 and 1600x1000 BMPs: the toolbar and
+  menu shell remain in one row, and decoded video with multilingual overlays,
+  audio waveform, metadata/body editors, selection and status are visible.
+- The compiled XML snapshot for this acceptance stage is preserved at
+  `build-gacui/artifacts/xml-toolbar-integration-accepted/Resource.xml`, SHA256
+  `150B686BF0E98DD3B16AA3FFEA97079FF6A4C1064489F10472E21752EA1317DF`.
+  Later menu migration invalidates that snapshot as evidence for its own view.
+
+One visual observation remains open rather than being concealed by passing tests:
+the large-window grid capture realizes only about five rows despite the 24-row
+fixture and generous pane height. Source inspection shows virtualized row
+arrangement and immediate resize/capture, but does not yet distinguish a capture
+settling defect from a live viewport defect. That needs measured view bounds and
+realized-row data before a grid fix; these results do not sign off the entire
+workspace proportions, all rows, other DPI, clipboard or IME behavior.
+
+
+## XML-owned File/Edit/Subtitle/Timing leaves (2026-10-04)
+
+The next view-ownership increment is complete: XML now declares the four menus'
+31 bound command leaves, 22 unimplemented/disabled leaves, both Subtitle sort
+submenus and their 12 leaves, separators, labels, access keys and shortcut hints.
+The order and implemented command inventory are preserved; this does not add
+styles, find/replace, scene snapping or the other unavailable tools.
+
+`WorkspaceMenuView` contains only borrowed generated control references.
+`WorkspaceLayout::GetMenuView` maps stable generated `ref.Name` fields to command
+identities. The adapter's `BindItem` registers behavior and state on those controls;
+it no longer locates editor leaves by ordinal or display text. The pre-existing
+Audio/Video/View construction uses the same registry binding but remains a future
+XML migration. Guard/state subscriptions and menu shutdown ordering are retained.
+
+The extended private-desktop media-commands scenario uses a three-row multilingual
+fixture with comments, actors, layers, margins, effects and distinct timings. It
+opens and saves through actual File popups; verifies Undo/Redo; enters both sort
+submenus; uses native grid selection for the selected block; inserts, duplicates
+and deletes; reverses those changes; snaps both time boundaries to the displayed
+25 fps frame; saves as another file and compares all reloaded dialogue metadata.
+It also executes XML access keys `Alt-E`, then `U`/`R`, checking restoration of all
+original rows and the exact saved checkpoint, not only popup opening.
+
+Two new-scenario defects were corrected without relaxing business guards: dynamic
+Undo/Redo/Move-up disablement was initially mixed into the 22 unimplemented-leaf
+count, and direct document selection bypassed the grid-to-editor state refresh.
+The scenario now classifies by registered control identity, retains native clicks
+on all disabled entries, and establishes selection using native Home/Shift-Down
+input. Earlier failures remain in separate artifact directories.
+
+Final-source evidence:
+
+- Build: `build-gacui/editor-menu-xml-build.log` plus the incremental media-command
+  builds, RelWithDebInfo/x64. All affected application/smoke targets built.
+- Eight relevant suites passed together in
+  `build-gacui/editor-menu-final-e2e.log` (33.39 seconds). The additional final Alt
+  access-key phase passed in `build-gacui/editor-menu-alt-e2e.log`.
+- Full C++ runner rebuilt and rerun: **2825 cases, 2789 passed, 36 conditional
+  skips, zero failures/errors**, within the private-desktop 180-second bound.
+  Fresh files: `build-dir/tests-runtime/editor-menu-full-results.xml`,
+  `build-dir/editor-menu-full-desktop.json`, `build-dir/editor-menu-full-gtest.log`.
+- Final menu artifacts:
+  `build-gacui/artifacts/gacui-media-commands-b5921ed7dbff44bfa4796044fb04774f`.
+  File/Edit/Subtitle/sort/Timing and Alt-Edit BMPs are owned-popup Direct2D captures
+  before Present. The TSV records the actual command binding, enabled state,
+  labels, access keys, shortcuts and bounds. State and saved ASS files are kept.
+- The main agent inspected File, Subtitle, sort and Timing originals: item text,
+  disabled states, submenu arrows and shortcut columns are visible and contained.
+  `editor-menus-review.png` is a montage of original captures, not a mockup.
+- Fresh real-media workspace artifacts:
+  `build-gacui/artifacts/gacui-media-workflow-5b5526d1f7df433f88c0010edd7ac479`.
+  The new 1040x740 composition was reviewed; the previously noted large-grid
+  realization/capture question remains open.
+- Compiled XML SHA256:
+  `D7C29FACD55BE5A2CB919A549CFCF50439AC0B7CD8EC3BD6C44A66F1496EA129`.
+- Changed C++ sources and the corrected scenarios received usable clang-tidy
+  analysis against the separate `build-tidy` database with fresh generated XML
+  headers. The boundary-policy analysis disables its unavailable PCH (`/Y-`);
+  its earlier compiler diagnostic is retained. There are no new modernize/
+  performance diagnostics on changed code; existing warnings are not suppressed
+  by changing the project's analysis policy.
+
+### Paired wx AV reference remains a separate gate
+
+A newly rebuilt wx executable was attempted once with the fresh real-media input,
+staged decoder runtime and the original full-AV capture procedure. It still failed
+its 65-second readiness deadline. Artifacts:
+`build-gacui/artifacts/xml-menu-wx-reference/ui1-wx-reference-a89104db7e834de0bc88e3f455bacc49`.
+The main agent inspected its retained startup bitmap: subtitle controls and grid
+were rendered, but the video area was empty and the full-AV readiness file was
+absent. This is a failed full-AV run, not an accepted paired capture and not a
+reason to substitute a subtitles-only run. No input desktop switch or global
+input was used in any of these validation processes.
+
+Next: measure the large-grid view/realized-row behavior so captures do not conceal
+an unaccepted viewport issue; migrate Audio/Video/View leaves using the same static
+view bridge, then the editor/media panes in coherent increments. Full wx AV pairing,
+other DPI, physical presentation, native clipboard, IME, spin arrows and missing
+command implementations remain explicitly open.
+
+
+## Grid capture settling: measured root cause (2026-10-04)
+
+The large-window row gap was a capture-sequencing defect, not a live grid that
+hard-coded five rows. The UI-1 resize/capture loop and pre-Present observer were
+introduced by `feb9b3ae5a`. They forced the composition tree but never dispatched
+GacUI's queued `GuiScrollView::CalculateView` callbacks. The underlying grid
+`UpdateView` implementation originates in `4d97e00c31` and remains unchanged.
+
+The normal diagnostic run and a separate read-only CDB launch on a private desktop
+produced the same measurements. At 1600x1000, the container/view height already
+was **366 logical pixels**, but the capture still had **4 realized rows** and
+scroll page **106**. After the queued calculation/arrangement callbacks ran, it
+had **14 realized rows** and scroll page **366**. CDB verified the x64 Rect layout
+and traced `SubtitleGrid::UpdateView` through `GuiScrollView::CallUpdateView` from
+its deferred CalculateView callback; no target data or registers were changed.
+Debugger timing effects are explicitly not treated as normal performance evidence.
+
+Reproducible diagnosis artifacts:
+
+- Normal run:
+  `build-gacui/artifacts/grid-probe-normal/gacui-media-workflow-637299227c0d4186b09abe688329a43d`.
+- CDB trace and matching measurements:
+  `build-gacui/artifacts/grid-cdb-probe/run-35a2a22dff204b9ca0df8c0f7fc4ab3d`.
+  The build-local `run-probe.ps1` uses the existing private-desktop owner with a
+  120-second debugger/tree limit, no global input and no desktop switch. Matching
+  EXE/PDB files and hashes are retained in the probe's `baseline-bin` directory.
+
+The capture helper now uses the existing owned-window FIFO dispatch barrier,
+extracted from native key IO without changing its 32-dispatch/5-second bound,
+exception propagation or desktop check. Capture commits layout and queued/nested
+arrangement callbacks before installing the observer and reading the rendered
+composition. This is a deterministic UI-dispatch protocol, not a retry-until-pass
+loop, and it does not inflate caches or change the production grid renderer.
+
+UI-1 writes `ui1-grid.tsv` before/after capture, records final region geometry,
+and verifies that realized rows are contiguous and exactly cover the measured
+viewport at the observed row height (clamped to the document's row count). It
+also checks scroll page against the current view size and retains the existing
+exact document/selection/history oracles.
+
+The first fixed capture run passed media-workflow, workspace, media-commands and
+virtual-grid suites (`build-gacui/grid-capture-fix-e2e.log`). Its actual 1600x1000
+BMP was reviewed and shows rows 1 through 14 filling the pane, with no former
+large blank band:
+`build-gacui/artifacts/gacui-media-workflow-e566bb90bcdf4d61bd2a5c41fb251c43`.
+The observed grid/capture question is now explained and this resize scenario is
+accepted at 120 DPI. Other DPI and broader workspace proportion parity remain
+separate acceptance work; later menu-source changes require fresh regression runs.
+
+## XML media menus and visible checked state (2026-10-04)
+
+Audio, Video and View now declare their 57 leaves (44/8/5 respectively) and
+Audio's Audition, Timing and Options groups in `workspace.xml`. The generated
+workspace view supplies static command references; the C++ registry keeps the
+existing execute, guard, repeat and checked behavior without constructing menu
+controls. Detach remains last in View. A host without a detach callback leaves
+that XML command disabled. Media/editor panes remain the next XML migration;
+this increment does not introduce a generic MVVM framework or implement the
+remaining disabled commands.
+
+The native menu scenario exposed an immediate checked-state notification gap:
+`SetVideoDetached` now refreshes command state after the successful transfer and
+layout, so detach/dock is reflected before reopening the menu. The original
+detach implementation was introduced by `6395d7cdf5`. Playback's main-client
+layout oracle now excludes controls owned by menu popup hosts; those were
+incorrectly measured against the main client at popup-local (0,0). Actual
+main-window bounds and overlap checks are retained.
+
+Visual review separately found that DarkSkin does not render Selected as a
+checkmark: logical checked assertions passed while Options/View screenshots had
+no visible indicator. Thirteen declared checked leaves now own XML SolidLabel
+marks in the existing left icon slot: seven toggles use a tick and six mutually
+exclusive modes use a dot. Visibility binds to the actual button Selected,
+font to DisplayFont and colour to VisuallyEnabled. No vendor theme, C++ graphics
+construction or duplicate selected-state store was added. Static generated
+mark references let E2E inspect actual composition visibility, glyph, font,
+colour and slot bounds before/after native actions.
+
+Validation for the final source, RelWithDebInfo/x64:
+
+- Independent GacGen succeeded:
+  `build-gacui/artifacts/menu-mark-xml/gacui-generated/AegisubWorkspace`.
+- Twelve affected smoke targets rebuilt successfully:
+  `build-gacui/menu-mark-fixed-build.log`. The initial marker-test build failure
+  (a same-named RGBA helper hiding the GacUI Color type) is retained in
+  `build-gacui/menu-mark-final-build.log`; the type is now explicitly qualified.
+- Media-commands first passed independently, then all twelve E2E suites passed
+  in 59.35 seconds: `build-gacui/menu-mark-first-e2e.log` and
+  `build-gacui/menu-mark-final-e2e.log`. Suites: workspace, media-commands,
+  media-workflow, editor, timing, hotkey, paste-over, Skia audio-window, grid,
+  audio, playback and waveform. Processes used private desktops, bounded
+  supervisors and owned-window input, with no input-desktop switch or global
+  mouse/keyboard input.
+- Full C++ tests passed: 2825 cases, 2789 passed, 36 conditional skips, zero
+  failures/errors. Fresh XML and isolated-desktop metadata:
+  `build-dir/tests-runtime/menu-mark-final-results.xml` and
+  `build-dir/menu-mark-final-desktop.json`; console log:
+  `build-dir/menu-mark-final-gtest.log` (180-second total bound).
+- Updated layout and media-menu test clang-tidy runs exited successfully:
+  `build-tidy/main-toolbar-tidy/menu-mark-workspace_layout.log` and
+  `menu-mark-gacui_media_commands_smoke.log`. No new modernize/performance
+  warning occurs in the changed implementation; existing header warnings remain.
+  Earlier affected-file tidy logs are retained alongside them.
+
+The final media artifact is
+`build-gacui/artifacts/gacui-media-commands-005c785967fe44a9a2f2cb8e27d9382b`.
+It records all 57 leaves and mark geometry in `media-menu-layout.tsv` and native
+state transitions in `media-menu-state.tsv`. It includes actual Audio, Options,
+Video and View popup BMPs plus detached/docked workspace captures. Native input
+toggles and restores five options, exercises all four mutually exclusive View
+modes, detaches/docks the existing video control and retains exact
+selection/document/history, transport, source generation and frame-3 oracles.
+The main agent inspected final Options and View original captures: ticks and
+the full-mode dot are visible, aligned in the left slot and do not cover labels;
+the Audio popup also visibly distinguishes Spectrum from Waveform and shows the
+spectrum toggle tick. Logical state checks are not used as pixel evidence.
+
+Fresh real-media resize artifact:
+`build-gacui/artifacts/gacui-media-workflow-e1454959d900453e9e23c4af5642c51a`.
+The main agent inspected `ui1-1600x1000.bmp`: rows 1-14 fill the grid pane.
+`ui1-grid.tsv` again records 366-pixel view/scroll page and 14 contiguous realized
+rows after capture synchronization. Smaller 1280x800 and 1040x740 sizes retain
+their measured viewport coverage assertions.
+
+This accepts this XML/menu/resize increment at the current 120-DPI configuration,
+not full wx parity. Full wx AV pairing remains failed at its readiness deadline
+as recorded above; other DPI, physical presentation, IME/native clipboard,
+spin arrows, workspace proportions and missing command implementations remain
+open. Next: migrate coherent editor/media pane declarations while retaining
+these host behavior and visual artifacts.

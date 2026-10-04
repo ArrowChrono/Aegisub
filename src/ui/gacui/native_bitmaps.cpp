@@ -46,6 +46,11 @@ vl::Ptr<INativeImage> DecodeFrame(NativeBitmapFrames const& frames, int device_w
 
 }
 
+void SetBitmapImage(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames, vl::vint logical_width) {
+	auto const device_width = std::max<vl::vint>(1, static_cast<vl::vint>(logical_width * static_cast<double>(::GetDpiForSystem()) / 96.0));
+	image.SetImage(DecodeFrame(frames, device_width));
+}
+
 void SetControlBitmap(GuiControl& control, NativeBitmapFrames const& frames, vl::vint inset) {
 	// GacUI measures compositions in 96-dpi units and lets the render target
 	// scale them, so the frame that lands on whole device pixels is the one

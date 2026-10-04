@@ -211,6 +211,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 ButtonSpec{.action = EditorAction::InsertBefore, .text = L"Insert before", .x = 430, .width = 110},
 			 ButtonSpec{.action = EditorAction::InsertAfter, .text = L"Insert after", .x = 548, .width = 110},
 			 ButtonSpec{.action = EditorAction::Delete, .text = L"Delete lines", .x = 666, .width = 124}}) {
+		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(spec.action))) {
+			buttons.at(static_cast<std::size_t>(spec.action)) = mounted;
+			continue;
+		}
 		auto button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
@@ -226,28 +230,39 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
 			button->SetVisible(false);
 	}
-	rows_menu = new GuiToolstripButton(theme::ThemeName::MenuBarButton);
-	rows_menu->SetText(L"Tools");
-	rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
-	this->container.AddChild(rows_menu);
+	rows_menu = dynamic_cast<GuiToolstripButton *>(mounts.buttons.at(static_cast<std::size_t>(EditorAction::Rows)));
+	if (!rows_menu) {
+		rows_menu = new GuiToolstripButton(theme::ThemeName::MenuBarButton);
+		rows_menu->SetText(L"Tools");
+		rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
+		this->container.AddChild(rows_menu);
+		rows_menu->CreateToolstripSubMenu({});
+	}
 	buttons.at(static_cast<std::size_t>(EditorAction::Rows)) = rows_menu;
-	rows_menu->CreateToolstripSubMenu({});
+
 	auto *row_items = rows_menu->GetToolstripSubMenu();
 	for (auto const& [action, label] : std::array{
 			 std::pair{EditorAction::Duplicate, L"Duplicate selected lines"},
 			 std::pair{EditorAction::MoveUp, L"Move selected lines up"},
 			 std::pair{EditorAction::MoveDown, L"Move selected lines down"}}) {
+		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(action))) {
+			buttons.at(static_cast<std::size_t>(action)) = mounted;
+			continue;
+		}
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(label);
 		row_items->GetToolstripItems().Add(item);
 		buttons.at(static_cast<std::size_t>(action)) = item;
 	}
 	for (bool selected_only : {false, true}) {
-		auto *sort_menu = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
-		sort_menu->SetText(selected_only ? L"Sort selected blocks" : L"Sort all lines");
-		row_items->GetToolstripItems().Add(sort_menu);
+		auto *sort_menu = mounts.sort_menus.at(selected_only ? 1 : 0);
+		if (!sort_menu) {
+			sort_menu = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+			sort_menu->SetText(selected_only ? L"Sort selected blocks" : L"Sort all lines");
+			row_items->GetToolstripItems().Add(sort_menu);
+			sort_menu->CreateToolstripSubMenu({});
+		}
 		sort_menus.at(selected_only ? 1 : 0) = sort_menu;
-		sort_menu->CreateToolstripSubMenu({});
 		for (auto const& [key, label] : std::array{
 				 std::pair{SubtitleSortKey::Start, L"Start time"},
 				 std::pair{SubtitleSortKey::End, L"End time"},
@@ -255,9 +270,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 				 std::pair{SubtitleSortKey::Actor, L"Actor"},
 				 std::pair{SubtitleSortKey::Effect, L"Effect"},
 				 std::pair{SubtitleSortKey::Layer, L"Layer"}}) {
-			auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
-			item->SetText(label);
-			sort_menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
+			auto *item = mounts.sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key));
+			if (!item) {
+				item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+				item->SetText(label);
+				sort_menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
+			}
 			sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key)) = item;
 			static constexpr std::array names{"start", "end", "style", "actor", "effect", "layer"};
 			BindCommand(std::string("grid/sort/") + names.at(static_cast<std::size_t>(key)) + (selected_only ? "/selected" : ""), item, [this, key, selected_only] { SortLines(key, selected_only); }, true);
@@ -269,6 +287,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 std::pair{EditorAction::PasteLines, L"Paste lines"},
 			 std::pair{EditorAction::PasteOver, L"Paste lines over..."},
 			 std::pair{EditorAction::CheckFonts, L"Check fonts..."}}) {
+		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(action))) {
+			buttons.at(static_cast<std::size_t>(action)) = mounted;
+			continue;
+		}
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(label);
 		row_items->GetToolstripItems().Add(item);
@@ -938,29 +960,43 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		MoveEditorControl(summary, AddEditorCell(grid_table, grid_row + 2, 0));
 	}
 
-	auto *toolbar = new GuiFlowComposition;
-	toolbar->SetAlignmentToParent(Margin(6, 4, 6, 4));
-	toolbar->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-	toolbar->SetRowPadding(6);
-	toolbar->SetColumnPadding(6);
-	if (mounts.toolbar)
-		mounts.toolbar->GetContainerComposition()->AddChild(toolbar);
-	else
-		AddEditorCell(grid_table, 0, 0)->AddChild(toolbar);
-	for (auto action : {EditorAction::New, EditorAction::Open, EditorAction::Save, EditorAction::SaveAs,
-						EditorAction::Undo, EditorAction::Redo, EditorAction::CancelLoad,
-						EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete, EditorAction::Rows}) {
-		auto *button = GetButton(action);
-		auto *item = new GuiFlowItemComposition;
-		// The standalone editor's absolute widths are not toolbar minima. Let
-		// the actual themed text measure the width instead of reserving that
-		// older geometry and wrapping a single command at a supported size.
-		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-		item->SetPreferredMinSize(Size(0, 32));
-		toolbar->AddChild(item);
-		MoveEditorControl(button, item);
-		if (action == EditorAction::CancelLoad)
-			Listen(button->VisibleChanged, [button, item](auto *, auto&) { item->SetVisible(button->GetVisible()); });
+	static const std::array toolbar_commands{
+		std::pair{"subtitle/new", AEGISUB_NATIVE_BITMAP(new_toolbutton)},
+		std::pair{"subtitle/open", AEGISUB_NATIVE_BITMAP(open_toolbutton)},
+		std::pair{"subtitle/save", AEGISUB_NATIVE_BITMAP(save_toolbutton)},
+		std::pair{"video/jump", AEGISUB_NATIVE_BITMAP(jumpto_button)},
+		std::pair{"video/zoom/in", AEGISUB_NATIVE_BITMAP(zoom_in_button)},
+		std::pair{"video/zoom/out", AEGISUB_NATIVE_BITMAP(zoom_out_button)},
+		std::pair{"video/jump/start", AEGISUB_NATIVE_BITMAP(video_to_substart)},
+		std::pair{"video/jump/end", AEGISUB_NATIVE_BITMAP(video_to_subend)},
+		std::pair{"time/snap/start_video", AEGISUB_NATIVE_BITMAP(substart_to_video)},
+		std::pair{"time/snap/end_video", AEGISUB_NATIVE_BITMAP(subend_to_video)},
+		std::pair{"subtitle/select/visible", AEGISUB_NATIVE_BITMAP(select_visible_button)},
+		std::pair{"time/snap/scene", AEGISUB_NATIVE_BITMAP(snap_subs_to_scene)},
+		std::pair{"time/frame/current", AEGISUB_NATIVE_BITMAP(shift_to_frame)},
+		std::pair{"time/align", AEGISUB_NATIVE_BITMAP(button_align)},
+		std::pair{"tool/style/manager", AEGISUB_NATIVE_BITMAP(style_toolbutton)},
+		std::pair{"subtitle/properties", AEGISUB_NATIVE_BITMAP(properties_toolbutton)},
+		std::pair{"subtitle/attachment", AEGISUB_NATIVE_BITMAP(attach_button)},
+		std::pair{"tool/font_collector", AEGISUB_NATIVE_BITMAP(font_collector_button)},
+		std::pair{"am/meta", AEGISUB_NATIVE_BITMAP(automation_toolbutton)},
+		std::pair{"tool/assdraw", AEGISUB_NATIVE_BITMAP(assdraw)},
+		std::pair{"time/shift", AEGISUB_NATIVE_BITMAP(shift_times_toolbutton)},
+		std::pair{"tool/style/assistant", AEGISUB_NATIVE_BITMAP(styling_toolbutton)},
+		std::pair{"tool/translation_assistant", AEGISUB_NATIVE_BITMAP(translation_toolbutton)},
+		std::pair{"tool/resampleres", AEGISUB_NATIVE_BITMAP(resample_toolbutton)},
+		std::pair{"tool/time/postprocess", AEGISUB_NATIVE_BITMAP(timing_processor_toolbutton)},
+		std::pair{"tool/time/kanji", AEGISUB_NATIVE_BITMAP(kara_timing_copier)},
+		std::pair{"subtitle/spellcheck", AEGISUB_NATIVE_BITMAP(spellcheck_toolbutton)},
+		std::pair{"app/options", AEGISUB_NATIVE_BITMAP(options_button)},
+		std::pair{"grid/tag/cycle_hiding", AEGISUB_NATIVE_BITMAP(toggle_tag_hiding)}};
+	for (std::size_t index = 0; index < toolbar_commands.size(); ++index) {
+		auto const& [command, bitmap] = toolbar_commands[index];
+		auto *button = mounts.toolbar_buttons[index];
+		if (!button || !mounts.toolbar_images[index])
+			throw std::logic_error("The workspace XML must supply the complete main toolbar");
+		SetBitmapImage(*mounts.toolbar_images[index], bitmap, 16);
+		main_toolbar_buttons.emplace_back(command, button);
 	}
 
 	// `edit_table` is the member: SetShowOriginal switches its original-text row
@@ -1013,11 +1049,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	for (auto *button : mode_buttons)
 		add_flow_item(button);
 	add_flow_item(show_original_check);
-	// wx keeps the frame-snap commands on the toolbars and the Timing menu, not in
-	// the edit box. The buttons stay bound so their hotkey and menu state keep
-	// working; they no longer occupy a row of the pane.
-	GetButton(EditorAction::SnapStart)->SetVisible(false);
-	GetButton(EditorAction::SnapEnd)->SetVisible(false);
+
 	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
 	MoveEditorControl(editor, AddEditorCell(edit_table, 2, 0));
 	// wx reveals the read-only original and its command row together: the editor

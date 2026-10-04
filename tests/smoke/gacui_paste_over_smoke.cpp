@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 
+#include "gacui_owned_io.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -417,17 +418,39 @@ class PasteOverSmoke {
 		return dialog;
 	}
 	void Menu() {
-		auto *root = workspace->Editor().GetRowsMenuButton();
-		Require(root->GetEnabled(), "Rows popup disabled");
-		root->SetSubMenuOpening(true);
-		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
-		auto& items = root->GetToolstripSubMenu()->GetToolstripItems();
-		auto *action = workspace->Editor().GetButton(EditorAction::PasteOver);
-		Require(root->GetSubMenuOpening() && root->GetToolstripSubMenu()->GetOpening() && items.Count() == 10 && items[8] == action && items[9] == workspace->Editor().GetButton(EditorAction::CheckFonts) && workspace->Editor().GetButton(EditorAction::CheckFonts)->GetText() == L"Check fonts...", "Paste Over is not the ninth actual Rows menu entry");
-		Click(action);
-		root->SetSubMenuOpening(false);
+		auto native_click = [](aegisub::gacui::smoke::OwnedKeyIo& io, GuiButton *button) {
+			auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			Require(button->GetEnabled() && button->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+					"Native Paste Over menu input addressed a disabled, hidden or empty control");
+			io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto& editor = workspace->Editor();
+		auto *root = editor.GetRowsMenuButton();
+		Require(root->GetEnabled() && root->GetText() == L"Tools", "Tools popup disabled or misidentified");
+		window->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::OwnedKeyIo main_io(*window);
+		native_click(main_io, root);
+		auto *popup = root->GetToolstripSubMenu();
+		Require(root->GetSubMenuOpening() && popup && popup->GetOpening(), "Native Tools input did not open its popup");
+		popup->ForceCalculateSizeImmediately();
+		auto *action = editor.GetButton(EditorAction::PasteOver);
+		auto *fonts = editor.GetButton(EditorAction::CheckFonts);
+		int paste_items = 0, font_items = 0;
+		for (auto *item : popup->GetToolstripItems()) {
+			paste_items += item == action;
+			font_items += item == fonts;
+		}
+		auto state = editor.QueryCommand("edit/line/paste/over");
+		Require(paste_items == 1 && action->GetRelatedControlHost() == popup && action->GetEnabled() &&
+					action->GetText() == L"Paste lines over..." && state.exists && state.enabled &&
+					font_items == 1 && fonts->GetRelatedControlHost() == popup && fonts->GetText() == L"Check fonts...",
+				"The enabled Paste Over command and Check fonts entry are not owned by the actual Tools popup");
+		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+		native_click(popup_io, action);
 		DrainPopupCloses(root);
+		Require(!root->GetSubMenuOpening() && !popup->GetOpening(), "Native Paste Over selection did not close Tools");
 	}
+
 	void Close(PasteOverAction action) {
 		auto *dialog = Dialog();
 		auto handle = Handle(dialog->GetWindow());

@@ -3,11 +3,12 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <map>
 #include <string>
 #include <utility>
 
 namespace vl::presentation::controls {
-class GuiControl;
+class GuiToolstripMenuBar;
 class GuiWindow;
 class GuiToolstripButton;
 }
@@ -19,6 +20,13 @@ class AudioWindow;
 class VideoWindow;
 class PlaybackController;
 
+struct WorkspaceMenuView {
+	vl::presentation::controls::GuiToolstripMenuBar *bar;
+	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> top_level;
+	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
+	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> media_items;
+};
+
 // UI-only routing over the existing media adapters. The window owns the menu
 // controls; destroy this adapter before its borrowed editor/media controllers.
 class WorkspaceMediaCommands final {
@@ -27,7 +35,7 @@ class WorkspaceMediaCommands final {
 
 	public:
 	WorkspaceMediaCommands(vl::presentation::controls::GuiWindow& window,
-						   vl::presentation::controls::GuiControl& menu_container, EditorWindow& editor,
+						   WorkspaceMenuView const& menu_view, EditorWindow& editor,
 						   AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 						   std::function<void(std::exception_ptr)> report_error,
 						   std::function<void(bool, bool)> set_display,
@@ -38,6 +46,7 @@ class WorkspaceMediaCommands final {
 	WorkspaceMediaCommands& operator=(WorkspaceMediaCommands const&) = delete;
 
 	// Known disabled/repeated commands are consumed without execution.
+	void RefreshState();
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuButton(bool audio) const;

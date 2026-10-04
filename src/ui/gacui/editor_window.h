@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 namespace agi {
 class FileDialogService;
@@ -97,6 +98,11 @@ struct EditorMounts {
 	vl::presentation::controls::GuiControl *grid = nullptr;
 	vl::presentation::controls::GuiControl *toolbar = nullptr;
 	vl::presentation::controls::GuiControl *status = nullptr;
+	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
+	std::array<vl::presentation::controls::GuiButton *, 29> toolbar_buttons{};
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 29> toolbar_images{};
+	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
+	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
 };
 
 // A single-window editor adapter. The native window owns its controls; the
@@ -128,6 +134,7 @@ class EditorWindow {
 	std::vector<std::function<void()>> disconnect;
 	std::vector<agi::signal::Connection> option_connections;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
+	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> main_toolbar_buttons;
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
@@ -415,6 +422,7 @@ class EditorWindow {
 	[[nodiscard]] SubtitleTimeDisplayMode GetTimeDisplayMode() const { return time_display_mode; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
+	[[nodiscard]] auto const& GetMainToolbarButtons() const { return main_toolbar_buttons; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));
 	}
