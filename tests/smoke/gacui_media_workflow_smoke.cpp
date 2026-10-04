@@ -1135,9 +1135,26 @@ void WorkflowSmoke::ColorPick() {
 		if (armed_artifact)
 			smoke::CaptureWindow(*window, armed_artifact);
 		auto const point = image_point(fraction_x, fraction_y);
+		// The magnifier is the armed pick's pointer feedback, so it is already open
+		// and naming its prediction before the click that confirms it.
+		Mouse(display, L"!MouseMove:", point.first, point.second);
+		auto *zoom = Video().DebugColorZoomWindow();
+		Require(zoom && !Video().DebugColorZoomGrid().empty(), "Hovering the video with an armed pick showed no magnifier");
+		auto const badge = Video().DebugColorZoomBadge();
+		auto const predicted = badge.find(" -> &H");
+		Require(predicted != std::string::npos, "The magnifier badge names no predicted color: " + badge);
+		if (armed_artifact) {
+			smoke::CaptureWindow(*window, armed_artifact);
+			smoke::CaptureWindow(*zoom, "color-pick-magnifier.bmp");
+		}
 		Mouse(display, L"!LeftClick:", point.first, point.second);
 		Require(!Video().IsColorPickArmed(), "Sampling the video left the pick armed");
+		Require(Video().DebugColorZoomGrid().empty() && zoom->GetNativeWindow()->GetBounds().x1.value < -10000,
+				"The finished pick left its magnifier on screen");
 		require_tag(tag);
+		// What the magnifier promised while the pointer waited is what the click wrote.
+		Require(document.ActiveText().find(tag + "&H" + badge.substr(predicted + 6, 6)) != std::string::npos,
+				"The magnifier predicted a different color than the pick wrote: " + badge);
 		Require(StatusText().find("video color pick: region") != std::string::npos, "The finished pick reported no region: " + StatusText());
 		require_pixel(StatusText(), fraction_x, fraction_y);
 		// The colour write re-renders the overlay, which the next arm must not race.
@@ -1147,6 +1164,39 @@ void WorkflowSmoke::ColorPick() {
 	sample(EditorAction::ColorSecondary, "\\2c", .5, .75, nullptr);
 	sample(EditorAction::ColorOutline, "\\3c", .25, .5, nullptr);
 	sample(EditorAction::ColorShadow, "\\4c", .75, .5, nullptr);
+	// The magnifier follows the pointer, keeps a parked pointer on the frame the
+	// video stepped to, and goes away when either the pointer or the pick does.
+	DoubleClick(Editor().GetButton(EditorAction::ColorPrimary));
+	auto const grid_sum = [](std::vector<agi::Color> const& grid) {
+		int total = 0;
+		for (auto const& color : grid)
+			total += color.r + color.g + color.b;
+		return total;
+	};
+	auto const west = image_point(.25, .25);
+	Mouse(display, L"!MouseMove:", west.first, west.second);
+	auto *zoom = Video().DebugColorZoomWindow();
+	Require(zoom && !Video().DebugColorZoomGrid().empty(), "Hovering the video with an armed pick showed no magnifier");
+	Require(Video().DebugColorZoomGrid().size() == 17 * 17, "The magnifier drew a grid that is not seventeen squared pixels");
+	auto const placed = zoom->GetNativeWindow()->GetBounds().LeftTop();
+	auto const east = image_point(.75, .25);
+	Mouse(display, L"!MouseMove:", east.first, east.second);
+	auto const moved = zoom->GetNativeWindow()->GetBounds().LeftTop();
+	Require(moved.x != placed.x || moved.y != placed.y, "The magnifier did not follow the pointer across the video");
+	auto const parked_sum = grid_sum(Video().DebugColorZoomGrid());
+	auto const accepted_zoom = Video().DebugAcceptedFrameCount();
+	Video().Seek(12);
+	WaitFrame(12, accepted_zoom);
+	Require(grid_sum(Video().DebugColorZoomGrid()) != parked_sum, "A parked pointer kept the magnifier on the former frame");
+	Mouse(Video().GetSeekBar()->GetBoundsComposition(), L"!MouseMove:", 6, 6);
+	Require(Video().DebugColorZoomGrid().empty() && zoom->GetNativeWindow()->GetBounds().x1.value < -10000,
+			"The magnifier stayed after the pointer left the video");
+	Mouse(display, L"!MouseMove:", east.first, east.second);
+	Require(!Video().DebugColorZoomGrid().empty(), "The magnifier did not return when the pointer did");
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	Require(!Video().IsColorPickArmed() && Video().DebugColorZoomGrid().empty(), "A cancelled pick left its magnifier on screen");
+	Video().Seek(0);
+	WaitFrame(0, Video().DebugAcceptedFrameCount());
 	auto const tagged = document.ActiveText();
 	// A row selection move also advances the document revision, so the committed rows
 	// are what shows a cancelled pick never wrote a colour.

@@ -182,6 +182,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 											 },
 											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
+	color_zoom = std::make_unique<VideoColorZoom>(this->report_error);
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		if (args.button == NativeMouseButton::Right) {
 			// A context menu has no meaning behind a waiting pick, and the usual way
@@ -200,6 +201,17 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		if (color_pick)
 			RunAction([this, x = args.x, y = args.y] { SampleColorPick(x, y); });
 		args.handled = true;
+	});
+	Listen(display->GetEventReceiver()->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		// The magnifier is only ever the pick's companion: outside the armed mode the
+		// pointer belongs to the transport controls and nothing is drawn.
+		if (!color_pick)
+			return;
+		RunAction([this, x = args.x, y = args.y] { ShowColorZoom(x, y); });
+	});
+	Listen(display->GetEventReceiver()->mouseLeave, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (color_pick)
+			color_zoom->Hide();
 	});
 	Listen(display->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.code != VKEY::KEY_ESCAPE || args.ctrl || args.alt || args.shift || args.osSuper)
@@ -303,6 +315,9 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	// it rather than sampling a frame nobody pointed at.
 	if (color_pick && state.source_generation != color_pick_generation)
 		FinishColorPick({});
+	// A waiting pick follows the frame on screen: keyboard stepping steps the
+	// magnifier even while the pointer stays parked.
+	RefreshColorZoomFrame();
 	if (!state.opening)
 		DismissChoice();
 	GetButton(VideoAction::Previous)->SetEnabled(state.loaded && state.requested_frame > 0);
@@ -443,6 +458,9 @@ bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {
 	display->SetAssociatedCursor(GetCurrentController()->ResourceService()->GetSystemCursor(INativeCursor::Cross));
 	// The escape hatch belongs to the pane, so the pane keeps the keyboard.
 	this->window->GetGraphicsHost()->SetFocus(display);
+	// Read the magnifier's cache now rather than under the first mouse move, so the
+	// grid is on screen as soon as the pointer reaches the video.
+	RefreshColorZoomFrame();
 	return true;
 }
 
@@ -455,7 +473,86 @@ void VideoWindow::FinishColorPick(VideoColorPickResult const& result) {
 		return;
 	auto callback = std::move(color_pick);
 	display->SetAssociatedCursor(nullptr);
+	color_zoom->Hide();
+	color_zoom_target.reset();
+	color_zoom_frame.reset();
+	color_zoom_frame_number = -1;
+	color_zoom_read_attempt = -1;
 	callback(result);
+}
+
+void VideoWindow::RefreshColorZoomFrame() {
+	if (!color_pick)
+		return;
+	auto const& state = Snapshot();
+	if (!state.loaded || state.displayed_frame < 0)
+		return;
+	// A playing video is not worth a synchronous readback per presented frame: the
+	// grid stays on the frame it holds and the badge says it is frozen.
+	if (playback_active) {
+		if (color_zoom_target)
+			color_zoom->ShowAt(*color_zoom_target, true);
+		return;
+	}
+	if (state.displayed_frame == color_zoom_frame_number || color_zoom_read_attempt == state.displayed_frame)
+		return;
+	color_zoom_read_attempt = state.displayed_frame;
+	std::shared_ptr<VideoFrame> frame;
+	try {
+		frame = session->RawFrame(state.displayed_frame);
+	}
+	// A frame that cannot be read back leaves the pick armed and answering clicks,
+	// where the failure is worth reporting; a magnifier that cannot be drawn is not.
+	catch (agi::Exception const&) {
+	}
+	catch (std::exception const&) {
+	}
+	if (!frame || frame->data.empty()) {
+		color_zoom->Hide();
+		return;
+	}
+	color_zoom_frame = std::move(frame);
+	color_zoom_frame_number = state.displayed_frame;
+	color_zoom->SetFrame(color_zoom_frame);
+	if (color_zoom_target)
+		color_zoom->ShowAt(*color_zoom_target, false);
+}
+
+void VideoWindow::ShowColorZoom(vl::vint x, vl::vint y) {
+	auto const& state = Snapshot();
+	auto const geometry = session->FrameGeometry();
+	auto const point = MapDisplayPoint(*display, DebugSurfaceSnapshot(), x, y, state.width, state.height);
+	if (!geometry || !point) {
+		color_zoom->Hide();
+		return;
+	}
+	auto const storage = color_pick::MapDisplayPointToStorage(*geometry, point->first, point->second);
+	if (storage.first < 0 || storage.second < 0) {
+		color_zoom->Hide();
+		return;
+	}
+	if (!color_zoom_frame) {
+		RefreshColorZoomFrame();
+		if (!color_zoom_frame)
+			return;
+	}
+	auto const pixel_x = std::clamp(storage.first, 0, static_cast<int>(color_zoom_frame->width) - 1);
+	auto const pixel_y = std::clamp(storage.second, 0, static_cast<int>(color_zoom_frame->height) - 1);
+	auto *native = window->GetNativeWindow();
+	if (!native)
+		return;
+	// The magnifier floats in screen space beside the pointer, in the same device
+	// pixels the native window is placed with.
+	auto const client = display->GetGlobalBounds().LeftTop();
+	auto const device = native->Convert(Point(client.x + x, client.y + y));
+	auto const origin = native->GetClientBoundsInScreen().LeftTop();
+	color_zoom_target = VideoColorZoomTarget{
+		.x = pixel_x,
+		.y = pixel_y,
+		.screen_x = static_cast<int>(origin.x.value + device.x.value),
+		.screen_y = static_cast<int>(origin.y.value + device.y.value),
+	};
+	color_zoom->ShowAt(*color_zoom_target, playback_active);
 }
 
 void VideoWindow::SampleColorPick(vl::vint x, vl::vint y) {
@@ -559,4 +656,10 @@ bool VideoWindow::HasPresentationFailed() const { return surface->DebugSnapshot(
 CompositedVideoSurfaceSnapshot VideoWindow::DebugSurfaceSnapshot() const { return surface->DebugSnapshot(); }
 
 std::vector<unsigned char> VideoWindow::CaptureRgba() { return surface->CaptureRgba(); }
+
+GuiWindow *VideoWindow::DebugColorZoomWindow() const { return color_zoom ? color_zoom->GetWindow() : nullptr; }
+
+std::string VideoWindow::DebugColorZoomBadge() const { return color_zoom ? color_zoom->DebugBadgeText() : std::string{}; }
+
+std::vector<agi::Color> VideoWindow::DebugColorZoomGrid() const { return color_zoom ? color_zoom->DebugGrid() : std::vector<agi::Color>{}; }
 }

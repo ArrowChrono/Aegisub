@@ -481,12 +481,21 @@ the release, as wx does. The pane's letterbox is in device pixels and its pointe
 96-dpi units, so the viewport is compared to the click in the click's own space before the
 shared `MapDisplayPointToStorage` turns it into raw-frame pixels.
 
-Two differences remain, both the video pane's rather than the gesture's. wx shows an
-eyedropper cursor; GacUI's system cursor set has none, so the armed mode shows a cross. wx
-magnifies the pixels under the pointer while the pick waits, and keeps that magnifier live: it
-re-reads its cached raw frame whenever a frame is presented while playback is stopped, so
-keyboard frame stepping steps the grid, and it freezes the cache and says so while playing. The
-host shows no magnifier, so the armed hint says only what the pane answers.
+One difference remains, and it is the video pane's rather than the gesture's: wx shows an
+eyedropper cursor, and GacUI's system cursor set has none, so the armed mode shows a cross.
+
+The magnifier wx floats beside the pointer while the pick waits is now the host's too: a
+borderless, never-activated window drawing the seventeen squared storage pixels around the one
+under the pointer, ringing the centre, with a badge naming that pixel's colour and the colour a
+click would write — the shared pick pipeline run on the cached frame, so the gap between the two
+is the averaging the user is about to accept. It reads one frame per pick and re-reads it when a
+frame is presented while playback is stopped, so keyboard frame stepping steps the grid under a
+parked pointer; a playing video leaves the grid on its cached frame and the badge says frozen. Two
+details differ from wx because the framework works differently. The window is parked beyond every
+monitor between hovers rather than hidden, because the framework's window hide is a posted close
+that a window never recovers its native window from. And the sampling happens on the UI thread as
+the pointer moves rather than on a background worker, which is affordable only because the frame
+is already decoded and cached.
 
 The second help line the colour buttons gained also surfaced two real tooltip defects, now
 fixed. A GacUI tooltip popup sizes itself to the minimum its content asks for, and an unwrapped
@@ -499,5 +508,5 @@ longer predecessor had needed; the GacUI adaptation now re-fits the tooltip popu
 on each timer tick. The workspace smoke opens three of these popups, checks each for the wrapped
 width and its own text height, and captures them beside the edit box's other screenshots.
 
-What the edit box still owes wx is that magnifier beside the pick, and the toolbar inventory that
-would carry the pick's icon into the command bar.
+What the edit box still owes wx is the toolbar inventory that would carry the pick's icon into
+the command bar.

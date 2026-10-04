@@ -66,9 +66,8 @@ int ColorDoubleClickIntervalMs() {
 	return ms > 0 ? ms : 400;
 }
 
-// wx names the command the pick runs in its armed hint. The magnifier that follows
-// the pointer there has no host counterpart yet, so the hint promises only what the
-// video pane actually answers.
+// wx names the command the pick runs in its armed hint, which also tells the user
+// that hovering magnifies. The host's magnifier answers to the same description.
 wchar_t const *ColorPickModeName(ColorSlot slot) {
 	switch (slot) {
 		case ColorSlot::Primary: return L"Primary Color from Video";
@@ -2049,7 +2048,7 @@ void EditorWindow::ArmVideoColorPick(ColorSlot slot) {
 		RefreshState();
 		return;
 	}
-	activity = vl::WString(ColorPickModeName(slot)) + L": click the video to sample; Escape or right-click cancels.";
+	activity = vl::WString(ColorPickModeName(slot)) + L": click the video to sample, hover to magnify; Escape or right-click cancels.";
 	RefreshState();
 }
 

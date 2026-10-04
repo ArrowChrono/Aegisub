@@ -64,6 +64,7 @@ set_target_properties(aegisub_gacui_workspace_layout PROPERTIES
 
 add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
+    video_color_zoom.cpp
     video_window.cpp
     workspace_window.cpp
     workspace_layout.cpp

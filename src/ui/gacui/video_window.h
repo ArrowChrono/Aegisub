@@ -1,6 +1,7 @@
 #pragma once
 
 #include "color_pick_result.h"
+#include "video_color_zoom.h"
 #include "video_session.h"
 
 #include <GacUI.h>
@@ -57,6 +58,16 @@ class VideoWindow {
 	// against belongs to one video only: replacing the source ends the wait.
 	VideoColorPickCallback color_pick;
 	std::uint64_t color_pick_generation = 0;
+	// The magnifier that follows the pointer while the pick waits. Its cache
+	// belongs to the pick rather than to the pointer: a presented frame while
+	// playback is stopped steps the grid, a playing video leaves it frozen.
+	std::unique_ptr<VideoColorZoom> color_zoom;
+	std::optional<VideoColorZoomTarget> color_zoom_target;
+	std::shared_ptr<VideoFrame> color_zoom_frame;
+	int color_zoom_frame_number = -1;
+	// Frame number of the last cache read, successful or not: a frame whose decode
+	// keeps failing must not be retried on every mouse move.
+	int color_zoom_read_attempt = -1;
 	bool updating_seek = false;
 	bool opening = false;
 	std::function<void()> on_opened;
@@ -77,6 +88,11 @@ class VideoWindow {
 	}
 	void RunAction(std::function<void()> const& action);
 	void Refresh(VideoSessionSnapshot const& snapshot);
+	// Point the magnifier at a point in the display's own coordinates, hiding it
+	// when that point is not on the image.
+	void ShowColorZoom(vl::vint x, vl::vint y);
+	// Re-read the magnifier's cached frame for the frame on screen.
+	void RefreshColorZoomFrame();
 	void RefreshTransport();
 	void DismissChoice();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
@@ -140,6 +156,11 @@ class VideoWindow {
 	}
 	[[nodiscard]] vl::presentation::controls::GuiScroll *GetSeekBar() const { return seek; }
 	[[nodiscard]] vl::presentation::compositions::GuiBoundsComposition *GetDisplayComposition() const { return display; }
+	// Diagnostics for the pick's magnifier: the floating window, or null while it
+	// has never been shown, what its badge reports, and the pixels it draws.
+	[[nodiscard]] vl::presentation::controls::GuiWindow *DebugColorZoomWindow() const;
+	[[nodiscard]] std::string DebugColorZoomBadge() const;
+	[[nodiscard]] std::vector<agi::Color> DebugColorZoomGrid() const;
 	// Only the standalone diagnostic preview exposes a provider override.
 	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetProviderChoice() const { return providers; }
 };
