@@ -525,6 +525,27 @@ class WorkspaceSmoke {
 			}
 		}
 		Require(layout != nullptr, "The actual workspace did not instantiate its compiled XML layout");
+		auto const editor_mounts = layout->GetEditorMounts();
+		auto const& panel = editor_mounts.panel;
+		auto const& editor = workspace->Editor();
+		Require(panel.body == editor.GetTextEditor() && panel.start == editor.GetStartEditor() && panel.end == editor.GetEndEditor() &&
+					panel.duration == editor.GetDurationEditor() && panel.comment == editor.GetCommentCheck() && panel.style == editor.GetStyleCombo() &&
+					panel.actor == editor.GetActorEditor() && panel.effect == editor.GetEffectEditor() && panel.layer == editor.GetLayerEditor() &&
+					panel.show_original == editor.GetShowOriginalCheck() && panel.original == editor.GetOriginalEditor(),
+				"The workspace editor used fallback controls instead of its declared XML panel");
+		for (int index = 0; index < 3; ++index) {
+			Require(panel.margins[static_cast<std::size_t>(index)] == editor.GetMarginEditor(index) &&
+						panel.modes[static_cast<std::size_t>(index)] == editor.GetTimeModeButton(static_cast<SubtitleTimeDisplayMode>(index)),
+					"The editor lost an XML margin field or time-mode button");
+		}
+		for (auto action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout, EditorAction::Font,
+							EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow,
+							EditorAction::NextLine, EditorAction::Revert, EditorAction::Clear, EditorAction::ClearText, EditorAction::InsertOriginal})
+			Require(editor_mounts.buttons[static_cast<std::size_t>(action)] == editor.GetButton(action),
+					"An editor command did not bind its declared XML button");
+		Require(panel.body->GetEditMode() == GuiDocumentEditMode::Editable && panel.original->GetEditMode() == GuiDocumentEditMode::Selectable &&
+					!panel.body->GetAcceptTabInput() && !panel.original->GetAcceptTabInput() && panel.table && panel.original_row,
+				"The XML panel lost editable body, copyable original or tab-navigation behavior");
 		auto *table = layout->GetLayoutTable();
 		Require(table != nullptr && table->GetRows() == 4 && table->GetColumns() == 1,
 				"The compiled workspace lost its menu, toolbar, work or status region");
@@ -609,6 +630,8 @@ class WorkspaceSmoke {
 			std::pair{"tooltip-color.bmp", static_cast<GuiControl *>(workspace->Editor().GetButton(EditorAction::ColorPrimary))},
 			std::pair{"tooltip-bold.bmp", static_cast<GuiControl *>(workspace->Editor().GetButton(EditorAction::Bold))}};
 		std::array<vl::vint, 3> heights{};
+		aegisub::gacui::smoke::OwnedKeyIo tooltip_io(*window);
+		tooltip_io.Run(L"!MouseMove:1,1");
 		for (std::size_t index = 0; index < owners.size(); ++index) {
 			auto const [artifact, owner] = owners[index];
 			auto *content = owner->GetTooltipControl();
@@ -623,14 +646,26 @@ class WorkspaceSmoke {
 			}
 			auto *popup = find_popup();
 			Require(popup != nullptr, "Displaying an edit-box tooltip opened no popup window");
+			Require(GetApplication()->GetTooltipOwner() == owner && popup->GetTemporaryContentControl() == content,
+					"A delayed tooltip from another control replaced the requested edit-box help");
 			auto const client = popup->GetClientSize();
 			auto const text = content->GetBoundsComposition()->GetCachedMinSize();
 			Require(client.x == aegisub::gacui::TooltipContentWidth + 1,
 					"An edit-box tooltip popup is not the wrapped width: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
 						" text=" + std::to_string(text.x) + ',' + std::to_string(text.y));
 			Require(client.y == text.y + 1, "An edit-box tooltip popup does not fit its wrapped text height");
+			Require(client.y <= 10 * (owner->GetDisplayFont().size + 4),
+					"An edit-box tooltip wrapped one character per line instead of fitting its known help text");
+			if (index == 1) {
+				auto help = FromGac(content->GetText());
+				std::erase(help, '\r');
+				Require(help == "Set the primary fill color (\\c) at the cursor position\nDouble-click to pick this color straight from the video.",
+						"The color tooltip lost its line break or exposed an XML entity as literal help text");
+			}
 			heights[index] = client.y;
 			aegisub::gacui::smoke::CaptureWindow(*popup, artifact);
+			Require(GetApplication()->GetTooltipOwner() == owner && popup->GetTemporaryContentControl() == content,
+					"The tooltip capture rendered another control's content");
 			owner->CloseTooltip();
 			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));

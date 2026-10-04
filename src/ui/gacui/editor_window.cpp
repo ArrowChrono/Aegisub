@@ -166,11 +166,6 @@ void MoveEditorControl(GuiControl *control, GuiGraphicsComposition *parent) {
 	parent->AddChild(bounds);
 }
 
-void MoveEditorComposition(GuiBoundsComposition *composition, GuiGraphicsComposition *parent) {
-	composition->GetParent()->RemoveChild(composition);
-	composition->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	parent->AddChild(composition);
-}
 }
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
@@ -302,30 +297,34 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	summary = new GuiLabel(theme::ThemeName::Label);
 	summary->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
 	this->container.AddChild(summary);
-	editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
-	editor->SetEditMode(GuiDocumentEditMode::Editable);
-	// Both wx body editors navigate between controls on Tab. GacUI's text
-	// controls accept literal tabs by default, even in a single-line time field.
-	editor->SetAcceptTabInput(false);
-	editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
-	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
-	this->container.AddChild(editor);
-	// wx puts layer, start, end, duration and the three margins on one caption-free
-	// middle-left row: each control is identified by its tooltip and by the value
-	// it holds, so no captions are created here or in BuildMetadataControls. Only
-	// the minimum measured from "0:00:00.000" survives the workspace move.
-	auto make_time_editor = [&](int x) {
-		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
-		control->SetAcceptTabInput(false);
-		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(96, 24)));
-		control->GetBoundsComposition()->SetPreferredMinSize(Size(96, 24));
-		this->container.AddChild(control);
-		return control;
-	};
-	start_editor = make_time_editor(64);
-	end_editor = make_time_editor(164);
-	BuildMetadataControls();
-	BuildOriginalControls();
+	if (mounts.panel.body) {
+		editor = mounts.panel.body;
+		start_editor = mounts.panel.start;
+		end_editor = mounts.panel.end;
+		edit_table = mounts.panel.table;
+	}
+	else {
+		editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
+		editor->SetEditMode(GuiDocumentEditMode::Editable);
+		// Both wx body editors navigate between controls on Tab. GacUI's text
+		// controls accept literal tabs by default, even in a single-line time field.
+		editor->SetAcceptTabInput(false);
+		editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
+		editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
+		this->container.AddChild(editor);
+		auto make_time_editor = [&](int x) {
+			auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
+			control->SetAcceptTabInput(false);
+			control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(96, 24)));
+			control->GetBoundsComposition()->SetPreferredMinSize(Size(96, 24));
+			this->container.AddChild(control);
+			return control;
+		};
+		start_editor = make_time_editor(64);
+		end_editor = make_time_editor(164);
+	}
+	BuildMetadataControls(mounts);
+	BuildOriginalControls(mounts);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 180, 12, 250));
 	this->container.AddChild(grid);
@@ -471,43 +470,53 @@ void EditorWindow::ApplyEditorFont() {
 	original_editor->SetFont(font);
 }
 
-void EditorWindow::BuildMetadataControls() {
-	// Standalone geometry only; the workspace moves these into its edit table.
-	auto make_text_field = [this](int x, int width, int y) {
-		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
-		control->SetAcceptTabInput(false);
-		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, y), Size(width, 24)));
-		// Moving a control into the workspace table clears its expected bounds, so
-		// the width has to survive as a preferred minimum or the field collapses.
-		control->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
-		this->container.AddChild(control);
-		return control;
-	};
+void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
+	if (mounts.panel.body) {
+		comment_check = mounts.panel.comment;
+		style_items = mounts.panel.style_items;
+		style_combo = mounts.panel.style;
+		actor_editor = mounts.panel.actor;
+		effect_editor = mounts.panel.effect;
+		char_count_label = mounts.panel.char_count;
+		layer_editor = mounts.panel.layer;
+		duration_editor = mounts.panel.duration;
+		margin_editors = mounts.panel.margins;
+	}
+	else {
+		auto make_text_field = [this](int x, int width, int y) {
+			auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
+			control->SetAcceptTabInput(false);
+			control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, y), Size(width, 24)));
+			control->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
+			this->container.AddChild(control);
+			return control;
+		};
 
-	comment_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
-	comment_check->SetText(L"Comment");
-	comment_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 84), Size(112, 24)));
-	this->container.AddChild(comment_check);
+		comment_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
+		comment_check->SetText(L"Comment");
+		comment_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 84), Size(112, 24)));
+		this->container.AddChild(comment_check);
 
-	style_items = new GuiTextList(theme::ThemeName::TextList);
-	style_combo = new GuiComboBoxListControl(theme::ThemeName::ComboBox, style_items);
-	style_combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(130, 84), Size(150, 24)));
-	this->container.AddChild(style_combo);
+		style_items = new GuiTextList(theme::ThemeName::TextList);
+		style_combo = new GuiComboBoxListControl(theme::ThemeName::ComboBox, style_items);
+		style_combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(130, 84), Size(150, 24)));
+		this->container.AddChild(style_combo);
 
-	actor_editor = make_text_field(286, 150, 84);
-	effect_editor = make_text_field(442, 150, 84);
+		actor_editor = make_text_field(286, 150, 84);
+		effect_editor = make_text_field(442, 150, 84);
 
-	char_count_label = new GuiLabel(theme::ThemeName::Label);
-	char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
-	this->container.AddChild(char_count_label);
+		char_count_label = new GuiLabel(theme::ThemeName::Label);
+		char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
+		this->container.AddChild(char_count_label);
 
-	// wx middle-left order on that one row: layer, then start and end from the
-	// constructor, then the duration and the three left/right/vertical margins.
-	layer_editor = make_text_field(12, 48, 116);
-	duration_editor = make_text_field(264, 96, 116);
-	margin_editors[0] = make_text_field(364, 52, 116);
-	margin_editors[1] = make_text_field(420, 52, 116);
-	margin_editors[2] = make_text_field(476, 52, 116);
+		// wx middle-left order on that one row: layer, then start and end from the
+		// constructor, then the duration and the three left/right/vertical margins.
+		layer_editor = make_text_field(12, 48, 116);
+		duration_editor = make_text_field(264, 96, 116);
+		margin_editors[0] = make_text_field(364, 52, 116);
+		margin_editors[1] = make_text_field(420, 52, 116);
+		margin_editors[2] = make_text_field(476, 52, 116);
+	}
 
 	// wx keeps the style toggles in a button bar beside the middle-left row. The
 	// pane has no width for a bar beside two numeric rows, so they take a row of
@@ -521,6 +530,7 @@ void EditorWindow::BuildMetadataControls() {
 		bool video_pick = false;
 	};
 	int style_x = 12;
+	std::size_t style_index = 0;
 	for (auto const& spec : std::array{
 			 StyleButtonSpec{.action = EditorAction::Bold, .icon = AEGISUB_NATIVE_BITMAP(button_bold), .help = L"Toggle bold (\\b) for the current selection or at the current cursor position"},
 			 StyleButtonSpec{.action = EditorAction::Italic, .icon = AEGISUB_NATIVE_BITMAP(button_italics), .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
@@ -532,19 +542,27 @@ void EditorWindow::BuildMetadataControls() {
 			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = L"Set the outline color (\\3c) at the cursor position", .video_pick = true},
 			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = L"Set the shadow color (\\4c) at the cursor position", .video_pick = true},
 			 StyleButtonSpec{.action = EditorAction::NextLine, .icon = AEGISUB_NATIVE_BITMAP(button_audio_commit), .help = L"Move to the next subtitle line, creating a new one if needed"}}) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		auto *help = new GuiLabel(theme::ThemeName::Label);
-		auto text = vl::WString(spec.help);
-		if (spec.video_pick)
-			text += L"\nDouble-click to pick this color straight from the video.";
-		help->SetText(text);
-		InstallTooltip(button, help);
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
-		button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
-		SetControlBitmap(*button, spec.icon, 2);
-		this->container.AddChild(button);
+		auto *button = mounts.buttons.at(static_cast<std::size_t>(spec.action));
+		if (mounts.panel.body) {
+			SetBitmapImage(*mounts.panel.button_images[style_index], spec.icon, 24);
+			InstallTooltip(button, button->GetTooltipControl());
+		}
+		else {
+			button = new GuiButton(theme::ThemeName::Button);
+			auto *help = new GuiLabel(theme::ThemeName::Label);
+			auto text = vl::WString(spec.help);
+			if (spec.video_pick)
+				text += L"\nDouble-click to pick this color straight from the video.";
+			help->SetText(text);
+			InstallTooltip(button, help);
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
+			SetControlBitmap(*button, spec.icon, 2);
+			this->container.AddChild(button);
+			style_x += 38;
+		}
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-		style_x += 38;
+		++style_index;
 	}
 
 	// wx ends the same bar with the three time display modes. GacUI's radio group
@@ -556,16 +574,21 @@ void EditorWindow::BuildMetadataControls() {
 			 std::pair{SubtitleTimeDisplayMode::Ass, std::pair{L"ASS", L"Display ASS storage timestamps (h:mm:ss.cs)"}},
 			 std::pair{SubtitleTimeDisplayMode::Exact, std::pair{L"Exact", L"Display exact timestamps (h:mm:ss.mmm)"}},
 			 std::pair{SubtitleTimeDisplayMode::Frame, std::pair{L"Frame", L"Time by frame number"}}}) {
-		auto *button = new GuiSelectableButton(theme::ThemeName::RadioButton);
-		button->SetText(spec.second.first);
-		button->SetAutoSelection(false);
-		auto *help = new GuiLabel(theme::ThemeName::Label);
-		help->SetText(spec.second.second);
-		InstallTooltip(button, help);
+		auto *button = mounts.panel.modes[static_cast<std::size_t>(spec.first)];
 		auto const width = spec.first == SubtitleTimeDisplayMode::Ass ? 52 : 58;
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(width, 24)));
-		button->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
-		this->container.AddChild(button);
+		if (!button) {
+			button = new GuiSelectableButton(theme::ThemeName::RadioButton);
+			button->SetText(spec.second.first);
+			button->SetAutoSelection(false);
+			auto *help = new GuiLabel(theme::ThemeName::Label);
+			help->SetText(spec.second.second);
+			InstallTooltip(button, help);
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(width, 24)));
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
+			this->container.AddChild(button);
+		}
+		if (mounts.panel.body)
+			InstallTooltip(button, button->GetTooltipControl());
 		mode_buttons[static_cast<std::size_t>(spec.first)] = button;
 		Listen(button->Clicked, [this, mode = spec.first](GuiGraphicsComposition *, GuiEventArgs&) {
 			RunAction([this, mode] { ApplyTimeDisplayMode(mode); });
@@ -575,14 +598,20 @@ void EditorWindow::BuildMetadataControls() {
 
 	// wx closes the bar with the switch that reveals the original text and the four
 	// commands built on it.
-	show_original_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
-	show_original_check->SetText(L"Show Original");
-	auto *show_help = new GuiLabel(theme::ThemeName::Label);
-	show_help->SetText(L"Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.");
-	InstallTooltip(show_original_check, show_help);
-	show_original_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(124, 24)));
-	show_original_check->GetBoundsComposition()->SetPreferredMinSize(Size(124, 24));
-	this->container.AddChild(show_original_check);
+	show_original_check = mounts.panel.show_original;
+	if (!show_original_check) {
+		show_original_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
+		show_original_check->SetText(L"Show Original");
+		auto *show_help = new GuiLabel(theme::ThemeName::Label);
+		show_help->SetText(L"Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.");
+		InstallTooltip(show_original_check, show_help);
+		show_original_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(124, 24)));
+		show_original_check->GetBoundsComposition()->SetPreferredMinSize(Size(124, 24));
+		this->container.AddChild(show_original_check);
+	}
+
+	if (mounts.panel.body)
+		InstallTooltip(show_original_check, show_original_check->GetTooltipControl());
 
 	Listen(comment_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (updating_metadata)
@@ -666,23 +695,29 @@ void EditorWindow::BuildMetadataControls() {
 					   CommitMetadataField(SubtitleMetadataEdit{.margins = margins}); });
 }
 
-void EditorWindow::BuildOriginalControls() {
-	// wx keeps the original text in a second, read-only editor and the four commands
-	// that act on it in a row under that. Both start hidden and appear together.
-	original_editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
-	// Selectable, not ViewOnly: the original is there to be read and copied.
-	original_editor->SetEditMode(GuiDocumentEditMode::Selectable);
-	original_editor->SetAcceptTabInput(false);
-	original_editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 74));
-	original_editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 100));
-	this->container.AddChild(original_editor);
+void EditorWindow::BuildOriginalControls(EditorMounts const& mounts) {
+	if (mounts.panel.body) {
+		original_editor = mounts.panel.original;
+		original_row = mounts.panel.original_row;
+	}
+	else {
+		// wx keeps the original text in a second, read-only editor and the four commands
+		// that act on it in a row under that. Both start hidden and appear together.
+		original_editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
+		// Selectable, not ViewOnly: the original is there to be read and copied.
+		original_editor->SetEditMode(GuiDocumentEditMode::Selectable);
+		original_editor->SetAcceptTabInput(false);
+		original_editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 74));
+		original_editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 100));
+		this->container.AddChild(original_editor);
 
-	original_row = new GuiFlowComposition;
-	original_row->SetAlignmentToParent(Margin(12, -1, 12, 40));
-	original_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-	original_row->SetRowPadding(6);
-	original_row->SetColumnPadding(6);
-	this->container.GetContainerComposition()->AddChild(original_row);
+		original_row = new GuiFlowComposition;
+		original_row->SetAlignmentToParent(Margin(12, -1, 12, 40));
+		original_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+		original_row->SetRowPadding(6);
+		original_row->SetColumnPadding(6);
+		this->container.GetContainerComposition()->AddChild(original_row);
+	}
 
 	struct OriginalSpec {
 		EditorAction action;
@@ -695,18 +730,23 @@ void EditorWindow::BuildOriginalControls() {
 			 OriginalSpec{.action = EditorAction::Clear, .text = L"Clear", .command = "edit/clear", .help = L"Clear the current line's text"},
 			 OriginalSpec{.action = EditorAction::ClearText, .text = L"Clear Text", .command = "edit/clear/text", .help = L"Clear the current line's text, leaving override tags"},
 			 OriginalSpec{.action = EditorAction::InsertOriginal, .text = L"Insert Original", .command = "edit/insert_original", .help = L"Insert the original line text at the cursor"}}) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(spec.text);
-		auto *help = new GuiLabel(theme::ThemeName::Label);
-		help->SetText(spec.help);
-		InstallTooltip(button, help);
-		button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
-		this->container.AddChild(button);
+		auto *button = mounts.buttons.at(static_cast<std::size_t>(spec.action));
+		if (!button) {
+			button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(spec.text);
+			auto *help = new GuiLabel(theme::ThemeName::Label);
+			help->SetText(spec.help);
+			InstallTooltip(button, help);
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
+			this->container.AddChild(button);
+			auto *item = new GuiFlowItemComposition;
+			item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+			original_row->AddChild(item);
+			MoveEditorControl(button, item);
+		}
+		if (mounts.panel.body)
+			InstallTooltip(button, button->GetTooltipControl());
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-		auto *item = new GuiFlowItemComposition;
-		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-		original_row->AddChild(item);
-		MoveEditorControl(button, item);
 		BindCommand(spec.command, button, [this, action = spec.action] { ApplyOriginalTextEdit(action); }, true);
 	}
 
@@ -937,8 +977,6 @@ void EditorWindow::PickFont() {
 }
 
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
-	// Reuse the controls, event bindings and shared document. Only their visual
-	// parents change, before keyboard routing or editor selection is initialized.
 	int const grid_row = mounts.toolbar ? 0 : 1;
 	auto *grid_table = MakeEditorTable(mounts.grid->GetContainerComposition(), grid_row + (mounts.status ? 1 : 3), 1);
 
@@ -998,64 +1036,6 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		SetBitmapImage(*mounts.toolbar_images[index], bitmap, 16);
 		main_toolbar_buttons.emplace_back(command, button);
 	}
-
-	// `edit_table` is the member: SetShowOriginal switches its original-text row
-	// between a share of the pane and no space at all.
-	edit_table = MakeEditorTable(container.GetContainerComposition(), 5, 1);
-	edit_table->SetRowOption(2, GuiCellOption::PercentageOption(1));
-	// Metadata row: comment, style, actor, effect and the character count mirror
-	// the wx top row, including its style:actor:effect 2:2:3 proportions.
-	auto *metadata_row = MakeEditorTable(AddEditorCell(edit_table, 0, 0), 1, 5);
-	metadata_row->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	metadata_row->SetColumnOption(0, GuiCellOption::MinSizeOption());
-	metadata_row->SetColumnOption(1, GuiCellOption::PercentageOption(2));
-	metadata_row->SetColumnOption(2, GuiCellOption::PercentageOption(2));
-	metadata_row->SetColumnOption(3, GuiCellOption::PercentageOption(3));
-	metadata_row->SetColumnOption(4, GuiCellOption::MinSizeOption());
-	MoveEditorControl(comment_check, AddEditorCell(metadata_row, 0, 0));
-	MoveEditorControl(style_combo, AddEditorCell(metadata_row, 0, 1));
-	MoveEditorControl(actor_editor, AddEditorCell(metadata_row, 0, 2));
-	MoveEditorControl(effect_editor, AddEditorCell(metadata_row, 0, 3));
-	MoveEditorControl(char_count_label, AddEditorCell(metadata_row, 0, 4));
-	// wx keeps the caption-free numeric row and the button bar on one line and
-	// moves the bar onto a line of its own only when the pane is too narrow. The
-	// fields need 576 px and the bar 360 px, so a fixed single line would overflow
-	// the 620 px pane minimum while a fixed two lines still split them on a 1180 px
-	// pane. A flow composition reproduces the adaptive behaviour without size
-	// logic: it joins on a wide pane and wraps on a narrow one.
-	auto *fields_bar = new GuiFlowComposition;
-	fields_bar->SetAlignmentToParent(Margin(6, 6, 6, 6));
-	fields_bar->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-	fields_bar->SetRowPadding(6);
-	fields_bar->SetColumnPadding(6);
-	AddEditorCell(edit_table, 1, 0)->AddChild(fields_bar);
-	auto add_flow_item = [fields_bar](GuiControl *control) {
-		auto *item = new GuiFlowItemComposition;
-		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-		fields_bar->AddChild(item);
-		MoveEditorControl(control, item);
-	};
-	add_flow_item(layer_editor);
-	add_flow_item(start_editor);
-	add_flow_item(end_editor);
-	add_flow_item(duration_editor);
-	add_flow_item(margin_editors[0]);
-	add_flow_item(margin_editors[1]);
-	add_flow_item(margin_editors[2]);
-	for (auto action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout,
-						EditorAction::Font, EditorAction::ColorPrimary, EditorAction::ColorSecondary,
-						EditorAction::ColorOutline, EditorAction::ColorShadow, EditorAction::NextLine})
-		add_flow_item(GetButton(action));
-	for (auto *button : mode_buttons)
-		add_flow_item(button);
-	add_flow_item(show_original_check);
-
-	editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 64));
-	MoveEditorControl(editor, AddEditorCell(edit_table, 2, 0));
-	// wx reveals the read-only original and its command row together: the editor
-	// shares the body's space only while it is shown, and the row is fixed height.
-	MoveEditorControl(original_editor, AddEditorCell(edit_table, 3, 0));
-	MoveEditorComposition(original_row, AddEditorCell(edit_table, 4, 0));
 }
 
 EditorWindow::~EditorWindow() {

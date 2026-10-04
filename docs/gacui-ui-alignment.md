@@ -978,3 +978,95 @@ as recorded above; other DPI, physical presentation, IME/native clipboard,
 spin arrows, workspace proportions and missing command implementations remain
 open. Next: migrate coherent editor/media pane declarations while retaining
 these host behavior and visual artifacts.
+
+## XML workspace editor panel (2026-10-04)
+
+The workspace editor now binds directly to declared XML controls rather than
+constructing a standalone visual tree and reparenting it. `EditorPanelView`
+contains only borrowed generated references, not a second document or selected
+state. Its declaration includes:
+
+- Comment, Style ComboBox/TextList, Actor, Effect and character count, with the
+  existing style:actor:effect 2:2:3 column proportions.
+- The adaptive numeric/button flow: Layer, Start, End, Duration, three margins,
+  ten style/font/colour/advance buttons, three time modes and Show Original.
+- Editable body, selectable/copyable original text and its four command buttons.
+- Existing editor help texts and hidden Apply/Discard command controls.
+
+C++ retains document transactions, validation, event subscriptions, selected and
+enabled state, the runtime edit-font options, bitmap decoding/resource injection,
+and the original-row height request. XML declares image elements and their
+Enabled binding. Images are declared on each button's BoundsComposition, not
+its theme content container: DarkSkin's latter adds a 4/2-DIP inset that would
+otherwise shrink the old 24-DIP image inside a 28-DIP button. The ten generated
+parents are recorded in
+`build-gacui/artifacts/editor-panel-xml/image-parents.txt`.
+
+Tooltip controls and text are declared as themed XML Labels; the existing
+InstallTooltip adapter only configures wrapping on their theme-owned text
+nodes. It does not create a tooltip control or graphics tree. Colour help uses
+CDATA with a real line break (normalized by GacUI to CRLF). The main agent's
+first actual screenshots rejected the attempted raw SolidLabel tooltips: they
+wrapped one character per line, used black text on the dark background and
+exposed a numeric XML newline entity as literal text. That unaccepted run is
+retained in
+`build-gacui/artifacts/gacui-workspace-0de7d3be97cd4fd58dc2b7fd593cdaa9`;
+its green E2E result is explicitly not visual acceptance.
+
+Review also found a pre-existing capture-owner gap in the tooltip scenario from
+`c647de0cfb`: a queued hover from an earlier toolbar input could replace the
+third manually displayed help. The scene now moves the owned pointer to a
+neutral client location to cancel unrelated hover, then verifies actual tooltip
+owner and content before and after capture. Existing width, exact fitted-height
+and shrinking assertions remain. Known help must fit within ten normal text
+lines, and the colour tooltip must contain the real line break and exact text.
+The XML control identity/edit-mode checks extend the existing workspace scene;
+Show Original in the real-media scene now uses native owned-window clicks, not
+programmatic Selected setters. No new unit tests or test targets were added.
+
+Final validation, existing RelWithDebInfo/x64 configurations:
+
+- Independent codegen succeeded in
+  `build-gacui/artifacts/editor-panel-xml/gacui-generated/AegisubWorkspace`.
+- AegisubGac and twelve affected smoke targets rebuilt successfully:
+  `build-gacui/editor-panel-tooltip-build.log`. The final workspace-capture
+  assertion update rebuilt in `build-gacui/editor-panel-tooltip-owner-build.log`.
+  Initial Visual Studio-update and test enum-qualification build failures remain
+  in the preceding editor-panel build logs; no build preset was changed.
+- All twelve related E2E suites passed in 50.16 seconds:
+  `build-gacui/editor-panel-accepted-e2e.log`. After the capture-owner assertion
+  update, the affected workspace suite passed again in 4.42 seconds:
+  `build-gacui/editor-panel-tooltip-owner-e2e.log`.
+- Full C++ tests ran against the unchanged unit-test executable with fresh XML:
+  2825 cases, 2789 passed, 36 conditional skips, zero failures/errors.
+  `build-dir/tests-runtime/editor-panel-accepted-results.xml`,
+  `build-dir/editor-panel-accepted-desktop.json` and
+  `build-dir/editor-panel-accepted-gtest.log` retain the 180-second-bounded run.
+- Changed CPP files passed clang-tidy. Final editor and workspace-test logs:
+  `build-tidy/main-toolbar-tidy/editor-panel-tooltip-editor_window.log` and
+  `editor-panel-owner-gacui_workspace_smoke.log`; layout and media workflow logs
+  are under the editor-panel-restored prefix. No new modernize/performance
+  warnings occur in changed implementation lines; existing header/vendor
+  diagnostics remain.
+
+The main agent inspected final actual Show Original, colour and bold popup BMPs
+in `build-gacui/artifacts/gacui-workspace-5b5de7d3876a4933be2570ef7d4b28d4`.
+They show normal white text on the theme background, correct line breaks and
+5/4/2 lines respectively, without stale content from another owner.
+
+The real-media XML-editor artifact is
+`build-gacui/artifacts/gacui-media-workflow-4c71665d1fa6421ba43637fefa6a6918`.
+Earlier panel screenshots remain in the 753dd6cf85a947ada3323b97692f2feb run.
+The main agent inspected the 1040x740, 1600x1000 and Show Original BMPs: fields
+and buttons reflow, icons retain their old size, and the original and its command
+row do not overlap the body. The three resize scenarios preserve exact document,
+selection, timing and history, grid viewport coverage, and Tab traversal.
+All runtime tests used private desktops and owned input, with no active desktop
+switch or global mouse/keyboard input.
+
+Scope limits: this migrates the workspace editing view, not the separate
+standalone editor, grid/status views or audio/video panes. Broader wx proportions,
+full wx AV reference pairing, other DPI, IME/native clipboard, spin arrows and
+missing commands remain the preceding acceptance backlog. Next coherent view
+migration is the audio pane; standalone-editor reuse can follow without making
+the host library depend on the workspace resource target.

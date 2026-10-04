@@ -1103,7 +1103,8 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	auto const body_bounds = [&] { return Editor().GetTextEditor()->GetBoundsComposition()->GetGlobalBounds(); };
 	auto const hidden = body_bounds();
 	auto const band = pane_height();
-	Editor().GetShowOriginalCheck()->SetSelected(true);
+	Click(Editor().GetShowOriginalCheck());
+	Require(Editor().GetShowOriginalCheck()->GetSelected(), "Native UI-1 Show Original input did not reveal the original text");
 	window->ForceCalculateSizeImmediately();
 	auto const shown = Editor().GetOriginalEditor()->GetBoundsComposition()->GetGlobalBounds();
 	Require(shown.Height() > 0 && shown.y1 >= body_bounds().y2, "The revealed original editor did not take its own row below the body");
@@ -1112,7 +1113,8 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	Require(pane_height() > band && body_bounds().Height() * 2 > hidden.Height(),
 			"Showing the original row squeezed the body instead of growing the editor pane");
 	smoke::CaptureWindow(*window, "ui1-show-original.bmp");
-	Editor().GetShowOriginalCheck()->SetSelected(false);
+	Click(Editor().GetShowOriginalCheck());
+	Require(!Editor().GetShowOriginalCheck()->GetSelected(), "Native UI-1 Show Original input did not hide the original text");
 	window->ForceCalculateSizeImmediately();
 	auto const restored = body_bounds();
 	Require(restored.x1 == hidden.x1 && restored.y1 == hidden.y1 && restored.x2 == hidden.x2 && restored.y2 == hidden.y2 && pane_height() == band,

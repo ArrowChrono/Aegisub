@@ -58,6 +58,41 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	mounts.sort_menus = {sortMenu0, sortMenu1};
 	mounts.sort_buttons[0] = {sort0Start, sort0End, sort0Style, sort0Actor, sort0Effect, sort0Layer};
 	mounts.sort_buttons[1] = {sort1Start, sort1End, sort1Style, sort1Actor, sort1Effect, sort1Layer};
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Apply)] = editApply;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Discard)] = editDiscard;
+	mounts.panel = {
+		.body = editBody,
+		.start = editStart,
+		.end = editEnd,
+		.duration = editDuration,
+		.comment = editComment,
+		.style = editStyle,
+		.style_items = editStyleItems,
+		.actor = editActor,
+		.effect = editEffect,
+		.layer = editLayer,
+		.margins = {editMargin0, editMargin1, editMargin2},
+		.char_count = editCharCount,
+		.button_images = {editImage0.Obj(), editImage1.Obj(), editImage2.Obj(), editImage3.Obj(), editImage4.Obj(), editImage5.Obj(), editImage6.Obj(), editImage7.Obj(), editImage8.Obj(), editImage9.Obj()},
+		.modes = {editModeAss, editModeExact, editModeFrame},
+		.show_original = editShowOriginal,
+		.original = editOriginal,
+		.original_row = editOriginalRow,
+		.table = editTable};
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Bold)] = editBold;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Italic)] = editItalic;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Underline)] = editUnderline;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Strikeout)] = editStrikeout;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Font)] = editFont;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorPrimary)] = editColorPrimary;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorSecondary)] = editColorSecondary;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorOutline)] = editColorOutline;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorShadow)] = editColorShadow;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::NextLine)] = editNextLine;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Revert)] = editRevert;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Clear)] = editClear;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::ClearText)] = editClearText;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::InsertOriginal)] = editInsertOriginal;
 	return mounts;
 }
 

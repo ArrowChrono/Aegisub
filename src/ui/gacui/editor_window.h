@@ -93,8 +93,30 @@ struct EditorCommandState {
 	bool checked = false;
 };
 
+struct EditorPanelView {
+	vl::presentation::controls::GuiMultilineTextBox *body = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *start = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *end = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *duration = nullptr;
+	vl::presentation::controls::GuiSelectableButton *comment = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *style = nullptr;
+	vl::presentation::controls::GuiTextList *style_items = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *actor = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *effect = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *layer = nullptr;
+	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margins{};
+	vl::presentation::controls::GuiLabel *char_count = nullptr;
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 10> button_images{};
+	std::array<vl::presentation::controls::GuiSelectableButton *, 3> modes{};
+	vl::presentation::controls::GuiSelectableButton *show_original = nullptr;
+	vl::presentation::controls::GuiMultilineTextBox *original = nullptr;
+	vl::presentation::compositions::GuiFlowComposition *original_row = nullptr;
+	vl::presentation::compositions::GuiTableComposition *table = nullptr;
+};
+
 // Optional workspace mounts; omitted mounts retain the standalone editor.
 struct EditorMounts {
+	EditorPanelView panel;
 	vl::presentation::controls::GuiControl *grid = nullptr;
 	vl::presentation::controls::GuiControl *toolbar = nullptr;
 	vl::presentation::controls::GuiControl *status = nullptr;
@@ -270,12 +292,10 @@ class EditorWindow {
 						 std::function<void()> action, bool grid_only = false);
 	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
-	// Metadata controls are created once and moved into either the standalone
-	// absolute layout or the workspace edit table.
-	void BuildMetadataControls();
+	void BuildMetadataControls(EditorMounts const& mounts);
 	// The read-only original text and the four commands that act on it. wx reveals
 	// both together with its Show Original checkbox.
-	void BuildOriginalControls();
+	void BuildOriginalControls(EditorMounts const& mounts);
 	void SetShowOriginal(bool show);
 	void ApplyOriginalTextEdit(EditorAction action);
 	void RefreshMetadata();
