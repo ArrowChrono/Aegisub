@@ -1313,5 +1313,65 @@ Do not retain the old host's diagnostic chrome merely because it has a handler.
 Use the same real-media frame/seek/detach scenarios for visual comparison.
 Subsequent priorities are native multi-track/file-dialog and keyboard/focus
 parity, then broader DPI/width/empty-loading-error layout acceptance. The wx
-full-AV readiness failure remains a validation issue to diagnose, not a timeout
-to relax or a reason to substitute a subtitles-only baseline.
+full-AV readiness failure was still open at this checkpoint; the next section
+records its diagnosis and repair without relaxing its timeout or substituting
+a subtitles-only baseline.
+
+## wx video-reference capture repair (2026-10-04)
+
+The full-AV readiness failure is now diagnosed rather than bypassed. CDB's
+owned private-desktop main-thread stack stopped in `UpdateVideoProperties` ->
+`RequestSingleChoice` -> `agi::ShowSingleChoiceDialog`: the fixture has matching
+320x180 PlayRes but no LayoutRes. The normal `LayoutRes not set` dialog therefore
+blocks startup independently of the resolution-mismatch preference. The capture
+script introduced in `feb9b3ae5` did not handle this prompt.
+
+The harness now selects the actual `Not now` radio control and OK on its owned
+private desktop. Shutdown discards the in-memory modified script via the owned
+`Unsaved changes` confirmation and verifies the ASS file hash is unchanged.
+The Windows task-dialog buttons are localized (this run: Chinese Yes/No/Cancel,
+all native IDs zero), so fixed IDNO=7 is not a valid control selector. The helper
+matches the owned dialog and visible enabled button set, with bounded native
+messages, not global mouse/keyboard input or a desktop switch. Startup remains
+bounded at 65 seconds and the entire supervisor at 90 seconds.
+
+Passive BitBlt captures show wx widgets and audio, but the OpenGL video child is
+gray on this desktop. They are not video-rendering evidence. GUI-test host mode
+now has a private command (0x7FFE, no visible UI and absent from normal app mode)
+to capture the actual normal viewport after overlays and before SwapBuffers.
+It reads GL_BACK, restores read/pack state, and reports the displayed frame,
+provider-current status, swap success, physical dimensions, DPI and canvas
+geometry. It neither replays a source packet/FBO nor substitutes a decoded frame.
+The PNG and widget BMP remain separate, explicitly identifiable artifacts.
+
+Fresh accepted run:
+`build-gacui/artifacts/wx-viewport-accepted/ui1-wx-reference-46fa91ac41604a0793d2c3453aa78a4f`.
+Supervisor exited zero in 6.62 seconds; three requested native outer sizes
+1280x800, 1040x740 and 1600x1000 were reached. All three viewport results are
+current frame 0, swapped successfully, physical 320x180 at backing scale 1 and
+120-DPI scale 1.25. Main-agent image review confirms the actual gold fixture
+frame and rendered `English: opening line — café` subtitle, along with the wx
+five-command video toolbar, frame input, current time, subtitle-relative times
+and zoom combo. Audio/editor/grid are visible in all three widget captures.
+These are a usable initial video-box reference, not full playback/seek/DPI or
+GacUI parity acceptance. Do not merge the gray widget surface and PNG invisibly
+or describe the BMP alone as full-AV capture.
+
+Validation: wx Aegisub and test-aegisub built successfully with the existing
+RelWithDebInfo/x64 configuration (`build-dir/wx-viewport-build.log`,
+`build-dir/wx-viewport-tests-build.log`). The bounded private-desktop full C++
+run passed: 2825 cases, 2789 passed, 36 conditional skips, no failures/errors
+(`build-dir/wx-viewport-final-desktop.json`,
+`build-dir/tests-runtime/wx-viewport-final-results.xml`). E2E capture log:
+`build-gacui/wx-viewport-accepted-capture.log`. Both changed CPP files passed
+clang-tidy using the existing build-tidy database and wx target entries:
+`build-tidy/wx-viewport-capture-main.log` and
+`build-tidy/wx-viewport-capture-video_display.log`. No new modernize/performance
+warning was introduced; pre-existing and readability warnings remain. Readiness/CDB and failed startup,
+shutdown and gray-canvas experiments remain in build artifacts; they are not
+claimed as passing runs.
+
+Next: migrate the video pane declarations to XML against this wx inventory,
+retaining normal render/seek/play state in C++ and exposing no diagnostic chrome.
+Native multi-track/file-dialog and keyboard/focus parity then broader DPI,
+width and empty/loading/error acceptance follow in the agreed order.

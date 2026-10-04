@@ -57,6 +57,7 @@
 #include "project.h"
 #include "subs_controller.h"
 #include "utils.h"
+#include "video_display.h"
 #include <libaegisub/dispatch.h>
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/format_path.h>
@@ -337,7 +338,7 @@ void AegisubApp::StartGuiTest() {
 		return;
 
 	auto const artifacts = automation_profile->ArtifactsDirectory();
-	auto save_json = [&](std::string const& name, json::Object object) {
+	auto save_json = [artifacts](std::string const& name, json::Object object) {
 		agi::fs::path temporary_path;
 		try {
 			auto final_path = artifacts / agi::fs::PathFromString(name);
@@ -378,8 +379,54 @@ void AegisubApp::StartGuiTest() {
 		return;
 	}
 
-	if (launch_plan->gui_test_host)
+	if (launch_plan->gui_test_host) {
+		auto *frame = frames.front();
+		frame->Bind(wxEVT_MENU, [frame, artifacts, save_json, sequence = 0](wxCommandEvent&) mutable {
+			auto const name = "viewport-" + std::to_string(++sequence);
+			json::Object result;
+			result["sequence"] = static_cast<int64_t>(sequence);
+			result["capture_scope"] = "normal viewport before swap";
+			result["captured"] = false;
+			auto *display = frame->context->GetUI().videoDisplay;
+			if (!display) {
+				result["error"] = "main window has no video canvas";
+				save_json(name + ".json", std::move(result));
+				return;
+			}
+			auto const origin = frame->ScreenToClient(display->ClientToScreen(wxPoint(0, 0)));
+			auto const size = display->GetClientSize();
+			auto const dip_size = display->ToDIP(size);
+			result["canvas_client_units"] = "wx client coordinates; physical pixels on MSW";
+			result["canvas_client_x"] = static_cast<int64_t>(origin.x);
+			result["canvas_client_y"] = static_cast<int64_t>(origin.y);
+			result["canvas_client_width"] = static_cast<int64_t>(size.x);
+			result["canvas_client_height"] = static_cast<int64_t>(size.y);
+			result["canvas_dip_width"] = static_cast<int64_t>(dip_size.x);
+			result["canvas_dip_height"] = static_cast<int64_t>(dip_size.y);
+			result["dpi_scale"] = display->GetDPIScaleFactor();
+			auto capture = display->CaptureRenderedViewport();
+			result["frame"] = static_cast<int64_t>(capture.frame);
+			result["backing_scale"] = static_cast<int64_t>(capture.backing_scale);
+			result["current"] = capture.current;
+			result["swapped"] = capture.swapped;
+			result["physical_width"] = static_cast<int64_t>(capture.image.IsOk() ? capture.image.GetWidth() : 0);
+			result["physical_height"] = static_cast<int64_t>(capture.image.IsOk() ? capture.image.GetHeight() : 0);
+			if (capture.error.empty() && !capture.current)
+				capture.error = "captured frame is not the current provider delivery";
+			if (capture.error.empty()) {
+				auto const image_name = name + ".png";
+				if (capture.image.SaveFile(to_wx(agi::fs::PathToString(artifacts / agi::fs::PathFromString(image_name))), wxBITMAP_TYPE_PNG)) {
+					result["captured"] = true;
+					result["image"] = image_name;
+				}
+				else
+					capture.error = "could not save captured viewport PNG";
+			}
+			if (!capture.error.empty())
+				result["error"] = capture.error;
+			save_json(name + ".json", std::move(result)); }, 0x7FFE);
 		return;
+	}
 
 	if (!gui_test_scenario) {
 		json::Object failure;

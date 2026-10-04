@@ -157,6 +157,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
     readonly DesktopHandle desktop;
     readonly SafeWaitHandle processHandle;
     public Process Process { get; private set; }
+    public IntPtr OwnedDesktopHandle { get { return desktop.DangerousGetHandle(); } }
     public IntPtr MainWindow { get; private set; }
     IntPtr resizeWindow;
     public ResizeProbeDesktop(string application, string[] arguments, string directory) {
@@ -379,9 +380,12 @@ public sealed class ResizeProbeDesktop : IDisposable {
         if (InvalidateRect(new IntPtr(canvases[0].Handle), IntPtr.Zero, 0) == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "InvalidateRect failed");
     }
-    public void Close() {
+    public void RequestClose() {
         if (PostMessageW(MainWindow, 0x10, UIntPtr.Zero, IntPtr.Zero) == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "WM_CLOSE failed");
+    }
+    public void Close() {
+        RequestClose();
         if (WaitForSingleObject(processHandle, 10000) != 0) throw new TimeoutException("Aegisub did not exit within ten seconds");
         uint exitCode;
         if (GetExitCodeProcess(processHandle, out exitCode) == 0)

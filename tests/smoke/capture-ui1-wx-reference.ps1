@@ -168,6 +168,142 @@ $source = Get-Content -LiteralPath 'tools/gui-resize-probe.ps1' -Raw
 $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
 if ($definitions.Count -ne 1) { throw 'The private-desktop helper could not be located unambiguously.' }
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class WxReferenceStartupChoice {
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam);
+    public static void RequestViewport(IntPtr window) {
+        if (!PostMessageW(window, 0x111, new UIntPtr(0x7FFE), IntPtr.Zero))
+            throw new InvalidOperationException("Could not request the owned host viewport capture.");
+    }
+    delegate bool WindowCallback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int count);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desktop);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam, uint flags, uint timeout, out UIntPtr result);
+
+    static string Text(IntPtr window) {
+        var text = new StringBuilder(512);
+        GetWindowTextW(window, text, text.Capacity);
+        return text.ToString();
+    }
+    static UIntPtr Send(IntPtr window, uint message) {
+        UIntPtr result;
+        if (SendMessageTimeoutW(window, message, UIntPtr.Zero, IntPtr.Zero, 0x22, 2000, out result) == IntPtr.Zero)
+            throw new InvalidOperationException("Owned startup choice did not acknowledge its native message.");
+        return result;
+    }
+    public static bool ChooseNotNow(Process process, IntPtr desktop) {
+        return OnDesktop(process, desktop, () => ChooseNotNowOnDesktop(process));
+    }
+    public static bool DiscardUnsaved(Process process, IntPtr desktop) {
+        return OnDesktop(process, desktop, () => DiscardUnsavedOnDesktop(process));
+    }
+    static bool OnDesktop(Process process, IntPtr desktop, Func<bool> action) {
+        bool chosen = false;
+        Exception failure = null;
+        process.Refresh();
+        var worker = new Thread(() => {
+            try {
+                if (!SetThreadDesktop(desktop))
+                    throw new InvalidOperationException("Could not inspect the owned process desktop.");
+                chosen = action();
+            } catch (Exception error) { failure = error; }
+        }) { IsBackground = true };
+        worker.Start();
+        if (!worker.Join(10000)) throw new InvalidOperationException("Owned startup choice exceeded its bounded deadline.");
+        if (failure != null) throw failure;
+        return chosen;
+    }
+    static IntPtr FindDialog(Process process, string title) {
+        var dialogs = new List<IntPtr>();
+        WindowCallback top = (window, unused) => {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process.Id && IsWindowVisible(window) && Text(window) == title)
+                dialogs.Add(window);
+            return true;
+        };
+        foreach (ProcessThread thread in process.Threads)
+            EnumThreadWindows((uint)thread.Id, top, IntPtr.Zero);
+        GC.KeepAlive(top);
+        if (dialogs.Count == 0) return IntPtr.Zero;
+        if (dialogs.Count != 1) throw new InvalidOperationException("Ambiguous owned reference dialog.");
+        return dialogs[0];
+    }
+    static bool ChooseNotNowOnDesktop(Process process) {
+        var dialog = FindDialog(process, "LayoutRes not set");
+        if (dialog == IntPtr.Zero) return false;
+        var choices = new Dictionary<string, IntPtr>();
+        WindowCallback child = (window, unused) => {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            var type = new StringBuilder(64);
+            GetClassNameW(window, type, type.Capacity);
+            if (owner == process.Id && IsWindowVisible(window) && type.ToString() == "Button") {
+                string text = Text(window).Replace("&", "");
+                if (text == "Set to video resolution" || text == "Not now" || text == "OK") {
+                    if (choices.ContainsKey(text)) throw new InvalidOperationException("Duplicate startup choice control.");
+                    choices.Add(text, window);
+                }
+            }
+            return true;
+        };
+        EnumChildWindows(dialog, child, IntPtr.Zero);
+        GC.KeepAlive(child);
+        if (choices.Count != 3 || !IsWindowEnabled(choices["Not now"]) || !IsWindowEnabled(choices["OK"]))
+            throw new InvalidOperationException("Unexpected LayoutRes startup choice controls.");
+        Send(choices["Not now"], 0xF5);
+        if (Send(choices["Not now"], 0xF0).ToUInt64() != 1)
+            throw new InvalidOperationException("Native LayoutRes choice did not select Not now.");
+        Send(choices["OK"], 0xF5);
+        return true;
+    }
+    static bool DiscardUnsavedOnDesktop(Process process) {
+        var dialog = FindDialog(process, "Unsaved changes");
+        if (dialog == IntPtr.Zero) return false;
+        var no = new List<IntPtr>();
+        bool expectedMessage = false;
+        bool yes = false, cancel = false;
+        var controls = new List<string>();
+        WindowCallback child = (window, unused) => {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process.Id && IsWindowVisible(window)) {
+                if (Text(window).StartsWith("Do you want to save changes to ", StringComparison.Ordinal))
+                    expectedMessage = true;
+                var type = new StringBuilder(64);
+                GetClassNameW(window, type, type.Capacity);
+                string text = Text(window).Replace("&", "");
+                controls.Add(type + ":" + GetDlgCtrlID(window) + ":" + text);
+                if (type.ToString() == "Button" && IsWindowEnabled(window)) {
+                    if (text == "Yes" || text == "是(Y)") yes = true;
+                    if (text == "Cancel" || text == "取消") cancel = true;
+                    if (text == "No" || text == "否(N)") no.Add(window);
+                }
+            }
+            return true;
+        };
+        EnumChildWindows(dialog, child, IntPtr.Zero);
+        GC.KeepAlive(child);
+        if ((!expectedMessage && !(yes && cancel)) || no.Count != 1) throw new InvalidOperationException("Unexpected owned save-confirmation controls: " + string.Join(" | ", controls));
+        Send(no[0], 0xF5);
+        return true;
+    }
+}
+'@
 
 $arguments = [string[]]@('--gui-test', 'host', '--profile-dir', $profile, '--artifacts', $hostOutput,
     '--open', (Join-Path $outputPath 'ui1-input.ass'))
@@ -188,6 +324,8 @@ $result = [ordered]@{
         Get-FileHash -LiteralPath $(if ($provider -eq 'LsmasNative') { $lsmasPath } else { $ffmsPath }) -Algorithm SHA256 | Select-Object -ExpandProperty Hash
     } else { $null })
     requested_size_semantics = 'wx native outer window, not GacUI client area'
+    startup_choices = @()
+    shutdown_choices = @()
     captures = @()
 }
 try {
@@ -199,6 +337,9 @@ try {
     while (!(Test-Path -LiteralPath $readyPath) -or !$session.FindMainWindow()) {
         if ($session.Process.HasExited) { throw 'Aegisub exited before GUI host ready.' }
         if ($watch.Elapsed.TotalSeconds -ge 65) { throw 'wx GUI host startup exceeded the bounded deadline.' }
+        if ($result.startup_choices.Count -eq 0 -and [WxReferenceStartupChoice]::ChooseNotNow($session.Process, $session.OwnedDesktopHandle)) {
+            $result.startup_choices += @{ dialog = 'LayoutRes not set'; choice = 'Not now'; input = 'owned native control messages' }
+        }
         Start-Sleep -Milliseconds 100
     }
     $ready = Get-Content -LiteralPath $readyPath -Raw | ConvertFrom-Json
@@ -207,6 +348,7 @@ try {
     }
     $readyObserved = $true
     Start-Sleep -Milliseconds 750
+    $viewportSequence = 0
     foreach ($size in @(@(1280, 800), @(1040, 740), @(1600, 1000))) {
         if ($watch.Elapsed.TotalSeconds -ge 75) { throw 'UI-1 capture exceeded its worker deadline.' }
         $width, $height = $size
@@ -250,11 +392,44 @@ try {
             unique_colors = $colors
             capture_status = $(if ($colors -gt 16) { 'requires_visual_inspection' } else { 'unavailable' })
         }
+        if (!$SubtitlesOnly) {
+            $viewportSequence++
+            $viewportJson = Join-Path $hostOutput "viewport-$viewportSequence.json"
+            [WxReferenceStartupChoice]::RequestViewport($session.MainWindow)
+            $viewportWatch = [Diagnostics.Stopwatch]::StartNew()
+            while (!(Test-Path -LiteralPath $viewportJson)) {
+                if ($session.Process.HasExited) { throw 'wx exited during viewport capture.' }
+                if ($viewportWatch.Elapsed.TotalSeconds -ge 3) { throw 'Normal viewport capture exceeded three seconds.' }
+                Start-Sleep -Milliseconds 50
+            }
+            $viewport = Get-Content -LiteralPath $viewportJson -Raw | ConvertFrom-Json
+            $entry.viewport = "host/viewport-$viewportSequence.json"
+            if (!$viewport.captured -or !$viewport.current -or !$viewport.swapped -or
+                $viewport.sequence -ne $viewportSequence -or $viewport.frame -lt 0 -or
+                $viewport.physical_width -le 0 -or $viewport.physical_height -le 0 -or
+                $viewport.image -ne "viewport-$viewportSequence.png" -or
+                !(Test-Path -LiteralPath (Join-Path $hostOutput $viewport.image))) {
+                throw "Actual normal viewport capture failed: $($viewport.error)"
+            }
+            $entry.viewport_bitmap = "host/$($viewport.image)"
+        }
         $result.captures += $entry
         if ($colors -le 16) { throw "Private-desktop surface capture unavailable at $width x $height; no visual pass claimed." }
     }
     if ($watch.Elapsed.TotalSeconds -ge 80) { throw 'UI-1 capture left insufficient time for bounded wx shutdown.' }
-    $session.Close()
+    $session.RequestClose()
+    $closing = [Diagnostics.Stopwatch]::StartNew()
+    while (!$session.Process.HasExited) {
+        if ($closing.Elapsed.TotalSeconds -ge 10) { throw 'wx reference shutdown exceeded its ten-second deadline.' }
+        if ($result.shutdown_choices.Count -eq 0 -and [WxReferenceStartupChoice]::DiscardUnsaved($session.Process, $session.OwnedDesktopHandle)) {
+            $result.shutdown_choices += @{ dialog = 'Unsaved changes'; choice = 'No'; input = 'owned native control messages' }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($session.WaitForExit(2000) -ne 0) { throw 'wx reference host exited with a nonzero code.' }
+    if ((Get-FileHash -LiteralPath (Join-Path $outputPath 'ui1-input.ass')).Hash -ne $result.fixture_ass_sha256) {
+        throw 'wx reference capture changed its subtitle fixture.'
+    }
     $result.status = 'captured_requires_visual_inspection'
 } catch {
     $result.status = 'failed'
