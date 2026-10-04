@@ -1,8 +1,70 @@
 # Main workspace UI alignment (UI-1)
 
-UI-1 is **in progress**, not a full wx screen/interaction parity sign-off. This
-increment fixes observed main-workspace differences and adds a repeatable
-private-desktop review. It does not add more optional application tools.
+UI-1 is **in progress**, not a full wx screen/interaction parity sign-off. It fixes
+observed main-workspace differences one increment at a time and keeps a repeatable
+private-desktop review around them. It does not add optional application tools.
+
+## Status and next work (2026-10-04)
+
+The sections below mix method (the isolation contract, the operation inventory,
+Reproduce) with the work log in the order the work was done, so the last section is
+the current edge. Everything claimed in it is committed; nothing in the
+edit box is half-finished in the tree. See **Reproduce** for how to build and run
+the suites, and read the closing note there about what a green suite does not prove.
+
+Aligned and paired against wx so far: the edit box's whole middle band (metadata
+fields, the four style toggles, font face and size, the four colours, the
+create-and-advance button, the three time display modes, Show Original with the row
+it reveals, and the editable duration field), the arrow-key stepping that stands in
+for wx's spin fields, the edit-box font options, Enter-to-advance in the body,
+picking a colour out of the displayed video frame from a double-clicked colour
+button, that pick's hover magnifier, and hover help that wraps and re-fits to its
+text.
+
+What is still open, in the order to take it:
+
+1. **Main toolbar inventory.** wx's `main` bar (`src/libresrc/default_toolbar.json`)
+   names 29 commands and 24 of them have no host implementation to bind to; the
+   host's bar under the menu is its own chosen set rather than wx's. The `audio`
+   (20 names, 5 unbound) and `video` (5, 2) bars stand in the same relation. Icons
+   follow this inventory, not the other way round. The `visual_tools` toolbar is not
+   part of this work, since the Skia visual tools are a removal candidate.
+2. **Menu bar shape and coverage.** wx orders File, Edit, Subtitle, Timing, Video,
+   Audio, Automation, View, Help. The host has File, Edit, Subtitle, Timing, Audio,
+   Video, View: Video and Audio are swapped, and Automation (a `special` menu built
+   from the loaded scripts) and Help are absent. Of the 89 commands named under
+   `main`, once the 12 dynamic `grid/sort/*` entries are set aside, 64 appear nowhere
+   in `src/ui/gacui` and so have no implementation to attach to:
+
+   | Menu | Unbound commands |
+   | --- | --- |
+   | File (10) | subtitle/open/charset, subtitle/open/video, subtitle/open/autosave, tool/export, subtitle/properties, subtitle/attachment, tool/font_collector, tool/font_portability_audit, app/new_window, app/exit |
+   | Edit (4) | subtitle/find, subtitle/find/next, subtitle/find/all, edit/find_replace |
+   | Subtitle (13) | tool/style/manager, tool/style/assistant, tool/translation_assistant, tool/resampleres, subtitle/spellcheck, tool/assdraw, edit/line/split/before, edit/line/split/after, edit/line/recombine, edit/line/split/by_karaoke, grid/swap, tool/line/select, subtitle/select/all |
+   | Timing (5) | time/shift, tool/time/postprocess, tool/time/kanji, time/snap/scene, time/frame/current |
+   | Video (15) | video/open/dummy, video/details, timecode/open, timecode/save, timecode/close, video/keyframes/generate, keyframe/open, keyframe/save, keyframe/close, video/opt/scale_with_dpi, video/show_overscan, video/pan_reset, video/jump, video/jump/start, video/jump/end |
+   | Audio (3) | audio/open/video, audio/open/blank, audio/open/noise |
+   | View (6) | app/language, app/options, grid/tags/show, grid/tags/simplify, grid/tags/hide, app/toggle/toolbar |
+   | Help (8) | help/contents, help/changelog, help/website, help/forums, help/bugs, app/updates, app/about, app/log |
+
+   The counts are reproducible by reading `src/libresrc/default_menu.json` and
+   grepping each name under `src/ui/gacui`; "referenced" there is only a proxy for
+   implemented, since a name can appear without any menu item.
+3. **Spin arrows, still undecided.** The measurement that makes it a trade rather
+   than a cosmetic choice is in the edit-box gap section below.
+4. **Whole-workspace proportion review** at 120 DPI, and coverage beyond the single
+   DPI the environment currently measures and beyond the supported window minimum.
+
+Two claims this document made earlier and later retired: that wx tints its colour
+buttons (it sets the command's icon bundle once and never touches it), and that host
+tooltips never reach a size (they do — the real defects were an unwrapped label
+claiming its whole first line and a shared popup that only ever grows). Treat a row
+of the inventory table as open work rather than as a framework limitation.
+
+`gacui_native_clipboard_smoke` fails in this environment before its process starts:
+its PowerShell supervisor cannot create a private window station (access denied). It
+is environmental, predates the recent increments, and is not something a UI change
+should be chased against.
 
 ## Isolation contract
 
@@ -123,7 +185,7 @@ the assertion report. Multi-monitor DPI, physical presentation, native clipboard
 IME candidate positioning and an equivalent wx native editing sequence remain
 explicit acceptance work; a green process suite does not close UI-1 by itself.
 
-## Current wx reference blocker
+## wx reference blocker as of 2026-09-29
 
 The 2026-09-29 attempt did **not** obtain an accepted paired wx AV capture. The
 first attempt lacked decoder runtimes; the supervisor now stages those without
