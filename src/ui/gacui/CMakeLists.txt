@@ -76,6 +76,7 @@ add_library(aegisub_gacui_video_surface STATIC
 target_compile_features(aegisub_gacui_video_surface PUBLIC cxx_std_20)
 target_compile_definitions(aegisub_gacui_video_surface PRIVATE CMAKE_BUILD)
 target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
+target_include_directories(aegisub_gacui_video_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host aegisub_gacui_gl_surface)
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout)
 # The resource TU contains plugin registration only. Forward both generated

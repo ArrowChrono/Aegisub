@@ -5,6 +5,7 @@
 #include "video_session.h"
 
 #include <GacUI.h>
+#include <libaegisub/signal.h>
 
 #include <array>
 #include <exception>
@@ -29,6 +30,24 @@ enum class VideoAction { Open,
 						 PlayLine,
 						 Stop };
 
+struct VideoPanelView {
+	vl::presentation::controls::GuiCustomControl *content = nullptr;
+	vl::presentation::controls::GuiButton *play = nullptr, *play_line = nullptr, *stop = nullptr;
+	vl::presentation::controls::GuiSelectableButton *autoscroll = nullptr, *secondary_subtitles = nullptr;
+	vl::presentation::controls::GuiScroll *seek = nullptr;
+	vl::presentation::controls::GuiButton *frame_up = nullptr, *frame_down = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *frame_number = nullptr, *frame_time = nullptr, *relative_time = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *zoom = nullptr;
+	vl::presentation::controls::GuiTextList *zoom_items = nullptr;
+	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
+	vl::presentation::controls::GuiCustomControl *display = nullptr;
+	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 5> images{};
+	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
+	vl::presentation::controls::GuiTextList *track_items = nullptr;
+	vl::presentation::controls::GuiLabel *status = nullptr, *activity = nullptr, *transport_status = nullptr;
+};
+
 // The window owns controls; this adapter owns the session and graphics resources.
 // Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
 class VideoWindow {
@@ -36,6 +55,13 @@ class VideoWindow {
 	vl::presentation::controls::GuiControl& container;
 	bool manages_title;
 	bool compact_layout;
+	VideoPanelView panel;
+	agi::signal::Connection scale_connection;
+	agi::signal::Connection autoscroll_connection;
+	std::function<std::optional<std::pair<int, int>>()> active_line_range;
+	int last_displayed_frame = -1;
+	double zoom_value = 1.0;
+	bool updating_zoom = false;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
@@ -94,6 +120,11 @@ class VideoWindow {
 	// Re-read the magnifier's cached frame for the frame on screen.
 	void RefreshColorZoomFrame();
 	void RefreshTransport();
+	void RefreshZoom();
+	void RefreshPresetZoom();
+	void CommitZoomInput();
+	void JumpToInputFrame(int step);
+	void RefreshAutoscroll();
 	void DismissChoice();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
@@ -110,7 +141,7 @@ class VideoWindow {
 				std::shared_ptr<agi::FileDialogService> files,
 				std::function<void(std::exception_ptr)> report_error,
 				vl::presentation::controls::GuiControl *container = nullptr,
-				VideoSessionSourceFactory source_factory = {}, bool compact_layout = false);
+				VideoSessionSourceFactory source_factory = {}, bool compact_layout = false, VideoPanelView panel = {});
 	~VideoWindow();
 	VideoWindow(VideoWindow const&) = delete;
 	VideoWindow& operator=(VideoWindow const&) = delete;
@@ -136,6 +167,8 @@ class VideoWindow {
 	bool BeginColorPick(VideoColorPickCallback on_result);
 	void CancelColorPick();
 	[[nodiscard]] bool IsColorPickArmed() const { return static_cast<bool>(color_pick); }
+	void SetActiveLineRangeCallback(std::function<std::optional<std::pair<int, int>>()> callback);
+	void RefreshTimeFields();
 	void SetOpenedCallback(std::function<void()> callback);
 	void SetStateChangedCallback(std::function<void()> callback);
 	void SetSeekCallback(std::function<void(int)> callback);

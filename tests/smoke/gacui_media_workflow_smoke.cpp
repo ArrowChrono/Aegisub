@@ -607,8 +607,8 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 		window->ForceCalculateSizeImmediately();
 		auto const pane_bounds = video_pane->GetContainerComposition()->GetGlobalBounds();
 		auto const display_bounds = Video().GetDisplayComposition()->GetGlobalBounds();
-		Require(display_bounds.y1 == pane_bounds.y1 + 8,
-				"Removing settled video information did not reclaim its display space");
+		Require(display_bounds.y1 == pane_bounds.y1 + 5,
+				"Settled XML video header did not collapse: display=" + std::to_string(display_bounds.y1) + " pane=" + std::to_string(pane_bounds.y1));
 	}
 }
 void WorkflowSmoke::CheckAudioView() {

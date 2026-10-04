@@ -40,10 +40,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend)
 	: window(window), layout(new WorkspaceLayout), document(document), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
-	video_content = new GuiCustomControl(theme::ThemeName::CustomControl);
-	video_content->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	layout->GetVideoMount()->AddChild(video_content);
-	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true);
+	video_content = layout->GetVideoPanelView().content;
+	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true, layout->GetAudioPanelView());
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), layout->GetEditorMounts());
 	// A double-clicked colour button samples the frame this pane is showing.
@@ -61,6 +59,11 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	});
 	video->SetTransportCallbacks([this] { SetDisplayMode(true, IsAudioVisible()); playback->Play(); },
 								 [this] { SetDisplayMode(true, IsAudioVisible()); playback->PlayLine(); }, [this] { playback->Stop(); });
+	video->SetActiveLineRangeCallback([this]() -> std::optional<std::pair<int, int>> {
+		if (auto const *line = this->document.ActiveLine())
+			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
+		return std::nullopt;
+	});
 	video->SetSeekCallback([this](int frame) { playback->Seek(frame); });
 	video->SetBeforeSourceChangeCallback([this] { playback->Stop(); });
 	audio->SetBeforeCommandCallback([this] { playback->Stop(); });
@@ -368,6 +371,7 @@ void WorkspaceWindow::RefreshAudioMarkers() {
 }
 
 void WorkspaceWindow::UpdateSubtitles() {
+	video->RefreshTimeFields();
 	try {
 		video->SetSubtitles(document.ReadOnlyFile());
 	}
@@ -377,6 +381,9 @@ void WorkspaceWindow::UpdateSubtitles() {
 }
 
 void WorkspaceWindow::SeekActiveLine() {
+	video->RefreshTimeFields();
+	if (!OPT_GET("Video/Subtitle Sync")->GetBool())
+		return;
 	try {
 		playback->Stop();
 		if (auto const *line = document.ActiveLine())

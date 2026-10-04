@@ -2,6 +2,10 @@
 
 #include "composited_video_surface.h"
 #include "options.h"
+#include <libaegisub/ass/time.h>
+#include "tooltip_label.h"
+#include "native_bitmaps.h"
+#include "libresrc/bitmap.h"
 #include "resize_repaint.h"
 #include "video_color_pick.h"
 #include "video_provider_manager.h"
@@ -15,6 +19,9 @@
 
 #include <algorithm>
 #include <utility>
+#include <charconv>
+#include <format>
+#include <cmath>
 
 namespace aegisub::gacui {
 namespace {
@@ -25,6 +32,24 @@ using namespace vl::presentation::compositions;
 
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
+
+std::optional<double> ParseZoom(vl::WString const& input) {
+	auto text = vl::wtoa(input);
+	std::string_view number(text.Buffer(), static_cast<std::size_t>(text.Length()));
+	if (!number.empty() && number.back() == '%')
+		number.remove_suffix(1);
+	while (!number.empty() && (number.front() == ' ' || number.front() == '\t'))
+		number.remove_prefix(1);
+	while (!number.empty() && (number.back() == ' ' || number.back() == '\t'))
+		number.remove_suffix(1);
+	if (!number.empty() && number.front() == '+')
+		number.remove_prefix(1);
+	double percent = 0.0;
+	auto result = std::from_chars(number.data(), number.data() + number.size(), percent);
+	if (result.ec != std::errc{} || result.ptr != number.data() + number.size() || !std::isfinite(percent) || percent == 0.0)
+		return {};
+	return std::max(.125, percent / 100.0);
 }
 
 // The picker's viewport is measured in device pixels while GacUI reports pointer
@@ -54,114 +79,103 @@ std::optional<std::pair<double, double>> MapDisplayPoint(GuiGraphicsComposition&
 
 VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						 VideoSessionSourceFactory source_factory, bool compact_layout)
-	: window(&window), container(container ? *container : window), manages_title(!container), compact_layout(compact_layout), files(std::move(files)), report_error(std::move(report_error)) {
-	struct ButtonSpec {
-		VideoAction action;
-		wchar_t const *text;
-		int x;
-		int width;
-		bool transport = false;
-	};
-	for (auto const& spec : std::array{
-			 ButtonSpec{.action = VideoAction::Open, .text = L"Open video...", .x = 12, .width = 120},
-			 ButtonSpec{.action = VideoAction::Previous, .text = L"Previous", .x = 370, .width = 90},
-			 ButtonSpec{.action = VideoAction::Next, .text = L"Next", .x = 468, .width = 80},
-			 ButtonSpec{.action = VideoAction::Close, .text = L"Close video", .x = 556, .width = 100},
-			 ButtonSpec{.action = VideoAction::CancelOpen, .text = L"Cancel open", .x = 664, .width = 110},
-			 ButtonSpec{.action = VideoAction::ChooseTrack, .text = L"Use track", .x = 664, .width = 110},
-			 ButtonSpec{.action = VideoAction::Play, .text = L"Play", .x = 12, .width = 80, .transport = true},
-			 ButtonSpec{.action = VideoAction::PlayLine, .text = L"Play applied line", .x = 100, .width = 145, .transport = true},
-			 ButtonSpec{.action = VideoAction::Stop, .text = L"Stop", .x = 253, .width = 80, .transport = true}}) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(spec.text);
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == VideoAction::ChooseTrack ? 52 : 12), Size(spec.width, 32)));
-		if (spec.transport) {
-			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 76));
-			button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 32));
-			button->SetVisible(false);
-			button->SetEnabled(false);
-		}
-		this->container.AddChild(button);
-		buttons.at(static_cast<std::size_t>(spec.action)) = button;
+						 VideoSessionSourceFactory source_factory, bool compact_layout, VideoPanelView panel)
+	: window(&window), container(container ? *container : window), manages_title(!container), compact_layout(compact_layout), panel(panel), files(std::move(files)), report_error(std::move(report_error)) {
+	if (panel.display) {
+		buttons = panel.buttons;
+		tracks = panel.tracks;
+		track_items = panel.track_items;
+		status = panel.status;
+		activity = panel.activity;
+		transport_status = panel.transport_status;
+		seek = panel.seek;
+		display = panel.display->GetBoundsComposition();
+		panel.display->SetFocusableComposition(display);
+		auto const images = std::array{AEGISUB_NATIVE_BITMAP(button_play), AEGISUB_NATIVE_BITMAP(button_playline), AEGISUB_NATIVE_BITMAP(button_pause), AEGISUB_NATIVE_BITMAP(toggle_video_autoscroll), AEGISUB_NATIVE_BITMAP(toggle_video_secondary_subtitles)};
+		for (std::size_t i = 0; i < images.size(); ++i)
+			SetBitmapImage(*panel.images[i], images[i], 16);
+		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
+			InstallTooltip(control, control->GetTooltipControl());
+		panel.zoom->SetSelectedIndex(std::clamp<std::int64_t>(OPT_GET("Video/Default Zoom")->GetInt(), 0, 23));
+		zoom_value = (panel.zoom->GetSelectedIndex() + 1) * .125;
+		panel.zoom_editor->SetText(panel.zoom->GetText());
+		InstallTooltip(panel.zoom_editor, panel.zoom_editor->GetTooltipControl());
 	}
-	// Provider overrides belong to the standalone diagnostic preview. The
-	// workspace follows the shared preference, like wx's normal video box.
-	if (!compact_layout) {
-		auto *provider_items = new GuiTextList(theme::ThemeName::TextList);
-		providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
-		providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(140, 12), Size(222, 32)));
-		this->container.AddChild(providers);
-		provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
-		provider_names.emplace_back();
-		for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
-			if (provider.hidden)
-				continue;
-			auto label = aegisub::provider_catalog::DisplayName(provider);
-			if (!provider.available)
-				label += " (unavailable)";
-			provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
-			provider_names.push_back(provider.name);
-		}
-		providers->SetSelectedIndex(0);
-	}
-	track_items = new GuiTextList(theme::ThemeName::TextList);
-	tracks = new GuiComboBoxListControl(theme::ThemeName::ComboBox, track_items);
-	tracks->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 52), Size(644, 32)));
-	this->container.AddChild(tracks);
-	activity = new GuiLabel(theme::ThemeName::Label);
-	activity->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 58, 12, -1));
-	this->container.AddChild(activity);
-	status = new GuiLabel(theme::ThemeName::Label);
-	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
-	this->container.AddChild(status);
-	seek = new GuiScroll(theme::ThemeName::HTracker);
-	seek->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
-	seek->GetBoundsComposition()->SetPreferredMinSize(Size(0, 24));
-	seek->SetPageSize(0);
-	seek->SetSmallMove(1);
-	this->container.AddChild(seek);
-	transport_status = new GuiLabel(theme::ThemeName::Label);
-	transport_status->GetBoundsComposition()->SetAlignmentToParent(Margin(350, -1, 12, 82));
-	transport_status->SetVisible(false);
-	this->container.AddChild(transport_status);
-	auto *pane = new GuiCustomControl(theme::ThemeName::CustomControl);
-	display = pane->GetBoundsComposition();
-	display->SetAlignmentToParent(Margin(12, 92, 12, 116));
-	pane->SetFocusableComposition(display);
-	this->container.AddChild(pane);
-	if (compact_layout) {
-		for (auto action : {VideoAction::Open, VideoAction::Previous, VideoAction::Next, VideoAction::Close, VideoAction::CancelOpen})
-			GetButton(action)->SetVisible(false);
-		// Reuse the same controls and events in the workspace's narrow video pane.
-		auto place = [](GuiControl *control, Size size, Margin alignment) {
-			auto *bounds = control->GetBoundsComposition();
-			bounds->SetExpectedBounds(Rect(Point(0, 0), size));
-			bounds->SetPreferredMinSize(size);
-			bounds->SetAlignmentToParent(alignment);
+	else {
+		struct ButtonSpec {
+			VideoAction action;
+			wchar_t const *text;
+			int x;
+			int width;
+			bool transport = false;
 		};
-		GetButton(VideoAction::Open)->SetText(L"Open...");
-		GetButton(VideoAction::Previous)->SetText(L"Prev");
-		GetButton(VideoAction::Close)->SetText(L"Close");
-		GetButton(VideoAction::CancelOpen)->SetText(L"Cancel");
-		place(GetButton(VideoAction::Open), Size(76, 28), Margin(8, 8, -1, -1));
-		place(GetButton(VideoAction::Previous), Size(50, 28), Margin(90, 8, -1, -1));
-		place(GetButton(VideoAction::Next), Size(50, 28), Margin(146, 8, -1, -1));
-		place(GetButton(VideoAction::Close), Size(54, 28), Margin(202, 8, -1, -1));
-		place(GetButton(VideoAction::CancelOpen), Size(70, 28), Margin(262, 8, -1, -1));
-		tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(tracks, Size(0, 28), Margin(8, 8, 100, -1));
-		place(GetButton(VideoAction::ChooseTrack), Size(86, 28), Margin(-1, 8, 8, -1));
-		for (auto *label : {activity, status, transport_status})
-			label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(activity, Size(0, 20), Margin(8, 8, 8, -1));
-		place(status, Size(0, 18), Margin(8, -1, 8, 6));
-		place(transport_status, Size(0, 18), Margin(8, -1, 8, 54));
-		place(seek, Size(0, 22), Margin(8, -1, 8, 28));
-		place(GetButton(VideoAction::Play), Size(64, 28), Margin(8, -1, -1, 78));
-		place(GetButton(VideoAction::PlayLine), Size(140, 28), Margin(78, -1, -1, 78));
-		place(GetButton(VideoAction::Stop), Size(64, 28), Margin(224, -1, -1, 78));
-		display->SetAlignmentToParent(Margin(8, 8, 8, 114));
+		for (auto const& spec : std::array{
+				 ButtonSpec{.action = VideoAction::Open, .text = L"Open video...", .x = 12, .width = 120},
+				 ButtonSpec{.action = VideoAction::Previous, .text = L"Previous", .x = 370, .width = 90},
+				 ButtonSpec{.action = VideoAction::Next, .text = L"Next", .x = 468, .width = 80},
+				 ButtonSpec{.action = VideoAction::Close, .text = L"Close video", .x = 556, .width = 100},
+				 ButtonSpec{.action = VideoAction::CancelOpen, .text = L"Cancel open", .x = 664, .width = 110},
+				 ButtonSpec{.action = VideoAction::ChooseTrack, .text = L"Use track", .x = 664, .width = 110},
+				 ButtonSpec{.action = VideoAction::Play, .text = L"Play", .x = 12, .width = 80, .transport = true},
+				 ButtonSpec{.action = VideoAction::PlayLine, .text = L"Play applied line", .x = 100, .width = 145, .transport = true},
+				 ButtonSpec{.action = VideoAction::Stop, .text = L"Stop", .x = 253, .width = 80, .transport = true}}) {
+			auto *button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(spec.text);
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == VideoAction::ChooseTrack ? 52 : 12), Size(spec.width, 32)));
+			if (spec.transport) {
+				button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 76));
+				button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 32));
+				button->SetVisible(false);
+				button->SetEnabled(false);
+			}
+			this->container.AddChild(button);
+			buttons.at(static_cast<std::size_t>(spec.action)) = button;
+		}
+		// Provider overrides belong to the standalone diagnostic preview. The
+		// workspace follows the shared preference, like wx's normal video box.
+		if (!compact_layout) {
+			auto *provider_items = new GuiTextList(theme::ThemeName::TextList);
+			providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
+			providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(140, 12), Size(222, 32)));
+			this->container.AddChild(providers);
+			provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
+			provider_names.emplace_back();
+			for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
+				if (provider.hidden)
+					continue;
+				auto label = aegisub::provider_catalog::DisplayName(provider);
+				if (!provider.available)
+					label += " (unavailable)";
+				provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
+				provider_names.push_back(provider.name);
+			}
+			providers->SetSelectedIndex(0);
+		}
+		track_items = new GuiTextList(theme::ThemeName::TextList);
+		tracks = new GuiComboBoxListControl(theme::ThemeName::ComboBox, track_items);
+		tracks->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 52), Size(644, 32)));
+		this->container.AddChild(tracks);
+		activity = new GuiLabel(theme::ThemeName::Label);
+		activity->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 58, 12, -1));
+		this->container.AddChild(activity);
+		status = new GuiLabel(theme::ThemeName::Label);
+		status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
+		this->container.AddChild(status);
+		seek = new GuiScroll(theme::ThemeName::HTracker);
+		seek->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
+		seek->GetBoundsComposition()->SetPreferredMinSize(Size(0, 24));
+		seek->SetPageSize(0);
+		seek->SetSmallMove(1);
+		this->container.AddChild(seek);
+		transport_status = new GuiLabel(theme::ThemeName::Label);
+		transport_status->GetBoundsComposition()->SetAlignmentToParent(Margin(350, -1, 12, 82));
+		transport_status->SetVisible(false);
+		this->container.AddChild(transport_status);
+		auto *pane = new GuiCustomControl(theme::ThemeName::CustomControl);
+		display = pane->GetBoundsComposition();
+		display->SetAlignmentToParent(Margin(12, 92, 12, 116));
+		pane->SetFocusableComposition(display);
+		this->container.AddChild(pane);
 	}
 	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
@@ -185,6 +199,41 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
 	color_zoom = std::make_unique<VideoColorZoom>(this->report_error);
+	if (panel.display) {
+		RefreshAutoscroll();
+		autoscroll_connection = OPT_SUB("Video/Subtitle Sync", &VideoWindow::RefreshAutoscroll, this);
+		Listen(panel.autoscroll->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			RunAction([] { OPT_SET("Video/Subtitle Sync")->SetBool(!OPT_GET("Video/Subtitle Sync")->GetBool()); });
+		});
+		RefreshZoom();
+		scale_connection = OPT_SUB("Video/Scale with DPI", &VideoWindow::RefreshZoom, this);
+		Listen(panel.zoom->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshPresetZoom(); });
+		Listen(panel.zoom->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshPresetZoom(); });
+		Listen(panel.zoom->AfterSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			this->window->GetGraphicsHost()->SetFocus(this->panel.zoom->GetFocusableComposition());
+		});
+		Listen(panel.zoom_editor->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+			if (args.code != VKEY::KEY_RETURN || args.ctrl || args.alt || args.shift || args.osSuper)
+				return;
+			args.handled = true;
+			RunAction([this] { CommitZoomInput(); });
+		});
+		Listen(panel.frame_up->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { JumpToInputFrame(1); }); });
+		Listen(panel.frame_down->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { JumpToInputFrame(-1); }); });
+		Listen(panel.frame_number->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+			if (args.ctrl || args.alt || args.shift || args.osSuper || !Snapshot().loaded || Snapshot().opening)
+				return;
+			if (args.code != VKEY::KEY_RETURN && args.code != VKEY::KEY_UP && args.code != VKEY::KEY_DOWN)
+				return;
+			args.handled = true;
+			RunAction([this, code = args.code] { JumpToInputFrame(code == VKEY::KEY_UP ? 1 : code == VKEY::KEY_DOWN ? -1
+																													: 0); });
+		});
+		Listen(panel.frame_number->GetBoundsComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			this->panel.frame_number->SetText(vl::itow(std::max(0, Snapshot().displayed_frame)));
+		});
+	}
+
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		if (args.button == NativeMouseButton::Right) {
 			// A context menu has no meaning behind a waiting pick, and the usual way
@@ -297,7 +346,7 @@ void VideoWindow::DismissChoice() {
 	choice_reply = {};
 	tracks->SetVisible(false);
 	GetButton(VideoAction::ChooseTrack)->SetVisible(false);
-	activity->SetVisible(true);
+	activity->SetVisible(!panel.display);
 }
 
 void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& request,
@@ -373,12 +422,15 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	else
 		message = compact_layout ? "" : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
 	activity->SetText(ToGac(message));
-	if (compact_layout) {
+	if (panel.display)
+		activity->SetVisible(!message.empty() && !choice_reply);
+	if (compact_layout && !panel.display) {
 		activity->SetVisible(!message.empty());
 		display->SetAlignmentToParent(Margin(8, choice_reply ? 42 : message.empty() ? 8
 																					: 38,
 											 8, 114));
 	}
+	RefreshTimeFields();
 	if (on_state_changed)
 		on_state_changed();
 }
@@ -620,6 +672,95 @@ void VideoWindow::SampleColorPick(vl::vint x, vl::vint y) {
 	FinishColorPick(result);
 }
 
+void VideoWindow::RefreshAutoscroll() {
+	panel.autoscroll->SetSelected(OPT_GET("Video/Subtitle Sync")->GetBool());
+}
+
+void VideoWindow::RefreshZoom() {
+	RunAction([this] { surface->SetZoom(zoom_value, OPT_GET("Video/Scale with DPI")->GetBool()); });
+}
+
+void VideoWindow::RefreshPresetZoom() {
+	if (updating_zoom)
+		return;
+	if (auto value = ParseZoom(panel.zoom->GetText())) {
+		zoom_value = *value;
+		panel.zoom_editor->SetText(panel.zoom->GetText());
+		RefreshZoom();
+	}
+}
+
+void VideoWindow::CommitZoomInput() {
+	if (!Snapshot().loaded || Snapshot().opening)
+		return;
+	auto value = ParseZoom(panel.zoom_editor->GetText());
+	if (!value || !surface->TrySetZoom(*value, OPT_GET("Video/Scale with DPI")->GetBool()))
+		return;
+	zoom_value = *value;
+	updating_zoom = true;
+	auto reset = agi::make_scope_exit([this] { updating_zoom = false; });
+	if (*value <= 3.0)
+		panel.zoom->SetSelectedIndex(static_cast<vl::vint>(*value / .125) - 1);
+	auto text = ToGac(std::format("{:g}%", *value * 100.0));
+	panel.zoom->SetText(text);
+	panel.zoom_editor->SetText(text);
+}
+
+void VideoWindow::JumpToInputFrame(int step) {
+	auto const& state = Snapshot();
+	if (!state.loaded || state.opening)
+		return;
+	auto text = vl::wtoa(panel.frame_number->GetText());
+	int frame = 0;
+	auto result = std::from_chars(text.Buffer(), text.Buffer() + text.Length(), frame);
+	if (result.ec != std::errc{} || result.ptr != text.Buffer() + text.Length())
+		frame = std::max(0, state.displayed_frame);
+	frame = std::clamp(frame, 0, state.frame_count - 1);
+	if (step > 0 && frame + 1 < state.frame_count)
+		++frame;
+	if (step < 0 && frame > 0)
+		--frame;
+	panel.frame_number->SetText(vl::itow(frame));
+	if (on_stop)
+		on_stop();
+	Seek(frame);
+}
+
+void VideoWindow::SetActiveLineRangeCallback(std::function<std::optional<std::pair<int, int>>()> callback) {
+	active_line_range = std::move(callback);
+	RefreshTimeFields();
+}
+
+void VideoWindow::RefreshTimeFields() {
+	if (!panel.display)
+		return;
+	auto const& state = Snapshot();
+	panel.frame_number->SetEnabled(state.loaded && !state.opening);
+	panel.frame_up->SetEnabled(state.loaded && !state.opening);
+	panel.frame_down->SetEnabled(state.loaded && !state.opening);
+	panel.zoom->SetEnabled(state.loaded && !state.opening);
+	panel.frame_time->SetEnabled(state.loaded);
+	panel.relative_time->SetEnabled(state.loaded);
+	bool focused = false;
+	for (auto *composition = window->GetGraphicsHost()->GetFocusedComposition(); composition; composition = composition->GetParent())
+		if (composition == panel.frame_number->GetBoundsComposition())
+			focused = true;
+	if (!focused || panel.frame_number->GetText() == vl::itow(std::max(0, last_displayed_frame)))
+		panel.frame_number->SetText(vl::itow(std::max(0, state.displayed_frame)));
+	last_displayed_frame = state.displayed_frame;
+	if (!state.loaded || state.displayed_frame < 0) {
+		panel.frame_time->SetText(L"");
+		panel.relative_time->SetText(L"");
+		return;
+	}
+	auto time = state.summary.timecodes.TimeAtFrame(state.displayed_frame, agi::vfr::EXACT);
+	panel.frame_time->SetText(ToGac(agi::Time(time).GetAssFormatted(true)));
+	if (auto range = active_line_range ? active_line_range() : std::nullopt)
+		panel.relative_time->SetText(ToGac(std::format("{:+}ms; {:+}ms; {}ms", time - range->first, time - range->second, range->second - range->first)));
+	else
+		panel.relative_time->SetText(L"");
+}
+
 void VideoWindow::SetOpenedCallback(std::function<void()> callback) { on_opened = std::move(callback); }
 void VideoWindow::SetStateChangedCallback(std::function<void()> callback) { on_state_changed = std::move(callback); }
 void VideoWindow::SetSeekCallback(std::function<void(int)> callback) { on_seek = std::move(callback); }
@@ -648,7 +789,7 @@ void VideoWindow::RefreshTransport() {
 	GetButton(VideoAction::Play)->SetEnabled(on_play && state.loaded && !state.opening);
 	GetButton(VideoAction::PlayLine)->SetEnabled(on_play_line && state.loaded && !state.opening && playback_has_range);
 	GetButton(VideoAction::Stop)->SetEnabled(on_stop && playback_active);
-	transport_status->SetVisible(on_play || on_play_line || on_stop);
+	transport_status->SetVisible(!panel.display && (on_play || on_play_line || on_stop));
 }
 
 bool VideoWindow::IsCurrentFrameDrawn() const {

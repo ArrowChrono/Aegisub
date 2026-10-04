@@ -3,6 +3,7 @@
 #include "AegisubWorkspace.h"
 #include "editor_window.h"
 #include "audio_window.h"
+#include "video_window.h"
 #include "workspace_media_commands.h"
 
 #include <functional>
@@ -33,6 +34,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	WorkspaceLayout();
 	[[nodiscard]] EditorMounts GetEditorMounts() const;
 	[[nodiscard]] AudioPanelView GetAudioPanelView() const;
+	[[nodiscard]] VideoPanelView GetVideoPanelView() const;
 	[[nodiscard]] WorkspaceMenuView GetMenuView() const;
 	[[nodiscard]] std::map<std::string, vl::presentation::compositions::GuiBoundsComposition *, std::less<>> GetMenuSelectionMarks() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenuBar *GetMenuBar() const { return mainMenuBar; }

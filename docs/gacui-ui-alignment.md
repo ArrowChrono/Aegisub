@@ -1375,3 +1375,164 @@ Next: migrate the video pane declarations to XML against this wx inventory,
 retaining normal render/seek/play state in C++ and exposing no diagnostic chrome.
 Native multi-track/file-dialog and keyboard/focus parity then broader DPI,
 width and empty/loading/error acceptance follow in the agreed order.
+
+## Video-pane XML and transport increment (2026-10-04)
+
+The compact video pane still inherited the standalone diagnostic controls and
+absolute placement from `e15066a5f6`: text transport buttons and a frame/status
+label, without wx's frame/time/relative/zoom fields. The workspace pane is now
+an XML-owned movable `videoContent`, mounted through `VideoPanelView`; C++ binds
+session/render/seek/transport state instead of constructing its visual tree.
+Standalone diagnostic preview controls remain separate and retain fit rendering.
+
+The visible bottom inventory follows wx's `video` toolbar: Play, Play current
+line, Stop, automatic seeking to selected subtitle lines, and secondary subtitle
+strip toggle, with the existing bitmap resources and themed XML help. The seek
+tracker sits above this row. Frame input accepts native Enter/Up/Down, stopping
+playback before seeking, and resets unfinished input on focus loss. Readonly
+fields report actual displayed-frame time and start/end/duration-relative time.
+The 24 zoom presets (12.5%-300%) live in XML; their selection changes the actual
+renderer viewport using visible oriented source geometry. DPI scaling follows
+the live `Video/Scale with DPI` option rather than always multiplying by DPI.
+Automatic seeking uses the shared `Video/Subtitle Sync` option, including live
+selection state; when off, row selection updates relative time but does not seek.
+
+Normal settled media shows no provider/source/status/transport diagnostic
+chrome. Legitimate open progress, cancellation, warnings and errors use a
+collapsing XML header row, mutually exclusive with the existing track chooser.
+The media-workflow E2E still verifies corrupt-media errors are visible and failed
+replacement retains the accepted source. Its exact settled-header geometry
+assertion now uses the XML 3-DIP margin plus 2-DIP table gap, not the removed
+C++ 8-DIP positioning rule.
+
+At the current narrow split-pane width the bottom controls wrap, preserving wx
+order; when widened they fit one row. This is a deliberate readable split-pane
+adaptation, not wx pixel parity. The relative field was widened to 198 DIP after
+actual half-zoom capture exposed its final character being clipped. Fixed zoom
+is centered and clipped inside the current split pane rather than resizing the
+whole workspace like wx's attached canvas.
+
+Fresh existing RelWithDebInfo/x64 validation:
+
+- AegisubGac, gacui-workspace-smoke, gacui-media-workflow-smoke,
+  gacui-playback-smoke, gacui-media-commands-smoke and gacui-video-smoke rebuilt:
+  `build-gacui/video-pane-tooltip-build.log`.
+- All five existing E2E suites passed on the final build, supervised on private
+  desktops with 90-second total bounds. Logs:
+  `build-gacui/video-pane-accepted-{workspace,media-workflow,playback,media-commands,video}-e2e.log`.
+- Workspace coverage adds real owned Play/disabled-toggle/hover input, frame
+  Enter/Up, option toggles and active-row selection, true half-size rendered
+  video/subtitles, exact restored pixels, unchanged document outside explicit
+  selection operations, and narrow/wide layout captures. No new unit tests or
+  extra PASS markers were added. Explicit selection legitimately changes the
+  presentation revision; invariants are checked on either side of that phase,
+  not by treating selection itself as a content edit.
+- Full C++ suite ran afresh with the unchanged non-Gac unit executable:
+  2825 cases, 2789 passed, 36 conditional skips, zero failures/errors;
+  `build-dir/video-pane-final-desktop.json` and
+  `build-dir/tests-runtime/video-pane-final-results.xml`, 180-second bound.
+- All six changed CPP files passed clang-tidy with existing build-tidy target
+  entries and fresh generated headers. Logs are under
+  `build-tidy/video-pane-tidy`; final video_window log is
+  `video_window-feedback-final.log`, final workspace-smoke log is
+  `workspace-smoke-tooltip-final.log`. No new modernize/performance warning.
+
+Visual artifacts:
+`build-gacui/artifacts/gacui-workspace-842d1654e9ad4ce395cb069d9c7d2706`
+contains initial/50%-zoom/wide pane BMPs, layout TSV and actual native-hover
+`video-panel-tooltip.bmp` (white themed text, normal two-line wrapping).
+`build-gacui/artifacts/gacui-media-workflow-79f6e712cee34af89ac8391dbc532a9b`
+contains real AV UI-1 captures at 1280x800, 1040x740 and 1600x1000 logical client
+sizes, plus editable multilingual subtitle/audio/color-pick artifacts. The main
+agent reviewed the pane images and actual full-AV frames; no gray/source-frame
+substitution is involved. Existing detach/dock, replacement/cancel/error,
+playback and color-pick scenarios passed.
+
+Failed compile/restore/geometry runs remain in build logs and artifacts, not
+claimed as acceptance. An initial desktop-safety gate refused input while the
+input desktop was inaccessible; a fresh run verified isolation and proceeded.
+One native-sizing run exited after WM_CAPTURECHANGED and one size rather than
+all three; its diagnostic file is retained. A bounded rerun and the final full
+suite chain passed without weakening assertions, changing deadlines or deleting
+scenarios.
+
+At this checkpoint, mouse-clickable frame spinner arrows and arbitrary typed
+zoom were still open; the following input increment completes them. Keyframe
+selection color and the secondary subtitle strip remain unavailable, with the
+latter button disabled. Visual tools remain outside maintained scope. Native
+track/file dialogs and broader focus/clipboard/IME/DPI/state acceptance remain
+subsequent increments; this is not complete wx pixel or interaction parity.
+
+## Video input interaction increment (2026-10-04 to 2026-10-05)
+
+User priority changed to interaction differences first. This increment
+adds XML mouse frame-up/down buttons which keep text focus until their shared
+keyboard/mouse stop-and-seek handler consumes the typed target. It also embeds
+an editable text field in the existing zoom combo without removing its preset
+arrow/list. Percent text is committed by Enter only, accepts an optional percent
+suffix, clamps the lower bound to 12.5%, and permits values above the 300% preset
+range. Invalid/zero/unsupported inputs preserve the applied scale and input text.
+Viewport dimensions are independently rounded and checked against actual OpenGL
+limits before integer conversion; no silent zoom cap or renderer fallback is used.
+
+At the October 4 source checkpoint, independent XML compilation/generation and
+diff/changed-line format checks passed, but workspace_layout and workspace E2E
+CPP analysis could not obtain valid coverage because shared vcpkg Boost intrusive
+headers were absent.
+`build-gacui/video-input-build.log` records CMake regeneration failure on missing
+boost_container configuration. The user confirmed another task is rebuilding the
+shared dependency directory. No dependency, preset or existing build configuration
+was changed and no prior executable/screenshots were used as acceptance.
+
+The existing workspace E2E now exercises actual mouse text/arrow/preset input,
+focus-loss draft discard, Enter/arrow frame bounds, optional-percent custom zoom,
+invalid/zero/huge rejection, lower clamp, above-preset zoom, and exact restored
+pixels/document state. Dependencies recovered on October 5 and the new scenes
+ran successfully; the October 4 video-pane acceptance alone was not used as proof
+of these input behaviors.
+
+The first actual native popup scenario found that typed-editor focus consumed
+Enter after the preset list opened. The adapter now hands focus to the existing
+ComboBox when its popup opens; normal text clicks still edit without opening it.
+A subsequent diagnostic established that Enter selected 50% correctly but popup
+Hide posts WM_CLOSE asynchronously in the pinned Windows backend. The E2E now
+waits at most two seconds, dispatching only the framework's actual WM_CLOSE for
+that owned popup, not synthesizing close or pumping global input. Focus/index/
+text/open-state evidence is in a separate TSV, preserving the supervisor's exact
+PASS-marker contract. All initial failure artifacts remain available.
+
+Fresh validation after dependency recovery, existing RelWithDebInfo/x64:
+
+- AegisubGac and five affected smoke targets built successfully:
+  `build-gacui/video-input-restored-build.log`, `video-input-focus-build.log` and
+  `video-input-final-build.log`.
+- Workspace and media-workflow/playback/media-commands/video E2E all passed, each
+  with a 90-second private-desktop supervisor:
+  `build-gacui/video-input-final-{workspace,media-workflow,playback,media-commands,video}-e2e.log`.
+- gtest-run rebuilt against restored dependencies and the bounded full C++ suite
+  passed: 2825 cases, 2789 passed, 36 conditional skips, zero failures/errors.
+  Artifacts: `build-dir/video-input-tests-build.log`,
+  `build-dir/video-input-final-desktop.json`,
+  `build-dir/tests-runtime/video-input-final-results.xml` (180-second bound).
+- All four changed CPP files received valid clang-tidy coverage using the existing
+  database and fresh generated includes; logs in `build-tidy/video-input-restored`.
+  Latest video-window log: `video_window-popup-focus.log`; latest E2E log:
+  `workspace-smoke-accepted.log`. No new modernize/performance warning.
+
+Main-agent reviewed artifacts:
+`build-gacui/artifacts/gacui-workspace-17689720059740fc8200bba95e3433e4` contains
+`video-input-custom-zoom.bmp`, `video-input-restored.bmp` and
+`video-input-popup-focus.tsv`. Native mouse/keyboard tests verified typed20 +
+mouse-up ->21, lost-focus25 -> displayed21 without seek, high/negative frame
+bounds, 130%=416x234, 95 without suffix=304x171, 1% clamped to12.5%=40x23,
+350%=1120x630, invalid/zero/1e300 preserving prior pixels, native preset Home/
+Down/Enter ->50%, then exact original pixels at100% without document changes.
+The spinner arrows and editable zoom text are visible and readable in captures.
+Real-media/detach/color-pick artifacts:
+`build-gacui/artifacts/gacui-media-workflow-843a2a02149740dfac2aa076086fe66f`.
+No desktop switch or global mouse/keyboard input was used.
+
+Remaining interaction priorities are native track/file dialogs and focus/
+clipboard/IME parity beyond these fields. Secondary-subtitle behavior and
+keyframe time-field selection color are not implemented; full DPI/source-size
+limit transitions are not signed off by this fixture-based increment.

@@ -1072,6 +1072,257 @@ class WorkspaceSmoke {
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
 	}
 
+	void VideoPanelControls() {
+		auto const view = layout->GetVideoPanelView();
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto const zoom_index = view.zoom->GetSelectedIndex();
+		Require(!workspace->Video().GetProviderChoice() && !view.status->GetVisible() &&
+					!view.transport_status->GetVisible() && !view.activity->GetVisible(),
+				"Loaded workspace video exposed diagnostic chrome");
+		Require(view.play->GetVisible() && view.play_line->GetVisible() && view.stop->GetVisible() &&
+					view.autoscroll->GetVisible() && view.secondary_subtitles->GetVisible() &&
+					!view.secondary_subtitles->GetEnabled(),
+				"Video toolbar lost the wx commands or enabled unavailable secondary subtitles");
+		Require(view.zoom_items->GetItems().Count() == 24, "Video zoom lost the wx preset range");
+		Require(FromGac(view.frame_number->GetText()) == "0" && FromGac(view.frame_time->GetText()) == "0:00:00.000" &&
+					FromGac(view.relative_time->GetText()) == "+0ms; -990ms; 990ms",
+				"Initial video time fields do not describe the displayed frame and active line");
+		std::ofstream geometry("video-panel-layout.tsv");
+		geometry << "control\tx\ty\twidth\theight\n";
+		window->ForceCalculateSizeImmediately();
+		auto const content = view.content->GetBoundsComposition()->GetGlobalBounds();
+		Rect previous;
+		bool first = true;
+		for (auto const& [name, control] : std::array<std::pair<char const *, GuiControl *>, 9>{
+				 std::pair{"play", view.play}, {"play_line", view.play_line}, {"stop", view.stop}, {"autoscroll", view.autoscroll}, {"secondary", view.secondary_subtitles}, {"frame", view.frame_number}, {"time", view.frame_time}, {"relative", view.relative_time}, {"zoom", view.zoom}}) {
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= content.x1 && bounds.x2 <= content.x2 &&
+						bounds.y1 >= content.y1 && bounds.y2 <= content.y2,
+					"Video bottom control clipped outside its XML pane");
+			Require(first || bounds.y1 >= previous.y2 || (bounds.y1 == previous.y1 && bounds.x1 >= previous.x2),
+					"Video controls overlap or lose the wx order");
+			first = false;
+			previous = bounds;
+			geometry << name << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.Width() << '\t' << bounds.Height() << '\n';
+			Require(dynamic_cast<GuiLabel *>(control->GetTooltipControl()), "Video help is not a themed XML label");
+		}
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-initial.bmp");
+		auto const hover_bounds = view.autoscroll->GetBoundsComposition()->GetGlobalBounds();
+		io->Run(vl::WString(L"!MouseMove:") + vl::itow((hover_bounds.x1 + hover_bounds.x2) / 2) + L"," + vl::itow((hover_bounds.y1 + hover_bounds.y2) / 2));
+		auto const hover_deadline = Clock::now() + std::chrono::seconds(2);
+		while (GetApplication()->GetTooltipOwner() != view.autoscroll && Clock::now() < hover_deadline) {
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			std::this_thread::sleep_for(std::chrono::milliseconds(25));
+		}
+		GuiTooltip *video_tooltip = nullptr;
+		for (auto *candidate : GetApplication()->GetWindows())
+			if (auto *popup = dynamic_cast<GuiTooltip *>(candidate); popup && popup->GetTemporaryContentControl() == view.autoscroll->GetTooltipControl())
+				video_tooltip = popup;
+		Require(video_tooltip && video_tooltip->GetOpening() && GetApplication()->GetTooltipOwner() == view.autoscroll, "Native video hover did not show its own help");
+		for (int phase = 0; phase < 6; ++phase) {
+			window->ForceCalculateSizeImmediately();
+			video_tooltip->ForceCalculateSizeImmediately();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			std::this_thread::sleep_for(std::chrono::milliseconds(25));
+		}
+		auto const tooltip_size = video_tooltip->GetClientSize();
+		auto const tooltip_minimum = view.autoscroll->GetTooltipControl()->GetBoundsComposition()->GetCachedMinSize();
+		Require(tooltip_size.x == aegisub::gacui::TooltipContentWidth + 1 && tooltip_size.y == tooltip_minimum.y + 1 && tooltip_size.y < 80,
+				"Video help did not fit its normally wrapped themed label");
+		aegisub::gacui::smoke::CaptureWindow(*video_tooltip, "video-panel-tooltip.bmp");
+		view.autoscroll->CloseTooltip();
+		io->Run(L"!MouseMove:1,1");
+		NativeToolbarClick(view.secondary_subtitles);
+		Require(document.Revision() == revision, "Unavailable secondary-subtitle input modified the document");
+		NativeToolbarClick(view.play);
+		Require(workspace->Playback().Snapshot().phase != aegisub::gacui::PlaybackPhase::Stopped, "Native video Play did not start transport");
+		Require(window->GetGraphicsHost()->SetFocus(view.frame_number->GetFocusableComposition()), "Could not focus video frame input");
+		auto before = workspace->Video().DebugAcceptedFrameCount();
+		io->Run(L"!KeyPress:Ctrl+A");
+		io->Run(L"!Type:10");
+		io->Run(L"!KeyPress:Enter");
+		WaitFrame(before, 10);
+		Require(FromGac(view.frame_number->GetText()) == "10" && FromGac(view.frame_time->GetText()) == "0:00:00.400" &&
+					FromGac(view.relative_time->GetText()) == "+400ms; -590ms; 990ms",
+				"Native frame Enter did not seek and update both time fields");
+		Require(workspace->Playback().Snapshot().phase == aegisub::gacui::PlaybackPhase::Stopped, "Frame entry did not stop playback before seeking");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		io->Run(L"!KeyPress:Up");
+		WaitFrame(before, 11);
+		Require(FromGac(view.frame_number->GetText()) == "11", "Native frame arrow did not step the video");
+		view.zoom->SetSelectedIndex(3);
+		auto const half_pixels = Capture();
+		auto const half = workspace->Video().DebugSurfaceSnapshot();
+		Require(half.viewport.width == 160 && half.viewport.height == 90 && LitPixels(half_pixels) > 10,
+				"50 percent zoom did not scale the actual rendered video and subtitles");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-half-zoom.bmp");
+		Require(document.Revision() == revision && document.SelectedRows() == selected && errors.empty(), "Frame/zoom controls changed the document or selection");
+		NativeToolbarClick(view.autoscroll);
+		Require(!OPT_GET("Video/Subtitle Sync")->GetBool() && !view.autoscroll->GetSelected(), "Video autoscroll did not publish its shared option");
+		auto *grid = workspace->Editor().GetGrid();
+		GuiItemMouseEventArgs row_event(grid->GetBoundsComposition());
+		row_event.itemIndex = 1;
+		row_event.left = true;
+		grid->ItemLeftButtonDown.Execute(row_event);
+		queue.Flush();
+		Require(document.ActiveRow() == 1 && workspace->Video().Snapshot().requested_frame == 11 &&
+					FromGac(view.relative_time->GetText()) == "-560ms; -2360ms; 1800ms",
+				"Disabled autoscroll still sought or failed to refresh active-line relative time");
+		NativeToolbarClick(view.autoscroll);
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() && view.autoscroll->GetSelected(), "Video autoscroll did not restore its shared option");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		row_event.itemIndex = 0;
+		grid->ItemLeftButtonDown.Execute(row_event);
+		WaitFrame(before, 0);
+		Require(document.ActiveText() == InitialText && !document.IsModified(), "Autoscroll/selection commands changed subtitle content");
+		auto const revision_after_selection = document.Revision();
+		view.zoom->SetSelectedIndex(zoom_index);
+		before = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before, 0);
+		auto const restored = Capture();
+		if (restored != initial_pixels || document.Revision() != revision_after_selection || document.SelectedRows() != selected || !errors.empty()) {
+			report << "video_restore pixels_equal=" << (restored == initial_pixels) << " revision=" << document.Revision()
+				   << " original_revision=" << revision_after_selection << " selection_equal=" << (document.SelectedRows() == selected)
+				   << " errors=" << errors.size() << " zoom=" << view.zoom->GetSelectedIndex() << " frame=" << workspace->Video().Snapshot().displayed_frame << '\n'
+				   << std::flush;
+			aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-restore-failed.bmp");
+		}
+		Require(restored == initial_pixels && document.Revision() == revision_after_selection && document.SelectedRows() == selected && errors.empty(),
+				"Video frame/zoom controls changed the document or failed to restore the original render");
+		auto const original_size = window->GetClientSize();
+		auto const original_width = layout->GetMediaTable()->GetColumnOption(0).absolute;
+		window->SetClientSize(Size(1400, original_size.y));
+		window->ForceCalculateSizeImmediately();
+		layout->GetMediaTable()->SetColumnOption(0, GuiCellOption::AbsoluteOption(620));
+		window->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		auto const toolbar_y = view.play->GetBoundsComposition()->GetGlobalBounds().y1;
+		Require(view.zoom->GetBoundsComposition()->GetGlobalBounds().y1 == toolbar_y,
+				"Wide video pane did not keep the wx controls in one row");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-wide.bmp");
+		layout->GetMediaTable()->SetColumnOption(0, GuiCellOption::AbsoluteOption(original_width));
+		window->SetClientSize(original_size);
+		Require(Capture() == initial_pixels, "Returning from wide video layout did not restore the retained frame");
+	}
+
+	void VideoInputInteraction() {
+		auto const view = layout->GetVideoPanelView();
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto native_click = [this](GuiControl *control) {
+			window->ForceCalculateSizeImmediately();
+			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetVisuallyEnabled() && bounds.Width() > 0 && bounds.Height() > 0, "Native video input addressed an unavailable control");
+			io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto type = [&](GuiSinglelineTextBox *control, wchar_t const *text, bool enter) {
+			native_click(control);
+			io->Run(L"!KeyPress:Ctrl+A");
+			io->Run(vl::WString(L"!Type:") + text);
+			if (enter)
+				io->Run(L"!KeyPress:Enter");
+		};
+		type(view.frame_number, L"20", false);
+		auto before = workspace->Video().DebugAcceptedFrameCount();
+		NativeToolbarClick(view.frame_up);
+		WaitFrame(before, 21);
+		Require(FromGac(view.frame_number->GetText()) == "21", "Mouse frame-up discarded its typed target before stepping");
+		type(view.frame_number, L"25", false);
+		before = workspace->Video().DebugAcceptedFrameCount();
+		native_click(view.frame_time);
+		queue.Flush();
+		Require(FromGac(view.frame_number->GetText()) == "21" && workspace->Video().DebugAcceptedFrameCount() == before,
+				"Frame focus loss committed an unfinished draft instead of restoring the presented frame");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		type(view.frame_number, L"9999999", true);
+		WaitFrame(before, 74);
+		Require(FromGac(view.frame_number->GetText()) == "74", "Frame Enter did not clamp to the final frame");
+		before = workspace->Video().DebugAcceptedFrameCount();
+		NativeToolbarClick(view.frame_down);
+		WaitFrame(before, 73);
+		before = workspace->Video().DebugAcceptedFrameCount();
+		type(view.frame_number, L"-5", true);
+		WaitFrame(before, 0);
+		Require(FromGac(view.frame_number->GetText()) == "0", "Negative frame input did not clamp to frame zero");
+		auto viewport = [&] {
+			auto pixels = Capture();
+			return std::pair{workspace->Video().DebugSurfaceSnapshot().viewport, std::move(pixels)};
+		};
+		type(view.zoom_editor, L"130%", false);
+		Require(!view.zoom->GetSubMenuOpening(), "Clicking the editable zoom text opened the preset popup");
+		native_click(view.frame_time);
+		auto pending = viewport();
+		Require(pending.first.width == 320 && pending.first.height == 180, "Zoom focus loss applied text without Enter");
+		native_click(view.zoom_editor);
+		io->Run(L"!KeyPress:Enter");
+		auto custom = viewport();
+		Require(custom.first.width == 416 && custom.first.height == 234 && LitPixels(custom.second) > 100,
+				"Typed 130 percent zoom did not reach the actual video and subtitle renderer");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-input-custom-zoom.bmp");
+		for (auto text : {L"invalid%", L"0%", L"1e300%"}) {
+			type(view.zoom_editor, text, true);
+			auto rejected = viewport();
+			Require(rejected.first.width == 416 && rejected.first.height == 234 && rejected.second == custom.second && errors.empty(),
+					"Invalid or unsupported zoom altered the retained renderer or reported a terminal error");
+		}
+		type(view.zoom_editor, L"95", true);
+		auto plain = viewport();
+		Require(plain.first.width == 304 && plain.first.height == 171, "Zoom required a percent suffix that wx does not require");
+		type(view.zoom_editor, L"1%", true);
+		auto minimum = viewport();
+		Require(minimum.first.width == 40 && minimum.first.height == 23, "Typed zoom did not clamp to 12.5 percent with independently rounded dimensions");
+		type(view.zoom_editor, L"350%", true);
+		auto above_presets = viewport();
+		Require(above_presets.first.width == 1120 && above_presets.first.height == 630, "Typed zoom was capped at the preset list maximum");
+		window->ForceCalculateSizeImmediately();
+		auto const zoom_bounds = view.zoom->GetBoundsComposition()->GetGlobalBounds();
+		io->Run(vl::WString(L"!LeftClick:") + vl::itow(zoom_bounds.x2 - 6) + L"," + vl::itow((zoom_bounds.y1 + zoom_bounds.y2) / 2));
+		Require(view.zoom->GetSubMenuOpening(), "Zoom arrow did not open the retained preset list");
+		view.zoom->GetSubMenu()->ForceCalculateSizeImmediately();
+		std::ofstream focus_trace("video-input-popup-focus.tsv");
+		auto record_zoom_focus = [&](char const *phase) {
+			auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+			focus_trace << "zoom_focus phase=" << phase << " combo_focusable=" << static_cast<void *>(view.zoom->GetFocusableComposition())
+						<< " focus=" << static_cast<void *>(focused) << " editor_focusable=" << static_cast<void *>(view.zoom_editor->GetFocusableComposition())
+						<< " popup_focus=" << static_cast<void *>(view.zoom->GetSubMenu()->GetGraphicsHost()->GetFocusedComposition())
+						<< " list_index=" << view.zoom_items->GetSelectedItemIndex() << " selected=" << view.zoom->GetSelectedIndex()
+						<< " open=" << view.zoom->GetSubMenuOpening() << " text=" << FromGac(view.zoom_editor->GetText()) << '\n'
+						<< std::flush;
+		};
+		record_zoom_focus("opened");
+		io->Run(L"!KeyPress:Home");
+		record_zoom_focus("home");
+		for (int step = 0; step < 3; ++step)
+			io->Run(L"!KeyPress:Down");
+		io->Run(L"!KeyPress:Enter");
+		record_zoom_focus("enter");
+		auto *popup_native = view.zoom->GetSubMenu()->GetNativeWindow();
+		Require(popup_native, "Zoom preset popup lost its native window before closing");
+		auto const popup_handle = windows::GetWindowsForm(popup_native)->GetWindowHandle();
+		auto const close_deadline = Clock::now() + std::chrono::seconds(2);
+		while (view.zoom->GetSubMenuOpening() && Clock::now() < close_deadline) {
+			MSG message{};
+			if (PeekMessageW(&message, popup_handle, WM_CLOSE, WM_CLOSE, PM_REMOVE))
+				DispatchMessageW(&message);
+			else
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		record_zoom_focus("closed");
+		if (view.zoom->GetSubMenuOpening())
+			aegisub::gacui::smoke::CaptureWindow(*view.zoom->GetSubMenu(), "video-input-popup-failed.bmp");
+		Require(!view.zoom->GetSubMenuOpening(), "Preset Enter did not close the zoom popup");
+		auto preset = viewport();
+		Require(preset.first.width == 160 && preset.first.height == 90 && FromGac(view.zoom_editor->GetText()) == "50%",
+				"A preset selection did not replace a custom zoom and synchronize editable text");
+		type(view.zoom_editor, L"100%", true);
+		Require(Capture() == initial_pixels && document.Revision() == revision && document.SelectedRows() == selected && errors.empty(),
+				"Video input interactions changed subtitles or failed to restore the initial rendered frame");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-input-restored.bmp");
+	}
+
 	void AudioMountEvent() {
 		auto requests = dialogs->open_requests;
 		auto revision = document.Revision();
@@ -1458,6 +1709,8 @@ class WorkspaceSmoke {
 				MinimumWindowStatus();
 				MainToolbarInventory();
 				OpenCombinedDocuments();
+				VideoPanelControls();
+				VideoInputInteraction();
 				MainToolbarSnapActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

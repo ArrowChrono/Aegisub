@@ -706,6 +706,234 @@
                     <Cell ref.Name="videoCell" Site="row:0 column:0">
                       <CustomControl ref.Name="videoMount">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                        <CustomControl ref.Name="videoContent">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                          <Button ref.Name="videoOpen" Visible="false"/>
+                          <Button ref.Name="videoPrevious" Visible="false"/>
+                          <Button ref.Name="videoNext" Visible="false"/>
+                          <Button ref.Name="videoClose" Visible="false"/>
+                          <Button ref.Name="videoCancelOpen" Visible="false"/>
+                          <Label ref.Name="videoStatus" Visible="false"/>
+                          <Label ref.Name="videoTransportStatus" Visible="false"/>
+                          <Table BorderVisible="false" CellPadding="2" AlignmentToParent="left:3 top:3 right:3 bottom:3">
+                            <att.Rows>
+                              <CellOption>composeType:MinSize</CellOption>
+                              <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                              <CellOption>composeType:Absolute absolute:22</CellOption>
+                              <CellOption>composeType:MinSize</CellOption>
+                            </att.Rows>
+                            <att.Columns>
+                              <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                            </att.Columns>
+                            <Cell Site="row:0 column:0" MinSizeLimitation="NoLimit" PreferredMinSize-bind="{x:0 y:(videoTracks.Visible ? 28 : (videoActivity.Visible ? 18 : 0))} of Size">
+                              <Table BorderVisible="false" CellPadding="3" AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="videoTracks.Visible">
+                                <att.Rows>
+                                  <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                </att.Rows>
+                                <att.Columns>
+                                  <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                  <CellOption>composeType:Absolute absolute:86</CellOption>
+                                </att.Columns>
+                                <Cell Site="row:0 column:0">
+                                  <ComboBox ref.Name="videoTracks" Visible="false">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                    <att.ListControl>
+                                      <TextList ref.Name="videoTrackItems"/>
+                                    </att.ListControl>
+                                  </ComboBox>
+                                </Cell>
+                                <Cell Site="row:0 column:1">
+                                  <Button ref.Name="videoChooseTrack" Text="Use track" Visible="false">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </Cell>
+                              </Table>
+                              <Label ref.Name="videoActivity" Visible="false">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                              </Label>
+                            </Cell>
+                            <Cell Site="row:1 column:0">
+                              <CustomControl ref.Name="videoDisplay">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </CustomControl>
+                            </Cell>
+                            <Cell Site="row:2 column:0">
+                              <HTracker ref.Name="videoSeek" PageSize="0" SmallMove="1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                <att.TooltipControl>
+                                  <Label Text="Seek video"/>
+                                </att.TooltipControl>
+                              </HTracker>
+                            </Cell>
+                            <Cell Site="row:3 column:0">
+                              <Flow AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" RowPadding="2" ColumnPadding="3">
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <ToolstripButton ref.Name="videoPlay">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26">
+                                      <Bounds AlignmentToParent="left:4 top:5 right:4 bottom:5" TransparentToMouse="true">
+                                        <ImageFrame ref.Name="videoImage0" Stretch="true" Enabled-bind="videoPlay.VisuallyEnabled"/>
+                                      </Bounds>
+                                    </att.BoundsComposition-set>
+                                    <att.TooltipControl>
+                                      <Label Text="Play video starting on this position"/>
+                                    </att.TooltipControl>
+                                  </ToolstripButton>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <ToolstripButton ref.Name="videoPlayLine">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26">
+                                      <Bounds AlignmentToParent="left:4 top:5 right:4 bottom:5" TransparentToMouse="true">
+                                        <ImageFrame ref.Name="videoImage1" Stretch="true" Enabled-bind="videoPlayLine.VisuallyEnabled"/>
+                                      </Bounds>
+                                    </att.BoundsComposition-set>
+                                    <att.TooltipControl>
+                                      <Label Text="Play current line"/>
+                                    </att.TooltipControl>
+                                  </ToolstripButton>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <ToolstripButton ref.Name="videoStop">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26">
+                                      <Bounds AlignmentToParent="left:4 top:5 right:4 bottom:5" TransparentToMouse="true">
+                                        <ImageFrame ref.Name="videoImage2" Stretch="true" Enabled-bind="videoStop.VisuallyEnabled"/>
+                                      </Bounds>
+                                    </att.BoundsComposition-set>
+                                    <att.TooltipControl>
+                                      <Label Text="Stop video playback"/>
+                                    </att.TooltipControl>
+                                  </ToolstripButton>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <ToolstripButton ref.Name="videoAutoscroll" AutoSelection="false">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26">
+                                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="videoAutoscroll.Selected" TransparentToMouse="true">
+                                        <SolidBackground Color="#47627A"/>
+                                      </Bounds>
+                                      <Bounds AlignmentToParent="left:4 top:5 right:4 bottom:5" TransparentToMouse="true">
+                                        <ImageFrame ref.Name="videoImage3" Stretch="true" Enabled-bind="videoAutoscroll.VisuallyEnabled"/>
+                                      </Bounds>
+                                    </att.BoundsComposition-set>
+                                    <att.TooltipControl>
+                                      <Label Text="Toggle automatically seeking video to the start time of selected lines"/>
+                                    </att.TooltipControl>
+                                  </ToolstripButton>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <ToolstripButton ref.Name="videoSecondarySubtitles" AutoSelection="false" Enabled="false">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26">
+                                      <Bounds AlignmentToParent="left:4 top:5 right:4 bottom:5" TransparentToMouse="true">
+                                        <ImageFrame ref.Name="videoImage4" Stretch="true" Enabled-bind="videoSecondarySubtitles.VisuallyEnabled"/>
+                                      </Bounds>
+                                    </att.BoundsComposition-set>
+                                    <att.TooltipControl>
+                                      <Label Text="Show or hide the secondary subtitle strip below the main video"/>
+                                    </att.TooltipControl>
+                                  </ToolstripButton>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <Table BorderVisible="false" CellPadding="0" PreferredMinSize="x:78 y:26" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                    <att.Rows>
+                                      <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                    </att.Rows>
+                                    <att.Columns>
+                                      <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                      <CellOption>composeType:Absolute absolute:18</CellOption>
+                                    </att.Columns>
+                                    <Cell Site="row:0 column:0">
+                                      <SinglelineTextBox ref.Name="videoFrameNumber" AcceptTabInput="false">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                                        <att.TooltipControl>
+                                          <Label Text="Current frame; enter a frame number to jump"/>
+                                        </att.TooltipControl>
+                                      </SinglelineTextBox>
+                                    </Cell>
+                                    <Cell Site="row:0 column:1">
+                                      <Table BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                        <att.Rows>
+                                          <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                          <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                        </att.Rows>
+                                        <att.Columns>
+                                          <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                        </att.Columns>
+                                        <Cell Site="row:0 column:0">
+                                          <Button ref.Name="videoFrameUp" Text="▴" AutoFocus="false">
+                                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                          </Button>
+                                        </Cell>
+                                        <Cell Site="row:1 column:0">
+                                          <Button ref.Name="videoFrameDown" Text="▾" AutoFocus="false">
+                                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                          </Button>
+                                        </Cell>
+                                      </Table>
+                                    </Cell>
+                                  </Table>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <SinglelineTextBox ref.Name="videoFrameTime" AcceptTabInput="false" EditMode="Selectable">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                                    <att.TooltipControl>
+                                      <Label Text="Current frame time"/>
+                                    </att.TooltipControl>
+                                  </SinglelineTextBox>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <SinglelineTextBox ref.Name="videoRelativeTime" AcceptTabInput="false" EditMode="Selectable">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:198 y:26"/>
+                                    <att.TooltipControl>
+                                      <Label Text="Time of this frame relative to start and end of current subs"/>
+                                    </att.TooltipControl>
+                                  </SinglelineTextBox>
+                                </FlowItem>
+                                <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                  <ComboBox ref.Name="videoZoom" IgnoreChildControlMouseEvents="true">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:72 y:26"/>
+                                    <SinglelineTextBox ref.Name="videoZoomEditor" AcceptTabInput="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                      <att.TooltipControl>
+                                        <Label Text="Video zoom"/>
+                                      </att.TooltipControl>
+                                    </SinglelineTextBox>
+                                    <att.ListControl>
+                                      <TextList ref.Name="videoZoomItems">
+                                        <att.Items>
+                                          <TextItem Text="12.5%"/>
+                                          <TextItem Text="25%"/>
+                                          <TextItem Text="37.5%"/>
+                                          <TextItem Text="50%"/>
+                                          <TextItem Text="62.5%"/>
+                                          <TextItem Text="75%"/>
+                                          <TextItem Text="87.5%"/>
+                                          <TextItem Text="100%"/>
+                                          <TextItem Text="112.5%"/>
+                                          <TextItem Text="125%"/>
+                                          <TextItem Text="137.5%"/>
+                                          <TextItem Text="150%"/>
+                                          <TextItem Text="162.5%"/>
+                                          <TextItem Text="175%"/>
+                                          <TextItem Text="187.5%"/>
+                                          <TextItem Text="200%"/>
+                                          <TextItem Text="212.5%"/>
+                                          <TextItem Text="225%"/>
+                                          <TextItem Text="237.5%"/>
+                                          <TextItem Text="250%"/>
+                                          <TextItem Text="262.5%"/>
+                                          <TextItem Text="275%"/>
+                                          <TextItem Text="287.5%"/>
+                                          <TextItem Text="300%"/>
+                                        </att.Items>
+                                      </TextList>
+                                    </att.ListControl>
+                                    <att.TooltipControl>
+                                      <Label Text="Video zoom"/>
+                                    </att.TooltipControl>
+                                  </ComboBox>
+                                </FlowItem>
+                              </Flow>
+                            </Cell>
+                          </Table>
+                        </CustomControl>
                       </CustomControl>
                     </Cell>
                     <Cell Site="row:0 column:1">

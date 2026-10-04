@@ -30,6 +30,33 @@ WorkspaceLayout::WorkspaceLayout() {
 	}
 }
 
+VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
+	return {
+		.content = videoContent,
+		.play = videoPlay,
+		.play_line = videoPlayLine,
+		.stop = videoStop,
+		.autoscroll = videoAutoscroll,
+		.secondary_subtitles = videoSecondarySubtitles,
+		.seek = videoSeek,
+		.frame_up = videoFrameUp,
+		.frame_down = videoFrameDown,
+		.frame_number = videoFrameNumber,
+		.frame_time = videoFrameTime,
+		.relative_time = videoRelativeTime,
+		.zoom = videoZoom,
+		.zoom_items = videoZoomItems,
+		.zoom_editor = videoZoomEditor,
+		.display = videoDisplay,
+		.buttons = {videoOpen, videoPrevious, videoNext, videoClose, videoCancelOpen, videoChooseTrack, videoPlay, videoPlayLine, videoStop},
+		.images = {videoImage0.Obj(), videoImage1.Obj(), videoImage2.Obj(), videoImage3.Obj(), videoImage4.Obj()},
+		.tracks = videoTracks,
+		.track_items = videoTrackItems,
+		.status = videoStatus,
+		.activity = videoActivity,
+		.transport_status = videoTransportStatus};
+}
+
 AudioPanelView WorkspaceLayout::GetAudioPanelView() const {
 	return {
 		.buttons = {audioOpen, audioPlayLine, audioStop, audioClose, audioCancelOpen, audioChooseTrack, audioZoomIn, audioZoomOut, audioFitLine, audioPlaySelection, audioPanLeft, audioPanRight, audioToggleSpectrum, audioPrevious, audioNext, audioPlayBefore, audioPlayAfter, audioPlayBegin, audioPlayEnd, audioPlayToEnd, audioLeadIn, audioLeadOut, audioCommit, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleLink, audioSpectrumOptions, audioToggleMedusa},
