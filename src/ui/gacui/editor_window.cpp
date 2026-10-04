@@ -1034,6 +1034,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		if (!button || !mounts.toolbar_images[index])
 			throw std::logic_error("The workspace XML must supply the complete main toolbar");
 		SetBitmapImage(*mounts.toolbar_images[index], bitmap, 16);
+		InstallTooltip(button, button->GetTooltipControl());
 		main_toolbar_buttons.emplace_back(command, button);
 	}
 }

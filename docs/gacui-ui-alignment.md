@@ -1257,3 +1257,61 @@ This accepts the corrected audio inventory/icon/placement increment at current
 120 DPI, not full wx pixel parity. Video toolbar presentation, native multi-track
 picker presentation, other DPI, full wx AV pairing and the preceding IME/native
 clipboard/spin-arrow/unimplemented-command limits remain open.
+
+## Main-toolbar tooltip repair (2026-10-04)
+
+The user reported bad help on buttons below the menu bar. All 29 main-toolbar
+help controls still used the raw CustomControl/SolidLabel declaration introduced
+by `070e221ca`: black text on the dark tooltip background, with a wrap node whose
+width was not the tooltip's content width. The earlier editor/audio themed-label
+repairs had not covered this separate toolbar declaration.
+
+The help controls and text now use XML themed Labels. The existing C++ wrapping
+adapter configures only their theme-owned text nodes, as for editor/audio help;
+it does not create new controls or graphics trees. Toolbar commands, enabled
+states, resources and document operations remain unchanged.
+
+The existing workspace tooltip E2E now adds actual owned mouse-hover input for
+short/long/short main-button help (New, Snap Start, Open), with a bounded
+2-second hover wait and the existing bounded owned-task dispatch. After the
+native popup opens, the same six layout/timer phases as the editor-tooltip scene
+fit it before one final geometry/capture assertion. It verifies real popup
+owner/content, themed Label, 300-DIP width, exact text-fitted height, normal
+wrapping, shrink-back and unchanged document revision/selection. No new unit
+tests, target or PASS marker were added. Initial missing-dispatch and premature
+fit measurements are retained in `main-tooltip-e2e.log` and
+`main-tooltip-hover-e2e.log`, not reported as passing acceptance.
+
+Validation on existing RelWithDebInfo/x64:
+
+- AegisubGac and the directly affected workspace target rebuilt successfully:
+  `build-gacui/main-tooltip-build.log` and `main-tooltip-final-build.log`.
+- Workspace E2E passed in 6.71 seconds:
+  `build-gacui/main-tooltip-final-e2e.log`.
+- Full C++ tests ran with fresh results: 2825 cases, 2789 passed,
+  36 conditional skips, zero failures/errors. Artifacts:
+  `build-dir/tests-runtime/main-tooltip-final-results.xml`,
+  `build-dir/main-tooltip-final-desktop.json`,
+  `build-dir/main-tooltip-final-gtest.log` (unchanged unit-test executable,
+  180-second bound).
+- Both changed CPP files passed clang-tidy; logs:
+  `build-tidy/main-toolbar-tidy/main-tooltip-editor_window.log` and
+  `main-tooltip-final-gacui_workspace_smoke.log`. No new modernize/performance
+  warning appears in changed implementation lines.
+
+Actual reviewed images and TSV:
+`build-gacui/artifacts/gacui-workspace-f5d55b31e4a147bebf94f0fdeaa41432`.
+The main agent inspected all three BMPs: normal white themed text, no one-letter
+columns or clipping. Measured logical client sizes are 301x21, 301x40, 301x21:
+one line, two lines, then one line again. The run used a private desktop and
+owned-window input, with no desktop switch or global mouse/keyboard input.
+This fixes main-toolbar help; it does not claim a new full wx AV-pair/DPI sign-off.
+
+Next increment: obtain a usable wx video-box reference and inventory its real
+controls first, then migrate the video pane declaration and toolbar to XML.
+Do not retain the old host's diagnostic chrome merely because it has a handler.
+Use the same real-media frame/seek/detach scenarios for visual comparison.
+Subsequent priorities are native multi-track/file-dialog and keyboard/focus
+parity, then broader DPI/width/empty-loading-error layout acceptance. The wx
+full-AV readiness failure remains a validation issue to diagnose, not a timeout
+to relax or a reason to substitute a subtitles-only baseline.

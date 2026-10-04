@@ -768,6 +768,50 @@ class WorkspaceSmoke {
 		// is what fails when a popup is never re-fitted to its own text.
 		Require(heights[0] > heights[1] && heights[1] > heights[2],
 				"Edit-box tooltip popups did not shrink to fit successively shorter help text");
+		auto const& main_buttons = workspace->Editor().GetMainToolbarButtons();
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		std::array<vl::vint, 3> main_heights{};
+		std::ofstream tip_layout("main-toolbar-tooltip-layout.tsv");
+		for (std::size_t index = 0; index < 3; ++index) {
+			auto *owner = main_buttons.at(std::array<std::size_t, 3>{0, 8, 1}[index]).second;
+			auto *content = owner->GetTooltipControl();
+			Require(dynamic_cast<GuiLabel *>(content), "Main toolbar help is not a themed XML label");
+			auto const bounds = owner->GetBoundsComposition()->GetGlobalBounds();
+			tooltip_io.Run(vl::WString(L"!MouseMove:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+			auto const deadline = Clock::now() + std::chrono::seconds(2);
+			while (GetApplication()->GetTooltipOwner() != owner && Clock::now() < deadline) {
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				std::this_thread::sleep_for(std::chrono::milliseconds(25));
+			}
+			auto *popup = find_popup();
+			Require(popup && popup->GetOpening() && GetApplication()->GetTooltipOwner() == owner && popup->GetTemporaryContentControl() == content,
+					"Native main-toolbar hover did not show its own help before the deadline");
+			for (int phase = 0; phase < 6; ++phase) {
+				window->ForceCalculateSizeImmediately();
+				popup->ForceCalculateSizeImmediately();
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+				std::this_thread::sleep_for(std::chrono::milliseconds(25));
+			}
+			auto const client = popup->GetClientSize();
+			auto const minimum = content->GetBoundsComposition()->GetCachedMinSize();
+			Require(client.x == aegisub::gacui::TooltipContentWidth + 1 && client.y == minimum.y + 1 &&
+						client.y <= 10 * (owner->GetDisplayFont().size + 4),
+					"Main toolbar help lost normal wrapping or popup fitting: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
+						" minimum=" + std::to_string(minimum.x) + ',' + std::to_string(minimum.y));
+			main_heights[index] = client.y;
+			tip_layout << index << '\t' << FromGac(content->GetText()) << '\t' << client.x << '\t' << client.y << '\n';
+			aegisub::gacui::smoke::CaptureWindow(*popup, "main-toolbar-tooltip-" + std::to_string(index) + ".bmp");
+			Require(GetApplication()->GetTooltipOwner() == owner && popup->GetTemporaryContentControl() == content,
+					"Main toolbar help capture used stale content from another owner");
+			tooltip_io.Run(L"!MouseMove:1,1");
+			owner->CloseTooltip();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		}
+		Require(main_heights[1] > main_heights[0] && main_heights[2] == main_heights[0] && tip_layout &&
+					document.Revision() == revision && document.SelectedRows() == selected,
+				"Main toolbar help did not grow/shrink normally or hover altered the document");
 		Pass("WorkspaceTooltipsWrapAndRefitToTheirText");
 	}
 
