@@ -10,6 +10,8 @@
 #include "audio_playback_section.h"
 #include "options.h"
 #include "tooltip_label.h"
+#include "native_bitmaps.h"
+#include "libresrc/bitmap.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
@@ -47,85 +49,106 @@ std::int64_t SampleTime(std::int64_t samples, int rate, bool round_up) {
 
 AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
-						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory, AudioDisplayBackend backend, bool compact_layout)
-	: container(container ? *container : window), compact_layout(compact_layout), files(std::move(files)), report_error(std::move(report_error)) {
+						 AudioSessionSourceFactory source_factory, AudioSessionPlayerFactory player_factory, AudioDisplayBackend backend, bool compact_layout, AudioPanelView view)
+	: container(container ? *container : window), compact_layout(compact_layout), xml_panel(view.display != nullptr), files(std::move(files)), report_error(std::move(report_error)) {
 	bool use_skia = false;
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	use_skia = backend == AudioDisplayBackend::Configured;
 #else
 	static_cast<void>(backend);
 #endif
-	struct ButtonSpec {
-		AudioAction action;
-		wchar_t const *text;
-		int x;
-		int width;
-		bool waveform = false;
-	};
-	for (auto const& spec : std::array{
-			 ButtonSpec{.action = AudioAction::Open, .text = L"Open audio...", .x = 12, .width = 105},
-			 ButtonSpec{.action = AudioAction::PlayLine, .text = L"Play applied line", .x = 299, .width = 135},
-			 ButtonSpec{.action = AudioAction::Stop, .text = L"Stop", .x = 442, .width = 60},
-			 ButtonSpec{.action = AudioAction::Close, .text = L"Close audio", .x = 510, .width = 95},
-			 ButtonSpec{.action = AudioAction::CancelOpen, .text = L"Cancel", .x = 613, .width = 70},
-			 ButtonSpec{.action = AudioAction::ChooseTrack, .text = L"Use track", .x = 510, .width = 95},
-			 ButtonSpec{.action = AudioAction::ZoomIn, .text = L"Zoom +", .x = 12, .width = 70, .waveform = true},
-			 ButtonSpec{.action = AudioAction::ZoomOut, .text = L"Zoom -", .x = 90, .width = 70, .waveform = true},
-			 ButtonSpec{.action = AudioAction::FitLine, .text = L"Fit line", .x = 168, .width = 90, .waveform = true},
-			 ButtonSpec{.action = AudioAction::PlaySelection, .text = L"Play selection", .x = 266, .width = 130, .waveform = true},
-			 ButtonSpec{.action = AudioAction::PanLeft, .text = L"Pan <", .x = 404, .width = 70, .waveform = true},
-			 ButtonSpec{.action = AudioAction::PanRight, .text = L"Pan >", .x = 482, .width = 70, .waveform = true},
-			 ButtonSpec{.action = AudioAction::ToggleSpectrum, .text = L"Spectrum", .x = 560, .width = 102, .waveform = true}}) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(spec.text);
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == AudioAction::ChooseTrack ? 73 : 8), Size(spec.width, 30)));
-		if (spec.waveform) {
-			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 8));
-			button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 28));
-		}
-		this->container.AddChild(button);
-		buttons.at(static_cast<std::size_t>(spec.action)) = button;
+	GuiTextList *provider_items = nullptr;
+	if (view.display) {
+		buttons = view.buttons;
+		auto const images = std::array{AEGISUB_NATIVE_BITMAP(button_prev), AEGISUB_NATIVE_BITMAP(button_next), AEGISUB_NATIVE_BITMAP(button_playsel), AEGISUB_NATIVE_BITMAP(button_playline), AEGISUB_NATIVE_BITMAP(button_stop), AEGISUB_NATIVE_BITMAP(button_playfivehbefore), AEGISUB_NATIVE_BITMAP(button_playfivehafter), AEGISUB_NATIVE_BITMAP(button_playfirstfiveh), AEGISUB_NATIVE_BITMAP(button_playlastfiveh), AEGISUB_NATIVE_BITMAP(button_playtoend), AEGISUB_NATIVE_BITMAP(button_leadin), AEGISUB_NATIVE_BITMAP(button_leadout), AEGISUB_NATIVE_BITMAP(button_audio_commit), AEGISUB_NATIVE_BITMAP(button_audio_goto), AEGISUB_NATIVE_BITMAP(toggle_audio_autocommit), AEGISUB_NATIVE_BITMAP(toggle_audio_nextcommit), AEGISUB_NATIVE_BITMAP(toggle_audio_autoscroll), AEGISUB_NATIVE_BITMAP(toggle_audio_spectrum), AEGISUB_NATIVE_BITMAP(toggle_audio_medusa), AEGISUB_NATIVE_BITMAP(kara_mode), AEGISUB_NATIVE_BITMAP(toggle_audio_link)};
+		for (std::size_t index = 0; index < images.size(); ++index)
+			SetBitmapImage(*view.images[index], images[index], 16);
+		tracks = view.tracks;
+		track_items = view.track_items;
+		status = view.status;
+		activity = view.activity;
+		volume = view.volume;
+		amplitude = view.amplitude;
+		horizontal_zoom = view.horizontal_zoom;
+		scrollbar = view.scrollbar;
+		for (auto *button : buttons)
+			if (auto *help = button->GetTooltipControl())
+				InstallTooltip(button, help);
+		for (auto *slider : {volume, amplitude, horizontal_zoom})
+			InstallTooltip(slider, slider->GetTooltipControl());
+		InstallTooltip(view.display, view.display->GetTooltipControl());
 	}
-	auto *provider_items = new GuiTextList(theme::ThemeName::TextList);
-	providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
-	providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(125, 8), Size(166, 30)));
-	this->container.AddChild(providers);
-	provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
-	provider_names.emplace_back();
-	for (auto const& provider : GetAudioProviderCatalog().providers) {
-		if (provider.hidden) {
-			continue;
+	else {
+		struct ButtonSpec {
+			AudioAction action;
+			wchar_t const *text;
+			int x;
+			int width;
+			bool waveform = false;
+		};
+		for (auto const& spec : std::array{
+				 ButtonSpec{.action = AudioAction::Open, .text = L"Open audio...", .x = 12, .width = 105},
+				 ButtonSpec{.action = AudioAction::PlayLine, .text = L"Play applied line", .x = 299, .width = 135},
+				 ButtonSpec{.action = AudioAction::Stop, .text = L"Stop", .x = 442, .width = 60},
+				 ButtonSpec{.action = AudioAction::Close, .text = L"Close audio", .x = 510, .width = 95},
+				 ButtonSpec{.action = AudioAction::CancelOpen, .text = L"Cancel", .x = 613, .width = 70},
+				 ButtonSpec{.action = AudioAction::ChooseTrack, .text = L"Use track", .x = 510, .width = 95},
+				 ButtonSpec{.action = AudioAction::ZoomIn, .text = L"Zoom +", .x = 12, .width = 70, .waveform = true},
+				 ButtonSpec{.action = AudioAction::ZoomOut, .text = L"Zoom -", .x = 90, .width = 70, .waveform = true},
+				 ButtonSpec{.action = AudioAction::FitLine, .text = L"Fit line", .x = 168, .width = 90, .waveform = true},
+				 ButtonSpec{.action = AudioAction::PlaySelection, .text = L"Play selection", .x = 266, .width = 130, .waveform = true},
+				 ButtonSpec{.action = AudioAction::PanLeft, .text = L"Pan <", .x = 404, .width = 70, .waveform = true},
+				 ButtonSpec{.action = AudioAction::PanRight, .text = L"Pan >", .x = 482, .width = 70, .waveform = true},
+				 ButtonSpec{.action = AudioAction::ToggleSpectrum, .text = L"Spectrum", .x = 560, .width = 102, .waveform = true}}) {
+			auto *button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(spec.text);
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == AudioAction::ChooseTrack ? 73 : 8), Size(spec.width, 30)));
+			if (spec.waveform) {
+				button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 8));
+				button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 28));
+			}
+			this->container.AddChild(button);
+			buttons.at(static_cast<std::size_t>(spec.action)) = button;
 		}
-		auto label = aegisub::provider_catalog::DisplayName(provider);
-		if (!provider.available) {
-			label += " (unavailable)";
-		}
-		provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
-		provider_names.push_back(provider.name);
+		provider_items = new GuiTextList(theme::ThemeName::TextList);
+		providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
+		providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(125, 8), Size(166, 30)));
+		this->container.AddChild(providers);
+		volume = new GuiScroll(theme::ThemeName::HTracker);
+		volume->GetBoundsComposition()->SetExpectedBounds(Rect(Point(691, 18), Size(105, 24)));
+		volume->SetPageSize(0);
+		volume->SetTotalSize(100);
+		volume->SetSmallMove(1);
+		volume->SetBigMove(10);
+		volume->SetPosition(100);
+		this->container.AddChild(volume);
+		status = new GuiLabel(theme::ThemeName::Label);
+		status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 47, 12, -1));
+		this->container.AddChild(status);
+		activity = new GuiLabel(theme::ThemeName::Label);
+		activity->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 79, 12, -1));
+		this->container.AddChild(activity);
+		track_items = new GuiTextList(theme::ThemeName::TextList);
+		tracks = new GuiComboBoxListControl(theme::ThemeName::ComboBox, track_items);
+		tracks->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 73), Size(490, 30)));
+		this->container.AddChild(tracks);
 	}
-	providers->SetSelectedIndex(0);
-	auto *volume_label = new GuiLabel(theme::ThemeName::Label);
-	volume_label->SetText(L"Volume");
-	volume_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(694, 0), Size(94, 18)));
-	this->container.AddChild(volume_label);
-	volume = new GuiScroll(theme::ThemeName::HTracker);
-	volume->GetBoundsComposition()->SetExpectedBounds(Rect(Point(691, 18), Size(105, 24)));
-	volume->SetPageSize(0);
-	volume->SetTotalSize(100);
-	volume->SetSmallMove(1);
-	volume->SetBigMove(10);
-	volume->SetPosition(100);
-	this->container.AddChild(volume);
-	status = new GuiLabel(theme::ThemeName::Label);
-	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 47, 12, -1));
-	this->container.AddChild(status);
-	activity = new GuiLabel(theme::ThemeName::Label);
-	activity->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 79, 12, -1));
-	this->container.AddChild(activity);
-	track_items = new GuiTextList(theme::ThemeName::TextList);
-	tracks = new GuiComboBoxListControl(theme::ThemeName::ComboBox, track_items);
-	tracks->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 73), Size(490, 30)));
-	this->container.AddChild(tracks);
+	if (!xml_panel) {
+		provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
+		provider_names.emplace_back();
+		for (auto const& provider : GetAudioProviderCatalog().providers) {
+			if (provider.hidden) {
+				continue;
+			}
+			auto label = aegisub::provider_catalog::DisplayName(provider);
+			if (!provider.available) {
+				label += " (unavailable)";
+			}
+			provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
+			provider_names.push_back(provider.name);
+		}
+		providers->SetSelectedIndex(0);
+	}
 	session = std::make_unique<AudioSession>(AudioSessionCallbacks{
 												 .on_state_changed = [this](auto const& state) { Refresh(state); },
 												 .on_error = [this](std::string const&) { Refresh(session->Snapshot()); },
@@ -158,8 +181,8 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			}
 		});
 	};
-	waveform = std::make_unique<AudioWaveform>(window, this->container, std::move(waveform_callbacks), this->report_error, use_skia);
-	waveform->GetComposition()->SetAlignmentToParent(Margin(12, 110, 12, 44));
+	waveform = std::make_unique<AudioWaveform>(window, view.display ? *view.display : this->container, std::move(waveform_callbacks), this->report_error, use_skia);
+	waveform->GetComposition()->SetAlignmentToParent(view.display ? Margin(0, 0, 0, 0) : Margin(12, 110, 12, 44));
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	if (use_skia) {
 		skia_view = std::make_unique<AudioSkiaView>(window, *waveform->GetComposition(), [this](AudioContentRequest request) { return session->RequestContent(std::move(request)); }, [this] { session->CancelContent(); }, [this](std::string const& error) {
@@ -169,169 +192,173 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 				} });
 	}
 #endif
-	GetButton(AudioAction::ToggleSpectrum)->SetVisible(use_skia);
-	auto *waveform_help = new GuiLabel(theme::ThemeName::Label);
-	waveform_help->SetText(L"Drag: timing draft | Apply to commit");
-	waveform_help->GetBoundsComposition()->SetAlignmentToParent(Margin(use_skia ? 670 : 560, -1, 12, 15));
-	this->container.AddChild(waveform_help);
-	if (compact_layout) {
-		// Keep the waveform usable at the workspace's 210-pixel audio height.
-		auto place = [](GuiControl *control, Size size, Margin alignment) {
-			auto *bounds = control->GetBoundsComposition();
-			bounds->SetExpectedBounds(Rect(Point(0, 0), size));
-			bounds->SetPreferredMinSize(size);
-			bounds->SetAlignmentToParent(alignment);
+	GetButton(AudioAction::ToggleSpectrum)->SetVisible(use_skia || xml_panel);
+	if (!view.display) {
+		auto *volume_label = new GuiLabel(theme::ThemeName::Label);
+		this->container.AddChild(volume_label);
+		auto *waveform_help = new GuiLabel(theme::ThemeName::Label);
+		waveform_help->SetText(L"Drag: timing draft | Apply to commit");
+		waveform_help->GetBoundsComposition()->SetAlignmentToParent(Margin(use_skia ? 670 : 560, -1, 12, 15));
+		this->container.AddChild(waveform_help);
+		if (compact_layout) {
+			// Keep the waveform usable at the workspace's 210-pixel audio height.
+			auto place = [](GuiControl *control, Size size, Margin alignment) {
+				auto *bounds = control->GetBoundsComposition();
+				bounds->SetExpectedBounds(Rect(Point(0, 0), size));
+				bounds->SetPreferredMinSize(size);
+				bounds->SetAlignmentToParent(alignment);
+			};
+			GetButton(AudioAction::Open)->SetText(L"Open audio");
+			GetButton(AudioAction::Close)->SetText(L"Close");
+			place(GetButton(AudioAction::Open), Size(86, 28), Margin(8, 6, -1, -1));
+			providers->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+			place(providers, Size(150, 28), Margin(100, 6, -1, -1));
+			place(GetButton(AudioAction::Close), Size(62, 28), Margin(256, 6, -1, -1));
+			place(GetButton(AudioAction::CancelOpen), Size(64, 28), Margin(324, 6, -1, -1));
+			place(GetButton(AudioAction::PlayLine), Size(132, 28), Margin(394, 6, -1, -1));
+			place(GetButton(AudioAction::Stop), Size(56, 28), Margin(532, 6, -1, -1));
+			for (auto *label : {status, activity, volume_label, waveform_help})
+				label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+			place(status, Size(0, 18), Margin(8, 38, 8, -1));
+			place(activity, Size(0, 20), Margin(8, 62, 8, -1));
+			tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+			place(tracks, Size(0, 28), Margin(8, 58, 104, -1));
+			place(GetButton(AudioAction::ChooseTrack), Size(90, 28), Margin(-1, 58, 8, -1));
+			place(GetButton(AudioAction::ZoomIn), Size(64, 28), Margin(8, -1, -1, 6));
+			place(GetButton(AudioAction::ZoomOut), Size(64, 28), Margin(76, -1, -1, 6));
+			GetButton(AudioAction::FitLine)->SetText(L"Fit");
+			place(GetButton(AudioAction::FitLine), Size(44, 28), Margin(144, -1, -1, 6));
+			GetButton(AudioAction::PlaySelection)->SetText(L"Play range");
+			place(GetButton(AudioAction::PlaySelection), Size(88, 28), Margin(192, -1, -1, 6));
+			place(GetButton(AudioAction::PanLeft), Size(56, 28), Margin(284, -1, -1, 6));
+			place(GetButton(AudioAction::PanRight), Size(56, 28), Margin(344, -1, -1, 6));
+			place(GetButton(AudioAction::ToggleSpectrum), Size(90, 28), Margin(404, -1, -1, 6));
+			volume_label->SetText(L"Vol");
+			place(volume_label, Size(30, 18), Margin(502, -1, -1, 11));
+			place(volume, Size(70, 24), Margin(536, -1, -1, 8));
+			waveform_help->SetVisible(false);
+			place(waveform_help, Size(0, 0), Margin(0, 0, 0, 0));
+			waveform->GetComposition()->SetAlignmentToParent(Margin(8, 92, 8, 40));
+		}
+		struct ExtraButton {
+			AudioAction action;
+			wchar_t const *text;
+			wchar_t const *help;
 		};
-		GetButton(AudioAction::Open)->SetText(L"Open audio");
-		GetButton(AudioAction::Close)->SetText(L"Close");
-		place(GetButton(AudioAction::Open), Size(86, 28), Margin(8, 6, -1, -1));
-		providers->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(providers, Size(150, 28), Margin(100, 6, -1, -1));
-		place(GetButton(AudioAction::Close), Size(62, 28), Margin(256, 6, -1, -1));
-		place(GetButton(AudioAction::CancelOpen), Size(64, 28), Margin(324, 6, -1, -1));
-		place(GetButton(AudioAction::PlayLine), Size(132, 28), Margin(394, 6, -1, -1));
-		place(GetButton(AudioAction::Stop), Size(56, 28), Margin(532, 6, -1, -1));
-		for (auto *label : {status, activity, volume_label, waveform_help})
-			label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(status, Size(0, 18), Margin(8, 38, 8, -1));
-		place(activity, Size(0, 20), Margin(8, 62, 8, -1));
-		tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(tracks, Size(0, 28), Margin(8, 58, 104, -1));
-		place(GetButton(AudioAction::ChooseTrack), Size(90, 28), Margin(-1, 58, 8, -1));
-		place(GetButton(AudioAction::ZoomIn), Size(64, 28), Margin(8, -1, -1, 6));
-		place(GetButton(AudioAction::ZoomOut), Size(64, 28), Margin(76, -1, -1, 6));
-		GetButton(AudioAction::FitLine)->SetText(L"Fit");
-		place(GetButton(AudioAction::FitLine), Size(44, 28), Margin(144, -1, -1, 6));
-		GetButton(AudioAction::PlaySelection)->SetText(L"Play range");
-		place(GetButton(AudioAction::PlaySelection), Size(88, 28), Margin(192, -1, -1, 6));
-		place(GetButton(AudioAction::PanLeft), Size(56, 28), Margin(284, -1, -1, 6));
-		place(GetButton(AudioAction::PanRight), Size(56, 28), Margin(344, -1, -1, 6));
-		place(GetButton(AudioAction::ToggleSpectrum), Size(90, 28), Margin(404, -1, -1, 6));
-		volume_label->SetText(L"Vol");
-		place(volume_label, Size(30, 18), Margin(502, -1, -1, 11));
-		place(volume, Size(70, 24), Margin(536, -1, -1, 8));
+		for (auto const& spec : std::array{
+				 ExtraButton{.action = AudioAction::Previous, .text = L"|<", .help = L"Previous line (Z / Left)"},
+				 ExtraButton{.action = AudioAction::Next, .text = L">|", .help = L"Next line (X / Right)"},
+				 ExtraButton{.action = AudioAction::PlayBefore, .text = L"[<", .help = L"Play before selection (Q)"},
+				 ExtraButton{.action = AudioAction::PlayAfter, .text = L">]", .help = L"Play after selection (W)"},
+				 ExtraButton{.action = AudioAction::PlayBegin, .text = L"[>", .help = L"Play beginning of selection (E)"},
+				 ExtraButton{.action = AudioAction::PlayEnd, .text = L"<]", .help = L"Play end of selection (D)"},
+				 ExtraButton{.action = AudioAction::PlayToEnd, .text = L">...", .help = L"Play selection start to end of file (T)"},
+				 ExtraButton{.action = AudioAction::LeadIn, .text = L"+In", .help = L"Add lead in (C)"},
+				 ExtraButton{.action = AudioAction::LeadOut, .text = L"+Out", .help = L"Add lead out (V)"},
+				 ExtraButton{.action = AudioAction::Commit, .text = L"Commit", .help = L"Commit audio timing (G / Enter)"},
+				 ExtraButton{.action = AudioAction::ToggleAutoCommit, .text = L"Auto", .help = L"Automatically commit timing edits"},
+				 ExtraButton{.action = AudioAction::ToggleAutoNext, .text = L"Next", .help = L"Move to next line after Commit"},
+				 ExtraButton{.action = AudioAction::ToggleAutoScroll, .text = L"Scroll", .help = L"Automatically follow active line and playback"},
+				 ExtraButton{.action = AudioAction::ToggleLink, .text = L"Link", .help = L"Link vertical zoom and playback volume"},
+				 ExtraButton{.action = AudioAction::SpectrumOptions, .text = L"CH", .help = L"Spectrum channel and analysis options"},
+				 ExtraButton{.action = AudioAction::ToggleMedusa, .text = L"Keys", .help = L"Use audio timing hotkeys outside the Audio Box"}}) {
+			auto *button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(spec.text);
+			auto *help = new GuiLabel(theme::ThemeName::Label);
+			help->SetText(spec.help);
+			InstallTooltip(button, help);
+			this->container.AddChild(button);
+			buttons.at(static_cast<std::size_t>(spec.action)) = button;
+		}
+		auto *toolbar = new GuiFlowComposition;
+		toolbar->SetAlignmentToParent(Margin(8, -1, 8, 4));
+		toolbar->SetPreferredMinSize(Size(0, 56));
+		toolbar->SetRowPadding(2);
+		toolbar->SetColumnPadding(2);
+		this->container.GetContainerComposition()->AddChild(toolbar);
+		for (auto const& [action, caption, help] : std::array{
+				 ExtraButton{.action = AudioAction::Previous, .text = L"|<", .help = L"Previous line (Z / Left)"},
+				 ExtraButton{.action = AudioAction::Next, .text = L">|", .help = L"Next line (X / Right)"},
+				 ExtraButton{.action = AudioAction::PlaySelection, .text = L">", .help = L"Play selection (S / Space)"},
+				 ExtraButton{.action = AudioAction::PlayLine, .text = L"R", .help = L"Play current line (R)"},
+				 ExtraButton{.action = AudioAction::Stop, .text = L"[]", .help = L"Stop (H)"},
+				 ExtraButton{.action = AudioAction::PlayBefore, .text = L"[<", .help = L"Play before selection (Q)"},
+				 ExtraButton{.action = AudioAction::PlayAfter, .text = L">]", .help = L"Play after selection (W)"},
+				 ExtraButton{.action = AudioAction::PlayBegin, .text = L"[>", .help = L"Play beginning (E)"},
+				 ExtraButton{.action = AudioAction::PlayEnd, .text = L"<]", .help = L"Play end (D)"},
+				 ExtraButton{.action = AudioAction::PlayToEnd, .text = L">...", .help = L"Play to end (T)"},
+				 ExtraButton{.action = AudioAction::LeadIn, .text = L"+In", .help = L"Add lead in (C)"},
+				 ExtraButton{.action = AudioAction::LeadOut, .text = L"+Out", .help = L"Add lead out (V)"},
+				 ExtraButton{.action = AudioAction::Commit, .text = L"Commit", .help = L"Commit timing (G / Enter)"},
+				 ExtraButton{.action = AudioAction::FitLine, .text = L"Sel", .help = L"Scroll to selection without changing zoom"},
+				 ExtraButton{.action = AudioAction::ZoomIn, .text = L"+", .help = L"Horizontal zoom in"},
+				 ExtraButton{.action = AudioAction::ZoomOut, .text = L"-", .help = L"Horizontal zoom out"},
+				 ExtraButton{.action = AudioAction::PanLeft, .text = L"<", .help = L"Scroll left (A)"},
+				 ExtraButton{.action = AudioAction::PanRight, .text = L">", .help = L"Scroll right (F)"},
+				 ExtraButton{.action = AudioAction::ToggleSpectrum, .text = L"Spec", .help = L"Switch waveform / spectrum"},
+				 ExtraButton{.action = AudioAction::ToggleAutoCommit, .text = L"Auto", .help = L"Automatically commit timing edits"},
+				 ExtraButton{.action = AudioAction::ToggleAutoNext, .text = L"Next", .help = L"Move to next line after Commit"},
+				 ExtraButton{.action = AudioAction::ToggleAutoScroll, .text = L"Scroll", .help = L"Follow active line / playback"},
+				 ExtraButton{.action = AudioAction::ToggleLink, .text = L"Link", .help = L"Link vertical zoom and playback volume"},
+				 ExtraButton{.action = AudioAction::SpectrumOptions, .text = L"CH", .help = L"Spectrum channel and analysis options"},
+				 ExtraButton{.action = AudioAction::ToggleMedusa, .text = L"Keys", .help = L"Use audio timing hotkeys outside the Audio Box"}}) {
+			auto *button = GetButton(action);
+			button->SetText(caption);
+			if (!button->GetTooltipControl()) {
+				auto *label = new GuiLabel(theme::ThemeName::Label);
+				label->SetText(help);
+				InstallTooltip(button, label);
+			}
+			auto *bounds = button->GetBoundsComposition();
+			bounds->GetParent()->RemoveChild(bounds);
+			bounds->SetExpectedBounds(Rect());
+			bounds->SetPreferredMinSize(Size(28, 26));
+			bounds->SetAlignmentToParent(Margin(0, 0, 0, 0));
+			auto *item = new GuiFlowItemComposition;
+			item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+			item->AddChild(bounds);
+			toolbar->AddChild(item);
+		}
 		waveform_help->SetVisible(false);
-		place(waveform_help, Size(0, 0), Margin(0, 0, 0, 0));
-		waveform->GetComposition()->SetAlignmentToParent(Margin(8, 92, 8, 40));
-	}
-	struct ExtraButton {
-		AudioAction action;
-		wchar_t const *text;
-		wchar_t const *help;
-	};
-	for (auto const& spec : std::array{
-			 ExtraButton{.action = AudioAction::Previous, .text = L"|<", .help = L"Previous line (Z / Left)"},
-			 ExtraButton{.action = AudioAction::Next, .text = L">|", .help = L"Next line (X / Right)"},
-			 ExtraButton{.action = AudioAction::PlayBefore, .text = L"[<", .help = L"Play before selection (Q)"},
-			 ExtraButton{.action = AudioAction::PlayAfter, .text = L">]", .help = L"Play after selection (W)"},
-			 ExtraButton{.action = AudioAction::PlayBegin, .text = L"[>", .help = L"Play beginning of selection (E)"},
-			 ExtraButton{.action = AudioAction::PlayEnd, .text = L"<]", .help = L"Play end of selection (D)"},
-			 ExtraButton{.action = AudioAction::PlayToEnd, .text = L">...", .help = L"Play selection start to end of file (T)"},
-			 ExtraButton{.action = AudioAction::LeadIn, .text = L"+In", .help = L"Add lead in (C)"},
-			 ExtraButton{.action = AudioAction::LeadOut, .text = L"+Out", .help = L"Add lead out (V)"},
-			 ExtraButton{.action = AudioAction::Commit, .text = L"Commit", .help = L"Commit audio timing (G / Enter)"},
-			 ExtraButton{.action = AudioAction::ToggleAutoCommit, .text = L"Auto", .help = L"Automatically commit timing edits"},
-			 ExtraButton{.action = AudioAction::ToggleAutoNext, .text = L"Next", .help = L"Move to next line after Commit"},
-			 ExtraButton{.action = AudioAction::ToggleAutoScroll, .text = L"Scroll", .help = L"Automatically follow active line and playback"},
-			 ExtraButton{.action = AudioAction::ToggleLink, .text = L"Link", .help = L"Link vertical zoom and playback volume"},
-			 ExtraButton{.action = AudioAction::SpectrumOptions, .text = L"CH", .help = L"Spectrum channel and analysis options"},
-			 ExtraButton{.action = AudioAction::ToggleMedusa, .text = L"Keys", .help = L"Use audio timing hotkeys outside the Audio Box"}}) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(spec.text);
-		auto *help = new GuiLabel(theme::ThemeName::Label);
-		help->SetText(spec.help);
-		InstallTooltip(button, help);
-		this->container.AddChild(button);
-		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-	}
-	auto *toolbar = new GuiFlowComposition;
-	toolbar->SetAlignmentToParent(Margin(8, -1, 8, 4));
-	toolbar->SetPreferredMinSize(Size(0, 56));
-	toolbar->SetRowPadding(2);
-	toolbar->SetColumnPadding(2);
-	this->container.GetContainerComposition()->AddChild(toolbar);
-	for (auto const& [action, caption, help] : std::array{
-			 ExtraButton{.action = AudioAction::Previous, .text = L"|<", .help = L"Previous line (Z / Left)"},
-			 ExtraButton{.action = AudioAction::Next, .text = L">|", .help = L"Next line (X / Right)"},
-			 ExtraButton{.action = AudioAction::PlaySelection, .text = L">", .help = L"Play selection (S / Space)"},
-			 ExtraButton{.action = AudioAction::PlayLine, .text = L"R", .help = L"Play current line (R)"},
-			 ExtraButton{.action = AudioAction::Stop, .text = L"[]", .help = L"Stop (H)"},
-			 ExtraButton{.action = AudioAction::PlayBefore, .text = L"[<", .help = L"Play before selection (Q)"},
-			 ExtraButton{.action = AudioAction::PlayAfter, .text = L">]", .help = L"Play after selection (W)"},
-			 ExtraButton{.action = AudioAction::PlayBegin, .text = L"[>", .help = L"Play beginning (E)"},
-			 ExtraButton{.action = AudioAction::PlayEnd, .text = L"<]", .help = L"Play end (D)"},
-			 ExtraButton{.action = AudioAction::PlayToEnd, .text = L">...", .help = L"Play to end (T)"},
-			 ExtraButton{.action = AudioAction::LeadIn, .text = L"+In", .help = L"Add lead in (C)"},
-			 ExtraButton{.action = AudioAction::LeadOut, .text = L"+Out", .help = L"Add lead out (V)"},
-			 ExtraButton{.action = AudioAction::Commit, .text = L"Commit", .help = L"Commit timing (G / Enter)"},
-			 ExtraButton{.action = AudioAction::FitLine, .text = L"Sel", .help = L"Scroll to selection without changing zoom"},
-			 ExtraButton{.action = AudioAction::ZoomIn, .text = L"+", .help = L"Horizontal zoom in"},
-			 ExtraButton{.action = AudioAction::ZoomOut, .text = L"-", .help = L"Horizontal zoom out"},
-			 ExtraButton{.action = AudioAction::PanLeft, .text = L"<", .help = L"Scroll left (A)"},
-			 ExtraButton{.action = AudioAction::PanRight, .text = L">", .help = L"Scroll right (F)"},
-			 ExtraButton{.action = AudioAction::ToggleSpectrum, .text = L"Spec", .help = L"Switch waveform / spectrum"},
-			 ExtraButton{.action = AudioAction::ToggleAutoCommit, .text = L"Auto", .help = L"Automatically commit timing edits"},
-			 ExtraButton{.action = AudioAction::ToggleAutoNext, .text = L"Next", .help = L"Move to next line after Commit"},
-			 ExtraButton{.action = AudioAction::ToggleAutoScroll, .text = L"Scroll", .help = L"Follow active line / playback"},
-			 ExtraButton{.action = AudioAction::ToggleLink, .text = L"Link", .help = L"Link vertical zoom and playback volume"},
-			 ExtraButton{.action = AudioAction::SpectrumOptions, .text = L"CH", .help = L"Spectrum channel and analysis options"},
-			 ExtraButton{.action = AudioAction::ToggleMedusa, .text = L"Keys", .help = L"Use audio timing hotkeys outside the Audio Box"}}) {
-		auto *button = GetButton(action);
-		button->SetText(caption);
-		if (!button->GetTooltipControl()) {
+		volume_label->SetVisible(false);
+		auto make_slider = [this](wchar_t const *help, int right, int total) {
+			auto *slider = new GuiScroll(theme::ThemeName::VTracker);
+			slider->SetTotalSize(total);
+			slider->SetPageSize(0);
+			slider->SetSmallMove(1);
+			slider->SetBigMove(10);
 			auto *label = new GuiLabel(theme::ThemeName::Label);
 			label->SetText(help);
-			InstallTooltip(button, label);
+			InstallTooltip(slider, label);
+			slider->GetBoundsComposition()->SetPreferredMinSize(Size(22, 0));
+			slider->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, this->compact_layout ? 58 : 110, right, 78));
+			this->container.AddChild(slider);
+			return slider;
+		};
+		horizontal_zoom = make_slider(L"Horizontal zoom", 60, 80);
+		amplitude = make_slider(L"Vertical zoom", 34, 100);
+		// Replace the former horizontal volume control with the native vertical tracker.
+		auto *old_volume = volume;
+		old_volume->GetBoundsComposition()->GetParent()->RemoveChild(old_volume->GetBoundsComposition());
+		delete old_volume;
+		volume = make_slider(L"Playback volume (50 = unity)", 8, 100);
+		scrollbar = new GuiScroll(theme::ThemeName::HScroll);
+		scrollbar->GetBoundsComposition()->SetPreferredMinSize(Size(0, 14));
+		scrollbar->GetBoundsComposition()->SetAlignmentToParent(Margin(8, -1, 88, 62));
+		this->container.AddChild(scrollbar);
+		waveform->GetComposition()->SetAlignmentToParent(Margin(8, compact_layout ? 58 : 110, 88, 78));
+		if (compact_layout) {
+			// Opening/progress/errors share one compact status row above the display.
+			activity->GetBoundsComposition()->SetAlignmentToParent(Margin(8, 36, 8, -1));
+			activity->GetBoundsComposition()->SetPreferredMinSize(Size(0, 18));
+			status->SetVisible(false);
+			tracks->GetBoundsComposition()->SetAlignmentToParent(Margin(8, 6, 104, -1));
+			GetButton(AudioAction::ChooseTrack)->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, 6, 8, -1));
 		}
-		auto *bounds = button->GetBoundsComposition();
-		bounds->GetParent()->RemoveChild(bounds);
-		bounds->SetExpectedBounds(Rect());
-		bounds->SetPreferredMinSize(Size(28, 26));
-		bounds->SetAlignmentToParent(Margin(0, 0, 0, 0));
-		auto *item = new GuiFlowItemComposition;
-		item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-		item->AddChild(bounds);
-		toolbar->AddChild(item);
 	}
-	waveform_help->SetVisible(false);
-	volume_label->SetVisible(false);
-	auto make_slider = [this](wchar_t const *help, int right, int total) {
-		auto *slider = new GuiScroll(theme::ThemeName::VTracker);
-		slider->SetTotalSize(total);
-		slider->SetPageSize(0);
-		slider->SetSmallMove(1);
-		slider->SetBigMove(10);
-		auto *label = new GuiLabel(theme::ThemeName::Label);
-		label->SetText(help);
-		InstallTooltip(slider, label);
-		slider->GetBoundsComposition()->SetPreferredMinSize(Size(22, 0));
-		slider->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, this->compact_layout ? 58 : 110, right, 78));
-		this->container.AddChild(slider);
-		return slider;
-	};
-	horizontal_zoom = make_slider(L"Horizontal zoom", 60, 80);
-	amplitude = make_slider(L"Vertical zoom", 34, 100);
-	// Replace the former horizontal volume control with the native vertical tracker.
-	auto *old_volume = volume;
-	old_volume->GetBoundsComposition()->GetParent()->RemoveChild(old_volume->GetBoundsComposition());
-	delete old_volume;
-	volume = make_slider(L"Playback volume (50 = unity)", 8, 100);
 	amplitude->SetPosition(100 - std::clamp<int>(static_cast<int>(OPT_GET("Audio/Zoom/Vertical")->GetInt()), 1, 100));
 	volume->SetPosition(100 - std::clamp<int>(static_cast<int>(OPT_GET("Audio/Volume")->GetInt()), 1, 100));
 	horizontal_zoom->SetPosition(50 - std::clamp<int>(static_cast<int>(OPT_GET("Audio/Zoom/Horizontal")->GetInt()), -30, 50));
-	scrollbar = new GuiScroll(theme::ThemeName::HScroll);
-	scrollbar->GetBoundsComposition()->SetPreferredMinSize(Size(0, 14));
-	scrollbar->GetBoundsComposition()->SetAlignmentToParent(Margin(8, -1, 88, 62));
-	this->container.AddChild(scrollbar);
-	waveform->GetComposition()->SetAlignmentToParent(Margin(8, compact_layout ? 58 : 110, 88, 78));
-	if (compact_layout) {
-		// Opening/progress/errors share one compact status row above the display.
-		activity->GetBoundsComposition()->SetAlignmentToParent(Margin(8, 36, 8, -1));
-		activity->GetBoundsComposition()->SetPreferredMinSize(Size(0, 18));
-		status->SetVisible(false);
-		tracks->GetBoundsComposition()->SetAlignmentToParent(Margin(8, 6, 104, -1));
-		GetButton(AudioAction::ChooseTrack)->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, 6, 8, -1));
-	}
 	spectrum_options = std::make_unique<AudioSpectrumOptions>(window, this->report_error);
 	auto button_action = [this](AudioAction action, auto callback) {
 		Listen(GetButton(action)->Clicked, [this, action, callback](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -432,7 +459,7 @@ void AudioWindow::DismissChoice() {
 	tracks->SetVisible(false);
 	GetButton(AudioAction::ChooseTrack)->SetVisible(false);
 	activity->SetVisible(true);
-	if (compact_layout) {
+	if (compact_layout && !xml_panel) {
 		for (auto action : {AudioAction::Open, AudioAction::Close, AudioAction::CancelOpen})
 			GetButton(action)->SetVisible(true);
 		providers->SetVisible(true);
@@ -450,7 +477,7 @@ void AudioWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 	tracks->SetVisible(true);
 	GetButton(AudioAction::ChooseTrack)->SetVisible(true);
 	activity->SetVisible(false);
-	if (compact_layout) {
+	if (compact_layout && !xml_panel) {
 		for (auto action : {AudioAction::Open, AudioAction::Close, AudioAction::CancelOpen})
 			GetButton(action)->SetVisible(false);
 		providers->SetVisible(false);
@@ -492,7 +519,8 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 	GetButton(AudioAction::Stop)->SetEnabled(state.starting || state.playing || state.stopping);
 	GetButton(AudioAction::ToggleSpectrum)->SetEnabled(UsesSkiaAudio() && state.loaded && !state.opening);
 	GetButton(AudioAction::SpectrumOptions)->SetEnabled(UsesSkiaAudio() && IsSpectrum() && state.loaded && !state.opening);
-	GetButton(AudioAction::ToggleSpectrum)->SetText(IsSpectrum() ? L"Wave" : L"Spec");
+	if (!xml_panel)
+		GetButton(AudioAction::ToggleSpectrum)->SetText(IsSpectrum() ? L"Wave" : L"Spec");
 	updating_volume = true;
 	auto reset = agi::make_scope_exit([&] { updating_volume = false; });
 	volume->SetPosition(100 - static_cast<int>(std::lround(std::cbrt(state.volume) * 50.0)));
@@ -545,9 +573,10 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 							  state.total_samples > 0 ? 100.0 * static_cast<double>(state.decoded_samples) / static_cast<double>(state.total_samples) : 0.0);
 	}
 	else {
-		message = compact_layout ? "Left: start / drag | Right: end | Alt: move range | Ctrl-wheel: zoom" : "Audio timing is a draft until Commit (G / Enter), unless Auto commit is enabled.";
+		message = compact_layout ? "" : "Audio timing is a draft until Commit (G / Enter), unless Auto commit is enabled.";
 	}
 	activity->SetText(ToGac(message));
+	activity->SetVisible(!choice_reply && !message.empty());
 	RefreshOptionButtons();
 	RefreshViewControls();
 	if (on_state_changed)
@@ -563,8 +592,12 @@ void AudioWindow::Open() {
 	if (path.empty()) {
 		return;
 	}
-	auto index = providers->GetSelectedIndex();
-	Open(std::move(path), index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index)));
+	auto preferred = config::GetStringOptionOrDefault("Audio/Provider", {});
+	if (providers) {
+		auto index = providers->GetSelectedIndex();
+		preferred = index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index));
+	}
+	Open(std::move(path), std::move(preferred));
 }
 
 void AudioWindow::Open(agi::fs::path path, std::string preferred_provider) {
@@ -737,6 +770,18 @@ void AudioWindow::SetAutoScroll(bool enabled) {
 	RefreshOptionButtons();
 }
 void AudioWindow::RefreshOptionButtons() {
+	if (xml_panel) {
+		for (auto const& [action, selected] : std::array{
+				 std::pair{AudioAction::ToggleMedusa, OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool()},
+				 std::pair{AudioAction::ToggleAutoCommit, OPT_GET("Audio/Auto/Commit")->GetBool()},
+				 std::pair{AudioAction::ToggleAutoNext, OPT_GET("Audio/Next Line on Commit")->GetBool()},
+				 std::pair{AudioAction::ToggleAutoScroll, OPT_GET("Audio/Auto/Scroll")->GetBool()},
+				 std::pair{AudioAction::ToggleLink, OPT_GET("Audio/Link")->GetBool()},
+				 std::pair{AudioAction::ToggleSpectrum, IsSpectrum()}})
+			static_cast<GuiSelectableButton *>(GetButton(action))->SetSelected(selected);
+		return;
+	}
+
 	GetButton(AudioAction::ToggleMedusa)->SetText(OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool() ? L"Keys+" : L"Keys");
 	GetButton(AudioAction::ToggleAutoCommit)->SetText(OPT_GET("Audio/Auto/Commit")->GetBool() ? L"Auto+" : L"Auto");
 	GetButton(AudioAction::ToggleAutoNext)->SetText(OPT_GET("Audio/Next Line on Commit")->GetBool() ? L"Next+" : L"Next");

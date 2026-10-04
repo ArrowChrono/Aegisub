@@ -44,7 +44,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	video_content->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	layout->GetVideoMount()->AddChild(video_content);
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true);
-	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true);
+	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true, layout->GetAudioPanelView());
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), layout->GetEditorMounts());
 	// A double-clicked colour button samples the frame this pane is showing.
 	editor->SetVideoColorPick([this](VideoColorPickCallback done) { return video->BeginColorPick(std::move(done)); },

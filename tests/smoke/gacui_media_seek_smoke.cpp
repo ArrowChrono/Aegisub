@@ -416,7 +416,49 @@ class SeekSmoke {
 		auto origin = composition->GetGlobalBounds().LeftTop();
 		io->Run(vl::WString(action) + vl::itow(origin.x + x) + L"," + vl::itow(origin.y + y));
 	}
+	bool NativeMediaAction(GuiButton *button) {
+		std::string_view command;
+		bool audio_menu = true;
+		for (auto const& [action, name] : std::array<std::pair<aegisub::gacui::AudioAction, char const *>, 3>{{{aegisub::gacui::AudioAction::Open, "audio/open"}, {aegisub::gacui::AudioAction::Close, "audio/close"}, {aegisub::gacui::AudioAction::CancelOpen, "gacui/audio/cancel-open"}}})
+			if (button == Audio().GetButton(action))
+				command = name;
+		for (auto const& [action, name] : std::array<std::pair<VideoAction, char const *>, 5>{{{VideoAction::Open, "video/open"}, {VideoAction::Close, "video/close"}, {VideoAction::CancelOpen, "gacui/video/cancel-open"}, {VideoAction::Previous, "video/frame/prev"}, {VideoAction::Next, "video/frame/next"}}})
+			if (button == Video().GetButton(action)) {
+				command = name;
+				audio_menu = false;
+			}
+		if (command.empty())
+			return false;
+		workspace->MediaCommands().RefreshState();
+		auto *owner = workspace->MediaCommands().GetMenuButton(audio_menu);
+		auto click = [](aegisub::gacui::smoke::OwnedKeyIo& target, GuiControl *control) {
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && control->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+					"A native media menu control is hidden, empty or disabled");
+			target.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		window->ForceCalculateSizeImmediately();
+		click(*io, owner);
+		Require(owner->GetSubMenuOpening(), "Native media-menu input did not open its popup");
+		auto *popup = owner->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		auto *item = workspace->MediaCommands().GetMenuItem(std::string(command));
+		Require(item && item->GetRelatedControlHost() == popup, "A media action is not a leaf in its native popup");
+		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+		click(popup_io, item);
+		if (auto *native = popup->GetNativeWindow()) {
+			auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Media-popup close exceeded its finite bound");
+		}
+		Require(!owner->GetSubMenuOpening(), "Native media action did not close its popup");
+		return true;
+	}
 	void Click(GuiButton *button) {
+		if (NativeMediaAction(button))
+			return;
 		Require(button->GetEnabled() && button->GetVisible(), "Complex-media button unavailable");
 		auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
 		Mouse(button->GetBoundsComposition(), L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
@@ -463,22 +505,7 @@ void SeekSmoke::SelectProvider(bool audio, std::string const& name) {
 		++index;
 	}
 	Require(selected >= 1, "Required real provider is not registered: " + name);
-	if (!audio) {
-		OPT_SET("Video/Provider")->SetString(name);
-		return;
-	}
-	auto *combo = Audio().GetProviderChoice();
-	Click(combo);
-	Require(combo->GetSubMenuOpening(), "Provider combo did not open through native input");
-	io->Run(L"!KeyPress:Home");
-	for (int step = 0; step < selected; ++step)
-		io->Run(L"!KeyPress:Down");
-	io->Run(L"!KeyPress:Enter");
-	auto handle = windows::GetWindowsForm(combo->GetSubMenu()->GetNativeWindow())->GetWindowHandle();
-	MSG message{};
-	for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
-		DispatchMessageW(&message);
-	Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) && !combo->GetSubMenuOpening() && combo->GetSelectedIndex() == selected, "Native provider selection did not commit the requested catalog entry");
+	OPT_SET(audio ? "Audio/Provider" : "Video/Provider")->SetString(name);
 }
 void SeekSmoke::BuildHost() {
 	document.Load("seek.ass");
@@ -493,7 +520,9 @@ void SeekSmoke::BuildHost() {
                 runner, choices, SampleRate, found->samples, ranges, 0.01);
             diagnostic << "uncached " << found->name << " provider=" << request.preferred_provider.value_or("")
                        << " worst_normalized_rms=" << error << '\n' << std::flush;
-            return GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choices)); }, [control = pcm](agi::AudioProvider *source) { return std::make_unique<PcmSink>(source, control); }, [control = decode](auto const& request, agi::BackgroundRunner *runner, auto choices) {
+            return request.preferred_provider && !request.preferred_provider->empty()
+                ? GetAudioProvider(request.path, *request.preferred_provider, *config::path, runner, notifications, std::move(choices))
+                : GetAudioProvider(request.path, *config::path, runner, notifications, std::move(choices)); }, [control = pcm](agi::AudioProvider *source) { return std::make_unique<PcmSink>(source, control); }, [control = decode](auto const& request, agi::BackgroundRunner *runner, auto choices) {
             auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix,
                 request.preferred_provider.value_or(""), runner, std::move(choices));
             return std::make_unique<RealVideo>(std::move(source), control, request.path.string()); }, [this] { return now; }, std::make_shared<ManualTimers>(), std::make_shared<Clipboard>());

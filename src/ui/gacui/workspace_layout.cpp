@@ -30,6 +30,28 @@ WorkspaceLayout::WorkspaceLayout() {
 	}
 }
 
+AudioPanelView WorkspaceLayout::GetAudioPanelView() const {
+	return {
+		.buttons = {audioOpen, audioPlayLine, audioStop, audioClose, audioCancelOpen, audioChooseTrack, audioZoomIn, audioZoomOut, audioFitLine, audioPlaySelection, audioPanLeft, audioPanRight, audioToggleSpectrum, audioPrevious, audioNext, audioPlayBefore, audioPlayAfter, audioPlayBegin, audioPlayEnd, audioPlayToEnd, audioLeadIn, audioLeadOut, audioCommit, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleLink, audioSpectrumOptions, audioToggleMedusa},
+		.tracks = audioTracks,
+		.track_items = audioTrackItems,
+		.status = audioStatus,
+		.activity = audioActivity,
+		.volume = audioVolume,
+		.amplitude = audioAmplitude,
+		.horizontal_zoom = audioHorizontalZoom,
+		.scrollbar = audioScrollbar,
+		.display = audioDisplay,
+		.images = {audioImage0.Obj(), audioImage1.Obj(), audioImage2.Obj(), audioImage3.Obj(), audioImage4.Obj(), audioImage5.Obj(), audioImage6.Obj(), audioImage7.Obj(), audioImage8.Obj(), audioImage9.Obj(), audioImage10.Obj(), audioImage11.Obj(), audioImage12.Obj(), audioImage13.Obj(), audioImage14.Obj(), audioImage15.Obj(), audioImage16.Obj(), audioImage17.Obj(), audioImage18.Obj(), audioImage19.Obj(), audioImage20.Obj()},
+		.toolbar = audioToolbar,
+		.slider_group = audioSliderGroup,
+		.toolbar_buttons = {audioPrevious, audioNext, audioPlaySelection, audioPlayLine, audioStop, audioPlayBefore, audioPlayAfter, audioPlayBegin, audioPlayEnd, audioPlayToEnd, audioLeadIn, audioLeadOut, audioCommit, audioFitLine, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa, audioKaraoke},
+		.separators = {audioSeparator0, audioSeparator1, audioSeparator2, audioSeparator3, audioSeparator4},
+		.table = audioPanelTable,
+		.track_row = audioTrackRow,
+		.activity_row = audioActivityRow};
+}
+
 EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	EditorMounts mounts{.grid = gridMount, .toolbar = toolbarMount, .status = statusMount};
 	mounts.buttons[static_cast<std::size_t>(EditorAction::New)] = mainButton0;

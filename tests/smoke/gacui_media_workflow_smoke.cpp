@@ -383,7 +383,49 @@ class WorkflowSmoke {
 		auto origin = composition->GetGlobalBounds().LeftTop();
 		io->Run(vl::WString(action) + vl::itow(origin.x + x) + L"," + vl::itow(origin.y + y));
 	}
+	bool NativeMediaAction(GuiButton *button) {
+		std::string_view command;
+		bool audio_menu = true;
+		for (auto const& [action, name] : std::array<std::pair<aegisub::gacui::AudioAction, char const *>, 3>{{{aegisub::gacui::AudioAction::Open, "audio/open"}, {aegisub::gacui::AudioAction::Close, "audio/close"}, {aegisub::gacui::AudioAction::CancelOpen, "gacui/audio/cancel-open"}}})
+			if (button == Audio().GetButton(action))
+				command = name;
+		for (auto const& [action, name] : std::array<std::pair<VideoAction, char const *>, 5>{{{VideoAction::Open, "video/open"}, {VideoAction::Close, "video/close"}, {VideoAction::CancelOpen, "gacui/video/cancel-open"}, {VideoAction::Previous, "video/frame/prev"}, {VideoAction::Next, "video/frame/next"}}})
+			if (button == Video().GetButton(action)) {
+				command = name;
+				audio_menu = false;
+			}
+		if (command.empty())
+			return false;
+		workspace->MediaCommands().RefreshState();
+		auto *owner = workspace->MediaCommands().GetMenuButton(audio_menu);
+		auto click = [](aegisub::gacui::smoke::OwnedKeyIo& target, GuiControl *control) {
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && control->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+					"A native media menu control is hidden, empty or disabled");
+			target.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		window->ForceCalculateSizeImmediately();
+		click(*io, owner);
+		Require(owner->GetSubMenuOpening(), "Native media-menu input did not open its popup");
+		auto *popup = owner->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		auto *item = workspace->MediaCommands().GetMenuItem(std::string(command));
+		Require(item && item->GetRelatedControlHost() == popup, "A media action is not a leaf in its native popup");
+		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+		click(popup_io, item);
+		if (auto *native = popup->GetNativeWindow()) {
+			auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Media-popup close exceeded its finite bound");
+		}
+		Require(!owner->GetSubMenuOpening(), "Native media action did not close its popup");
+		return true;
+	}
 	void Click(GuiButton *button) {
+		if (NativeMediaAction(button))
+			return;
 		Require(button->GetEnabled() && button->GetVisible(), "Required real-workflow button is unavailable");
 		if (auto *popup = dynamic_cast<GuiToolstripMenu *>(button->GetRelatedControlHost())) {
 			auto *tools = Editor().GetRowsMenuButton();
@@ -480,8 +522,10 @@ void WorkflowSmoke::MakeHost() {
 	// boundary is a one-shot gate after a real provider has opened successfully.
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(Describe(error)); }, [control = gates](auto const& request, agi::BackgroundRunner *runner, agi::NotificationSink& notifications, auto choices) {
             ++control->attempted_audio;
-            auto provider = GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choices));
-            control->Prepared(true, runner); return provider; }, [control = pcm](agi::AudioProvider *source) { return std::make_unique<PcmSink>(source, control); }, [control = gates](auto const& request, agi::BackgroundRunner *runner, auto choices) {
+			auto provider = request.preferred_provider && !request.preferred_provider->empty()
+								? GetAudioProvider(request.path, *request.preferred_provider, *config::path, runner, notifications, std::move(choices))
+								: GetAudioProvider(request.path, *config::path, runner, notifications, std::move(choices));
+			control->Prepared(true, runner); return provider; }, [control = pcm](agi::AudioProvider *source) { return std::make_unique<PcmSink>(source, control); }, [control = gates](auto const& request, agi::BackgroundRunner *runner, auto choices) {
             ++control->attempted_video;
             auto provider = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
             control->Prepared(false, runner); return provider; }, [this] { return now; }, std::make_shared<ManualTimers>(), std::make_shared<Clipboard>());
@@ -509,22 +553,7 @@ void WorkflowSmoke::SelectProvider(bool audio, std::string const& name) {
 		++index;
 	}
 	Require(selected >= 1, "Required real provider is not registered: " + name);
-	if (!audio) {
-		OPT_SET("Video/Provider")->SetString(name);
-		return;
-	}
-	auto *combo = Audio().GetProviderChoice();
-	Click(combo);
-	Require(combo->GetSubMenuOpening(), "Provider combo did not open through native input");
-	io->Run(L"!KeyPress:Home");
-	for (int step = 0; step < selected; ++step)
-		io->Run(L"!KeyPress:Down");
-	io->Run(L"!KeyPress:Enter");
-	auto handle = windows::GetWindowsForm(combo->GetSubMenu()->GetNativeWindow())->GetWindowHandle();
-	MSG message{};
-	for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
-		DispatchMessageW(&message);
-	Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) && !combo->GetSubMenuOpening() && combo->GetSelectedIndex() == selected, "Native provider selection did not commit the requested catalog entry");
+	OPT_SET(audio ? "Audio/Provider" : "Video/Provider")->SetString(name);
 }
 void WorkflowSmoke::Open(bool audio, char const *path, bool succeed) {
 	dialogs->path = path;
@@ -572,12 +601,18 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 	else {
 		Require(Video().Snapshot().width == 320 && Video().Snapshot().height == 180 && Video().Snapshot().frame_count == 50 && Video().Snapshot().summary.timecodes.TimeAtFrame(50) == 2000, "Same-file video metadata differs from contract");
 		auto *video_pane = Video().GetButton(VideoAction::Open)->GetParent();
-		Require(video_pane && VisibleLabel(*video_pane, std::string("Loaded ") + path + " | " + name) &&
+		Require(video_pane && !VisibleLabel(*video_pane, std::string("Loaded ") + path + " | " + name) &&
 					!VisibleLabel(*video_pane, "Select a provider and open a video."),
-				"Loaded video activity contradicts its accepted source/provider and decoded frame state");
+				"The settled workspace video pane retained redundant source/provider information");
+		window->ForceCalculateSizeImmediately();
+		auto const pane_bounds = video_pane->GetContainerComposition()->GetGlobalBounds();
+		auto const display_bounds = Video().GetDisplayComposition()->GetGlobalBounds();
+		Require(display_bounds.y1 == pane_bounds.y1 + 8,
+				"Removing settled video information did not reclaim its display space");
 	}
 }
 void WorkflowSmoke::CheckAudioView() {
+	io->Run(L"!MouseMove:1,1");
 	Audio().Waveform().SetViewport(0, 2000);
 	queue.Until([&] {
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
@@ -611,12 +646,74 @@ void WorkflowSmoke::CheckAudioView() {
 	int top = center - static_cast<int>(frame.height * .24f * frame.amplitude);
 	int bottom = center - static_cast<int>(frame.height * .18f * frame.amplitude);
 	Require(frame.waveform_peak_color != frame.background_color && left < right && top < bottom && bottom < center, "Waveform fixture has no independent peak-only pixel region");
+	auto marker_free = [&](int x) {
+		for (auto const& marker : frame.markers)
+			if (std::abs(x + .5f - marker.x) <= marker.width * .5f + 2.f)
+				return false;
+		return !frame.cursor || std::abs(x + .5f - frame.cursor->x) > 2.5f;
+	};
+	int background_x = -1;
+	auto const middle = (left + right) / 2;
+	for (int distance = 0; distance < right - left && background_x < 0; ++distance)
+		for (int candidate : {middle - distance, middle + distance})
+			if (candidate >= left && candidate < right && marker_free(candidate)) {
+				background_x = candidate;
+				break;
+			}
+	Require(background_x >= 0, "The controlled waveform strip has no marker-free background sample");
 	std::size_t peaks = 0;
 	for (int x = left; x < right; ++x)
 		for (int y = top; y < bottom; ++y)
 			if (matches(x, y, frame.waveform_peak_color))
 				++peaks;
-	Require(peaks > 0 && matches((left + right) / 2, center - static_cast<int>(frame.height * .35f * frame.amplitude), frame.background_color), "Current real decoded source did not produce bounded non-background waveform peaks");
+	window->ForceCalculateSizeImmediately();
+	WorkspaceLayout *audio_layout = nullptr;
+	std::vector<GuiControl *> audio_controls{window.get()};
+	while (!audio_controls.empty()) {
+		auto *control = audio_controls.back();
+		audio_controls.pop_back();
+		if (auto *layout = dynamic_cast<WorkspaceLayout *>(control))
+			audio_layout = layout;
+		for (vl::vint index = 0; index < control->GetChildrenCount(); ++index)
+			audio_controls.push_back(control->GetChild(index));
+	}
+	Require(audio_layout, "Waveform oracle has no actual XML audio layout");
+	auto const audio_panel = audio_layout->GetAudioPanelView();
+	std::ofstream icon_geometry("audio-icon-early-layout.tsv", std::ios::app);
+	auto record_icon = [&](std::string const& name, GuiGraphicsComposition *composition) {
+		auto const bounds = composition->GetGlobalBounds();
+		auto const minimum = composition->GetCachedMinSize();
+		icon_geometry << name << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\t'
+					  << minimum.x << '\t' << minimum.y << '\t' << composition->GetVisible() << '\t' << composition->GetEventuallyVisible() << '\n';
+	};
+	record_icon("toolbar", audio_panel.toolbar);
+	record_icon("pane", audio_layout->GetAudioMount()->GetContainerComposition());
+	for (std::size_t index = 0; index < audio_panel.toolbar_buttons.size(); ++index) {
+		auto *bounds = audio_panel.toolbar_buttons[index]->GetBoundsComposition();
+		record_icon("button-" + std::to_string(index), bounds);
+		record_icon("flow-item-" + std::to_string(index), bounds->GetParent());
+		std::vector<GuiGraphicsComposition *> descendants{bounds};
+		while (!descendants.empty()) {
+			auto *node = descendants.back();
+			descendants.pop_back();
+			if (node->GetOwnedElement().Obj() == audio_panel.images[index])
+				record_icon("image-" + std::to_string(index), node);
+			for (vl::vint child = 0; child < node->Children().Count(); ++child)
+				descendants.push_back(node->Children().Get(child));
+		}
+	}
+	for (std::size_t index = 0; index < audio_panel.separators.size(); ++index)
+		record_icon("separator-" + std::to_string(index), audio_panel.separators[index]);
+	Require(static_cast<bool>(icon_geometry), "Could not write actual XML audio icon geometry");
+	std::ofstream("waveform-oracle.tsv", std::ios::app) << view.surface.width << '\t' << view.surface.height << '\t' << frame.x << '\t' << frame.y << '\t' << frame.width << '\t' << frame.height
+														<< '\t' << frame.amplitude << '\t' << left << '\t' << right << '\t' << top << '\t' << bottom << '\t' << center << '\t' << peaks
+														<< '\t' << background_x << '\t' << frame.waveform_peak_color << '\t' << frame.waveform_average_color << '\t' << frame.background_color << '\n';
+	if (peaks == 0 || !matches(background_x, center - static_cast<int>(frame.height * .35f * frame.amplitude), frame.background_color)) {
+		std::ofstream raw("waveform-oracle.rgba", std::ios::binary);
+		raw.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+		smoke::CaptureWindow(*window, "waveform-oracle.bmp");
+	}
+	Require(peaks > 0 && matches(background_x, center - static_cast<int>(frame.height * .35f * frame.amplitude), frame.background_color), "Current real decoded source did not produce bounded non-background waveform peaks");
 }
 void WorkflowSmoke::WaitFrame(int frame, std::uint64_t after) {
 	try {
@@ -695,7 +792,7 @@ void WorkflowSmoke::SameFile() {
 	workspace->SetDisplayMode(true, false);
 	Require(!Audio().Snapshot().loaded && !workspace->IsAudioVisible(), "Automatic audio scenario must start without an audio source or pane");
 	Require(OPT_GET("Video/Open Audio")->GetBool(), "Default profile no longer enables linked audio");
-	Require(Video().GetProviderChoice() == nullptr, "Workspace still exposes the diagnostic video provider selector");
+	Require(Video().GetProviderChoice() == nullptr && Audio().GetProviderChoice() == nullptr, "Workspace still exposes a diagnostic media provider selector");
 	OPT_SET("Audio/Provider")->SetString("FFmpegSource");
 	SelectProvider(false, "FFmpegSource");
 	Open(false, "primary.mkv");
@@ -1064,6 +1161,53 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 		auto dpi = GetDpiForWindow(native);
 		CheckProvider(false, "LsmasNative", "replacement.mkv");
 		smoke::CaptureWindow(*window, name + ".bmp");
+		auto const audio_panel = layout->GetAudioPanelView();
+		Require(audio_panel.activity->GetText() == L"" && !audio_panel.activity->GetVisible(),
+				"The settled XML audio pane retained its permanent gesture instructions");
+		auto const audio_top = layout->GetAudioMount()->GetContainerComposition()->GetGlobalBounds();
+		auto const audio_display = audio_panel.display->GetBoundsComposition()->GetGlobalBounds();
+		std::ofstream audio_geometry("audio-panel-layout.tsv", std::ios::app);
+		for (auto const& [label, composition] : {std::pair{"pane", layout->GetAudioMount()->GetContainerComposition()},
+												 {"display", audio_panel.display->GetBoundsComposition()},
+												 {"activity", audio_panel.activity->GetBoundsComposition()}}) {
+			for (auto *node = static_cast<GuiGraphicsComposition *>(composition); node; node = node->GetParent()) {
+				auto const bounds = node->GetGlobalBounds();
+				auto const minimum = node->GetCachedMinSize();
+				audio_geometry << name << '\t' << label << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\t'
+							   << minimum.x << '\t' << minimum.y << '\t' << node->GetVisible() << '\n';
+			}
+		}
+		Require(audio_display.y1 >= audio_top.y1 && audio_display.y1 <= audio_top.y1 + 10 &&
+					audio_panel.track_row->GetGlobalBounds().Height() == 0 && audio_panel.activity_row->GetGlobalBounds().Height() == 0,
+				"The removed audio header or idle activity row still consumed waveform space");
+		auto const toolbar_bounds = audio_panel.toolbar->GetGlobalBounds();
+		auto const slider_bounds = audio_panel.slider_group->GetGlobalBounds();
+		auto const link_bounds = Audio().GetButton(AudioAction::ToggleLink)->GetBoundsComposition()->GetGlobalBounds();
+		auto const options_bounds = Audio().GetButton(AudioAction::SpectrumOptions)->GetBoundsComposition()->GetGlobalBounds();
+		auto const amplitude_bounds = audio_panel.amplitude->GetBoundsComposition()->GetGlobalBounds();
+		auto const volume_bounds = audio_panel.volume->GetBoundsComposition()->GetGlobalBounds();
+		Require(toolbar_bounds.y1 >= audio_display.y2 && toolbar_bounds.x1 >= audio_top.x1 && toolbar_bounds.x2 <= audio_top.x2 &&
+					toolbar_bounds.y2 <= audio_top.y2 && slider_bounds.x1 >= audio_display.x2 && amplitude_bounds.y2 <= link_bounds.y1 &&
+					volume_bounds.y2 <= link_bounds.y1 && link_bounds.y2 <= options_bounds.y1 && link_bounds.x1 >= slider_bounds.x1 &&
+					link_bounds.x2 <= slider_bounds.x2 && options_bounds.x1 == link_bounds.x1 && options_bounds.x2 == link_bounds.x2 &&
+					options_bounds.y2 <= slider_bounds.y2,
+				"The wx audio toolbar or Link/CH controls escaped their own row and right-hand slider group");
+		std::vector<Rect> audio_buttons;
+		for (std::size_t index = 0; index < audio_panel.toolbar_buttons.size(); ++index) {
+			auto *button = audio_panel.toolbar_buttons[index];
+			auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			Require(button->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() == 24 && bounds.Height() == 24 &&
+						bounds.x1 >= toolbar_bounds.x1 && bounds.x2 <= toolbar_bounds.x2 && bounds.y1 >= toolbar_bounds.y1 && bounds.y2 <= toolbar_bounds.y2,
+					"A wx audio toolbar icon was clipped or lost its 24-DIP shape");
+			for (auto const& previous : audio_buttons)
+				Require(bounds.x1 >= previous.x2 || bounds.x2 <= previous.x1 || bounds.y1 >= previous.y2 || bounds.y2 <= previous.y1,
+						"Two wx audio toolbar icons overlap after resize");
+			audio_buttons.push_back(bounds);
+			audio_geometry << name << "\ttoolbar-icon-" << index << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+		}
+		for (auto const& [label, bounds] : {std::pair{"toolbar", toolbar_bounds}, {"sliders", slider_bounds}, {"link", link_bounds}, {"CH", options_bounds}})
+			audio_geometry << name << '\t' << label << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+		Require(static_cast<bool>(audio_geometry), "Could not write wx audio pane geometry evidence");
 		for (auto const& [label, control] : std::array<std::pair<char const *, GuiControl *>, 8>{{{"workspace", layout}, {"toolbar", layout->GetToolbarMount()}, {"status", layout->GetStatusMount()}, {"video", layout->GetVideoMount()}, {"audio", layout->GetAudioMount()}, {"editor", layout->GetEditorMount()}, {"grid", layout->GetGridMount()}, {"body", Editor().GetTextEditor()}}}) {
 			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
 			geometry << name << '\t' << dpi << '\t' << label << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';

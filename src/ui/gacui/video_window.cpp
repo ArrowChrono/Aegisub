@@ -131,6 +131,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	pane->SetFocusableComposition(display);
 	this->container.AddChild(pane);
 	if (compact_layout) {
+		for (auto action : {VideoAction::Open, VideoAction::Previous, VideoAction::Next, VideoAction::Close, VideoAction::CancelOpen})
+			GetButton(action)->SetVisible(false);
 		// Reuse the same controls and events in the workspace's narrow video pane.
 		auto place = [](GuiControl *control, Size size, Margin alignment) {
 			auto *bounds = control->GetBoundsComposition();
@@ -148,18 +150,18 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		place(GetButton(VideoAction::Close), Size(54, 28), Margin(202, 8, -1, -1));
 		place(GetButton(VideoAction::CancelOpen), Size(70, 28), Margin(262, 8, -1, -1));
 		tracks->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(tracks, Size(0, 28), Margin(8, 42, 100, -1));
-		place(GetButton(VideoAction::ChooseTrack), Size(86, 28), Margin(-1, 42, 8, -1));
+		place(tracks, Size(0, 28), Margin(8, 8, 100, -1));
+		place(GetButton(VideoAction::ChooseTrack), Size(86, 28), Margin(-1, 8, 8, -1));
 		for (auto *label : {activity, status, transport_status})
 			label->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		place(activity, Size(0, 20), Margin(8, 46, 8, -1));
+		place(activity, Size(0, 20), Margin(8, 8, 8, -1));
 		place(status, Size(0, 18), Margin(8, -1, 8, 6));
 		place(transport_status, Size(0, 18), Margin(8, -1, 8, 54));
 		place(seek, Size(0, 22), Margin(8, -1, 8, 28));
 		place(GetButton(VideoAction::Play), Size(64, 28), Margin(8, -1, -1, 78));
 		place(GetButton(VideoAction::PlayLine), Size(140, 28), Margin(78, -1, -1, 78));
 		place(GetButton(VideoAction::Stop), Size(64, 28), Margin(224, -1, -1, 78));
-		display->SetAlignmentToParent(Margin(8, 76, 8, 114));
+		display->SetAlignmentToParent(Margin(8, 8, 8, 114));
 	}
 	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
@@ -367,10 +369,16 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	else if (!state.last_open.warning.empty())
 		message = state.last_open.warning;
 	else if (state.loaded)
-		message = "Loaded " + agi::fs::PathToString(state.path.filename()) + " | " + state.selected_provider;
+		message = compact_layout ? "" : "Loaded " + agi::fs::PathToString(state.path.filename()) + " | " + state.selected_provider;
 	else
-		message = compact_layout ? "Open a video to preview subtitles." : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
+		message = compact_layout ? "" : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
 	activity->SetText(ToGac(message));
+	if (compact_layout) {
+		activity->SetVisible(!message.empty());
+		display->SetAlignmentToParent(Margin(8, choice_reply ? 42 : message.empty() ? 8
+																					: 38,
+											 8, 114));
+	}
 	if (on_state_changed)
 		on_state_changed();
 }

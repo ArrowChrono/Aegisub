@@ -367,6 +367,10 @@ class PasteOverSmoke {
 		queue.Until([&] {auto const& state=workspace->Video().Snapshot();return workspace->Video().DebugAcceptedFrameCount()>before && state.displayed_frame==frame && !state.frame_pending && state.subtitles_ready && !state.subtitles_pending; });
 	}
 	std::vector<unsigned char> Capture() {
+		for (int phase = 0; phase < 2; ++phase) {
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		}
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto state = workspace->Video().DebugSurfaceSnapshot();
 		auto pixels = workspace->Video().CaptureRgba();

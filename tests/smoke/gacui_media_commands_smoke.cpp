@@ -885,25 +885,29 @@ void MediaSmoke::FocusAndText() {
 	Require(Editor().GetTextEditor()->GetText() == L"typed" && !Editor().HasDraft() && document.ActiveText() == "typed" && document.CanUndo() && Audio().Snapshot().loaded, "Native text insertion was swallowed or failed live body commit");
 	Editor().Undo();
 	before = State();
-	auto *zoom = Audio().GetButton(AudioAction::ZoomIn);
+	auto *toggle = Audio().GetButton(AudioAction::ToggleAutoNext);
 	Audio().Waveform().SetViewport(0, 1000);
-	Focus(zoom);
+	auto const auto_next = OPT_GET("Audio/Next Line on Commit")->GetBool();
+	Focus(toggle);
 	int clicks = 0;
-	auto handler = zoom->Clicked.AttachLambda([&](GuiGraphicsComposition *, GuiEventArgs&) { ++clicks; });
+	auto handler = toggle->Clicked.AttachLambda([&](GuiGraphicsComposition *, GuiEventArgs&) { ++clicks; });
 	Key(L"!KeyPress:Space");
-	zoom->Clicked.Detach(handler);
+	toggle->Clicked.Detach(handler);
 	auto view = Audio().Waveform().Snapshot();
-	Require(clicks == 1 && view.viewport_start_ms == 250 && view.viewport_end_ms == 750 && Audio().Snapshot().loaded && player->Starts().empty(), "Button Space did not execute native zoom exactly once or leaked into Audio/Default close");
+	Require(clicks == 1 && OPT_GET("Audio/Next Line on Commit")->GetBool() != auto_next && view.viewport_start_ms == 0 && view.viewport_end_ms == 1000 && Audio().Snapshot().loaded && player->Starts().empty(), "Button Space did not execute the native option toggle exactly once or leaked into Audio/Default close");
+	OPT_SET("Audio/Next Line on Commit")->SetBool(auto_next);
 	Require(Video().GetProviderChoice() == nullptr, "Workspace unexpectedly exposes the diagnostic video provider selector");
-	for (auto *control : std::array<GuiControl *, 3>{Audio().GetProviderChoice(), Audio().GetVolumeBar(), Video().GetSeekBar()}) {
+	Require(Audio().GetProviderChoice() == nullptr, "Workspace unexpectedly exposes the diagnostic audio provider selector");
+	for (auto *control : std::array<GuiControl *, 2>{Audio().GetVolumeBar(), Video().GetSeekBar()}) {
 		Focus(control);
 		Require(Commands().KeyboardContext().empty(), "Provider/slider focus became a media display context");
 	}
-	auto *combo = Audio().GetProviderChoice();
+	auto *combo = Editor().GetStyleCombo();
+	auto const before_style = document.ActiveLine()->Style;
 	Click(combo);
-	Require(combo->GetSubMenuOpening() && GetOwnedPopup(*window) == combo->GetSubMenu() && IsFocusedComboPopup(*window, combo->GetSubMenu()), "Native provider combo did not retain its own popup/focus classification");
+	Require(combo->GetSubMenuOpening() && GetOwnedPopup(*window) == combo->GetSubMenu() && IsFocusedComboPopup(*window, combo->GetSubMenu()), "Native style combo did not retain its own popup/focus classification");
 	auto *list = combo->GetContainedListControl();
-	Require(list->GetItemProvider()->Count() > 1, "Provider navigation fixture needs Auto and a registered provider");
+	Require(list->GetItemProvider()->Count() == 2, "Style navigation fixture needs both declared styles");
 	Key(L"!KeyPress:Home");
 	Require(list->GetSelectedItemIndex() == 0, "Combo Home did not reach native list navigation");
 	Key(L"!KeyPress:Down");
@@ -914,7 +918,12 @@ void MediaSmoke::FocusAndText() {
 	Key(L"!KeyPress:Enter");
 	DrainClose(*combo->GetSubMenu());
 	Require(combo->GetSelectedIndex() == 1 && !combo->GetSubMenuOpening() && Audio().Snapshot().loaded, "Native combo Enter failed to accept selection without a media action");
-	combo->SetSelectedIndex(0);
+	Editor().Undo();
+	auto const restored = State();
+	Require(restored.id == before.id && restored.start == before.start && restored.end == before.end && restored.text == before.text &&
+				restored.selected == before.selected && restored.active == before.active && document.ActiveLine()->Style == before_style,
+			"Accepting and undoing the native style choice did not restore the dialogue and selection");
+	before = State();
 	Audio().SetVolumeLinked(false);
 	auto *volume = Audio().GetVolumeBar();
 	Focus(volume);
@@ -1510,7 +1519,11 @@ void MediaSmoke::Run() {
 									 << "Dialogue: 2,0:00:00.24,0:00:00.28,Default,Actor A,11,12,13,late,{\\alpha&HFF&}Alpha café\n"
 									 << "Comment: 4,0:00:00.08,0:00:00.12,Default,Actor B,21,22,23,early,{\\alpha&HFF&}字幕 日本語\n"
 									 << "Dialogue: 6,0:00:00.16,0:00:00.20,Default,Actor C,31,32,33,middle,{\\alpha&HFF&}مرحبا\n";
-	std::ofstream("media-commands.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
+	std::ofstream("media-commands.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n"
+										<< "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+										<< "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+										<< "Style: Review,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+										<< "[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
 	GetApplication()->DelayExecuteInMainThread([&] {

@@ -256,7 +256,49 @@ class WorkspaceSmoke {
 			   << std::flush;
 	}
 
+	bool NativeMediaAction(GuiButton *button) {
+		std::string_view command;
+		bool audio_menu = true;
+		for (auto const& [action, name] : std::array<std::pair<aegisub::gacui::AudioAction, char const *>, 3>{{{aegisub::gacui::AudioAction::Open, "audio/open"}, {aegisub::gacui::AudioAction::Close, "audio/close"}, {aegisub::gacui::AudioAction::CancelOpen, "gacui/audio/cancel-open"}}})
+			if (button == workspace->Audio().GetButton(action))
+				command = name;
+		for (auto const& [action, name] : std::array<std::pair<VideoAction, char const *>, 5>{{{VideoAction::Open, "video/open"}, {VideoAction::Close, "video/close"}, {VideoAction::CancelOpen, "gacui/video/cancel-open"}, {VideoAction::Previous, "video/frame/prev"}, {VideoAction::Next, "video/frame/next"}}})
+			if (button == workspace->Video().GetButton(action)) {
+				command = name;
+				audio_menu = false;
+			}
+		if (command.empty())
+			return false;
+		workspace->MediaCommands().RefreshState();
+		auto *owner = workspace->MediaCommands().GetMenuButton(audio_menu);
+		auto click = [](aegisub::gacui::smoke::OwnedKeyIo& target, GuiControl *control) {
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && control->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+					"A native media menu control is hidden, empty or disabled");
+			target.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		window->ForceCalculateSizeImmediately();
+		click(*io, owner);
+		Require(owner->GetSubMenuOpening(), "Native media-menu input did not open its popup");
+		auto *popup = owner->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		auto *item = workspace->MediaCommands().GetMenuItem(std::string(command));
+		Require(item && item->GetRelatedControlHost() == popup, "A media action is not a leaf in its native popup");
+		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+		click(popup_io, item);
+		if (auto *native = popup->GetNativeWindow()) {
+			auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Media-popup close exceeded its finite bound");
+		}
+		Require(!owner->GetSubMenuOpening(), "Native media action did not close its popup");
+		return true;
+	}
 	void Click(GuiButton *button) {
+		if (NativeMediaAction(button))
+			return;
 		Require(button->GetEnabled(), "A required workspace control was disabled");
 		GuiEventArgs event(button->GetBoundsComposition());
 		button->Clicked.Execute(event);
@@ -274,6 +316,10 @@ class WorkspaceSmoke {
 	}
 
 	std::vector<unsigned char> Capture() {
+		for (int phase = 0; phase < 2; ++phase) {
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		}
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto snapshot = workspace->Video().DebugSurfaceSnapshot();
 		auto pixels = workspace->Video().CaptureRgba();
@@ -546,6 +592,54 @@ class WorkspaceSmoke {
 		Require(panel.body->GetEditMode() == GuiDocumentEditMode::Editable && panel.original->GetEditMode() == GuiDocumentEditMode::Selectable &&
 					!panel.body->GetAcceptTabInput() && !panel.original->GetAcceptTabInput() && panel.table && panel.original_row,
 				"The XML panel lost editable body, copyable original or tab-navigation behavior");
+		auto const audio_panel = layout->GetAudioPanelView();
+		auto const& audio = workspace->Audio();
+		for (std::size_t index = 0; index < audio_panel.buttons.size(); ++index)
+			Require(audio_panel.buttons[index] && audio_panel.buttons[index] == audio.GetButton(static_cast<aegisub::gacui::AudioAction>(index)),
+					"A workspace audio action used a fallback control instead of its XML button");
+		Require(audio_panel.display && !audio.GetProviderChoice() && audio_panel.volume == audio.GetVolumeBar() &&
+					audio_panel.amplitude == audio.GetAmplitudeBar() && audio_panel.horizontal_zoom == audio.GetHorizontalZoomBar() &&
+					audio_panel.scrollbar == audio.GetScrollbar() && audio.Waveform().GetComposition()->GetParent() == audio_panel.display->GetContainerComposition(),
+				"The workspace audio controls or renderer bypassed their XML view");
+		static constexpr std::array audio_commands{
+			"time/prev", "time/next", "audio/play/selection", "audio/play/line", "audio/stop", "",
+			"audio/play/selection/before", "audio/play/selection/after", "audio/play/selection/begin", "audio/play/selection/end", "audio/play/to_end", "",
+			"time/lead/in", "time/lead/out", "", "audio/commit", "audio/go_to", "", "audio/opt/autocommit", "audio/opt/autonext",
+			"audio/opt/autoscroll", "audio/opt/spectrum", "app/toggle/global_hotkeys", "", "audio/karaoke"};
+		Require(audio_panel.toolbar && audio_panel.toolbar->GetFlowItems().Count() == audio_commands.size() && audio_panel.slider_group,
+				"The audio toolbar does not have the wx 20-command and five-separator inventory");
+		std::ofstream audio_inventory("audio-toolbar-inventory.tsv");
+		audio_inventory << "index\tcommand\tenabled\ticon\n";
+		std::size_t audio_button = 0, audio_separator = 0;
+		for (std::size_t index = 0; index < audio_commands.size(); ++index) {
+			auto *item = audio_panel.toolbar->GetFlowItems().Get(static_cast<vl::vint>(index));
+			if (audio_commands[index][0] == '\0') {
+				Require(item == audio_panel.separators[audio_separator++], "The audio toolbar separator lost its wx position");
+				audio_inventory << index << "\tseparator\t0\t0\n";
+				continue;
+			}
+			auto *button = audio_panel.toolbar_buttons[audio_button];
+			Require(button && button->GetBoundsComposition()->GetParent() == item && button->GetVisible() && button->GetText().Length() == 0 &&
+						button->GetTooltipControl() && audio_panel.images[audio_button] && audio_panel.images[audio_button]->GetImage(),
+					"The wx audio command lost its declared icon-only button, help or flow ordering");
+			if (index == audio_commands.size() - 1)
+				Require(!button->GetEnabled(), "Unimplemented karaoke was presented as operational");
+			audio_inventory << index << '\t' << audio_commands[index] << '\t' << button->GetEnabled() << "\t1\n";
+			++audio_button;
+		}
+		Require(audio_button == 20 && audio_separator == 5 && static_cast<bool>(audio_inventory), "Could not verify the complete wx audio inventory");
+		for (auto action : {aegisub::gacui::AudioAction::Open, aegisub::gacui::AudioAction::Close, aegisub::gacui::AudioAction::CancelOpen,
+							aegisub::gacui::AudioAction::ZoomIn, aegisub::gacui::AudioAction::ZoomOut, aegisub::gacui::AudioAction::PanLeft, aegisub::gacui::AudioAction::PanRight})
+			Require(!audio.GetButton(action)->GetBoundsComposition()->GetEventuallyVisible(), "An extra diagnostic audio command is visible in the wx pane");
+		for (auto const& [action, selected] : std::array<std::pair<aegisub::gacui::AudioAction, bool>, 6>{{{aegisub::gacui::AudioAction::ToggleAutoCommit, OPT_GET("Audio/Auto/Commit")->GetBool()},
+																										   {aegisub::gacui::AudioAction::ToggleAutoNext, OPT_GET("Audio/Next Line on Commit")->GetBool()},
+																										   {aegisub::gacui::AudioAction::ToggleAutoScroll, OPT_GET("Audio/Auto/Scroll")->GetBool()},
+																										   {aegisub::gacui::AudioAction::ToggleSpectrum, OPT_GET("Audio/Spectrum")->GetBool()},
+																										   {aegisub::gacui::AudioAction::ToggleMedusa, OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool()},
+																										   {aegisub::gacui::AudioAction::ToggleLink, OPT_GET("Audio/Link")->GetBool()}}}) {
+			auto *toggle = dynamic_cast<GuiSelectableButton *>(audio.GetButton(action));
+			Require(toggle && toggle->GetSelected() == selected, "An XML audio toggle lost its actual selectable theme state");
+		}
 		auto *table = layout->GetLayoutTable();
 		Require(table != nullptr && table->GetRows() == 4 && table->GetColumns() == 1,
 				"The compiled workspace lost its menu, toolbar, work or status region");
@@ -1046,7 +1140,7 @@ class WorkspaceSmoke {
 					workspace->Video().Snapshot().source_generation == video.source_generation,
 				"Hiding loaded video lost its source before replacement");
 		dialogs->open_path = "workspace.y4m";
-		Require(workspace->MediaCommands().Execute("video/open"), "The workspace could not open video while its pane was hidden");
+		Click(VideoAction::Open);
 		Require(workspace->Video().Snapshot().opening && workspace->Video().Snapshot().loaded &&
 					workspace->Video().Snapshot().source_generation == video.source_generation &&
 					workspace->IsVideoVisible() && !workspace->IsAudioVisible(),
@@ -1070,7 +1164,7 @@ class WorkspaceSmoke {
 		Click(VideoAction::Close);
 		Require(!workspace->Video().Snapshot().loaded && !workspace->IsVideoVisible(), "Closing video did not hide the unloaded pane");
 		dialogs->open_path = "missing-workspace-video.y4m";
-		Require(workspace->MediaCommands().Execute("video/open"), "The workspace rejected its first video open command");
+		Click(VideoAction::Open);
 		Require(workspace->Video().Snapshot().opening && !workspace->Video().Snapshot().loaded && workspace->IsVideoVisible(),
 				"Opening video without a current source did not immediately reveal its activity pane");
 		queue.Until([&] { return !workspace->Video().Snapshot().opening; });

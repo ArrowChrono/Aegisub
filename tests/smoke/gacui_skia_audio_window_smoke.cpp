@@ -14,6 +14,7 @@
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_media_commands.h"
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/background_runner.h>
@@ -397,6 +398,26 @@ class PanelSmoke {
 		auto bounds = composition->GetGlobalBounds();
 		Mouse(io, composition, L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
 	}
+	void WorkspaceAudioCommand(smoke::OwnedKeyIo& io, WorkspaceWindow& workspace, char const *command) {
+		workspace.MediaCommands().RefreshState();
+		auto *owner = workspace.MediaCommands().GetMenuButton(true);
+		Click(io, owner);
+		Require(owner->GetSubMenuOpening(), "Native workspace Audio input did not open its popup");
+		auto *popup = owner->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		auto *item = workspace.MediaCommands().GetMenuItem(command);
+		Require(item && item->GetRelatedControlHost() == popup, "Required workspace Audio command has no owned native popup");
+		smoke::OwnedKeyIo popup_io(*popup);
+		Click(popup_io, item);
+		if (auto *native = popup->GetNativeWindow()) {
+			auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Panel Audio-popup close exceeded its finite bound");
+		}
+		Require(!owner->GetSubMenuOpening(), "Native workspace Audio command did not close its popup");
+	}
 	void ClickEditor(smoke::OwnedKeyIo& io, EditorWindow& editor, GuiButton *button) {
 		auto *popup = dynamic_cast<GuiToolstripMenu *>(button->GetRelatedControlHost());
 		if (!popup) {
@@ -778,7 +799,7 @@ void PanelSmoke::DraftInput() {
 	auto& editor = workspace.Editor();
 	auto& wave = audio.Waveform();
 	dialogs->path = "panel-waveform.wav";
-	Click(io, audio.GetButton(AudioAction::Open));
+	WorkspaceAudioCommand(io, workspace, "audio/open");
 	Until([&] { return !audio.Snapshot().opening; }, "workspace PCM open");
 	Require(audio.Snapshot().loaded && audio.UsesSkiaAudio(), "Workspace did not use configured main Skia panel");
 	auto width = wave.Snapshot().width;
@@ -800,6 +821,12 @@ void PanelSmoke::DraftInput() {
 		auto origin = wave.GetComposition()->GetGlobalBounds().LeftTop();
 		auto point = window.GetNativeWindow()->Convert(Point(origin.x + x, origin.y + 35));
 		return window.GetNativeWindow()->Convert(point).x - origin.x;
+	};
+	auto routed_time = [&](int x) {
+		auto const& viewport = wave.Snapshot();
+		auto const time = static_cast<long double>(viewport.viewport_start_ms) + static_cast<long double>(routed_x(x)) *
+																					 (viewport.viewport_end_ms - viewport.viewport_start_ms) / viewport.width;
+		return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::round(time)), 0, viewport.duration_ms);
 	};
 	auto routed_start_x = routed_x(start_x), routed_end_x = routed_x(end_x);
 	auto expected_start = static_cast<std::int64_t>(std::llround(static_cast<double>(routed_start_x) * 1000 / width));
@@ -877,14 +904,14 @@ void PanelSmoke::DraftInput() {
 	Require(!wave.Snapshot().dragging && wave.Snapshot().range == WaveformRange{100, 200} && !editor.HasDraft() && document.Revision() == committed_revision, "Native Escape committed the drag preview");
 	Mouse(io, wave.GetComposition(), L"!LeftUp:", end_x, 35);
 	auto initial = wave.Snapshot();
-	Click(io, audio.GetButton(AudioAction::ZoomIn));
+	WorkspaceAudioCommand(io, workspace, "gacui/audio/zoom-in");
 	Require(wave.Snapshot().viewport_end_ms - wave.Snapshot().viewport_start_ms < initial.viewport_end_ms - initial.viewport_start_ms, "Native Zoom+ did not narrow viewport");
 	auto zoomed = wave.Snapshot();
-	Click(io, audio.GetButton(AudioAction::PanRight));
+	WorkspaceAudioCommand(io, workspace, "gacui/audio/pan-right");
 	Require(wave.Snapshot().viewport_start_ms > zoomed.viewport_start_ms, "Native Pan> did not move viewport");
-	Click(io, audio.GetButton(AudioAction::PanLeft));
+	WorkspaceAudioCommand(io, workspace, "gacui/audio/pan-left");
 	Require(wave.Snapshot().viewport_start_ms == zoomed.viewport_start_ms, "Native Pan< did not reverse pan");
-	Click(io, audio.GetButton(AudioAction::ZoomOut));
+	WorkspaceAudioCommand(io, workspace, "gacui/audio/zoom-out");
 	Require(wave.Snapshot().viewport_end_ms - wave.Snapshot().viewport_start_ms == 1000, "Native Zoom- did not restore duration");
 	// wx endpoint clicks are not a rectangular selection gesture: left sets
 	// start, right sets end, Alt translates both while preserving duration.
@@ -897,10 +924,19 @@ void PanelSmoke::DraftInput() {
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", 420, 35);
 	Require(editor.GetTimingRange() == WaveformRange{100, 200} && wave.Snapshot().dragging, "Right marker preview mutated the timing draft before release");
 	Mouse(io, wave.GetComposition(), L"!RightUp:", 420, 35);
-	auto end_point = routed_x(420);
+	auto end_point = routed_time(420);
+	{
+		auto const range = editor.GetTimingRange();
+		auto const& snapshot = wave.Snapshot();
+		auto const bounds = wave.GetComposition()->GetGlobalBounds();
+		std::ofstream("panel-right-drag.tsv") << width << '\t' << snapshot.width << '\t' << snapshot.height << '\t'
+											  << snapshot.viewport_start_ms << '\t' << snapshot.viewport_end_ms << '\t' << end_point << '\t'
+											  << (range ? range->first : -1) << '\t' << (range ? range->second : -1) << '\t' << document.Revision() << '\t' << committed_revision << '\t'
+											  << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+	}
 	Require(editor.GetTimingRange() == WaveformRange{100, end_point} && document.Revision() == committed_revision, "Native right drag did not edit only the end boundary");
 	Mouse(io, wave.GetComposition(), L"!LeftClick:", 250, 35);
-	auto start_point = routed_x(250);
+	auto start_point = routed_time(250);
 	Require(editor.GetTimingRange() == WaveformRange{start_point, end_point}, "Plain left click discarded the existing end rather than setting only start");
 	auto original = *editor.GetTimingRange();
 	auto modified_mouse = [&](wchar_t const *action, int x, wchar_t const *modifier) {
@@ -912,7 +948,7 @@ void PanelSmoke::DraftInput() {
 	modified_mouse(L"!LeftDown:", 300, L"Alt");
 	modified_mouse(L"!MouseMove:", 350, L"Alt");
 	modified_mouse(L"!LeftUp:", 350, L"Alt");
-	auto delta = routed_x(350) - routed_x(300);
+	auto delta = routed_time(350) - routed_time(300);
 	Require(editor.GetTimingRange() == WaveformRange{original.first + delta, original.second + delta}, "Alt drag failed to move both boundaries by the same delta");
 	audio.SetSnapPoints({600});
 	OPT_SET("Audio/Snap/Enable")->SetBool(true);
@@ -920,7 +956,7 @@ void PanelSmoke::DraftInput() {
 	Require(editor.GetTimingRange()->second == 600, "Right endpoint did not snap to the supplied nearby line/keyframe marker");
 	modified_mouse(L"!RightDown:", 596, L"Shift");
 	modified_mouse(L"!RightUp:", 596, L"Shift");
-	Require(editor.GetTimingRange()->second == routed_x(596), "Shift did not invert snapping for the native marker edit");
+	Require(editor.GetTimingRange()->second == routed_time(596), "Shift did not invert snapping for the native marker edit");
 	auto timing_before_pan = editor.GetTimingRange();
 	wave.SetViewport(100, 700);
 	Mouse(io, wave.GetComposition(), L"!LeftDown:", 300, 8);
@@ -953,16 +989,16 @@ void PanelSmoke::DraftInput() {
 	audio.SetAutoCommit(true);
 	wave.SetViewport(0, width);
 	Mouse(io, wave.GetComposition(), L"!RightDown:", 260, 35);
-	Require(document.ActiveLine()->End.GetMillisecond() == routed_x(260) && wave.Snapshot().dragging, "Auto commit did not update the document on mouse-down or cancelled capture via timing echo");
+	Require(document.ActiveLine()->End.GetMillisecond() == routed_time(260) && wave.Snapshot().dragging, "Auto commit did not update the document on mouse-down or cancelled capture via timing echo");
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", 320, 35);
-	Require(document.ActiveLine()->End.GetMillisecond() == routed_x(320) && wave.Snapshot().dragging, "Auto commit failed to update a continuing native marker drag");
+	Require(document.ActiveLine()->End.GetMillisecond() == routed_time(320) && wave.Snapshot().dragging, "Auto commit failed to update a continuing native marker drag");
 	Mouse(io, wave.GetComposition(), L"!RightUp:", 320, 35);
 	ClickEditor(io, editor, editor.GetButton(EditorAction::Undo));
 	Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 200 && document.ActiveText() == "preserve invalid draft", "One Undo did not reverse the complete automatic drag while retaining live body history");
 	Mouse(io, wave.GetComposition(), L"!RightDown:", 300, 35);
 	Mouse(io, wave.GetComposition(), L"!MouseMove:", 360, 35);
 	io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
-	Require(!wave.Snapshot().dragging && document.ActiveLine()->End.GetMillisecond() == routed_x(360), "Escape reverted already automatically committed marker timing");
+	Require(!wave.Snapshot().dragging && document.ActiveLine()->End.GetMillisecond() == routed_time(360), "Escape reverted already automatically committed marker timing");
 	Mouse(io, wave.GetComposition(), L"!RightUp:", 360, 35);
 	ClickEditor(io, editor, editor.GetButton(EditorAction::Undo));
 	Require(document.ActiveLine()->End.GetMillisecond() == 200, "Cancelled automatic gesture did not retain one reversible history entry");

@@ -1068,8 +1068,8 @@ void PlaybackSmoke::CombinedInvalidationAndErrors() {
 	std::ofstream("playback-trace.txt", std::ios::app) << "minimum-native=" << native_minimum.x.value << 'x' << native_minimum.y.value << '\n';
 	window->ForceCalculateSizeImmediately();
 	Draw(7);
-	Require(workspace->Video().GetProviderChoice() == nullptr, "Workspace unexpectedly exposes the diagnostic video provider selector");
-	std::vector<GuiControl *> controls{workspace->Video().GetSeekBar(), workspace->Audio().GetProviderChoice(), workspace->Audio().GetVolumeBar(),
+	Require(workspace->Video().GetProviderChoice() == nullptr && workspace->Audio().GetProviderChoice() == nullptr, "Workspace unexpectedly exposes a diagnostic media provider selector");
+	std::vector<GuiControl *> controls{workspace->Video().GetSeekBar(), workspace->Audio().GetVolumeBar(),
 									   workspace->Editor().GetStartEditor(), workspace->Editor().GetEndEditor(), workspace->Editor().GetTextEditor()};
 	for (auto action : {VideoAction::Open, VideoAction::Previous, VideoAction::Next, VideoAction::Close, VideoAction::CancelOpen, VideoAction::Play, VideoAction::PlayLine, VideoAction::Stop}) {
 		controls.push_back(workspace->Video().GetButton(action));

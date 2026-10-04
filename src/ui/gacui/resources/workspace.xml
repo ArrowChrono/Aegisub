@@ -835,6 +835,494 @@
                         <Cell ref.Name="audioCell" Site="row:0 column:0">
                           <CustomControl ref.Name="audioMount">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                            <Table BorderVisible="false" CellPadding="2" AlignmentToParent="left:3 top:3 right:3 bottom:3" ref.Name="audioPanelTable">
+                              <att.Rows>
+                                <CellOption>composeType:MinSize</CellOption>
+                                <CellOption>composeType:MinSize</CellOption>
+                                <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                <CellOption>composeType:MinSize</CellOption>
+                              </att.Rows>
+                              <att.Columns>
+                                <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                              </att.Columns>
+                              <Cell Site="row:0 column:0" MinSizeLimitation="NoLimit" PreferredMinSize-bind="{x:0 y:(audioTracks.Visible ? 28 : 0)} of Size" ref.Name="audioTrackRow">
+                                <Flow AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" ColumnPadding="6">
+                                  <FlowItem MinSizeLimitation-bind="(audioTracks.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" Visible-bind="audioTracks.Visible">
+                                    <ComboBox ref.Name="audioTracks" Visible="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:350 y:26" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                      <att.ListControl>
+                                        <TextList ref.Name="audioTrackItems"/>
+                                      </att.ListControl>
+                                    </ComboBox>
+                                  </FlowItem>
+                                  <FlowItem MinSizeLimitation-bind="(audioChooseTrack.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" Visible-bind="audioChooseTrack.Visible">
+                                    <Button ref.Name="audioChooseTrack" Text="Use track" Visible="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:90 y:26"/>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[Use the selected audio track]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </Button>
+                                  </FlowItem>
+                                </Flow>
+                              </Cell>
+                              <Cell Site="row:1 column:0" MinSizeLimitation="NoLimit" PreferredMinSize-bind="{x:0 y:(audioActivity.Visible ? 18 : 0)} of Size" ref.Name="audioActivityRow">
+                                <Label ref.Name="audioActivity" Visible="false">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                </Label>
+                              </Cell>
+                              <Cell Site="row:2 column:0">
+                                <Table BorderVisible="false" CellPadding="3" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                  <att.Rows>
+                                    <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                    <CellOption>composeType:Absolute absolute:14</CellOption>
+                                  </att.Rows>
+                                  <att.Columns>
+                                    <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                    <CellOption>composeType:Absolute absolute:22</CellOption>
+                                    <CellOption>composeType:Absolute absolute:47</CellOption>
+                                  </att.Columns>
+                                  <Cell Site="row:0 column:0">
+                                    <CustomControl ref.Name="audioDisplay">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[Left: set start / drag timing
+                                                                                                        Right: set end
+                                                                                                        Alt: move range
+                                                                                                        Ctrl-wheel: horizontal zoom
+                                                                                                        Timing edits are drafts until Commit (G / Enter), unless Auto commit is enabled.]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </CustomControl>
+                                  </Cell>
+                                  <Cell Site="row:0 column:1">
+                                    <VTracker ref.Name="audioHorizontalZoom" TotalSize="80" PageSize="0" SmallMove="1" BigMove="10">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[Horizontal zoom]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </VTracker>
+                                  </Cell>
+                                  <Cell Site="row:0 column:2">
+                                    <Table ref.Name="audioSliderGroup" BorderVisible="false" CellPadding="2" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                      <att.Rows>
+                                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                        <CellOption>composeType:Absolute absolute:24</CellOption>
+                                        <CellOption>composeType:Absolute absolute:24</CellOption>
+                                      </att.Rows>
+                                      <att.Columns>
+                                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                      </att.Columns>
+                                      <Cell Site="row:0 column:0">
+                                        <VTracker ref.Name="audioAmplitude" TotalSize="100" PageSize="0" SmallMove="1" BigMove="10">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                          <att.TooltipControl>
+                                            <Label>
+                                              <att.Text><![CDATA[Vertical zoom]]></att.Text>
+                                            </Label>
+                                          </att.TooltipControl>
+                                        </VTracker>
+                                      </Cell>
+                                      <Cell Site="row:0 column:1">
+                                        <VTracker ref.Name="audioVolume" TotalSize="100" PageSize="0" SmallMove="1" BigMove="10">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                          <att.TooltipControl>
+                                            <Label>
+                                              <att.Text><![CDATA[Audio volume]]></att.Text>
+                                            </Label>
+                                          </att.TooltipControl>
+                                        </VTracker>
+                                      </Cell>
+                                      <Cell Site="row:1 column:0 columnSpan:2">
+                                        <ToolstripButton ref.Name="audioToggleLink" AutoSelection="false">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                            <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleLink.Selected" TransparentToMouse="true">
+                                              <SolidBackground Color="#47627A"/>
+                                            </Bounds>
+                                            <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                              <ImageFrame ref.Name="audioImage20" Stretch="true" Enabled-bind="audioToggleLink.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label>
+                                              <att.Text><![CDATA[Link vertical zoom and playback volume]]></att.Text>
+                                            </Label>
+                                          </att.TooltipControl>
+                                        </ToolstripButton>
+                                      </Cell>
+                                      <Cell Site="row:2 column:0 columnSpan:2">
+                                        <Button ref.Name="audioSpectrumOptions" Text="CH">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                          <att.TooltipControl>
+                                            <Label>
+                                              <att.Text><![CDATA[Spectrum display options]]></att.Text>
+                                            </Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </Cell>
+                                    </Table>
+                                  </Cell>
+                                  <Cell Site="row:1 column:0">
+                                    <HScroll ref.Name="audioScrollbar">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                    </HScroll>
+                                  </Cell>
+                                </Table>
+                              </Cell>
+                              <Cell Site="row:3 column:0">
+                                <Flow ref.Name="audioToolbar" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" RowPadding="2" ColumnPadding="2">
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPrevious">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage0" Stretch="true" Enabled-bind="audioPrevious.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[time/prev]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioNext">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage1" Stretch="true" Enabled-bind="audioNext.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[time/next]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlaySelection">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage2" Stretch="true" Enabled-bind="audioPlaySelection.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/selection]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlayLine">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage3" Stretch="true" Enabled-bind="audioPlayLine.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/line]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioStop">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage4" Stretch="true" Enabled-bind="audioStop.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/stop]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem ref.Name="audioSeparator0" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                                    <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                                      <SolidBackground Color="#606060"/>
+                                    </Bounds>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlayBefore">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage5" Stretch="true" Enabled-bind="audioPlayBefore.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/selection/before]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlayAfter">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage6" Stretch="true" Enabled-bind="audioPlayAfter.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/selection/after]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlayBegin">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage7" Stretch="true" Enabled-bind="audioPlayBegin.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/selection/begin]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlayEnd">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage8" Stretch="true" Enabled-bind="audioPlayEnd.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/selection/end]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioPlayToEnd">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage9" Stretch="true" Enabled-bind="audioPlayToEnd.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/play/to_end]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem ref.Name="audioSeparator1" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                                    <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                                      <SolidBackground Color="#606060"/>
+                                    </Bounds>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioLeadIn">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage10" Stretch="true" Enabled-bind="audioLeadIn.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[time/lead/in]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioLeadOut">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage11" Stretch="true" Enabled-bind="audioLeadOut.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[time/lead/out]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem ref.Name="audioSeparator2" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                                    <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                                      <SolidBackground Color="#606060"/>
+                                    </Bounds>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioCommit">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage12" Stretch="true" Enabled-bind="audioCommit.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/commit]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioFitLine">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage13" Stretch="true" Enabled-bind="audioFitLine.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/go_to]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem ref.Name="audioSeparator3" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                                    <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                                      <SolidBackground Color="#606060"/>
+                                    </Bounds>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioToggleAutoCommit" AutoSelection="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleAutoCommit.Selected" TransparentToMouse="true">
+                                          <SolidBackground Color="#47627A"/>
+                                        </Bounds>
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage14" Stretch="true" Enabled-bind="audioToggleAutoCommit.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/opt/autocommit]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioToggleAutoNext" AutoSelection="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleAutoNext.Selected" TransparentToMouse="true">
+                                          <SolidBackground Color="#47627A"/>
+                                        </Bounds>
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage15" Stretch="true" Enabled-bind="audioToggleAutoNext.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/opt/autonext]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioToggleAutoScroll" AutoSelection="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleAutoScroll.Selected" TransparentToMouse="true">
+                                          <SolidBackground Color="#47627A"/>
+                                        </Bounds>
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage16" Stretch="true" Enabled-bind="audioToggleAutoScroll.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/opt/autoscroll]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioToggleSpectrum" AutoSelection="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleSpectrum.Selected" TransparentToMouse="true">
+                                          <SolidBackground Color="#47627A"/>
+                                        </Bounds>
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage17" Stretch="true" Enabled-bind="audioToggleSpectrum.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/opt/spectrum]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioToggleMedusa" AutoSelection="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleMedusa.Selected" TransparentToMouse="true">
+                                          <SolidBackground Color="#47627A"/>
+                                        </Bounds>
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage18" Stretch="true" Enabled-bind="audioToggleMedusa.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[app/toggle/global_hotkeys]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                  <FlowItem ref.Name="audioSeparator4" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                                    <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                                      <SolidBackground Color="#606060"/>
+                                    </Bounds>
+                                  </FlowItem>
+                                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <ToolstripButton ref.Name="audioKaraoke" Enabled="false">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
+                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
+                                          <ImageFrame ref.Name="audioImage19" Stretch="true" Enabled-bind="audioKaraoke.VisuallyEnabled"/>
+                                        </Bounds>
+                                      </att.BoundsComposition-set>
+                                      <att.TooltipControl>
+                                        <Label>
+                                          <att.Text><![CDATA[audio/karaoke]]></att.Text>
+                                        </Label>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </FlowItem>
+                                </Flow>
+                              </Cell>
+                            </Table>
+                            <Label ref.Name="audioStatus" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Label>
+                            <Button ref.Name="audioOpen" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
+                            <Button ref.Name="audioClose" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
+                            <Button ref.Name="audioCancelOpen" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
+                            <Button ref.Name="audioZoomIn" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
+                            <Button ref.Name="audioZoomOut" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
+                            <Button ref.Name="audioPanLeft" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
+                            <Button ref.Name="audioPanRight" Visible="false">
+                              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                            </Button>
                           </CustomControl>
                         </Cell>
                         <Cell Site="row:1 column:0">

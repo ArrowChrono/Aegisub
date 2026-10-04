@@ -29,8 +29,9 @@ Remaining work: command coverage, XML ownership and acceptance limits:
    `main` bar in its original order with its eight separators and resource-pack
    icons. New/Open/Save and the two frame-snap operations bind to the existing
    editor commands; the other 24 operations remain disabled until their host
-   implementations exist. The `audio` and `video` bars still use their preceding
-   host inventories. The `visual_tools` toolbar is not part of this work, since
+   implementations exist. The `audio` bar now follows the wx command/icon
+   inventory and right-side Link/CH layout; the `video` bar remains further
+   alignment work. The `visual_tools` toolbar is not part of this work, since
    the Skia visual tools are a removal candidate. The closing section records
    what has and has not been validated for this source increment.
 2. **Menu command coverage and XML ownership.** The XML now orders the nine
@@ -38,8 +39,9 @@ Remaining work: command coverage, XML ownership and acceptance limits:
    View, Help. Automation stays disabled without a script host; Help's eight
    operations are visible but disabled. File/Edit/Subtitle/Timing leaves, Tools
    and Help are now XML-owned. Audio/Video/View leaves are also XML-owned;
-   the media/edit-pane controls still have imperative C++ view construction and should migrate
-   incrementally without changing their command behavior.
+   workspace editor and audio panes are also XML-owned. The video pane,
+   standalone views and grid/status construction remain incremental migration
+   work without changing their command behavior.
    The table below is the **pre-XML-toolbar implementation inventory**, not a
    current source-grep count. A toolbar name or disabled item is not a host
    implementation:
@@ -1070,3 +1072,188 @@ full wx AV reference pairing, other DPI, IME/native clipboard, spin arrows and
 missing commands remain the preceding acceptance backlog. Next coherent view
 migration is the audio pane; standalone-editor reuse can follow without making
 the host library depend on the workspace resource target.
+
+## XML audio panel and nonpersistent information (2026-10-04)
+
+The workspace audio view is now declared in XML: all 29 AudioAction buttons,
+provider and track selectors/TextLists, three vertical trackers, horizontal
+scrollbar, status/activity labels, adaptive header and toolbar, tooltips and the
+waveform display mount. `AudioPanelView` only borrows generated controls. The
+existing controller retains catalog/track data, guards, playback, options,
+zoom/volume state and callback wiring. Waveform and Skia drawing remain runtime
+renderer boundaries mounted inside the XML display control; this does not
+maintain or extend Skia visual tools. Standalone audio construction remains the
+existing fallback without a generated-workspace dependency.
+
+The user's screenshot identified permanent information that should not occupy
+workspace media area. The compact audio pane no longer shows the idle
+Left/start/drag/Right/Alt/Ctrl-wheel instructions; the same help is available in
+its declared display tooltip. The video pane no longer shows Loaded filename /
+provider, or an idle open instruction. Actual provider selection remains an
+interactive dropdown, not an informational label. Opening/progress, caching,
+errors, warnings and cancellation feedback retain their existing priority and
+remain visible. Video's settled display reclaims the former 30-DIP activity band.
+The loaded video label originated in `feb9b3ae5a`; the compact audio idle gesture
+line originated in `dd245b37ac`.
+
+XML binds activity-cell preferred height to 18 or zero and uses NoLimit when
+hidden. Header FlowItems also bind their minimum-size policy: visible items use
+the theme/control minimum; hidden items use NoLimit and zero item minimum.
+Simply hiding the track selector was insufficient: at 1040x740 its hidden
+350-DIP item still created a second header row. The actual layout probe found
+header height 54, activity height zero and display starting 32 DIPs below Open.
+The repaired header is 26 DIPs and the display starts four DIPs after it, with
+activity still exactly zero. Toolbar ordering remains the preceding 25-action
+order; migration does not reorder playback and timing actions.
+
+The raw-video readback helpers from `dafd239660` (workspace) and `661449ee36`
+(Paste Over) invoked a render timer but never committed pending layout before
+sampling. Reclaiming the transient information band exposed comparisons between
+different viewport sizes. They now use the existing two-phase owned-layout/task
+barrier before rendering/readback. The exact pixel, accepted-frame count,
+document, selection and history assertions are retained; no comparison was
+relaxed, failure scene removed or retry-until-pass loop introduced.
+
+Validation, existing RelWithDebInfo/x64 configurations:
+
+- Independent GacGen succeeded in
+  `build-gacui/artifacts/audio-panel-xml/gacui-generated/AegisubWorkspace`.
+- AegisubGac and all twelve affected smoke targets rebuilt successfully:
+  `build-gacui/audio-panel-final-build.log`.
+- All twelve E2E suites passed in 54.69 seconds:
+  `build-gacui/audio-panel-final-e2e.log`. Earlier failures are retained in
+  `audio-panel-e2e.log`, `audio-panel-capture-e2e.log` and
+  `audio-panel-layout-probe-e2e.log`; their distinct repairs and measurements
+  are recorded above, not treated as passing acceptance.
+- Full C++ tests: 2825 cases, 2789 passed, 36 conditional skips, zero failures
+  or errors, using the unchanged unit-test executable with fresh results:
+  `build-dir/tests-runtime/audio-panel-accepted-results.xml`,
+  `build-dir/audio-panel-accepted-desktop.json` and
+  `build-dir/audio-panel-accepted-gtest.log` (180-second bound).
+- All seven changed CPP files passed clang-tidy. Production files use the
+  `build-tidy/main-toolbar-tidy/audio-panel-` log prefix; final workspace,
+  workflow and Paste Over test logs use `audio-panel-final-`. No new
+  modernize/performance warnings occur in changed implementation lines;
+  pre-existing header/vendor diagnostics remain.
+
+Final real-media artifact:
+`build-gacui/artifacts/gacui-media-workflow-92338400108946c4b9c856c9d9915581`.
+The main agent inspected its actual 1040x740 and 1600x1000 BMPs: both permanent
+information lines are absent, normal audio header has no hidden-track blank row,
+toolbar wraps in its preserved order, wave/video area uses reclaimed space, and
+the large grid still fills rows 1-14. `audio-panel-layout.tsv` records actual
+header/display/activity geometry and minimum sizes; `ui1-grid.tsv` and the saved
+state retain the existing viewport/document/timing/history oracles. The real
+provider failure scene still requires its exact error in a visible native label.
+Provider identity and successful factory attempts are checked in the session,
+not by requiring redundant diagnostic text on screen.
+
+Runtime tests used private desktops and owned-window input; no active desktop
+switch or global mouse/keyboard input was used. XML control identities are
+verified in the existing workspace scene, and existing Legacy/standalone,
+Skia rendering, timing, slider, playback, cancellation and error scenarios pass.
+No new unit tests or targets were added. Native multi-track choice and other DPI
+have not received a new visual sign-off in this increment. Remaining view work:
+video-pane XML migration, standalone reuse and grid/status declarations, alongside
+the existing full wx AV-pairing/IME/native-clipboard/spin-arrow/command backlog.
+
+## Correct audio-box parity against wx, not the old host inventory (2026-10-04)
+
+This supersedes the preceding decision to retain an interactive Provider header
+and the old text-button inventory. The user correctly identified that those
+controls are absent from wx AudioBox. Runtime success of an inherited GacUI view
+was not evidence that its extra controls belonged in the aligned UI.
+
+The workspace now has no Provider selector and no permanent Audio Open/Close/
+Cancel header. The extra Video Open/Previous/Next/Close/Cancel header is also
+hidden, returning those operations to the existing native menu commands.
+Provider selection follows the shared Audio/Provider preference, like compact
+video, instead of exposing a diagnostic dropdown. Standalone diagnostic views
+retain their preceding controls. Exceptional track-choice and activity feedback
+remain available; they are not normal persistent chrome.
+
+The XML audio toolbar now follows `src/libresrc/default_toolbar.json` exactly:
+20 command buttons and five separators, at array slots 6,12,15,18,24. Bitmap
+resources come from the matching CMD_ICON definitions in audio/time/app commands,
+including toggle_audio_medusa. Images are 16 DIP in 24-DIP root button slots.
+Karaoke is declared disabled because its host implementation is not available.
+Zoom/Pan helper buttons do not appear in the toolbar; their existing menu,
+tracker and shortcut operations remain. The six option/link controls use actual
+Selected state and visible XML selection background, not Auto+/Wave captions.
+
+The Link bitmap and CH button are not toolbar items. As in
+`src/audio_box.cpp:99-125`, they span the two rightmost VerticalZoom/Volume
+trackers below them, with CH below Link. HorizontalZoom remains to their left.
+Static view references and actual geometry checks verify that arrangement at
+all three existing workspace sizes.
+
+Actual screenshots exposed a new bitmap clipping defect despite successful
+resource assignment: toolbar y=283..307, buttons y=307..331, and images
+ y=311..327. Five separators retained default FromBottom baseline 24 while
+buttons used FromTop 0. GacUI therefore moved the entire button row outside its
+24-DIP toolbar clip. All five separators now also declare FromTop 0. No size
+inflation or renderer modification was used to hide this cause.
+
+Validation also corrected three stale test assumptions without relaxing their
+business oracles:
+
+- Removed native header/provider input is now exercised through actual owned
+  Audio/Video menus and shared configuration. Provider attempts, selected
+  provider, decoded PCM and video pixels remain exact.
+- The real-waveform background point fell on a magenta keyframe marker; 754
+  peak pixels were present. The oracle now chooses a column solely from marker
+  geometry in the same controlled sample strip before reading colour. It does
+  not search colours until an assertion passes; absent marker-free space fails.
+  Peak band, peak presence and background-colour tolerance remain unchanged.
+- A 1005-DIP Skia pane displayed a duration-clamped 0-1000ms viewport. Native
+  delivered x=419 consequently means round(419*1000/1005)=417ms, not 419ms.
+  Timing oracles use independent viewport/native-DIP mathematics with the
+  existing nearest-ms/clamp contract; exact range/history checks and all drag,
+  click, Alt, Shift, auto-commit and Escape scenarios remain.
+
+A CDB launch on a private desktop confirmed a test-only null dereference in
+PlaybackSmoke::CombinedInvalidationAndErrors: its layout collection still
+contained the removed Provider selector. The collection now checks that both
+selectors are absent and measures actual surviving controls. Read-only exception
+stack/dump and matching original EXE/PDB/hashes are retained in
+`build-gacui/artifacts/wx-audio-cdb-07ef9bc9ea354a978102c5afa3594b02`.
+The debugger owned only that test process, used a 120-second bound and did not
+change target data/registers. Debug timing is not acceptance/performance evidence.
+
+Final validation, RelWithDebInfo/x64:
+
+- Independent codegen succeeded under
+  `build-gacui/artifacts/audio-panel-xml/gacui-generated/AegisubWorkspace`.
+- AegisubGac and thirteen affected smoke targets rebuilt:
+  `build-gacui/wx-audio-final-build.log`, plus the final diagnostic-copy cleanup
+  in `wx-audio-final-skia-build.log`.
+- Thirteen E2E suites all passed in 57.21 seconds:
+  `build-gacui/wx-audio-final-e2e.log`. This includes the preceding twelve suites
+  and the real-media seek suite, whose provider/menu input also changed.
+- Full C++ tests: 2825 cases, 2789 passed, 36 conditional skips, zero failures/
+  errors. Fresh XML, metadata and log:
+  `build-dir/tests-runtime/wx-audio-accepted-results.xml`,
+  `build-dir/wx-audio-accepted-desktop.json`,
+  `build-dir/wx-audio-accepted-gtest.log` (unchanged unit-test executable,
+  180-second run bound).
+- All changed CPP files passed clang-tidy. Final four repaired test files use
+  `build-tidy/main-toolbar-tidy/wx-audio-accepted-` logs, with Skia's const-reference
+  cleanup in `wx-audio-final-gacui_skia_audio_window_smoke.log`; other files use
+  the `wx-audio-` logs. No new modernize/performance warnings remain.
+- Failed build, clipping/marker/time-assumption and exception runs are retained
+  in the earlier wx-audio logs/artifacts, not reported as passing acceptance.
+
+Final real-media artifact:
+`build-gacui/artifacts/gacui-media-workflow-90040953c396460f800a4410a37a7d2f`.
+The main agent reviewed its actual 1040x740 and 1600x1000 images: no Provider or
+extra header, all audio bitmap items and separators are now visible, toggle
+state is visible, and Link/CH occupy the right slider block rather than the
+bottom toolbar. The large grid still fills rows 1-14. The early/icon and final
+layout TSVs, waveform oracle data, saved ASS and UI state make the scene
+repeatable and independently inspectable. Tests used private desktops and owned
+input, with no active-desktop switch or global mouse/keyboard input.
+
+This accepts the corrected audio inventory/icon/placement increment at current
+120 DPI, not full wx pixel parity. Video toolbar presentation, native multi-track
+picker presentation, other DPI, full wx AV pairing and the preceding IME/native
+clipboard/spin-arrow/unimplemented-command limits remain open.

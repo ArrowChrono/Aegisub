@@ -57,6 +57,27 @@ enum class AudioAction { Open,
 						 ToggleMedusa,
 						 Count };
 
+struct AudioPanelView {
+	std::array<vl::presentation::controls::GuiButton *, static_cast<std::size_t>(AudioAction::Count)> buttons{};
+	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
+	vl::presentation::controls::GuiTextList *track_items = nullptr;
+	vl::presentation::controls::GuiLabel *status = nullptr;
+	vl::presentation::controls::GuiLabel *activity = nullptr;
+	vl::presentation::controls::GuiScroll *volume = nullptr;
+	vl::presentation::controls::GuiScroll *amplitude = nullptr;
+	vl::presentation::controls::GuiScroll *horizontal_zoom = nullptr;
+	vl::presentation::controls::GuiScroll *scrollbar = nullptr;
+	vl::presentation::controls::GuiControl *display = nullptr;
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 21> images{};
+	vl::presentation::compositions::GuiFlowComposition *toolbar = nullptr;
+	vl::presentation::compositions::GuiTableComposition *slider_group = nullptr;
+	std::array<vl::presentation::controls::GuiButton *, 20> toolbar_buttons{};
+	std::array<vl::presentation::compositions::GuiFlowItemComposition *, 5> separators{};
+	vl::presentation::compositions::GuiTableComposition *table = nullptr;
+	vl::presentation::compositions::GuiCellComposition *track_row = nullptr;
+	vl::presentation::compositions::GuiCellComposition *activity_row = nullptr;
+};
+
 enum class AudioPlaybackSection { Before,
 								  After,
 								  Begin,
@@ -67,6 +88,7 @@ enum class AudioPlaybackSection { Before,
 class AudioWindow {
 	vl::presentation::controls::GuiControl& container;
 	bool compact_layout;
+	bool xml_panel;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<AudioSession> session;
@@ -127,7 +149,7 @@ class AudioWindow {
 				std::function<void(std::exception_ptr)> report_error,
 				vl::presentation::controls::GuiControl *container = nullptr,
 				AudioSessionSourceFactory source_factory = {}, AudioSessionPlayerFactory player_factory = {},
-				AudioDisplayBackend backend = AudioDisplayBackend::Configured, bool compact_layout = false);
+				AudioDisplayBackend backend = AudioDisplayBackend::Configured, bool compact_layout = false, AudioPanelView view = {});
 	~AudioWindow();
 	AudioWindow(AudioWindow const&) = delete;
 	AudioWindow& operator=(AudioWindow const&) = delete;
