@@ -56,7 +56,7 @@ def create_inputs(directory, name, replacement):
     return raw, pcm
 
 
-def validate(ffmpeg, ffprobe, output, directory, replacement):
+def validate(ffmpeg, ffprobe, output, directory, replacement, ordinal=0, multitrack=False):
     probe = json.loads(run([
         ffprobe, "-v", "error", "-count_frames", "-show_entries",
         "stream=index,codec_name,codec_type,width,height,pix_fmt,r_frame_rate,"
@@ -65,9 +65,12 @@ def validate(ffmpeg, ffprobe, output, directory, replacement):
     ]).stdout)
     video = [stream for stream in probe["streams"] if stream["codec_type"] == "video"]
     audio = [stream for stream in probe["streams"] if stream["codec_type"] == "audio"]
-    if len(probe["streams"]) != 2 or len(video) != 1 or len(audio) != 1:
-        raise ValueError("Fixture must contain exactly one video and one audio stream")
-    video, audio = video[0], audio[0]
+    expected_tracks = 2 if multitrack else 1
+    if len(probe["streams"]) != 2 * expected_tracks or len(video) != expected_tracks or len(audio) != expected_tracks:
+        raise ValueError("Fixture has an unexpected number of video/audio streams")
+    if multitrack and [stream["codec_type"] for stream in probe["streams"]] != ["video", "audio", "video", "audio"]:
+        raise ValueError("Multitrack fixture must interleave video and audio stream indices")
+    video, audio = video[ordinal], audio[ordinal]
     if (video["codec_name"], video["pix_fmt"], video["width"], video["height"],
             video["r_frame_rate"], int(video["nb_read_frames"])) != (
             "ffv1", "bgr0", WIDTH, HEIGHT, "25/1", FRAMES):
@@ -79,7 +82,7 @@ def validate(ffmpeg, ffprobe, output, directory, replacement):
             float(stream["start_time"]) != 0 for stream in (video, audio)):
         raise ValueError("Fixture streams must share the exact zero-based two-second timeline")
     timestamps = json.loads(run([
-        ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+        ffprobe, "-v", "error", "-select_streams", f"v:{ordinal}", "-show_entries",
         "frame=best_effort_timestamp_time,key_frame", "-of", "json", str(output),
     ]).stdout)["frames"]
     if len(timestamps) != FRAMES or any(
@@ -87,9 +90,9 @@ def validate(ffmpeg, ffprobe, output, directory, replacement):
             or frame["key_frame"] != 1 for index, frame in enumerate(timestamps)):
         raise ValueError("Decoded frames must be intra frames at exact 40 ms intervals")
 
-    pixels = directory / (output.stem + "-decoded.bgra")
+    pixels = directory / (output.stem + f"-{ordinal}-decoded.bgra")
     run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(output),
-         "-map", "0:v:0", "-an", "-pix_fmt", "bgra", "-f", "rawvideo", str(pixels)])
+         "-map", f"0:v:{ordinal}", "-an", "-pix_fmt", "bgra", "-f", "rawvideo", str(pixels)])
     frame_bytes = WIDTH * HEIGHT * 4
     if pixels.stat().st_size != FRAMES * frame_bytes:
         raise ValueError("Decoded video byte count does not match all 50 frames")
@@ -107,9 +110,9 @@ def validate(ffmpeg, ffprobe, output, directory, replacement):
         if stream.read(1):
             raise ValueError("Unexpected trailing decoded video bytes")
 
-    pcm = directory / (output.stem + "-decoded.s16")
+    pcm = directory / (output.stem + f"-{ordinal}-decoded.s16")
     run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(output),
-         "-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", "-f", "s16le", str(pcm)])
+         "-map", f"0:a:{ordinal}", "-vn", "-c:a", "pcm_s16le", "-f", "s16le", str(pcm)])
     data = pcm.read_bytes()
     if len(data) != SAMPLES * 2:
         raise ValueError("Decoded PCM does not contain exactly 96000 samples")
@@ -122,6 +125,9 @@ def validate(ffmpeg, ffprobe, output, directory, replacement):
 
     return {
         "file": output.name,
+        "track_ordinal": ordinal,
+        "video_stream_index": video["index"],
+        "audio_stream_index": audio["index"],
         "bytes": output.stat().st_size,
         "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
         "probe": probe,
@@ -137,6 +143,7 @@ def validate(ffmpeg, ffprobe, output, directory, replacement):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--multitrack-only", action="store_true")
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument("--output-dir", default="tests/fixtures/media-workflow")
     parser.add_argument("--artifacts-dir", default="build-dir/artifacts/gacui-media-workflow/fixtures")
@@ -153,7 +160,7 @@ def main():
     }
     with tempfile.TemporaryDirectory(prefix="lossless-av-", dir=artifacts) as temporary:
         working = Path(temporary).resolve().relative_to(root)
-        for name, replacement in (("primary", False), ("replacement", True)):
+        for name, replacement in (() if args.multitrack_only else (("primary", False), ("replacement", True))):
             raw, pcm = create_inputs(working, name, replacement)
             target = output / (name + ".mkv")
             run([
@@ -166,6 +173,19 @@ def main():
                 "-map_metadata", "-1", str(target),
             ])
             results["fixtures"].append(validate(args.ffmpeg, args.ffprobe, target, working, replacement))
+        target = output / "multitrack.mkv"
+        run([
+            args.ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(output / "primary.mkv"), "-i", str(output / "replacement.mkv"),
+            "-map", "0:v:0", "-map", "0:a:0", "-map", "1:v:0", "-map", "1:a:0",
+            "-c", "copy", "-map_metadata", "-1", "-fflags", "+bitexact",
+            "-metadata:s:v:0", "title=Primary video", "-metadata:s:a:0", "title=Primary audio",
+            "-metadata:s:v:1", "title=Replacement video", "-metadata:s:a:1", "title=Replacement audio",
+            str(target),
+        ])
+        for ordinal in range(2):
+            results["fixtures"].append(validate(
+                args.ffmpeg, args.ffprobe, target, working, bool(ordinal), ordinal, True))
     report = artifacts / "validation.json"
     report.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(results, indent=2))

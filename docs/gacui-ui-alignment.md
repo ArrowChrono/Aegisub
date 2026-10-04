@@ -1630,3 +1630,80 @@ No user desktop switch, global mouse/keyboard input or clipboard input was used.
 Remaining interaction priorities: actual multi-track container selection across
 backends, save/multi-open/directory dialogs, then broader keyboard/focus/clipboard/
 IME coverage. Secondary-subtitle and keyframe highlighting limits remain open.
+
+
+## Real multi-track acceptance and cancellation
+
+The workflow scene now uses a real synthetic Matroska container with global
+stream order video/audio/video/audio, not controlled choice requests. The two
+video streams and two audio streams follow the existing primary/replacement
+lossless contracts. `tests/fixtures/media-workflow/generate.py --multitrack-only`
+remuxes the existing fixtures and independently checks all 100 frames, every
+BGRA byte, all timestamps and all 192000 signed PCM samples against the formulas.
+Fresh generator evidence: `build-gacui/multitrack-fixture-validation.log` and
+`build-dir/artifacts/gacui-media-workflow/fixtures/validation.json`.
+
+Real E2E exercises FFmpegSource and LsmasNative for both media types: native
+Down/Enter selects the second track, then reopening the same container accepts
+the first/default track to exercise cache reuse. It checks actual provider
+identity without fallback, decoded frame-zero background pixels and three
+64-sample PCM blocks spanning a two-second audition. Escape and broken-container
+replacement retain both source generations and the accepted media output.
+Owned-modal disablement/restoration, previous editor focus and unchanged document
+state are checked. Choice ordinals 0/1 map to video streams 0/2 and audio 1/3.
+
+The first real run exposed an audio cancellation bug: `97748d82e2` introduced
+wide exception catches in the provider fallback loop. A provider's
+UserCancelException was recorded as an unknown failure, so cancelling a track
+choice tried the next backend and requested another choice rather than ending
+the open. The later catalog refactor `8ee05dc14d` retained this behavior. The
+audio factory now preserves its current selection report and rethrows user
+cancellation before ordinary failure catches. The existing session boundary
+then reports Cancelled without replacing the accepted source or showing an error.
+This fixes both FFmpegSource and LsmasNative cancellation; no new UI controls
+or C++ layout were added.
+
+Fresh RelWithDebInfo/x64 verification:
+
+- AegisubGac, gacui-media-workflow-smoke, gacui-audio-smoke and gtest-run rebuilt
+  with the restored shared dependencies, without changing their configurations.
+  Logs: `build-gacui/multitrack-cancel-{build,host-build}.log`,
+  `build-gacui/multitrack-final-build.log` and
+  `build-dir/multitrack-cancel-tests-build.log`.
+- Media-workflow and audio E2E passed on private desktops with 90-second process
+  bounds. Final workflow evidence and visual review are recorded below.
+- Full C++ suite passed afresh on a private desktop: 2825 cases, 2789 passed,
+  36 conditional skips, zero failures/errors, with a 180-second bound. Artifacts:
+  `build-dir/multitrack-cancel-desktop.json` and
+  `build-dir/tests-runtime/multitrack-cancel-results.xml`.
+- Changed CPP received valid clang-tidy coverage. The factory's missing generated
+  PCH was bypassed only for analysis with `/Y-`, retaining its compile database
+  flags and forced header; no build configuration was changed. Final logs under
+  `build-tidy/multitrack-cancel-tidy`; no new modernize/performance warning in
+  modified code. Existing unrelated warnings were not suppressed or repaired.
+
+Remaining interaction priorities: native Save As acceptance, extension and
+overwrite/cancellation behavior, then multiple-open/directory capability coverage
+and broader keyboard/focus/clipboard/IME validation. The current GacUI shell
+has a direct Save As caller; multiple-open and directory selection currently
+belong to adapter capabilities, not exposed shell commands.
+
+Final media-workflow artifacts:
+`build-gacui/artifacts/gacui-media-workflow-2dee476bbacd4bf7bb6942d8b08e6ca0`.
+The main agent reviewed all eight `real-track-<provider>-<media>-<row>.bmp`
+choice captures and all four `real-track-decoded-<provider>-<row>.bmp` workspace
+captures. Both backend outputs show primary blue versus replacement yellow
+frame-zero content with the expected white subtitle overlay. All radio labels,
+checked rows and OK/Cancel controls are readable. The LsmasNative video scene
+retains the audio pane's preceding intentional broken-replacement feedback;
+that is not a failed video acceptance or a claimed clean initial-workspace view.
+Choice/stream mapping and generation retention are in `real-track-selection.tsv`
+and actual backend labels in `real-track-labels.tsv`. Final supervisor records
+passed, isolated desktop, no global input, and approximately five seconds within
+the 90-second total bound; log `build-gacui/multitrack-final-e2e.log`.
+Related audio log: `build-gacui/multitrack-cancel-audio-e2e.log`, artifacts
+`build-gacui/artifacts/gacui-audio-ac4a26484704437fa58494de1c76759b`.
+
+The earlier dependency failure and two failed diagnostic runs remain under their
+original artifacts/logs; they are not counted as passed validation. No user
+desktop switch, global keyboard/mouse input or clipboard input was used.

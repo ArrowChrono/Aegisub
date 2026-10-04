@@ -1,13 +1,13 @@
 # Lossless media-workflow fixtures
 
-These two synthetic Matroska files each contain the video and audio used by the
+These synthetic Matroska files contain the video and audio used by the
 same-file GacUI workflow smoke. They contain no captured or third-party media.
 The test consumes the committed files; FFmpeg and Python are regeneration tools,
 not build or test runtime dependencies.
 
 ## Contract
 
-Both files contain exactly two streams, starting at zero:
+`primary.mkv` and `replacement.mkv` contain exactly two streams, starting at zero:
 
 - FFV1 level 3, `bgr0`, 320 x 180, 25 fps, 50 intra frames, 2 seconds.
 - FLAC, signed 16-bit mono, 48000 Hz, exactly 96000 samples, 2 seconds.
@@ -59,3 +59,29 @@ contract above must remain exact.
 | --- | ---: | --- |
 | `primary.mkv` | 69055 | `9ccc2dfc14380ffbe3531aa8766f83dd37e8f18f662023e42978dd5cbcf2a52f` |
 | `replacement.mkv` | 64923 | `d239593cb6628b732b26fe12c6e9b030c504050bd8b3dddab6f9495e00ff66bf` |
+
+## Real multi-track selection
+
+`multitrack.mkv` losslessly remuxes both contracts into one container. Stream
+indices deliberately differ from each media type's choice-list ordinal:
+
+| Global stream index | Choice ordinal | Type | Title | Contract |
+| ---: | ---: | --- | --- | --- |
+| 0 | 0 | video | Primary video | primary RGB |
+| 1 | 0 | audio | Primary audio | primary PCM |
+| 2 | 1 | video | Replacement video | replacement RGB |
+| 3 | 1 | audio | Replacement audio | replacement PCM |
+
+Both pairs retain the exact zero-based two-second timeline. The generator
+independently validates both video tracks' complete frames/timestamps and both
+audio tracks' complete PCM against their formulas. The workflow smoke selects
+tracks through the real owned GacUI modal dialog, not an injected choice sink.
+
+To regenerate only this container without replacing the two original fixtures:
+
+```powershell
+python tests/fixtures/media-workflow/generate.py --multitrack-only
+```
+
+Multi-track container: 133480 bytes, SHA-256
+`e60e5c3bb5b5637bf2e91bb3564a0ca695011fe401b92d2c79b8d6f398dd281d`.

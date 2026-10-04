@@ -120,7 +120,7 @@ if ($Suite -in @('media-workflow', 'media-seek')) {
     $fixtureNames = if ($Suite -eq 'media-seek') {
         @('cfr-aac.mp4', 'vfr-opus.mkv', 'reference.txt')
     } else {
-        @('primary.mkv', 'replacement.mkv')
+        @('primary.mkv', 'replacement.mkv', 'multitrack.mkv')
     }
     foreach ($name in $fixtureNames) {
         Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $outputPath $name)
@@ -242,6 +242,7 @@ try {
     ) } elseif ($Suite -eq 'media-workflow') { @(
         'PASS RealWorkflowVideoOpenAutomaticallyLoadsMatchingAudioAndHonorsSameFile',
         'PASS RealWorkflowOpensSameMediaWithRealProvidersAndDecodedPcm',
+        'PASS RealWorkflowMultiTrackModalSelectsDecodedStreamsAndRetainsAcceptedMedia',
         'PASS RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels',
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',

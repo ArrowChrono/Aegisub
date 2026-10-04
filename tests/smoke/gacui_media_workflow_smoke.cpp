@@ -13,6 +13,7 @@
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/row_clipboard.h"
+#include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_media_commands.h"
@@ -494,6 +495,7 @@ class WorkflowSmoke {
 	void PlayLine(bool video_replacement = false, bool audio_replacement = false);
 	void Advance(int milliseconds, int frame, bool replacement = false);
 	void SameFile();
+	void MultiTrack();
 	void RowAndEdit();
 	void NativeRange();
 	void Replacement();
@@ -831,6 +833,133 @@ void WorkflowSmoke::SameFile() {
 												<< "\nsame_file_audio_reopen=false\nreplacement_pcm=verified\nworkspace_video_provider_selector=absent\n";
 	Pass("RealWorkflowVideoOpenAutomaticallyLoadsMatchingAudioAndHonorsSameFile");
 	Pass("RealWorkflowOpensSameMediaWithRealProvidersAndDecodedPcm");
+}
+void WorkflowSmoke::MultiTrack() {
+	auto const original_auto_audio = OPT_GET("Video/Open Audio")->GetBool();
+	OPT_SET("Video/Open Audio")->SetBool(false);
+	auto restore_auto_audio = agi::make_scope_exit([&] { OPT_SET("Video/Open Audio")->SetBool(original_auto_audio); });
+	auto const editor = State();
+	auto owner_handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+	auto *restore_focus = Editor().GetTextEditor()->GetFocusableComposition();
+	std::ofstream evidence("real-track-selection.tsv");
+	evidence << "provider\tmedia\tselected_row\tglobal_stream\toutcome\tsource_generation\n";
+	std::ofstream labels("real-track-labels.tsv");
+	labels << "provider\tmedia\trow\tlabel\n";
+	for (auto const *provider : {"FFmpegSource", "LsmasNative"}) {
+		for (bool audio : {false, true}) {
+			SelectProvider(audio, provider);
+			auto begin = [&] {
+				Focus(Editor().GetTextEditor());
+				dialogs->path = "multitrack.mkv";
+				Click(audio ? Audio().GetButton(AudioAction::Open) : Video().GetButton(VideoAction::Open));
+				queue.Until([&] {
+					auto *dialog = audio ? Audio().GetChoiceDialog() : Video().GetChoiceDialog();
+					return dialog && dialog->IsOpen();
+				});
+				queue.Flush();
+				auto *dialog = audio ? Audio().GetChoiceDialog() : Video().GetChoiceDialog();
+				dialog->GetWindow()->ForceCalculateSizeImmediately();
+				smoke::FlushOwnedWindowTasks(*dialog->GetWindow());
+				auto choice_handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+				Require(!IsWindowEnabled(owner_handle) && GetWindow(choice_handle, GW_OWNER) == owner_handle,
+						"Real decoder track choice is not an owned native modal");
+				Require(dialog->GetChoices()->GetItems().Count() == 2 && dialog->GetChoices()->GetSelectedItemIndex() == 0,
+						"Real decoder track request did not expose both streams with the first default");
+				for (int row = 0; row < 2; ++row) {
+					auto text = vl::wtou8(dialog->GetChoices()->GetItems().Get(row)->GetText());
+					std::string label(reinterpret_cast<char const *>(text.Buffer()), static_cast<std::size_t>(text.Length()));
+					labels << provider << '\t' << (audio ? "audio" : "video") << '\t' << row << '\t' << label << '\n'
+						   << std::flush;
+				}
+				return dialog;
+			};
+			auto finish = [&](SingleChoiceDialog& dialog, bool cancel) {
+				smoke::OwnedKeyIo choice_io(*dialog.GetWindow());
+				if (cancel)
+					choice_io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+				else
+					choice_io.Run(L"!KeyPress:Enter");
+				auto choice_handle = windows::GetWindowsForm(dialog.GetWindow()->GetNativeWindow())->GetWindowHandle();
+				auto const deadline = Clock::now() + std::chrono::seconds(2);
+				while (!IsWindowEnabled(owner_handle) && Clock::now() < deadline) {
+					MSG message{};
+					if (PeekMessageW(&message, choice_handle, WM_CLOSE, WM_CLOSE, PM_REMOVE))
+						DispatchMessageW(&message);
+					smoke::FlushOwnedWindowTasks(*window);
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				}
+				Require(IsWindowEnabled(owner_handle), "Real track modal did not re-enable its owner");
+				queue.Until([&] { return audio ? !Audio().Snapshot().opening : !Video().Snapshot().opening; });
+				smoke::FlushOwnedWindowTasks(*window);
+				Require(window->GetGraphicsHost()->GetFocusedComposition() == restore_focus,
+						"Real track modal did not restore editor focus");
+			};
+			auto check_content = [&](bool replacement) {
+				if (audio) {
+					auto count = pcm->Ranges().size();
+					Require(Audio().PlayRangeForVideo(0, 2000) != 0, "Selected real audio track cannot be auditioned");
+					CheckPcm(count, 0, TotalSamples, replacement);
+					Stop();
+				}
+				else {
+					WaitFrame(0);
+					Draw(0, replacement);
+				}
+			};
+			for (int selected : {1, 0}) {
+				auto *dialog = begin();
+				if (selected == 1) {
+					smoke::OwnedKeyIo choice_io(*dialog->GetWindow());
+					choice_io.Run(L"!KeyPress:Down");
+					queue.Flush();
+				}
+				Require(dialog->GetChoices()->GetSelectedItemIndex() == selected, "Native track input selected the wrong real row");
+				smoke::CaptureWindow(*dialog->GetWindow(), std::string("real-track-") + provider + (audio ? "-audio-" : "-video-") + std::to_string(selected) + ".bmp");
+				finish(*dialog, false);
+				if (audio)
+					queue.Until([&] { return Audio().Snapshot().decoded_samples == TotalSamples; });
+				else
+					queue.Until([&] { return !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+				CheckProvider(audio, provider, "multitrack.mkv");
+				check_content(selected == 1);
+				if (!audio)
+					smoke::CaptureWindow(*window, std::string("real-track-decoded-") + provider + "-" + std::to_string(selected) + ".bmp");
+				evidence << provider << '\t' << (audio ? "audio" : "video") << '\t' << selected << '\t' << selected * 2 + (audio ? 1 : 0)
+						 << "\taccepted\t" << (audio ? Audio().Snapshot().source_generation : Video().Snapshot().source_generation) << '\n'
+						 << std::flush;
+			}
+			auto const video_generation = Video().Snapshot().source_generation;
+			auto const audio_generation = Audio().Snapshot().source_generation;
+			auto *cancel_dialog = begin();
+			finish(*cancel_dialog, true);
+			auto const& cancelled = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
+			Require(cancelled.status == aegisub::media_open::OpenStatus::Cancelled && !cancelled.opened,
+					"Real track Escape did not cancel provider preparation");
+			Require(Video().Snapshot().source_generation == video_generation && Audio().Snapshot().source_generation == audio_generation &&
+						(audio ? Audio().Snapshot().path : Video().Snapshot().path) == "multitrack.mkv",
+					"Real track cancellation replaced the accepted source");
+			check_content(false);
+			evidence << provider << '\t' << (audio ? "audio" : "video") << "\t-1\t-1\tcancelled\t"
+					 << (audio ? Audio().Snapshot().source_generation : Video().Snapshot().source_generation) << '\n'
+					 << std::flush;
+			Open(audio, "broken.mkv", false);
+			Require(Video().Snapshot().source_generation == video_generation && Audio().Snapshot().source_generation == audio_generation &&
+						(audio ? Audio().Snapshot().path : Video().Snapshot().path) == "multitrack.mkv",
+					"Failed replacement discarded the selected real track");
+			check_content(false);
+			evidence << provider << '\t' << (audio ? "audio" : "video") << "\t-1\t-1\tfailed-replacement\t"
+					 << (audio ? Audio().Snapshot().source_generation : Video().Snapshot().source_generation) << '\n'
+					 << std::flush;
+		}
+	}
+	Require(State() == editor && errors.empty() && static_cast<bool>(evidence) && static_cast<bool>(labels), "Real multi-track interaction changed editor state or lost evidence");
+	SelectProvider(false, "FFmpegSource");
+	SelectProvider(true, "FFmpegSource");
+	Open(false, "primary.mkv");
+	Open(true, "primary.mkv");
+	WaitFrame(0);
+	Draw(0);
+	Pass("RealWorkflowMultiTrackModalSelectsDecodedStreamsAndRetainsAcceptedMedia");
 }
 void WorkflowSmoke::RowAndEdit() {
 	auto original = State();
@@ -1513,7 +1642,7 @@ void WorkflowSmoke::Shutdown() {
 void WorkflowSmoke::Run() {
 	Require(static_cast<bool>(report), "Cannot create real-media workflow report");
 	smoke::RequireIsolatedKeyDesktop();
-	Require(std::filesystem::is_regular_file("primary.mkv") && std::filesystem::is_regular_file("replacement.mkv"), "Supervised real AV fixtures were not staged");
+	Require(std::filesystem::is_regular_file("primary.mkv") && std::filesystem::is_regular_file("replacement.mkv") && std::filesystem::is_regular_file("multitrack.mkv"), "Supervised real AV fixtures were not staged");
 	auto profile = std::filesystem::current_path() / "profile";
 	std::filesystem::create_directories(profile / "user");
 	std::filesystem::create_directories(profile / "local");
@@ -1557,6 +1686,8 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c
 		try {
 			phase = "same real AV providers";
 			SameFile();
+			phase = "real multi-track native choices";
+			MultiTrack();
 			phase = "native row/real seek/edit";
 			RowAndEdit();
 			phase = "native range/real PCM/coordinated clock";
