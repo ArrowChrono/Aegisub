@@ -76,6 +76,8 @@ enum class ColorSlot { Primary,
 					   Outline,
 					   Shadow };
 
+using SubtitleScriptProperties = std::vector<std::pair<std::string, std::string>>;
+
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
 class SubtitleDocument {
@@ -226,6 +228,7 @@ class SubtitleDocument {
 	// No-op reorders leave history, dirty state and revision unchanged.
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
+	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

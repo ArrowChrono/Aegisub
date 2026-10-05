@@ -1,0 +1,279 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubSubtitleProperties</Text>
+      <Text name="CppResource">AegisubSubtitlePropertiesResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="SubtitlePropertiesResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitlePropertiesWindow">
+        <Window Text="Script Properties" ClientSize="x:570 y:570" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+          <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:570 y:0"/>
+          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+          <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6" AlignmentToParent="left:12 top:12 right:12 bottom:12">
+            <att.Rows>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+            </att.Rows>
+            <att.Columns>
+              <CellOption>composeType:Absolute absolute:132</CellOption>
+              <CellOption>composeType:Percentage percentage:1.0</CellOption>
+            </att.Columns>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
+              <Label Text="Script">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
+              <Label Text="Title:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:1">
+              <SinglelineTextBox ref.Name="title" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
+              <Label Text="Original script:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:1">
+              <SinglelineTextBox ref.Name="originalScript" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0">
+              <Label Text="Translation:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:1">
+              <SinglelineTextBox ref.Name="translation" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:0">
+              <Label Text="Editing:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:1">
+              <SinglelineTextBox ref.Name="editing" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:0">
+              <Label Text="Timing:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:1">
+              <SinglelineTextBox ref.Name="timing" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:6 column:0">
+              <Label Text="Synch point:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:6 column:1">
+              <SinglelineTextBox ref.Name="synchPoint" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:7 column:0">
+              <Label Text="Updated by:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:7 column:1">
+              <SinglelineTextBox ref.Name="updatedBy" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:8 column:0">
+              <Label Text="Update details:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:8 column:1">
+              <SinglelineTextBox ref.Name="updateDetails" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </SinglelineTextBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:9 column:0">
+              <Label Text="Resolution">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:10 column:0">
+              <Label Text="PlayRes:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:10 column:1">
+              <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <att.Rows>
+                  <CellOption>composeType:MinSize</CellOption>
+                </att.Rows>
+                <att.Columns>
+                  <CellOption>composeType:Percentage percentage:1</CellOption>
+                  <CellOption>composeType:Absolute absolute:16</CellOption>
+                  <CellOption>composeType:Percentage percentage:1</CellOption>
+                  <CellOption>composeType:Absolute absolute:92</CellOption>
+                </att.Columns>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
+                  <SinglelineTextBox ref.Name="playX" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </SinglelineTextBox>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
+                  <Label Text="x">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Label>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
+                  <SinglelineTextBox ref.Name="playY" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </SinglelineTextBox>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
+                  <Button ref.Name="playVideo" Text="From video" Alt="V">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Button>
+                </Cell>
+              </Table>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:11 column:0">
+              <Label Text="LayoutRes:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:11 column:1">
+              <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <att.Rows>
+                  <CellOption>composeType:MinSize</CellOption>
+                </att.Rows>
+                <att.Columns>
+                  <CellOption>composeType:Percentage percentage:1</CellOption>
+                  <CellOption>composeType:Absolute absolute:16</CellOption>
+                  <CellOption>composeType:Percentage percentage:1</CellOption>
+                  <CellOption>composeType:Absolute absolute:92</CellOption>
+                </att.Columns>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
+                  <SinglelineTextBox ref.Name="layoutX" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </SinglelineTextBox>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
+                  <Label Text="x">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Label>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
+                  <SinglelineTextBox ref.Name="layoutY" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </SinglelineTextBox>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
+                  <Button ref.Name="layoutVideo" Text="From video" Alt="I">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Button>
+                </Cell>
+              </Table>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:12 column:0 columnSpan:2">
+              <Label ref.Name="effective">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:13 column:0">
+              <Label Text="YCbCr Matrix:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:13 column:1">
+              <ComboBox ref.Name="matrix">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                <att.ListControl>
+                  <TextList ref.Name="matrixItems"/>
+                </att.ListControl>
+              </ComboBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:14 column:0 columnSpan:2"><Label Text="Options"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/></Label></Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:15 column:0">
+              <Label Text="Wrap Style:">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </Label>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:15 column:1">
+              <ComboBox ref.Name="wrap">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                <att.ListControl>
+                  <TextList ref.Name="wrapItems"/>
+                </att.ListControl>
+              </ComboBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:16 column:1">
+              <CheckBox ref.Name="scaleBorder" Text="Scale Border and Shadow">
+                <att.TooltipControl><Label Text="Scale border and shadow together with script/render resolution. If this is unchecked, relative border and shadow size will depend on renderer."/></att.TooltipControl>
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+              </CheckBox>
+            </Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:17 column:1">
+              <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <att.Rows>
+                  <CellOption>composeType:MinSize</CellOption>
+                </att.Rows>
+                <att.Columns>
+                  <CellOption>composeType:Percentage percentage:1</CellOption>
+                  <CellOption>composeType:Absolute absolute:80</CellOption>
+                  <CellOption>composeType:Absolute absolute:80</CellOption>
+                  <CellOption>composeType:Absolute absolute:80</CellOption>
+                </att.Columns>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
+                  <Button ref.Name="accept" Text="OK">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Button>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
+                  <Button ref.Name="cancel" Text="Cancel">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Button>
+                </Cell>
+                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
+                  <Button ref.Name="help" Text="Help">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                  </Button>
+                </Cell>
+              </Table>
+            </Cell>
+          </Table>
+        </Window>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

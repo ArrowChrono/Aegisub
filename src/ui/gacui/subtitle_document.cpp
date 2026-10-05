@@ -1106,6 +1106,21 @@ bool SubtitleDocument::RestoreHistory(bool redo) {
 	return true;
 }
 
+bool SubtitleDocument::ApplyScriptProperties(SubtitleScriptProperties const& properties) {
+	if (!file)
+		return false;
+	bool changed = std::ranges::any_of(properties, [this](auto const& property) {
+		return file->GetScriptInfo(property.first) != property.second;
+	});
+	if (!changed)
+		return false;
+	EnsureHistory();
+	for (auto const& [key, value] : properties)
+		file->SetScriptInfo(key, value);
+	RecordChange({}, AssFile::COMMIT_SCRIPTINFO, "property changes");
+	return true;
+}
+
 bool SubtitleDocument::Undo() { return RestoreHistory(false); }
 bool SubtitleDocument::Redo() { return RestoreHistory(true); }
 

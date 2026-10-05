@@ -2934,3 +2934,48 @@ video/window/menu CPP files completed separate-database clang-tidy, with no loca
 modernize/performance diagnostics (`build-tidy/video-jump-integrated-*.log`).
 Unchanged new dialog and smoke sources retain their independent lane formatting
 and successful tidy logs under `build-gacui/artifacts/parallel-ports/video-jump/`.
+
+## Subtitle Properties XML port and first-batch integration
+
+The existing File Properties leaf now opens an XML dialog matching wx's script
+attribution, PlayRes/LayoutRes, effective resolution, video-fill actions, matrix,
+wrap and scaled-border settings. The menu-only registry entry does not invent a
+hidden button. Acceptance applies one script-info history transaction without
+resampling dialogue contents; Cancel and unchanged OK preserve history. Deferred
+acceptance rejects changed document revision, loading state or video identity.
+No additional success/advice status text is added.
+
+RelWithDebInfo AegisubGac plus the properties, jump, details and media-command
+targets built successfully (`build-gacui/subtitle-properties-integrated-build.log`
+and `build-gacui/subtitle-properties-integrated-media-final-build.log`). Three
+fresh private-desktop properties scenarios passed, including real Y4M video
+resolution, invalid input, native controls, atomic Undo/Redo/save, no-op acceptance,
+stale intent and teardown. The actual 570x638 dialog was reviewed: every field,
+complete wrap choice and OK/Cancel/Help are visible. Artifact:
+`build-gacui/artifacts/gacui-subtitle-properties-8a633966743c4d3e8aaae151952e69ab`;
+`build-gacui/subtitle-properties-integrated-e2e.log` records the fresh result.
+Jump and Details dedicated scenarios also passed on the combined product.
+
+All fifteen existing GUI targets were rebuilt. The seventeen process gate
+(including real media workflow/seek and video/media-command compatibility modes)
+initially exposed one existing workspace test-oracle failure at 96 DPI; its other
+sixteen processes passed. The tooltip test fix in `7f9bf2bb7` derives exact themed
+border geometry and native DPI rounding and uses an existing genuinely multiline
+help string, retaining growth/shrink and no-mutation assertions. The corrected
+workspace process passed freshly (`build-gacui/parallel-tooltip-accepted-e2e.log`).
+Original failure logs remain; final per-process log references and all seventeen
+accepted results are in `build-gacui/parallel-first-batch-final-suite-results.json`.
+The menu inventory now explicitly includes subtitle/properties and accounts for
+one fewer unimplemented leaf; native command guard assertions are unchanged.
+
+The complete C++ target built earlier in this unchanged-core batch and the fresh
+finite private-desktop full run passed 2825 cases: 2789 passes, 36 conditional
+skips, no failures/errors (`build-dir/parallel-first-batch-final-desktop.json`).
+Changed integrated editor/menu/smoke CPP files completed separate-database tidy
+with no new local modernize/performance diagnostics; records use
+`build-tidy/subtitle-properties-integrated-*.log`. The unchanged document, dialog,
+workspace ownership callback and dedicated smoke sources retain their lane tidy
+and formatting evidence under
+`build-gacui/artifacts/parallel-ports/subtitle-properties/logs/`.
+This batch claims menu/dialog integration, not activation of all remaining wx
+main-toolbar entries or the still-independent font/color/style components.

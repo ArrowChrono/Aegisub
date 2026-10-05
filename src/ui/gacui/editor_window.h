@@ -42,6 +42,7 @@ class PasteOverDialog;
 
 class ColorPickerDialog;
 class FontPickerDialog;
+class SubtitlePropertiesDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -86,6 +87,13 @@ enum class EditorAction : std::uint8_t { Open,
 struct DisplayedVideoFrame {
 	int frame;
 	agi::vfr::Framerate const *timecodes;
+};
+
+struct VideoResolution {
+	std::uint64_t source_generation = 0;
+	int width = 0;
+	int height = 0;
+	bool operator==(VideoResolution const&) const = default;
 };
 
 struct EditorCommandState {
@@ -169,6 +177,9 @@ class EditorWindow {
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
 	std::unique_ptr<FontPickerDialog> font_picker_dialog;
+	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
+	std::function<std::optional<VideoResolution>()> video_resolution;
+	void ShowSubtitleProperties();
 	// The video pane samples the colour and the edit box owns the rows it lands on,
 	// so neither learns the other's types: the workspace wires the two together.
 	// Arming answers false when the pane has no frame to sample; cancelling gives up
@@ -398,6 +409,8 @@ class EditorWindow {
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange() const;
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
+	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
+	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
 	// Mounts the video pane's pick operations for a double-clicked colour button.
 	// The standalone edit box has none, and its buttons say so instead of going

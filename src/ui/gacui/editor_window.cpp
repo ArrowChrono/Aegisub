@@ -2,6 +2,7 @@
 
 #include "color_picker_dialog.h"
 #include "font_picker_dialog.h"
+#include "subtitle_properties_dialog.h"
 #include "native_bitmaps.h"
 
 #include "libresrc/bitmap.h"
@@ -375,6 +376,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		MountWorkspaceControls(mounts);
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
+	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
 	BindCommand("subtitle/new", GetButton(EditorAction::New), [this] { New(); });
 	BindCommand("subtitle/insert/before", GetButton(EditorAction::InsertBefore), [this] { InsertLine(true); }, true);
 	BindCommand("subtitle/insert/after", GetButton(EditorAction::InsertAfter), [this] { InsertLine(false); }, true);
@@ -1081,6 +1083,7 @@ EditorWindow::~EditorWindow() {
 	activation.Deactivate();
 	SetWorkspaceCommands({}, {});
 	keyboard.reset();
+	subtitle_properties_dialog.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
@@ -1156,6 +1159,7 @@ void EditorWindow::RefreshState() {
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
+	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
 	commands.at("subtitle/new").enabled = flag(!loading);
 	commands.at("subtitle/open").enabled = flag(!loading);
 	commands.at("subtitle/save").enabled = flag(loaded && !loading);
@@ -2007,6 +2011,31 @@ bool EditorWindow::PasteLines() {
 	return true;
 }
 
+void EditorWindow::ShowSubtitleProperties() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
+		return;
+	ExecuteCommand("video/stop");
+	auto const revision = document.Revision();
+	auto const video = video_resolution ? video_resolution() : std::nullopt;
+	subtitle_properties_dialog = std::make_unique<SubtitlePropertiesDialog>(*document.ReadOnlyFile(),
+																			video ? std::optional(std::pair{video->width, video->height}) : std::nullopt,
+																			[this, weak = activation.GetLifetime(), revision, video](std::optional<SubtitleScriptProperties> properties) {
+																				if (weak.expired())
+																					return;
+																				if (!properties) {
+																					RefreshState();
+																					return;
+																				}
+																				RunAction([&] {
+																					if (document.Revision() != revision || loader.IsLoading() || (video_resolution ? video_resolution() : std::nullopt) != video)
+																						throw agi::InvalidInputException("Subtitle state changed while editing properties; no properties were changed");
+																					document.ApplyScriptProperties(*properties);
+																					RefreshState();
+																				});
+																			});
+	subtitle_properties_dialog->Show(window);
+}
+
 bool EditorWindow::PasteOverLines() {
 	if (loader.IsLoading() || HasUncommittableInput() || document.SelectedRows().empty() ||
 		(paste_over_dialog && paste_over_dialog->IsOpen()))
@@ -2150,7 +2179,7 @@ bool EditorWindow::RequestClose() {
 }
 
 void EditorWindow::RegisterCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
-	auto caption = button->GetText();
+	auto caption = button ? button->GetText() : vl::WString();
 	static const std::map<std::string_view, wchar_t const *, std::less<>> icon_names{
 		{"edit/style/bold", L"Toggle Bold"},
 		{"edit/style/italic", L"Toggle Italics"},
@@ -2303,7 +2332,7 @@ EditorCommandState EditorWindow::QueryCommand(std::string_view name) const {
 		return {};
 	auto const& entry = found->second;
 	return {.exists = true,
-			.enabled = entry.button->GetEnabled() && (!entry.enabled || entry.enabled()) && !CommandsBlocked(),
+			.enabled = (!entry.button || entry.button->GetEnabled()) && (!entry.enabled || entry.enabled()) && !CommandsBlocked(),
 			.checked = entry.checked && entry.checked()};
 }
 
@@ -2320,7 +2349,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 	auto found = commands.find(name);
 	if (found == commands.end())
 		return workspace_command && workspace_command(name, false);
-	if (!CommandsBlocked() && found->second.button->GetEnabled() && (!found->second.enabled || found->second.enabled())) {
+	if (!CommandsBlocked() && (!found->second.button || found->second.button->GetEnabled()) && (!found->second.enabled || found->second.enabled())) {
 		SetLastCommand(found->second.display_name);
 		RunAction(found->second.execute);
 	}
@@ -2333,7 +2362,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
