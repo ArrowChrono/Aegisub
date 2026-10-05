@@ -632,6 +632,7 @@ void PlaybackSmoke::AudioIdentity() {
 	Pass("AudioPlaybackIdentityRejectsPendingStoppedReentrantAndReplacedClocks");
 }
 void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
+	OPT_SET("Video/Detached/Enabled")->SetBool(false);
 	++host_epoch;
 	workspace.reset();
 	queue.Flush();

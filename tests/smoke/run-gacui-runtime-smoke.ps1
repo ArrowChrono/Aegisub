@@ -240,6 +240,7 @@ try {
         'PASS MediaCustomVideoZoomClearsNativePresetSelection',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
         'PASS MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached',
+        'PASS MediaDetachedVideoPersistsWxLocationTitleAndWantedPreference',
         'PASS EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands',
         'PASS MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus',
         'PASS MediaCommandsRejectModalPendingAndOpeningActions',

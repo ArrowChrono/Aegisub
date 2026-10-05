@@ -34,6 +34,7 @@ class WorkspaceWindow {
 	std::vector<std::function<void()>> window_disconnect;
 	bool video_detached = false;
 	bool changing_video_host = false;
+	bool restoring_detached_video = false;
 	bool sizing_video = false;
 	bool video_size_pending = false;
 	vl::presentation::Size requested_video_size;
@@ -55,6 +56,9 @@ class WorkspaceWindow {
 	void RefreshMediaVisibility();
 	void RefreshAudioMarkers();
 	void CreateDetachedVideo();
+	void ChangeVideoHost(bool detached);
+	void RestoreDetachedVideoPosition();
+	void SaveDetachedVideoPosition();
 	void RefreshVideoSize();
 	bool DetachedKey(vl::presentation::NativeWindowKeyInfo const& info);
 

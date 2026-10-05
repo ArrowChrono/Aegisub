@@ -24,6 +24,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/json.h>
 #include <libaegisub/scope_exit.h>
 #include <algorithm>
 #include <array>
@@ -423,7 +424,7 @@ class MediaSmoke {
 		auto *line = document.ActiveLine();
 		return {.id = line->Id, .start = line->Start.GetMillisecond(), .end = line->End.GetMillisecond(), .text = line->Text.get(), .revision = document.Revision(), .selected = document.SelectedRows(), .active = document.ActiveRow()};
 	}
-	void Reset(bool audio = true, bool video = true, bool empty_map = false);
+	void Reset(bool audio = true, bool video = true, bool empty_map = false, bool preserve_detached_preference = false);
 	void OpenAudio();
 	void OpenVideo();
 	void StopAudio();
@@ -443,6 +444,7 @@ class MediaSmoke {
 	void CustomZoomInput();
 	void XmlMediaMenus();
 	void VideoSizingModes();
+	void DetachedLifecyclePersistence();
 	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
 	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
 	void EditorMenus();
@@ -464,7 +466,7 @@ class MediaSmoke {
 	}
 	void Run();
 };
-void MediaSmoke::Reset(bool audio, bool video, bool empty_map) {
+void MediaSmoke::Reset(bool audio, bool video, bool empty_map, bool preserve_detached_preference) {
 	if (open_gate)
 		open_gate->Release();
 	io.reset();
@@ -484,6 +486,8 @@ void MediaSmoke::Reset(bool audio, bool video, bool empty_map) {
 	std::ofstream("media-hotkeys.json") << (empty_map ? "{}" : UserMap);
 	hotkeys = std::shared_ptr<agi::hotkey::Hotkey>(LoadEditorHotkeys("media-hotkeys.json", *config::opt));
 	OPT_SET("Audio/Medusa Timing Hotkeys")->SetBool(false);
+	if (!preserve_detached_preference)
+		OPT_SET("Video/Detached/Enabled")->SetBool(false);
 	player = std::make_shared<PlayerControl>();
 	decode = std::make_shared<DecodeControl>();
 	open_gate = std::make_shared<Gate>();
@@ -493,7 +497,10 @@ void MediaSmoke::Reset(bool audio, bool video, bool empty_map) {
 	window->SetShortcutKeyManager(previous);
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(phase + ": " + Describe(error)); }, [gate = open_gate](auto const& request, auto, auto&, auto const&) {
             if (request.path == "pending.audio") gate->Enter();
-            return std::make_unique<SilentSource>(); }, [control = player](agi::AudioProvider *provider) { return std::make_unique<SilentPlayer>(provider, control); }, [control = decode](auto const&, auto, auto const&) { return std::make_unique<ColoredVideo>(control); }, PlaybackClock{}, std::make_shared<ManualTimers>(), clipboard, hotkeys);
+            return std::make_unique<SilentSource>(); }, [control = player](agi::AudioProvider *provider) { return std::make_unique<SilentPlayer>(provider, control); }, [control = decode, gate = open_gate](auto const& request, auto, auto const&) {
+            if (request.path == "pending.video") gate->Enter();
+            if (request.path == "broken.video") throw std::runtime_error("Controlled video container cannot be opened");
+            return std::make_unique<ColoredVideo>(control); }, PlaybackClock{}, std::make_shared<ManualTimers>(), clipboard, hotkeys);
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
@@ -1812,6 +1819,267 @@ void MediaSmoke::VideoSizingModes() {
 	Pass("MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached");
 }
 
+void MediaSmoke::DetachedLifecyclePersistence() {
+	bool const original_wanted = OPT_GET("Video/Detached/Enabled")->GetBool();
+	bool const original_maximized = OPT_GET("Video/Detached/Maximized")->GetBool();
+	auto const original_x = OPT_GET("Video/Detached/Last/X")->GetInt();
+	auto const original_y = OPT_GET("Video/Detached/Last/Y")->GetInt();
+	auto restore_options = agi::make_scope_exit([&] {
+		OPT_SET("Video/Detached/Enabled")->SetBool(original_wanted);
+		OPT_SET("Video/Detached/Maximized")->SetBool(original_maximized);
+		OPT_SET("Video/Detached/Last/X")->SetInt(original_x);
+		OPT_SET("Video/Detached/Last/Y")->SetInt(original_y);
+	});
+	Reset(true, false, true);
+	OPT_SET("Video/Detached/Last/X")->SetInt(-1);
+	OPT_SET("Video/Detached/Last/Y")->SetInt(-1);
+	OPT_SET("Video/Detached/Maximized")->SetBool(false);
+	std::ofstream trace("detached-lifecycle-state.tsv");
+	trace << "action\tactual\twanted\tvisible\ttitle\tleft\ttop\twidth\theight\tlast_x\tlast_y\tmaximized\tsource\tframe\taccepted\trevision\tcanvas_width\tcanvas_height\tviewport_width\tviewport_height\n";
+	auto settle = [&] {
+		for (int phase = 0; phase < 3; ++phase) {
+			smoke::FlushOwnedWindowTasks(*window);
+			window->ForceCalculateSizeImmediately();
+			if (auto *detached = workspace->GetDetachedVideoWindow()) {
+				smoke::FlushOwnedWindowTasks(*detached);
+				detached->ForceCalculateSizeImmediately();
+			}
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		}
+	};
+	auto record = [&](char const *action) {
+		auto *detached = workspace->GetDetachedVideoWindow();
+		RECT bounds{};
+		if (detached)
+			Require(GetWindowRect(windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle(), &bounds), "Detached lifecycle cannot read its owned native rectangle");
+		auto const surface = Video().DebugSurfaceSnapshot();
+		trace << action << '\t' << workspace->IsVideoDetached() << '\t' << OPT_GET("Video/Detached/Enabled")->GetBool() << '\t'
+			  << (detached && detached->GetOpening()) << '\t' << (detached ? FromGac(detached->GetText()) : "none") << '\t'
+			  << bounds.left << '\t' << bounds.top << '\t' << bounds.right - bounds.left << '\t' << bounds.bottom - bounds.top << '\t'
+			  << OPT_GET("Video/Detached/Last/X")->GetInt() << '\t' << OPT_GET("Video/Detached/Last/Y")->GetInt() << '\t'
+			  << OPT_GET("Video/Detached/Maximized")->GetBool() << '\t' << Video().Snapshot().source_generation << '\t'
+			  << Video().Snapshot().displayed_frame << '\t' << Video().DebugAcceptedFrameCount() << '\t' << document.Revision()
+			  << '\t' << surface.width << '\t' << surface.height << '\t' << surface.viewport.width << '\t' << surface.viewport.height << '\n';
+	};
+	auto serialized_profile = [&](char const *stage) {
+		config::opt->Flush();
+		std::filesystem::path const path = std::filesystem::path("profile") / "user" / "config.json";
+		std::ifstream input(path);
+		Require(static_cast<bool>(input), "Detached persistence did not write the smoke's private active user profile");
+		auto parsed = agi::json_util::parse(input);
+		auto const& root = static_cast<json::Object const&>(parsed);
+		auto const& video = static_cast<json::Object const&>(root.at("Video"));
+		auto const& saved = static_cast<json::Object const&>(video.at("Detached"));
+		auto const& last = static_cast<json::Object const&>(saved.at("Last"));
+		Require(static_cast<json::Integer const&>(last.at("X")) == OPT_GET("Video/Detached/Last/X")->GetInt() &&
+					static_cast<json::Integer const&>(last.at("Y")) == OPT_GET("Video/Detached/Last/Y")->GetInt() &&
+					static_cast<json::Boolean const&>(saved.at("Enabled")) == OPT_GET("Video/Detached/Enabled")->GetBool() &&
+					static_cast<json::Boolean const&>(saved.at("Maximized")) == OPT_GET("Video/Detached/Maximized")->GetBool() &&
+					last.find("Width") == last.end() && last.find("Height") == last.end(),
+				"Actual active profile did not serialize wx detached location/state or invented persistent width/height");
+		std::filesystem::copy_file(path, std::string("detached-profile-") + stage + ".json", std::filesystem::copy_options::overwrite_existing);
+	};
+	auto open = [&](agi::fs::path const& path) {
+		dialogs->path = path;
+		EditorLeaf("video/open");
+		queue.Until([&] { return !Video().Snapshot().opening && Video().Snapshot().loaded && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+		Video().Seek(0);
+		WaitFrame(0);
+		settle();
+		Draw(0);
+	};
+	auto source_pixels = [&] {
+		settle();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		auto const pixels = Video().CaptureRgba();
+		auto const& viewport = surface.viewport;
+		Require(Video().IsCurrentFrameDrawn() && surface.width > 0 && surface.height > 0 && pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4 &&
+					viewport.x >= 0 && viewport.y >= 0 && viewport.width > 0 && viewport.height > 0 && viewport.x + viewport.width <= surface.width && viewport.y + viewport.height <= surface.height,
+				"Detached lifecycle has no complete current source/subtitle viewport inside its actual framebuffer");
+		std::vector<unsigned char> result;
+		result.reserve(static_cast<std::size_t>(viewport.width) * viewport.height * 4);
+		for (int row = 0; row < viewport.height; ++row) {
+			auto const offset = (static_cast<std::size_t>(surface.height - viewport.y - viewport.height + row) * surface.width + viewport.x) * 4;
+			result.insert(result.end(), pixels.begin() + offset, pixels.begin() + offset + static_cast<std::size_t>(viewport.width) * 4);
+		}
+		return std::pair{Size(viewport.width, viewport.height), std::move(result)};
+	};
+	auto title = [&](wchar_t const *expected) {
+		auto *detached = workspace->GetDetachedVideoWindow();
+		Require(workspace->IsVideoDetached() && detached && detached->GetOpening() && detached->GetText() == expected &&
+					Video().GetDisplayComposition()->GetRelatedControlHost() == detached && OPT_GET("Video/Detached/Enabled")->GetBool() &&
+					Commands().GetMenuItem("video/detach")->GetSelected(),
+				"Detached video title, visible host, actual mode or wanted preference disagree with the accepted source basename");
+	};
+	open(agi::fs::path(L"fixtures/片段 α.video"));
+	Draft();
+	WaitFrame(0);
+	Draw(0);
+	auto const before_document = State();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const audio_generation = Audio().Snapshot().source_generation;
+	auto unchanged_document = [&] {
+		Require(State() == before_document && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Editor().HasDraft() && Editor().GetTimingRange() == WaveformRange(120, 200) && Audio().Snapshot().source_generation == audio_generation &&
+					!Audio().Snapshot().playing && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+				"Detached lifecycle changed shared document, timing draft, history, audio source or stopped transport authority");
+	};
+	EditorLeaf("video/detach");
+	settle();
+	title(L"Video: 片段 α.video");
+	auto *detached = workspace->GetDetachedVideoWindow();
+	auto const handle = windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle();
+	auto *screen = GetCurrentController()->ScreenService()->GetScreen(detached->GetNativeWindow());
+	Require(screen, "Detached native move cannot identify its monitor work area");
+	auto const area = screen->GetClientBounds();
+	int const target_x = static_cast<int>(area.x1.value) + 35;
+	int const target_y = static_cast<int>(area.y1.value) + 45;
+	Require(SetWindowPos(handle, nullptr, target_x, target_y, 760, 650, SWP_NOACTIVATE | SWP_NOZORDER), "Owned detached native move/resize failed");
+	settle();
+	RECT moved{};
+	Require(GetWindowRect(handle, &moved) && moved.left == target_x && moved.top == target_y && moved.right - moved.left == 760 && moved.bottom - moved.top == 650 &&
+				OPT_GET("Video/Detached/Last/X")->GetInt() == moved.left && OPT_GET("Video/Detached/Last/Y")->GetInt() == moved.top,
+			"Owned native move/resize did not persist actual physical detached position");
+	unchanged_document();
+	record("native-move-resize");
+	serialized_profile("native-move-resize");
+	SendMessageW(handle, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+	settle();
+	Require(IsZoomed(handle) && OPT_GET("Video/Detached/Maximized")->GetBool(), "Owned native maximize did not persist detached maximized state");
+	record("native-maximize");
+	serialized_profile("native-maximize");
+	SendMessageW(handle, WM_SYSCOMMAND, SC_RESTORE, 0);
+	settle();
+	Require(!IsZoomed(handle) && !OPT_GET("Video/Detached/Maximized")->GetBool(), "Owned native restore retained maximized detached preference");
+	Require(SetWindowPos(handle, nullptr, target_x, target_y, 760, 650, SWP_NOACTIVATE | SWP_NOZORDER), "Owned detached restored placement failed");
+	settle();
+	Draw(0);
+	auto const accepted = Video().Snapshot();
+	auto const accepted_count = Video().DebugAcceptedFrameCount();
+	auto const accepted_pixels = source_pixels();
+	auto const accepted_calls = decode->Calls();
+	auto retained = [&] {
+		title(L"Video: 片段 α.video");
+		Require(Video().Snapshot().source_generation == accepted.source_generation && Video().Snapshot().path == accepted.path &&
+					Video().Snapshot().requested_frame == accepted.requested_frame && Video().Snapshot().displayed_frame == accepted.displayed_frame &&
+					Video().Snapshot().frame_revision == accepted.frame_revision && Video().DebugAcceptedFrameCount() == accepted_count && decode->Calls() == accepted_calls &&
+					source_pixels() == accepted_pixels,
+				"Failed or cancelled detached replacement changed accepted source, frame, decode count or any rendered source/subtitle pixel");
+		unchanged_document();
+	};
+	dialogs->path = "broken.video";
+	EditorLeaf("video/open");
+	queue.Until([&] { return !Video().Snapshot().opening; });
+	settle();
+	Require(!Video().Snapshot().last_open.opened && !Video().Snapshot().last_open.error.empty(), "Detached failed replacement did not produce a real open failure");
+	retained();
+	record("replacement-failed-retained-title");
+	dialogs->path = "pending.video";
+	EditorLeaf("video/open");
+	open_gate->WaitEntered();
+	auto release_gate = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(Video().Snapshot().opening, "Detached cancellation did not reach the pending provider boundary");
+	Require(Commands().Execute("gacui/video/cancel-open"), "Detached pending replacement cancellation command is not registered");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; });
+	settle();
+	retained();
+	record("replacement-cancelled-logical-command");
+	open(agi::fs::path(L"fixtures/字幕 日本語 β.video"));
+	title(L"Video: 字幕 日本語 β.video");
+	Require(Video().Snapshot().source_generation != accepted.source_generation, "Successful detached replacement retained the prior source generation");
+	unchanged_document();
+	smoke::CaptureWindow(*detached, "detached-lifecycle-unicode-title.bmp");
+	record("replacement-success-title");
+	EditorLeaf("video/detach");
+	settle();
+	Require(!workspace->IsVideoDetached() && !detached->GetOpening() && !OPT_GET("Video/Detached/Enabled")->GetBool(), "Explicit native menu re-dock retained actual host or wanted preference");
+	EditorLeaf("video/detach");
+	settle();
+	RECT restored{};
+	Require(GetWindowRect(handle, &restored) && restored.left == target_x && restored.top == target_y,
+			"Re-detaching failed to restore the saved native location after source-size calculation");
+	title(L"Video: 字幕 日本語 β.video");
+	record("redetach-saved-location");
+	EditorLeaf("video/close");
+	settle();
+	Require(!Video().Snapshot().loaded && !workspace->IsVideoDetached() && !detached->GetOpening() &&
+				Video().GetDisplayComposition()->GetRelatedControlHost() == window.get() && OPT_GET("Video/Detached/Enabled")->GetBool() &&
+				!Commands().GetMenuItem("video/detach")->GetSelected() && !Commands().GetMenuItem("video/detach")->GetEnabled(),
+			"Source close did not re-dock and hide actual video while retaining the wanted detach preference");
+	unchanged_document();
+	record("source-close-preserves-wanted");
+	serialized_profile("source-close-wanted");
+	dialogs->path = "broken.video";
+	EditorLeaf("video/open");
+	queue.Until([&] { return !Video().Snapshot().opening; });
+	settle();
+	Require(!Video().Snapshot().loaded && !workspace->IsVideoDetached() && !detached->GetOpening() && OPT_GET("Video/Detached/Enabled")->GetBool(),
+			"Failed first open exposed an empty detached host or cleared its wanted preference");
+	unchanged_document();
+	record("failed-first-open-no-empty-detach");
+	open(agi::fs::path(L"fixtures/恢复 γ.video"));
+	title(L"Video: 恢复 γ.video");
+	unchanged_document();
+	record("successful-open-restores-wanted-detach");
+	SendMessageW(handle, WM_CLOSE, 0, 0);
+	settle();
+	Require(!workspace->IsVideoDetached() && !detached->GetOpening() && Video().Snapshot().loaded && !OPT_GET("Video/Detached/Enabled")->GetBool(),
+			"Explicit detached titlebar close did not retain source while clearing wanted detach preference");
+	open(agi::fs::path(L"fixtures/保持 docked.video"));
+	Require(!workspace->IsVideoDetached() && !detached->GetOpening() && !OPT_GET("Video/Detached/Enabled")->GetBool(),
+			"Opening the next source ignored explicit titlebar re-dock preference");
+	unchanged_document();
+	record("titlebar-close-next-open-docked");
+	serialized_profile("titlebar-clears-wanted");
+	OPT_SET("Video/Detached/Enabled")->SetBool(true);
+	OPT_SET("Video/Detached/Last/X")->SetInt(target_x);
+	OPT_SET("Video/Detached/Last/Y")->SetInt(target_y);
+	Reset(false, false, true, true);
+	open(agi::fs::path(L"fixtures/重建 δ.video"));
+	detached = workspace->GetDetachedVideoWindow();
+	auto const recreated_handle = windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle();
+	title(L"Video: 重建 δ.video");
+	Require(GetWindowRect(recreated_handle, &restored) && restored.left == target_x && restored.top == target_y,
+			"Recreated workspace did not restore persisted detached position and wanted preference");
+	record("recreated-workspace-saved-position");
+	SendMessageW(recreated_handle, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+	settle();
+	Require(IsZoomed(recreated_handle) && OPT_GET("Video/Detached/Maximized")->GetBool(), "Recreated detached native maximize did not publish its saved state");
+	serialized_profile("maximized-before-recreation");
+	Reset(false, false, true, true);
+	open(agi::fs::path(L"fixtures/最大化 ζ.video"));
+	detached = workspace->GetDetachedVideoWindow();
+	auto const maximized_handle = windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle();
+	title(L"Video: 最大化 ζ.video");
+	Require(IsZoomed(maximized_handle) && OPT_GET("Video/Detached/Maximized")->GetBool(), "Workspace recreation did not restore actual native maximized detached state");
+	record("recreated-native-maximized");
+	SendMessageW(maximized_handle, WM_SYSCOMMAND, SC_RESTORE, 0);
+	settle();
+	Require(!IsZoomed(maximized_handle) && !OPT_GET("Video/Detached/Maximized")->GetBool(), "Restoring recreated maximized host did not clear its option");
+	OPT_SET("Video/Detached/Last/X")->SetInt(-100000);
+	OPT_SET("Video/Detached/Last/Y")->SetInt(-100000);
+	Reset(false, false, true, true);
+	open(agi::fs::path(L"fixtures/边界 ε.video"));
+	detached = workspace->GetDetachedVideoWindow();
+	auto const clamped_handle = windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle();
+	screen = GetCurrentController()->ScreenService()->GetScreen(detached->GetNativeWindow());
+	Require(screen && GetWindowRect(clamped_handle, &restored), "Offscreen detached restore has no actual monitor or native rectangle");
+	auto const clamped_area = screen->GetClientBounds();
+	Require(restored.left >= clamped_area.x1.value && restored.top >= clamped_area.y1.value && restored.right <= clamped_area.x2.value && restored.bottom <= clamped_area.y2.value,
+			"Restoring negative/offscreen saved detached position did not clamp the entire window to its chosen monitor work area");
+	title(L"Video: 边界 ε.video");
+	smoke::CaptureWindow(*detached, "detached-lifecycle-clamped-position.bmp");
+	record("negative-offscreen-position-clamped");
+	Require(SetWindowPos(clamped_handle, nullptr, restored.left + 5, restored.top + 5, 720, 580, SWP_NOACTIVATE | SWP_NOZORDER), "Detached final native resize failed");
+	io.reset();
+	workspace.reset();
+	queue.Flush();
+	Require(!IsWindow(clamped_handle), "Workspace shutdown retained its detached owned native host");
+	Require(static_cast<bool>(trace), "Detached lifecycle state artifact was not written");
+	Pass("MediaDetachedVideoPersistsWxLocationTitleAndWantedPreference");
+}
+
 void MediaSmoke::PopupKeyboard() {
 	Reset();
 	auto before = State();
@@ -2040,6 +2308,8 @@ void MediaSmoke::Run() {
 			XmlMediaMenus();
 			phase = "Video docked scroll and detached fit";
 			VideoSizingModes();
+			phase = "detached title location and preference lifecycle";
+			DetachedLifecyclePersistence();
 			phase = "XML editor menu leaves";
 			EditorMenus();
 			phase = "owner popup keyboard";

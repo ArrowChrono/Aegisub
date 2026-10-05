@@ -2524,3 +2524,108 @@ database, with current generated-resource headers:
 No new local modernize/performance warnings remain. Modified lines were formatted;
 XML compilation and diff checks passed. No unit tests, global input, clipboard
 content operation, third-party submodule edit or shared Exact change was added.
+
+## Detached video title, location and source lifetime (2026-10-05)
+
+The user explicitly chose strict wx persistence: save native screen X/Y and
+maximized state, not manual width/height. The existing Video/Detached/Last/X,
+Video/Detached/Last/Y, Video/Detached/Maximized and Video/Detached/Enabled options
+are reused without extending the shared configuration schema. The default config
+has X/Y=-1, Maximized=false and Enabled=false; wx calls PersistLocation without
+size_too, so it has no detached Width/Height keys. Source/zoom determines the size
+on each reattachment/open rather than replaying a previous manual resize.
+
+XML now owns the compiled detached Window's400x300 initial client size,360x160
+preferred minimum, taskbar visibility and chrome flags. Native ownership,
+reparenting, persistence and source state remain C++. A small generated-window
+subclass observes the framework's own Moved hook and saves actual physical bounds
+and native maximize state; it does not install another raw native listener.
+Programmatic restore/initial source fitting suppresses saves. Position is applied
+before source fitting so the saved monitor participates in the work-area limit.
+Even before a first decoded frame supplies geometry, the initial/cached window
+is clamped before it is shown. Normal positioning is nonactivating; native saved
+maximization follows ordinary wx/Win32 maximizing behavior, not an artificial
+transient minimize sequence. Test noninterference comes from a private desktop,
+not a claim that production native maximize never activates its own application.
+
+Actual detached host state is distinct from wanted detachment. Explicit menu
+redocking or titlebar close clears Enabled. Closing the accepted video internally
+returns controls to the main host and hides the secondary window while keeping
+Enabled=true. A subsequent accepted loaded source automatically detaches; failed
+first opens do not display an empty detached host. The cached HWND may be reused
+while hidden instead of destroying/recreating the wx dialog, retaining the owned
+control/session model without claiming native pointer identity parity. Preference
+can be stored before a source exists, but no actual host is opened until loaded.
+
+The title is exactly Video: followed by the accepted Unicode filename including
+its extension. Failed/cancelled replacements retain the previous source and
+caption; a successful replacement updates them. wx Project's candidate-first
+open path returns on failure without a null-provider announcement, while actual
+CloseVideo announces nullptr; this distinction is preserved rather than using
+opening/error messages as title data. Missing detached preference/location/title
+integration originated in6395d7cdf. The27e545f68 size path remains source-derived,
+now coordinated with location restoration rather than overwriting it.
+
+Persistence writes the existing active runtime options/profile. This increment
+does not change the prototype application's temporary-profile startup policy or
+write the wx/exp user's real profile. Serialized private-profile data and workspace
+recreation are tested; independent normal application relaunch/profile policy,
+physical multi-monitor/DPI migration and native OS minimization UX are not claimed.
+
+### Fresh native/profile verification
+
+The final RelWithDebInfo/x64 build of AegisubGac and thirteen GUI targets passed:
+`build-gacui/detached-lifecycle-integrated-build.log`. All thirteen complete suite
+processes passed under unchanged90-second private-desktop bounds;
+`build-gacui/detached-lifecycle-integrated-suite-results.json` and
+`build-gacui/detached-lifecycle-integrated-*-e2e.log` retain the actual results.
+A final test-only vector-return move was rebuilt and rerun independently:
+`build-gacui/detached-lifecycle-final-media-commands-build.log` and
+`build-gacui/detached-lifecycle-final-media-commands-e2e.log`.
+
+Final lifecycle artifact:
+`build-gacui/artifacts/gacui-media-commands-6c2b251ebda44121860118bae7db5b00`.
+The scene opens Unicode-named accepted sources, detaches through the actual native
+Video menu, moves/resizes the owned HWND using native window positioning, and
+maximizes/restores through WM_SYSCOMMAND. It saves actual35,45 coordinates,
+maximized flag and wanted state to the private profile's real config.json via
+Options::Flush, then parses serialized Video/Detached data and rejects Width/Height
+keys. Stage JSON copies prove source-close Enabled=true and titlebar-close
+Enabled=false, independently of the live host flag. Workspace recreation restores
+position and native maximization. Deliberately negative offscreen coordinates
+-100000,-100000 restore to an observed on-screen normal window without persisting
+the programmatic correction over the original profile. Native maximized outer
+resize borders can extend outside the work area as standard Windows behavior;
+normal restored windows are checked wholly within the selected monitor work area.
+
+The actual title retains the old Unicode basename for failed and gated-cancelled
+replacement, changes for accepted replacement, and changes again on automatic
+reopen. Cancellation is explicitly a registered non-menu command, not a claim of
+clicking a removed menu leaf. Every rendered source/subtitle viewport RGBA byte,
+source/frame/decode authority, document/history and stopped transport is preserved
+where expected. Actual source-close unmounts/hides the secondary view while wanted
+stays true; failed first open does not show an empty detached host; next successful
+open auto-detaches. Actual native titlebar close clears wanted and the following
+source remains docked. No manual size is restored: the760x650 native resize is
+followed by source-derived450x200 normal native bounds for the small fixture.
+
+The main agent reviewed the final Unicode-title and clamped-position window
+compositions. The title is readable without the old generic caption, and all
+video controls remain visible in the source-sized normal host. The scene records
+native bounds, saved options, actual/wanted/visible flags, accepted title, source,
+frame, history and current canvas/viewport in detached-lifecycle-state.tsv;
+its complete supervisor run took about12.4seconds. Destruction after native resize
+also verifies that the owned HWND is gone and the process exits successfully.
+Ordinary fixture reset paths explicitly isolate wanted preference; the dedicated
+recreation paths preserve it. No source or pixel failure case was removed.
+
+The full C++ target was rebuilt and run afresh under180seconds:2825 cases,
+2789 passed,36 conditional skips,zero failures/errors;
+`build-dir/detached-lifecycle-final-desktop.json` and
+`build-dir/tests-runtime/detached-lifecycle-final-results.xml` record the actual
+run. All three changed CPP files passed valid clang-tidy with current generated
+headers in the separate build-tidy database:
+`build-tidy/detached-lifecycle/results.json` and `*-final.log`; no new local
+modernize/performance warning remains. Modified lines were formatted, XML
+compiled and diff checks passed. No unit test, shared Exact arithmetic/schema,
+third-party submodule or real-user clipboard/profile change is included.

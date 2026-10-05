@@ -22,6 +22,19 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 
+class DetachedVideoWindow final : public generated::DetachedVideoWindow {
+	std::function<void()> moved;
+
+	void Moved() override {
+		generated::DetachedVideoWindow::Moved();
+		if (moved)
+			moved();
+	}
+
+	public:
+	explicit DetachedVideoWindow(std::function<void()> moved) : moved(std::move(moved)) {}
+};
+
 void HideVideoHost(GuiWindow& host) {
 	// The pinned Windows backend implements both Hide and Close by posting
 	// WM_CLOSE. That would re-enter docking and can hide a subsequently reopened
@@ -228,11 +241,14 @@ bool WorkspaceWindow::IsAudioVisible() const { return layout->IsAudioVisible(); 
 void WorkspaceWindow::CreateDetachedVideo() {
 	if (detached_video)
 		return;
-	detached_video = std::make_unique<GuiWindow>(theme::ThemeName::Window);
-	detached_video->SetText(L"AegisubGac | Detached video");
-	detached_video->SetClientSize(Size(800, 600));
-	detached_video->GetBoundsComposition()->SetPreferredMinSize(Size(360, 160));
-	detached_video->SetShowInTaskBar(false);
+	detached_video = std::make_unique<DetachedVideoWindow>([this] {
+		try {
+			SaveDetachedVideoPosition();
+		}
+		catch (...) {
+			report_error(std::current_exception());
+		}
+	});
 	detached_video->GetNativeWindow()->SetParent(window.GetNativeWindow());
 	detached_video->SetEnabled(window.GetEnabled());
 	auto enabled = window.EnabledChanged.AttachLambda([this](auto *, auto&) { detached_video->SetEnabled(window.GetEnabled()); });
@@ -261,6 +277,9 @@ void WorkspaceWindow::RefreshVideoSize() {
 		return;
 	video->GetWindow().ForceCalculateSizeImmediately();
 	if (video_detached) {
+		auto const restoring = restoring_detached_video;
+		restoring_detached_video = true;
+		auto restore = agi::make_scope_exit([this, restoring] { restoring_detached_video = restoring; });
 		auto const controls = video_content->GetBoundsComposition()->GetCachedMinSize();
 		SizeVideoHost(*detached_video, Size(std::max<vl::vint>(360, size.x + 6), size.y + controls.y), false);
 		detached_video->ForceCalculateSizeImmediately();
@@ -303,12 +322,21 @@ bool WorkspaceWindow::DetachedKey(NativeWindowKeyInfo const& info) {
 }
 
 void WorkspaceWindow::SetVideoDetached(bool detached) {
+	OPT_SET("Video/Detached/Enabled")->SetBool(detached);
+	if (detached && !video->Snapshot().loaded)
+		return;
+	ChangeVideoHost(detached);
+}
+
+void WorkspaceWindow::ChangeVideoHost(bool detached) {
 	if (video_detached == detached)
 		return;
 	if (detached)
 		CreateDetachedVideo();
 	changing_video_host = true;
 	auto restore_host_change = agi::make_scope_exit([this] { changing_video_host = false; });
+	restoring_detached_video = true;
+	auto restore_position = agi::make_scope_exit([this] { restoring_detached_video = false; });
 	auto const phase = playback->Snapshot().phase;
 	if (phase != PlaybackPhase::Stopped && phase != PlaybackPhase::Error)
 		playback->Stop();
@@ -341,6 +369,8 @@ void WorkspaceWindow::SetVideoDetached(bool detached) {
 		docked_repaint.reset();
 	layout->SetMediaVisible(!detached, IsAudioVisible());
 	if (detached) {
+		detached_video->SetText(L"Video: " + vl::WString(video->Snapshot().path.filename().c_str()));
+		RestoreDetachedVideoPosition();
 		detached_video->ShowDeactivated();
 		detached_video->ForceCalculateSizeImmediately();
 		detached_video->GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
@@ -353,11 +383,67 @@ void WorkspaceWindow::SetVideoDetached(bool detached) {
 	changing_video_host = false;
 	video_size_pending = true;
 	RefreshVideoSize();
+	if (detached && OPT_GET("Video/Detached/Maximized")->GetBool()) {
+		auto handle = windows::GetWindowsForm(detached_video->GetNativeWindow())->GetWindowHandle();
+		WINDOWPLACEMENT placement{.length = sizeof(WINDOWPLACEMENT)};
+		if (!GetWindowPlacement(handle, &placement))
+			throw std::runtime_error("Could not determine detached video placement");
+		placement.showCmd = SW_SHOWMAXIMIZED;
+		if (!SetWindowPlacement(handle, &placement))
+			throw std::runtime_error("Could not maximize detached video");
+	}
 	if (media_commands)
 		media_commands->RefreshState();
 }
 
+void WorkspaceWindow::SaveDetachedVideoPosition() {
+	if (restoring_detached_video || !video_detached || !detached_video->GetOpening())
+		return;
+	auto handle = windows::GetWindowsForm(detached_video->GetNativeWindow())->GetWindowHandle();
+	if (IsIconic(handle))
+		return;
+	OPT_SET("Video/Detached/Maximized")->SetBool(IsZoomed(handle));
+	RECT bounds{};
+	if (!GetWindowRect(handle, &bounds))
+		throw std::runtime_error("Could not determine detached video position");
+	OPT_SET("Video/Detached/Last/X")->SetInt(bounds.left);
+	OPT_SET("Video/Detached/Last/Y")->SetInt(bounds.top);
+}
+
+void WorkspaceWindow::RestoreDetachedVideoPosition() {
+	auto handle = windows::GetWindowsForm(detached_video->GetNativeWindow())->GetWindowHandle();
+	if (IsZoomed(handle) || IsIconic(handle)) {
+		WINDOWPLACEMENT placement{.length = sizeof(WINDOWPLACEMENT)};
+		if (!GetWindowPlacement(handle, &placement))
+			throw std::runtime_error("Could not determine detached video placement");
+		placement.showCmd = SW_SHOWNOACTIVATE;
+		if (!SetWindowPlacement(handle, &placement))
+			throw std::runtime_error("Could not restore detached video");
+	}
+	auto x = OPT_GET("Video/Detached/Last/X")->GetInt();
+	auto y = OPT_GET("Video/Detached/Last/Y")->GetInt();
+	if (x == -1 && y == -1) {
+		RECT parent{}, bounds{};
+		auto parent_handle = windows::GetWindowsForm(window.GetNativeWindow())->GetWindowHandle();
+		if (!GetWindowRect(parent_handle, &parent) || !GetWindowRect(handle, &bounds))
+			throw std::runtime_error("Could not center detached video");
+		x = parent.left + ((parent.right - parent.left) - (bounds.right - bounds.left)) / 2;
+		y = parent.top + ((parent.bottom - parent.top) - (bounds.bottom - bounds.top)) / 2;
+	}
+	if (!SetWindowPos(handle, nullptr, static_cast<int>(x), static_cast<int>(y), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER))
+		throw std::runtime_error("Could not restore detached video position");
+	SizeVideoHost(*detached_video, detached_video->GetClientSize(), false);
+}
+
 void WorkspaceWindow::RefreshMediaVisibility() {
+	if (!changing_video_host) {
+		if (video_detached && !video->Snapshot().loaded)
+			ChangeVideoHost(false);
+		else if (!video_detached && video->Snapshot().loaded && OPT_GET("Video/Detached/Enabled")->GetBool())
+			ChangeVideoHost(true);
+		if (video_detached && video->Snapshot().loaded)
+			detached_video->SetText(L"Video: " + vl::WString(video->Snapshot().path.filename().c_str()));
+	}
 	if (media_commands)
 		media_commands->RefreshState();
 	if (marker_video_generation != video->Snapshot().source_generation)

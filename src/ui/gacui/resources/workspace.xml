@@ -9,6 +9,13 @@
     </Folder>
   </Folder>
   <Folder name="Workspace">
+    <Instance name="DetachedVideoWindowResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::DetachedVideoWindow">
+        <Window Text="Video" ClientSize="x:400 y:300" ShowInTaskBar="false" MaximizedBox="true" MinimizedBox="true" SizeBox="true" Border="true" TitleBar="true">
+          <att.BoundsComposition-set PreferredMinSize="x:360 y:160"/>
+        </Window>
+      </Instance>
+    </Instance>
     <Instance name="WorkspaceLayoutResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
         <CustomControl>
