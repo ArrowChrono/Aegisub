@@ -271,17 +271,17 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	color_zoom = std::make_unique<VideoColorZoom>(this->report_error);
 	context_menu = std::make_unique<VideoContextMenu>();
 	auto items = context_menu->GetButtons();
-	Listen(items[0]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SaveFrame(false); }); });
-	Listen(items[1]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyFrame(false); }); });
-	Listen(items[2]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SaveFrame(true); }); });
-	Listen(items[3]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyFrame(true); }); });
-	Listen(items[4]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyCoordinates(); }); });
-	Listen(items[5]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] {
-																					if (this->panel.image_scroll) {
-																						this->panel.image_scroll->GetHorizontalScroll()->SetPosition(0);
-																						this->panel.image_scroll->GetVerticalScroll()->SetPosition(0);
-																					}
-																				}); });
+	for (std::size_t index = 0; index < items.size(); ++index) {
+		std::string name = ContextCommandNames[index];
+		Listen(items[index]->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) {
+			RunAction([this, &name] {
+				if (execute_context_command)
+					execute_context_command(name);
+				else
+					ExecuteContextCommand(name);
+			});
+		});
+	}
 	if (panel.display) {
 		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); });
 		if (panel.image_scroll)
@@ -322,6 +322,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	}
 
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		mouse_position = Point(args.x, args.y);
 		if (args.button == NativeMouseButton::Right) {
 			// A context menu has no meaning behind a waiting pick, and the usual way
 			// out of a mode is the button that would otherwise open one.
@@ -345,12 +346,14 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		args.handled = true;
 	});
 	Listen(display->GetEventReceiver()->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		mouse_position = Point(args.x, args.y);
 		// The magnifier is only ever the pick's companion: outside the armed mode the
 		// pointer belongs to the transport controls and nothing is drawn.
 		if (!color_pick)
 			return;
 		RunAction([this, x = args.x, y = args.y] { ShowColorZoom(x, y); });
 	});
+	Listen(display->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { mouse_position = Point(args.x, args.y); });
 	Listen(display->GetEventReceiver()->mouseLeave, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (color_pick)
 			color_zoom->Hide();
@@ -435,14 +438,60 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 GuiToolstripMenu *VideoWindow::GetContextMenu() const { return context_menu->GetMenu(); }
 GuiMenuButton *VideoWindow::GetContextButton(std::size_t index) const { return context_menu->GetButtons().at(index); }
 
+void VideoWindow::SetContextCommandCallbacks(std::function<bool(std::string const&)> execute, std::function<bool(std::string_view)> query) {
+	execute_context_command = std::move(execute);
+	query_context_command = std::move(query);
+	RefreshContextCommands();
+}
+
+void VideoWindow::RefreshContextCommands() {
+	auto items = context_menu->GetButtons();
+	for (std::size_t index = 0; index < items.size(); ++index) {
+		auto name = ContextCommandNames[index];
+		items[index]->SetEnabled(query_context_command ? query_context_command(name) : ContextCommandEnabled(name));
+	}
+}
+
+bool VideoWindow::ContextCommandEnabled(std::string_view name) const {
+	auto const& state = Snapshot();
+	return std::ranges::find(ContextCommandNames, name) != ContextCommandNames.end() &&
+		   state.loaded && !state.opening && state.displayed_frame >= 0 && !HasPresentationFailed();
+}
+
+bool VideoWindow::ExecuteContextCommand(std::string_view name) {
+	if (std::ranges::find(ContextCommandNames, name) == ContextCommandNames.end())
+		return false;
+	if (!ContextCommandEnabled(name))
+		return true;
+	if (name == "video/frame/save")
+		SaveFrame(false);
+	else if (name == "video/frame/copy")
+		CopyFrame(false);
+	else if (name == "video/frame/save/raw")
+		SaveFrame(true);
+	else if (name == "video/frame/copy/raw")
+		CopyFrame(true);
+	else if (name == "video/copy_coordinates")
+		CopyCoordinates();
+	else
+		ResetPan();
+	return true;
+}
+
+void VideoWindow::ResetPan() {
+	if (panel.image_scroll) {
+		panel.image_scroll->GetHorizontalScroll()->SetPosition(0);
+		panel.image_scroll->GetVerticalScroll()->SetPosition(0);
+	}
+}
+
 void VideoWindow::ShowContextMenu(vl::vint x, vl::vint y) {
 	if (!Snapshot().loaded)
 		return;
-	context_point = Point(x, y);
-	for (auto *button : context_menu->GetButtons())
-		button->SetEnabled(Snapshot().displayed_frame >= 0);
+	mouse_position = Point(x, y);
+	RefreshContextCommands();
 	auto *control = display->GetRelatedControl();
-	context_menu->GetMenu()->ShowPopup(control, context_point);
+	context_menu->GetMenu()->ShowPopup(control, Point(x, y));
 }
 
 CompositedVideoFrameImage VideoWindow::CaptureFrameRgba(bool raw) {
@@ -486,14 +535,18 @@ void VideoWindow::CopyFrame(bool raw) {
 void VideoWindow::CopyCoordinates() {
 	if (!Snapshot().loaded)
 		return;
-	auto surface_state = surface->DebugSnapshot();
-	auto const area = display->GetCachedClientArea();
-	if (area.Width() <= 0 || area.Height() <= 0 || surface_state.width <= 0 || surface_state.height <= 0 || surface_state.viewport.width <= 0 || surface_state.viewport.height <= 0)
-		throw std::runtime_error("No video viewport is available");
-	auto x = (static_cast<double>(context_point.x) * surface_state.width / area.Width() - surface_state.viewport.x) * script_width / surface_state.viewport.width;
-	auto y = (static_cast<double>(context_point.y) * surface_state.height / area.Height() - surface_state.viewport.y) * script_height / surface_state.viewport.height;
+	std::string text = Vector2D().Str();
+	if (mouse_position) {
+		auto surface_state = surface->DebugSnapshot();
+		auto const area = display->GetCachedClientArea();
+		if (area.Width() <= 0 || area.Height() <= 0 || surface_state.width <= 0 || surface_state.height <= 0 || surface_state.viewport.width <= 0 || surface_state.viewport.height <= 0)
+			throw std::runtime_error("No video viewport is available");
+		auto x = (static_cast<double>(mouse_position->x) * surface_state.width / area.Width() - surface_state.viewport.x) * script_width / surface_state.viewport.width;
+		auto y = (static_cast<double>(mouse_position->y) * surface_state.height / area.Height() - surface_state.viewport.y) * script_height / surface_state.viewport.height;
+		text = Vector2D(static_cast<float>(x), static_cast<float>(y)).Str();
+	}
 	auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
-	writer->SetText(ToGac(Vector2D(static_cast<float>(x), static_cast<float>(y)).Str()));
+	writer->SetText(ToGac(text));
 	if (!writer->Submit())
 		throw std::runtime_error("Could not copy video coordinates to Clipboard");
 }

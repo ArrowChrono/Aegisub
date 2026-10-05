@@ -242,6 +242,7 @@ try {
         'PASS MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached',
         'PASS MediaDetachedVideoPersistsWxLocationTitleAndWantedPreference',
         'PASS MediaVideoContextUsesOwnedWxMenuNaturalSnapshotsAndLocalClipboard',
+        'PASS MediaVideoContextCommandsShareNativeMenusHotkeysAndAuthorityGuards',
         'PASS EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands',
         'PASS MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus',
         'PASS MediaCommandsRejectModalPendingAndOpeningActions',

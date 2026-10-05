@@ -156,6 +156,11 @@ class Gate {
 		}
 		changed.notify_all();
 	}
+	void Rearm() {
+		std::scoped_lock lock(mutex);
+		entered = false;
+		released = false;
+	}
 };
 struct DecodeControl {
 	std::mutex mutex;
@@ -332,6 +337,14 @@ class Clipboard final : public RowClipboard {
 	}
 	void Write(aegisub::subtitle_clipboard::Data const&) override { ++writes; }
 };
+class CountedClipboardService final : public FakeClipboardService {
+	public:
+	int writes = 0;
+	vl::Ptr<INativeClipboardWriter> WriteClipboard() override {
+		++writes;
+		return FakeClipboardService::WriteClipboard();
+	}
+};
 class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
 	public:
 	agi::fs::path path;
@@ -469,6 +482,7 @@ class MediaSmoke {
 	void VideoSizingModes();
 	void DetachedLifecyclePersistence();
 	void VideoContextMenu();
+	void VideoContextShortcuts();
 	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
 	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
 	void EditorMenus();
@@ -2173,6 +2187,348 @@ void MediaSmoke::VideoContextMenu() {
 	Pass("MediaVideoContextUsesOwnedWxMenuNaturalSnapshotsAndLocalClipboard");
 }
 
+void MediaSmoke::VideoContextShortcuts() {
+	auto *local_clipboard = dynamic_cast<CountedClipboardService *>(GetCurrentController()->ClipboardService());
+	Require(local_clipboard, "Context shortcut scenario requires counted process-local clipboard before window creation");
+	Reset(false, false, true);
+	Editor().GetTextEditor()->SetText(LR"({\alpha&HFF&}Native text selection)");
+	decode->width = 640;
+	decode->height = 360;
+	std::filesystem::create_directories("video-shortcut-output");
+	dialogs->save_path = "video-shortcut-output/native-save.png";
+	std::array<std::string, 6> const names{"video/frame/save", "video/frame/copy", "video/frame/save/raw", "video/frame/copy/raw", "video/copy_coordinates", "video/pan_reset"};
+	std::ofstream trace("video-context-shortcuts.tsv");
+	trace << "stage\tcontext\tcommand\tsaves\tclipboard_writes\tframe\tvalue\n";
+	auto bind = [&](std::string const& context) {
+		auto map = hotkeys->GetHotkeyMap();
+		map.clear();
+		for (std::size_t index = 0; index < names.size(); ++index)
+			map.emplace(names[index], agi::hotkey::Combo(context, names[index], "F" + std::to_string(index + 2)));
+		hotkeys->SetHotkeyMap(map);
+	};
+	auto no_execution = [&](char const *stage) {
+		auto const saves = dialogs->saves, writes = local_clipboard->writes;
+		auto const state = State();
+		auto const previous_map = hotkeys->GetHotkeyMap();
+		bind("GacUI");
+		auto restore_map = agi::make_scope_exit([&] { hotkeys->SetHotkeyMap(previous_map); });
+		Commands().RefreshState();
+		smoke::RequireIsolatedKeyDesktop();
+		auto handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		for (std::size_t index = 0; index < names.size(); ++index) {
+			auto const& name = names[index];
+			if (!Editor().CommandsBlocked())
+				Require(!Video().ContextCommandEnabled(name), "Guarded source authority still enabled a context action");
+			Require(!Video().GetContextButton(index)->GetEnabled(), "Shared source/modal guard left a native context action enabled");
+			Require(Commands().Execute(name), "Guarded context command was not recognized and consumed");
+			auto const key = static_cast<WPARAM>(VK_F2 + index);
+			auto const scan = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC);
+			SendMessageW(handle, WM_KEYDOWN, key, static_cast<LPARAM>(1u | (scan << 16)));
+			SendMessageW(handle, WM_KEYUP, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30) | (1u << 31)));
+		}
+		Require(dialogs->saves == saves && local_clipboard->writes == writes && State() == state,
+				"Guarded context command invoked chooser/clipboard or changed the document");
+		trace << stage << "\tguard\tall-six\t" << saves << '\t' << writes << '\t' << Video().Snapshot().displayed_frame << "\tconsumed-without-execution\n";
+	};
+	bind("Video");
+	for (auto const& name : names)
+		Require(!Video().ContextCommandEnabled(name), "Empty video enabled an export or pan context command");
+	no_execution("empty-source");
+	dialogs->path = "broken.video";
+	Require(Commands().Execute("video/open"), "Could not open failed source fixture for context guards");
+	queue.Until([&] { return !Video().Snapshot().opening; });
+	Require(!Video().Snapshot().loaded && !Video().Snapshot().last_open.error.empty(), "Failed source guard fixture did not actually fail");
+	no_execution("failed-first-open");
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "Could not enter pending initial-open context guard");
+	open_gate->WaitEntered();
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(Video().Snapshot().opening && !Video().Snapshot().loaded, "Pending initial-open context fixture already adopted a source");
+	no_execution("pending-first-open");
+	Require(Commands().Execute("gacui/video/cancel-open"), "Pending initial-open cancellation command was unavailable");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; });
+	OpenVideo();
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "Context shortcut scene has no generated workspace view");
+	auto const panel = layout->GetVideoPanelView();
+	auto const before = State();
+	auto const generation = Video().Snapshot().source_generation;
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto invariant = [&] {
+		Require(GetCurrentController()->ClipboardService() == local_clipboard, "Context shortcut bypassed mandatory local clipboard substitution");
+		Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().source_generation == generation && Video().Snapshot().displayed_frame == 0 && Video().Snapshot().requested_frame == 0 &&
+					workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+				"Context shortcut changed shared document/history, frame, source or playback authority");
+	};
+	auto settle_layout = [&] {
+		auto& host = Video().GetWindow();
+		for (int pass = 0; pass < 3; ++pass) {
+			host.ForceCalculateSizeImmediately();
+			smoke::FlushOwnedWindowTasks(host);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			host.ForceCalculateSizeImmediately();
+		}
+	};
+	auto visible_point = [&](int divisor) {
+		auto const display = Video().GetDisplayComposition()->GetGlobalBounds();
+		auto const visible = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+		auto const left = std::max(display.x1, visible.x1), right = std::min(display.x2, visible.x2);
+		auto const top = std::max(display.y1, visible.y1), bottom = std::min(display.y2, visible.y2);
+		trace << "pointer-layout\t" << Commands().KeyboardContext() << "\tfixture\t" << dialogs->saves << '\t' << local_clipboard->writes << "\t" << Video().Snapshot().displayed_frame
+			  << "\tsource=" << Video().Snapshot().width << ',' << Video().Snapshot().height << " display=" << display.x1 << ',' << display.y1 << ',' << display.x2 << ',' << display.y2
+			  << " clip=" << visible.x1 << ',' << visible.y1 << ',' << visible.x2 << ',' << visible.y2;
+		for (auto *scroll : {panel.image_scroll->GetHorizontalScroll(), panel.image_scroll->GetVerticalScroll()})
+			trace << " scroll=" << scroll->GetPosition() << ',' << scroll->GetMaxPosition();
+		trace << '\n'
+			  << std::flush;
+		Require(right > left && bottom > top, "Shortcut pointer scene has no visible display area");
+		return Point(left + (right - left) / divisor, top + (bottom - top) / divisor);
+	};
+	auto focus_video = [&] {
+		settle_layout();
+		auto const point = visible_point(2);
+		Key(vl::WString(L"!LeftClick:") + vl::itow(point.x) + L"," + vl::itow(point.y));
+		Require(Commands().KeyboardContext() == "Video" && window->GetGraphicsHost()->GetFocusedComposition() == Video().GetDisplayComposition(),
+				"Native visible video click did not focus Video context");
+	};
+	Point delivered_mouse;
+	auto move_pointer = [&](int divisor) {
+		auto& host = Video().GetWindow();
+		settle_layout();
+		auto const point = visible_point(divisor);
+		auto const bounds = Video().GetDisplayComposition()->GetGlobalBounds();
+		auto const rounded = host.GetNativeWindow()->Convert(host.GetNativeWindow()->Convert(point));
+		bool delivered = false;
+		auto& movement = Video().GetDisplayComposition()->GetEventReceiver()->mouseMove;
+		auto observer = movement.AttachLambda([&](auto *, GuiMouseEventArgs& args) { delivered_mouse = Point(args.x, args.y); delivered = true; });
+		auto detach = agi::make_scope_exit([&] { movement.Detach(observer); });
+		smoke::OwnedKeyIo host_io(host);
+		host_io.Run(vl::WString(L"!MouseMove:") + vl::itow(point.x) + L"," + vl::itow(point.y));
+		Require(delivered && delivered_mouse == Point(rounded.x - bounds.x1, rounded.y - bounds.y1), "Latest context pointer was not delivered with native DPI rounding");
+	};
+	auto pan = [&] {
+		Require(!workspace->IsVideoDetached() && Video().SetZoom(3.5), "Pan shortcut fixture requires an oversized docked image");
+		window->SetClientSize(Size(1100, 900));
+		window->ForceCalculateSizeImmediately();
+		panel.image_scroll->CalculateView();
+		for (auto *scroll : {panel.image_scroll->GetHorizontalScroll(), panel.image_scroll->GetVerticalScroll()}) {
+			Require(scroll->GetMaxPosition() > 1, "Pan shortcut fixture has no actual scrollable source edge");
+			scroll->SetPosition(scroll->GetMaxPosition() / 2);
+		}
+		window->ForceCalculateSizeImmediately();
+		settle_layout();
+	};
+	auto check_action = [&](std::size_t index, int saves, int writes) {
+		Require(dialogs->saves == saves + (index == 0 || index == 2 ? 1 : 0) && local_clipboard->writes == writes + (index == 1 || index == 3 || index == 4 ? 1 : 0),
+				"Native context command executed zero or multiple chooser/clipboard actions");
+		if (index == 0 || index == 2) {
+			auto image = ReadNativeImage(GetCurrentController()->ImageService()->CreateImageFromFile(vl::WString(dialogs->save_path.c_str())));
+			Require(image.width == 640 && image.height == 360, "Shortcut snapshot save changed natural frame dimensions");
+		}
+		if (index == 1 || index == 3) {
+			auto reader = local_clipboard->ReadClipboard();
+			Require(reader && reader->ContainsImage(), "Copy shortcut did not publish an image to local clipboard");
+			auto image = ReadNativeImage(reader->GetImage());
+			Require(image.width == 640 && image.height == 360, "Copy shortcut changed natural frame dimensions");
+		}
+		if (index == 4) {
+			auto const surface = Video().DebugSurfaceSnapshot();
+			auto const area = Video().GetDisplayComposition()->GetCachedClientArea();
+			auto const x = (static_cast<double>(delivered_mouse.x) * surface.width / area.Width() - surface.viewport.x) * 64 / surface.viewport.width;
+			auto const y = (static_cast<double>(delivered_mouse.y) * surface.height / area.Height() - surface.viewport.y) * 32 / surface.viewport.height;
+			auto reader = local_clipboard->ReadClipboard();
+			Require(reader && reader->ContainsText(), "Coordinate shortcut did not publish text to local clipboard");
+			auto const text = FromGac(reader->GetText());
+			auto const comma = text.find(',');
+			trace << "latest-pointer\t" << Commands().KeyboardContext() << "\t" << names[index] << '\t' << dialogs->saves << '\t' << local_clipboard->writes << "\t0\texpected=" << x << ',' << y << " copied=" << text << '\n'
+				  << std::flush;
+			Require(comma != std::string::npos && std::abs(std::stod(text.substr(0, comma)) - x) < .01 && std::abs(std::stod(text.substr(comma + 1)) - y) < .01,
+					"Coordinate shortcut retained a stale right-click point instead of latest delivered mouse movement");
+		}
+		if (index == 5)
+			Require(panel.image_scroll->GetHorizontalScroll()->GetPosition() == 0 && panel.image_scroll->GetVerticalScroll()->GetPosition() == 0 && Video().GetZoom() == 3.5,
+					"Pan reset shortcut did not reset actual image scroll origin while preserving zoom");
+		invariant();
+	};
+	Video().SeekForPlayback(1);
+	Require(Video().Snapshot().requested_frame == 1 && Video().Snapshot().displayed_frame == 0 && Video().Snapshot().frame_pending,
+			"Shared context dispatcher pending-decode fixture did not retain an accepted frame");
+	for (auto const& name : names)
+		Require(Video().ContextCommandEnabled(name), "Shared context readiness incorrectly blocked retained accepted frame during decode");
+	for (auto const& [command, expected_frame] : {std::pair{names[1], 0}, std::pair{names[3], 1}}) {
+		auto const writes = local_clipboard->writes;
+		Require(Commands().Execute(command) && local_clipboard->writes == writes + 1, "Shared dispatcher did not export retained/pending frame exactly once");
+		auto reader = local_clipboard->ReadClipboard();
+		Require(reader && reader->ContainsImage(), "Shared pending-frame command did not publish local clipboard image");
+		auto image = ReadNativeImage(reader->GetImage());
+		Require(image.width == 640 && image.height == 360 && image.rgba.size() == 640 * 360 * 4, "Shared pending-frame export changed natural geometry");
+		auto const expected = Color(expected_frame);
+		for (std::size_t at = 0; at < image.rgba.size(); at += 4)
+			for (std::size_t channel = 0; channel < 4; ++channel)
+				Require(std::abs(static_cast<int>(image.rgba[at + channel]) - expected[channel]) <= 1, "Shared pending-frame command confused accepted subtitles and requested raw frame authority");
+		Require(Video().Snapshot().requested_frame == 1 && Video().Snapshot().displayed_frame == 0, "Shared export adopted pending UI frame callbacks synchronously");
+		trace << "pending-frame\tapplication\t" << command << '\t' << dialogs->saves << '\t' << local_clipboard->writes << "\t0\traw-requested=1 accepted=0\n";
+	}
+	queue.Until([&] { return Video().Snapshot().displayed_frame == 1 && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+	Video().Seek(0);
+	WaitFrame(0);
+	Draw(0);
+	invariant();
+	for (std::string const context : {"Video", "Default", "GacUI"}) {
+		bind(context);
+		for (std::size_t index = 0; index < names.size(); ++index) {
+			if (index == 5)
+				pan();
+			else
+				Require(Video().SetZoom(.73), "Could not set representative context shortcut zoom");
+			window->ForceCalculateSizeImmediately();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			if (context == "Video")
+				focus_video();
+			else
+				Focus(Editor().GetButton(EditorAction::Save));
+			Require(Commands().KeyboardContext() == (context == "Video" ? "Video" : ""), "Real native focus selected wrong shortcut context");
+			move_pointer(3);
+			dialogs->save_path = "video-shortcut-output/" + context + "-" + std::to_string(index) + ".png";
+			auto const saves = dialogs->saves, writes = local_clipboard->writes;
+			Key(vl::WString(L"!KeyPress:F") + vl::itow(static_cast<vl::vint>(index + 2)));
+			check_action(index, saves, writes);
+			trace << "native-key\t" << context << '\t' << names[index] << '\t' << dialogs->saves << '\t' << local_clipboard->writes << "\t0\texactly-once\n";
+			if (index == 5)
+				pan();
+			auto const repeated_saves = dialogs->saves, repeated_writes = local_clipboard->writes;
+			Require(Commands().Execute(names[index], true), "Known nonrepeating context command did not consume repeat");
+			smoke::RequireIsolatedKeyDesktop();
+			auto handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+			auto const key = static_cast<WPARAM>(VK_F2 + index);
+			auto const scan = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC);
+			SendMessageW(handle, WM_KEYDOWN, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30)));
+			SendMessageW(handle, WM_KEYUP, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30) | (1u << 31)));
+			Require(dialogs->saves == repeated_saves && local_clipboard->writes == repeated_writes && (index != 5 || panel.image_scroll->GetHorizontalScroll()->GetPosition() > 0),
+					"Native repeated key or repeated dispatcher command executed nonrepeating context action");
+			invariant();
+		}
+	}
+	bind("Video");
+	Require(Video().SetZoom(.73), "Could not restore video shortcut zoom");
+	window->ForceCalculateSizeImmediately();
+	focus_video();
+	auto remapped = hotkeys->GetHotkeyMap();
+	remapped.erase(names[1]);
+	remapped.emplace(names[1], agi::hotkey::Combo("Video", names[1], "F12"));
+	hotkeys->SetHotkeyMap(remapped);
+	auto const remap_writes = local_clipboard->writes;
+	Key(L"!KeyPress:F3");
+	Require(local_clipboard->writes == remap_writes, "Live context remapping retained old copy chord");
+	Key(L"!KeyPress:F12");
+	Require(local_clipboard->writes == remap_writes + 1, "Live context remapping did not execute new native copy chord exactly once");
+	Focus(Editor().GetTextEditor());
+	Editor().GetTextEditor()->SetCaret(TextPos(0, 13), TextPos(0, 19));
+	auto protected_map = hotkeys->GetHotkeyMap();
+	protected_map.emplace(names[1], agi::hotkey::Combo("Default", names[1], "Ctrl-C"));
+	hotkeys->SetHotkeyMap(protected_map);
+	Key(L"!KeyPress:Ctrl+C");
+	auto text_reader = local_clipboard->ReadClipboard();
+	Require(text_reader && text_reader->ContainsText() && text_reader->GetText() == L"Native" && !text_reader->ContainsImage(), "Editable native Ctrl-C was diverted to video snapshot copy");
+	Require(Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 13) && Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 19), "Native Ctrl-C changed the protected body selection");
+	bind("Video");
+	focus_video();
+	auto open_popup = [&] {
+		settle_layout();
+		auto const point = visible_point(2);
+		smoke::OwnedKeyIo host_io(Video().GetWindow());
+		host_io.Run(vl::WString(L"!RightClick:") + vl::itow(point.x) + L"," + vl::itow(point.y));
+		auto *menu = Video().GetContextMenu();
+		Require(menu && menu->GetOpening() && menu->GetNativeWindow()->GetParent() == Video().GetWindow().GetNativeWindow(), "Context shortcut scene did not open actual owned native popup");
+		menu->ForceCalculateSizeImmediately();
+		return menu;
+	};
+	for (std::size_t index = 0; index < names.size(); ++index) {
+		if (index == 5)
+			pan();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto *menu = open_popup();
+		if (index == 4) {
+			auto const area = Video().GetDisplayComposition()->GetCachedClientArea();
+			auto const point = visible_point(2);
+			auto const bounds = Video().GetDisplayComposition()->GetGlobalBounds();
+			auto const rounded = Video().GetWindow().GetNativeWindow()->Convert(Video().GetWindow().GetNativeWindow()->Convert(point));
+			delivered_mouse = Point(rounded.x - bounds.x1, rounded.y - bounds.y1);
+			Require(area.Width() > 0, "Popup coordinate scene has no source display");
+		}
+		auto const saves = dialogs->saves, writes = local_clipboard->writes;
+		smoke::OwnedKeyIo popup_io(*menu);
+		Click(popup_io, Video().GetContextButton(index)->GetBoundsComposition());
+		DrainClose(*menu);
+		Require(!menu->GetOpening(), "Shared context menu action did not dismiss popup");
+		check_action(index, saves, writes);
+	}
+	Require(Video().SetZoom(.73), "Could not restore zoom after native context menu commands");
+	window->ForceCalculateSizeImmediately();
+	auto *menu = open_popup();
+	smoke::CaptureWindow(*menu, "video-context-shortcut-popup.bmp");
+	auto const popup_saves = dialogs->saves, popup_writes = local_clipboard->writes;
+	smoke::OwnedKeyIo popup_io(*menu);
+	popup_io.Run(L"!KeyPress:F2");
+	popup_io.Run(L"!Type:leak");
+	Require(dialogs->saves == popup_saves && local_clipboard->writes == popup_writes && State() == before && menu->GetOpening(), "Popup-owned key input leaked into context shortcut or underlying document");
+	popup_io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	DrainClose(*menu);
+	smoke::CaptureWindow(*window, "video-context-shortcut-main.bmp");
+	workspace->SetVideoDetached(true);
+	auto *detached = workspace->GetDetachedVideoWindow();
+	Require(detached && detached->GetOpening() && detached->GetShortcutKeyManager() != window->GetShortcutKeyManager(), "Detached context shortcut did not acquire its owned keyboard manager");
+	Video().GetWindow().ForceCalculateSizeImmediately();
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	smoke::OwnedKeyIo detached_io(*detached);
+	Click(detached_io, Video().GetDisplayComposition());
+	Require(detached->GetGraphicsHost()->GetFocusedComposition() == Video().GetDisplayComposition(), "Native detached display click did not select video focus");
+	menu = open_popup();
+	menu->Hide();
+	DrainClose(*menu);
+	move_pointer(3);
+	auto const detached_saves = dialogs->saves, detached_writes = local_clipboard->writes;
+	detached_io.Run(L"!KeyPress:F6");
+	check_action(4, detached_saves, detached_writes);
+	move_pointer(4);
+	auto const second_detached_writes = local_clipboard->writes;
+	detached_io.Run(L"!KeyPress:F3");
+	Require(local_clipboard->writes == second_detached_writes + 1, "Detached video copy key did not execute exactly once on correct host");
+	smoke::CaptureWindow(*detached, "video-context-shortcut-detached.bmp");
+	invariant();
+	workspace->SetVideoDetached(false);
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "Could not open context command modal guard fixture");
+	auto *dialog = Editor().GetPasteOverDialog();
+	Require(dialog && dialog->IsOpen() && Editor().CommandsBlocked(), "Context modal guard fixture did not acquire blocking authority");
+	no_execution("modal-open");
+	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
+	dialog->GetWindow()->ForceCalculateSizeImmediately();
+	Click(modal_io, dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
+	DrainClose(*dialog->GetWindow());
+	Require(Editor().CommandsBlocked(), "Context modal completion did not retain pending callback boundary");
+	no_execution("modal-pending-completion");
+	queue.Flush();
+	Require(!Editor().CommandsBlocked(), "Context modal guard retained authority after completion dispatch");
+	open_gate->Rearm();
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "Could not enter context replacement-open guard fixture");
+	open_gate->WaitEntered();
+	Require(Video().Snapshot().loaded && Video().Snapshot().opening, "Context replacement guard fixture did not retain accepted source while opening");
+	no_execution("pending-replacement-open");
+	Require(Commands().Execute("gacui/video/cancel-open"), "Context replacement cancellation command was unavailable");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; });
+	Require(Video().Snapshot().loaded, "Released replacement-open fixture unexpectedly lost accepted source");
+	invariant();
+	Require(static_cast<bool>(trace), "Could not write repeatable native context shortcut evidence");
+	Pass("MediaVideoContextCommandsShareNativeMenusHotkeysAndAuthorityGuards");
+}
+
 void MediaSmoke::DetachedLifecyclePersistence() {
 	bool const original_wanted = OPT_GET("Video/Detached/Enabled")->GetBool();
 	bool const original_maximized = OPT_GET("Video/Detached/Maximized")->GetBool();
@@ -2666,6 +3022,8 @@ void MediaSmoke::Run() {
 			DetachedLifecyclePersistence();
 			phase = "owned Video context menu snapshots and local clipboard";
 			VideoContextMenu();
+			phase = "shared Video context commands native shortcuts and guards";
+			VideoContextShortcuts();
 			phase = "XML editor menu leaves";
 			EditorMenus();
 			phase = "owner popup keyboard";
@@ -2697,7 +3055,7 @@ void MediaSmoke::Run() {
 }
 void GuiMain() {
 	try {
-		FakeClipboardService clipboard;
+		CountedClipboardService clipboard;
 		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
 		auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
 		Require(GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process clipboard substitution was not installed");
