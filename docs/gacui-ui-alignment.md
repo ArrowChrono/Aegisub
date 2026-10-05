@@ -83,8 +83,11 @@ should be chased against.
 Run the commands below from the repository root. Both supervisors launch their
 owned process on a newly created Windows desktop which is **never switched to
 the input desktop**. Profiles, copied documents and outputs belong to the run's
-artifact directory. There is no global mouse/keyboard injection or clipboard
-access. GacUI's owned-window IO checks the desktop identity before every command;
+artifact directory. There is no global mouse/keyboard injection. Clipboard content transport in
+the audited text-input suites is mandatory process-local; private desktops alone
+do not isolate WinSta0 clipboard contents. Earlier direct-dispatch gaps are
+recorded below and are not claimed as clipboard-isolated acceptance. GacUI's
+owned-window IO checks the desktop identity before every command;
 an unavailable private desktop fails the run rather than falling back to the
 user's desktop. The real-media audio sink reads decoded PCM without producing
 audible output.
@@ -2112,3 +2115,124 @@ product, XML, shared arithmetic or unit-test change is included. Earlier full
 C++ results remain the preceding production-change verification, not a new
 run for this test-only addition. Further wx layout alignment is the next scope;
 font/color component evaluation remains deferred until user consultation.
+
+## XML-owned workspace status fields (2026-10-05)
+
+The main workspace no longer keeps a permanent Rows/Active/Selected/Saved
+inspection summary. Its XML owns the four labels, spacing and allocation:
+remaining width4:3:3 and a140-DIP final allocation, with a22-DIP status row.
+The controller supplies message/command/selection values rather than constructing
+and reparenting a two-column status table. The theme retains its standard label
+appearance; ellipsis uses the existing text-element adapter because GuiLabel
+reflection has no direct Ellipse property. Standalone editor probes keep their
+legacy two-field diagnostic layout; this is a main-workspace increment.
+
+The first field is deliberately empty. wx's RefreshSelectionAnchor represents
+a separately pinned line identity, controlled by grid/selection/anchor, whereas
+Gac's AnchorRow is the Shift-range selection origin. They are not equivalent.
+No pinned-anchor state or command is introduced here, and a loaded/shift-selected
+row must not be presented as that feature. The fourth field displays only a
+multi-selection count, and stays empty for zero or one selected line.
+
+Transient activity uses the existing production UI timer host. A new activity
+starts/restarts a ten-second one-shot timer; refresh does not extend it. Expiry
+clears only transient activity, and existing timer-generation/activation lifetime
+protection rejects obsolete or destroyed-controller callbacks. Loading,
+incomplete Unicode, pending video picks and staged timing remain higher-priority
+persistent hints. Waiting pick instructions derive from the live pick target,
+not from a transient message that might expire or be cleared by editing.
+Workspace smoke hosts now explicitly install the same native timer host as the
+application instead of depending on an absent optional host.
+
+The third field retains the short caption of a command that actually passed its
+enabled/blocked/repeat guards, recorded before execution. It covers the registered
+Editor/media/menu dispatchers and existing color gestures, not ordinary typing,
+automatic stop/seek or every direct audio/video toolbar callback. Editor-menu
+forwarding does not double-record. Existing XML/button captions supply names;
+icon-only operations use the small required short-name mapping. Dynamic wx
+Undo/Redo descriptions, pinned-anchor commands, default native status tooltip
+behavior and complete media-toolbar command reporting remain outside acceptance.
+No font/color component evaluation or replacement was performed.
+
+### Independently committed prerequisite smoke corrections
+
+Two old test assumptions exposed by the broader regression run are fixed
+separately, before this status increment:
+
+- `1c0daee4b` fixes media text-routing checks after644a81a02. A time Ctrl-C is
+  consumed by its specialized handler, while ordinary text input stays native.
+  All original cases remain. A partial-selection native copy must replace a
+  sentinel with the complete time without changing rows or RowClipboard.
+  Mandatory process-local framework transport is installed before any window.
+  The preceding failed direct-dispatch run at
+  `build-gacui/artifacts/gacui-media-commands-81db7da379014f77bfe5b297a61dbaea`
+  could access the user's system clipboard and was reported; it is not an
+  isolated acceptance claim. No clipboard snapshot/restore was attempted.
+- `eee041d3b` fixes document menu checks after070e221ca. The old main-client
+  comparison classified unopened popup-local coordinates as clipping, and its
+  ten-item schema predated the sixteen-item XML Tools hierarchy. The test retains
+  the820x840 outer request and every control/action. It opens the real Tools
+  popup, checks containment/overlap in each actual native host, validates the
+  complete current menu hierarchy and closes without changing model/history/
+  caret/focus. Native-host visibility is included in minimum-layout.tsv.
+
+Both corrections were built and run against the pre-status product source,
+then the exact status source checkpoint was restored and rebuilt. Prerequisite
+artifacts: `build-gacui/artifacts/gacui-media-commands-5c67cbb303e949e4946d0ed3cbdf9903`
+and `build-gacui/artifacts/gacui-document-ops-66cd2608006442d4862e5b8149e7c835`.
+No failure was hidden by removing actions, relaxing geometry, increasing the
+window request or weakening input isolation.
+
+### Fresh integrated verification and visual review
+
+The wx executable was rebuilt from the current withdrawn-Exact source before
+paired reference capture (`build-dir/layout-current-wx-build.log`). The first
+capture used an older executable and is preliminary, not the current reference.
+Current passive wx artifacts:
+`build-gacui/artifacts/layout-current-wx/ui1-wx-reference-9ae84232f54440a89c6dc4a4f16d9a1a`.
+The main agent reviewed the current client image and real pre-swap viewport PNG;
+PrintWindow itself does not show the GL viewport. wx outer-size requests and Gac
+logical-size requests retain their different recorded semantics; this is not a
+same-DPI pixel-diff acceptance of the entire workspace.
+
+Fresh RelWithDebInfo/x64 build passed for AegisubGac and all thirteen affected
+GUI targets: media-workflow, workspace, editor, hotkey, clipboard, paste-over,
+audio, timing, media-seek, waveform, media-commands, document-ops and playback.
+Log: `build-gacui/status-integrated-final-build.log`.
+All thirteen suites passed afresh on private desktops under unchanged90-second
+individual bounds; `build-gacui/status-integrated-suite-results.json` and
+`build-gacui/status-integrated-*-e2e.log` record the actual results.
+
+Final media artifacts:
+`build-gacui/artifacts/gacui-media-workflow-d69bcbd11a994fcaa261f31040efa68c`.
+The main agent inspected five actual status captures (two/three selected lines,
+command plus transient, expired idle and expired-over-draft) and all three size
+captures1040/1280/1600. The permanent diagnostic summary is gone; selection
+counts, retained command and transient appear in their own fields. Long hints
+ellipsis within their allocation rather than expanding the window or overlapping
+adjacent fields. status-fields.tsv records actual text/geometry/DPI/model state.
+status-timers.tsv records native elapsed10106ms and10108ms, not manually expired
+callbacks. The first expiry leaves the command/history/selection unchanged; the
+second preserves a pending timing hint, and real grid navigation then unmasks an
+empty expired activity without committing the draft. The existing real
+video-color gestures retain their pixel/region assertions and command captions.
+Media run elapsed about25.3seconds. Strict output ordering remains enforced;
+an initial marker placement error is not counted as a passed supervisor run.
+
+Integrated corrected regression artifacts:
+`build-gacui/artifacts/gacui-media-commands-c9c842c869f348caa60469e23dd6dbb2` and
+`build-gacui/artifacts/gacui-document-ops-f97426b6bb804ccdb3132d3e0318917d`.
+Earlier failure/diagnostic runs remain available and are not current acceptance.
+No global mouse/keyboard or clipboard-content operation is used by these final
+input suites; native dialogs and row/text clipboard transports remain distinct.
+
+The full C++ target was built and the entire suite ran afresh on a private
+desktop under180seconds:2825 cases,2789 passed,36 conditional skips,zero failures
+or errors. Artifacts: `build-dir/status-alignment-final-desktop.json` and
+`build-dir/tests-runtime/status-alignment-final-results.xml`. No unit tests added.
+All fourteen changed CPP files received valid clang-tidy analysis in the separate
+build-tidy database; final affected-test logs and results live in
+`build-tidy/status-alignment`, with no new local modernize/performance warning.
+Modified lines were formatted, XML parsed/compiled, and supervisor syntax/diff
+checks passed. Source/zoom-derived video sizing is the next independent layout
+scope; font/color evaluation still requires user consultation first.

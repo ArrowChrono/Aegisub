@@ -1752,7 +1752,38 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
             </Cell>
             <Cell Site="row:3 column:0">
               <CustomControl ref.Name="statusMount">
-                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" PreferredMinSize="x:0 y:22"/>
+                <Table ref.Name="statusTable" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" PreferredMinSize="x:0 y:22">
+                  <att.Rows>
+                    <CellOption>composeType:Absolute absolute:22</CellOption>
+                  </att.Rows>
+                  <att.Columns>
+                    <CellOption>composeType:Percentage percentage:0.4</CellOption>
+                    <CellOption>composeType:Percentage percentage:0.3</CellOption>
+                    <CellOption>composeType:Percentage percentage:0.3</CellOption>
+                    <CellOption>composeType:Absolute absolute:140</CellOption>
+                  </att.Columns>
+                  <Cell Site="row:0 column:0" MinSizeLimitation="NoLimit">
+                    <Label ref.Name="statusAnchor">
+                      <att.BoundsComposition-set AlignmentToParent="left:4 top:2 right:4 bottom:2" MinSizeLimitation="NoLimit"/>
+                    </Label>
+                  </Cell>
+                  <Cell Site="row:0 column:1" MinSizeLimitation="NoLimit">
+                    <Label ref.Name="statusActivity">
+                      <att.BoundsComposition-set AlignmentToParent="left:4 top:2 right:4 bottom:2" MinSizeLimitation="NoLimit"/>
+                    </Label>
+                  </Cell>
+                  <Cell Site="row:0 column:2" MinSizeLimitation="NoLimit">
+                    <Label ref.Name="statusCommand">
+                      <att.BoundsComposition-set AlignmentToParent="left:4 top:2 right:4 bottom:2" MinSizeLimitation="NoLimit"/>
+                    </Label>
+                  </Cell>
+                  <Cell Site="row:0 column:3" MinSizeLimitation="NoLimit">
+                    <Label ref.Name="statusSelection">
+                      <att.BoundsComposition-set AlignmentToParent="left:4 top:2 right:4 bottom:2" MinSizeLimitation="NoLimit"/>
+                    </Label>
+                  </Cell>
+                </Table>
               </CustomControl>
             </Cell>
           </Table>

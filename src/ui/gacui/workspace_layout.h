@@ -33,6 +33,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	public:
 	WorkspaceLayout();
 	[[nodiscard]] EditorMounts GetEditorMounts() const;
+	[[nodiscard]] EditorStatusView GetStatusView() const;
 	[[nodiscard]] AudioPanelView GetAudioPanelView() const;
 	[[nodiscard]] VideoPanelView GetVideoPanelView() const;
 	[[nodiscard]] WorkspaceMenuView GetMenuView() const;

@@ -314,12 +314,32 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		row_items->GetToolstripItems().Add(item);
 		buttons.at(static_cast<std::size_t>(action)) = item;
 	}
-	status = new GuiLabel(theme::ThemeName::Label);
-	status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 54, 12, -1));
-	this->container.AddChild(status);
-	summary = new GuiLabel(theme::ThemeName::Label);
-	summary->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
-	this->container.AddChild(summary);
+	status_panel = mounts.status_panel;
+	if (status_panel.table) {
+		status = status_panel.labels[1];
+		summary = status_panel.labels[3];
+		for (auto *control : status_panel.labels) {
+			if (auto *label = dynamic_cast<vl::presentation::elements::GuiSolidLabelElement *>(control->TypedControlTemplateObject(true)->GetOwnedElement().Obj()))
+				label->SetEllipse(true);
+		}
+		auto timer_host = GetUiTimerHost();
+		if (!timer_host)
+			throw std::logic_error("Workspace status requires a UI timer host");
+		activity_timer = timer_host->CreateTimer([this, weak = activation.GetLifetime()] {
+			if (!weak.expired()) {
+				activity = {};
+				RefreshState();
+			}
+		});
+	}
+	else {
+		status = new GuiLabel(theme::ThemeName::Label);
+		status->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 54, 12, -1));
+		this->container.AddChild(status);
+		summary = new GuiLabel(theme::ThemeName::Label);
+		summary->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
+		this->container.AddChild(summary);
+	}
 	if (mounts.panel.body) {
 		editor = mounts.panel.body;
 		start_editor = mounts.panel.start;
@@ -827,7 +847,7 @@ void EditorWindow::ApplyOriginalTextEdit(EditorAction action) {
 																	: document.ApplyText(text);
 		if (!changed)
 			return;
-		activity = L"Dialogue text updated from its original.";
+		SetActivity(L"Dialogue text updated from its original.");
 		RefreshRows(false);
 		FocusBody();
 	});
@@ -910,7 +930,7 @@ void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
 		return;
 	RunAction([this, edit] {
 		if (document.ApplyMetadata(edit, true)) {
-			activity = L"Dialogue metadata updated.";
+			SetActivity(L"Dialogue metadata updated.");
 			RefreshRows(false);
 			RefreshState();
 		}
@@ -945,7 +965,7 @@ void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
 		// after a button command runs.
 		ReloadBodyText();
 		FocusBody();
-		activity = L"Style override updated.";
+		SetActivity(L"Style override updated.");
 		RefreshRows(false);
 		RefreshState();
 	});
@@ -970,7 +990,7 @@ void EditorWindow::PickColor(ColorSlot slot) {
 																		  return;
 																	  ReloadBodyText();
 																	  FocusBody();
-																	  activity = L"Dialogue colour updated.";
+																	  SetActivity(L"Dialogue colour updated.");
 																	  RefreshRows(false);
 																	  RefreshState();
 																  });
@@ -993,7 +1013,7 @@ void EditorWindow::PickFont() {
 					return;
 				ReloadBodyText();
 				FocusBody();
-				activity = L"Dialogue font updated.";
+				SetActivity(L"Dialogue font updated.");
 				RefreshRows(false);
 				RefreshState();
 			});
@@ -1008,13 +1028,6 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	if (mounts.status) {
 		grid_table->SetRowOption(grid_row, GuiCellOption::PercentageOption(1));
 		MoveEditorControl(grid, AddEditorCell(grid_table, grid_row, 0));
-		auto *status_table = MakeEditorTable(mounts.status->GetContainerComposition(), 1, 2);
-		status_table->SetColumnOption(1, GuiCellOption::MinSizeOption());
-		status->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		if (auto *label = dynamic_cast<vl::presentation::elements::GuiSolidLabelElement *>(status->TypedControlTemplateObject(true)->GetOwnedElement().Obj()))
-			label->SetEllipse(true);
-		MoveEditorControl(status, AddEditorCell(status_table, 0, 0));
-		MoveEditorControl(summary, AddEditorCell(status_table, 0, 1));
 	}
 	else {
 		grid_table->SetRowOption(grid_row + 1, GuiCellOption::PercentageOption(1));
@@ -1074,12 +1087,43 @@ EditorWindow::~EditorWindow() {
 		detach();
 }
 
+void EditorWindow::SetActivity(vl::WString text) {
+	activity = std::move(text);
+	if (activity_timer) {
+		if (activity.Length())
+			activity_timer->StartOnce(10000);
+		else
+			activity_timer->Stop();
+	}
+}
+
+void EditorWindow::SetLastCommand(vl::WString const& caption) {
+	if (!status_panel.table)
+		return;
+	std::wstring text;
+	for (vl::vint i = 0; i < caption.Length() && caption[i] != L'\t'; ++i) {
+		if (caption[i] == L'&') {
+			if (i + 1 < caption.Length() && caption[i + 1] == L'&')
+				++i;
+			else
+				continue;
+		}
+		text += caption[i];
+	}
+	status_panel.labels[2]->SetText(vl::WString(text.c_str()));
+}
+
+void EditorWindow::SetCommandDisplayName(std::string const& name, vl::WString const& caption) {
+	if (auto found = commands.find(name); found != commands.end())
+		found->second.display_name = caption;
+}
+
 void EditorWindow::RunAction(std::function<void()> const& action) {
 	try {
 		action();
 	}
 	catch (...) {
-		activity = L"Operation failed; unsaved text and timing are retained.";
+		SetActivity(L"Operation failed; unsaved text and timing are retained.");
 		RefreshState();
 		report_error(std::current_exception());
 	}
@@ -1192,14 +1236,23 @@ void EditorWindow::RefreshState() {
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
 	else if (incomplete_body)
 		status->SetText(L"Waiting for complete Unicode text; the subtitle document has not changed.");
+	else if (color_pick_target)
+		status->SetText(vl::WString(ColorPickModeName(color_pick_target->slot)) + L": click the video to sample, hover to magnify; Escape or right-click cancels.");
 	else if (timing_draft)
 		status->SetText(L"Timing is staged. Press Enter in a time field or use the Timing menu to commit.");
 	else
 		status->SetText(activity);
-	auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
-														   : loaded                              ? L" | Saved"
-																								 : L" | No document";
-	summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + save_state + (timing_draft ? L" + timing draft" : L""));
+	if (status_panel.table) {
+		status_panel.labels[0]->SetText({});
+		auto const selected = static_cast<vl::vint>(document.SelectedRows().size());
+		summary->SetText(selected > 1 ? vl::itow(selected) + L" lines selected" : vl::WString());
+	}
+	else {
+		auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
+															   : loaded                              ? L" | Saved"
+																									 : L" | No document";
+		summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + save_state + (timing_draft ? L" + timing draft" : L""));
+	}
 	if (timing_state_changed)
 		timing_state_changed();
 }
@@ -1469,7 +1522,7 @@ void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
 	timing_draft = line && (start_editor->GetText() != FormatTimingValue(line->Start.GetMillisecond(), false) ||
 							end_editor->GetText() != FormatTimingValue(line->End.GetMillisecond(), true));
 	timing_draft = timing_draft || !audio_timing_drafts.empty();
-	activity = {};
+	SetActivity({});
 	RefreshState();
 }
 
@@ -1501,7 +1554,7 @@ void EditorWindow::UpdateBody() {
 		grid->RefreshRows(false);
 	}
 	before_selection = selection;
-	activity = {};
+	SetActivity({});
 	RefreshState();
 }
 
@@ -1630,7 +1683,7 @@ bool EditorWindow::CommitDuration() {
 						 .end_ms = EndForDisplayedDuration(range.first, range.second, displayed_duration)});
 	}
 	if (document.ApplyTiming(edits, false)) {
-		activity = L"Dialogue duration updated.";
+		SetActivity(L"Dialogue duration updated.");
 		RefreshRows(false);
 		return true;
 	}
@@ -1853,7 +1906,7 @@ bool EditorWindow::SaveDocument(bool save_as) {
 		ApplyDraft();
 		document.Save();
 	}
-	activity = L"Saved as ASS (UTF-8).";
+	SetActivity(L"Saved as ASS (UTF-8).");
 	// Saving re-derives the mode from the written file, but only while the user has
 	// not chosen one: an explicit pick survives a save.
 	SyncTimeDisplayModeFromFile(false);
@@ -1881,7 +1934,7 @@ bool EditorWindow::New() {
 	if (loader.IsLoading() || !ConfirmDiscardChanges())
 		return false;
 	document.New();
-	activity = L"New subtitle document. Save to choose an ASS filename.";
+	SetActivity(L"New subtitle document. Save to choose an ASS filename.");
 	initial_line_id = 0;
 	grid->RefreshDocument();
 	SyncTimeDisplayModeFromFile(true);
@@ -1892,7 +1945,7 @@ bool EditorWindow::New() {
 bool EditorWindow::InsertLine(bool before) {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.InsertLine(before))
 		return false;
-	activity = before ? L"Inserted a line before the active line." : L"Inserted a line after the active line.";
+	SetActivity(before ? L"Inserted a line before the active line." : L"Inserted a line after the active line.");
 	RefreshRows(true);
 	return true;
 }
@@ -1900,7 +1953,7 @@ bool EditorWindow::InsertLine(bool before) {
 bool EditorWindow::DeleteSelectedLines() {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.DeleteSelectedLines())
 		return false;
-	activity = L"Deleted selected lines. Undo restores the lines and selection.";
+	SetActivity(L"Deleted selected lines. Undo restores the lines and selection.");
 	RefreshRows(true);
 	return true;
 }
@@ -1908,7 +1961,7 @@ bool EditorWindow::DeleteSelectedLines() {
 bool EditorWindow::DuplicateSelectedLines() {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.DuplicateSelectedLines())
 		return false;
-	activity = L"Duplicated selected lines. Undo restores the previous selection.";
+	SetActivity(L"Duplicated selected lines. Undo restores the previous selection.");
 	RefreshRows(true);
 	return true;
 }
@@ -1918,7 +1971,7 @@ bool EditorWindow::CopyLines() {
 		return false;
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	clipboard->Write(document.CopySelectedLines(frame && frame->timecodes ? *frame->timecodes : agi::vfr::Framerate{}));
-	activity = L"Copied selected rows, including exact millisecond timing.";
+	SetActivity(L"Copied selected rows, including exact millisecond timing.");
 	RefreshState();
 	return true;
 }
@@ -1935,7 +1988,7 @@ bool EditorWindow::CutLines() {
 		throw agi::InvalidInputException("Subtitle state changed while copying; no rows were cut");
 	if (!document.DeleteSelectedLines())
 		return false;
-	activity = L"Cut selected lines after copying successfully. Undo restores them.";
+	SetActivity(L"Cut selected lines after copying successfully. Undo restores them.");
 	RefreshRows(true);
 	return true;
 }
@@ -1949,7 +2002,7 @@ bool EditorWindow::PasteLines() {
 		throw agi::InvalidInputException("Subtitle state changed while reading the clipboard; no rows were pasted");
 	if (!document.PasteLines(data))
 		return false;
-	activity = L"Pasted rows before the active line. Undo restores the previous selection.";
+	SetActivity(L"Pasted rows before the active line. Undo restores the previous selection.");
 	RefreshRows(true);
 	return true;
 }
@@ -1989,8 +2042,8 @@ bool EditorWindow::PasteOverLines() {
 																	  throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
 																  bool const changed = document.PasteOverLines(data, *fields);
 																  OPT_SET("Tool/Paste Lines Over/Fields")->SetListBool(*fields);
-																  activity = changed ? L"Pasted selected fields over existing rows. Undo restores the previous values."
-																					 : L"Paste Over did not change any selected fields.";
+																  SetActivity(changed ? L"Pasted selected fields over existing rows. Undo restores the previous values."
+																					  : L"Paste Over did not change any selected fields.");
 																  if (changed)
 																	  RefreshRows(false);
 																  else
@@ -2004,7 +2057,7 @@ bool EditorWindow::PasteOverLines() {
 bool EditorWindow::MoveSelectedLines(bool up) {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.MoveSelectedLines(up))
 		return false;
-	activity = up ? L"Moved selected lines up." : L"Moved selected lines down.";
+	SetActivity(up ? L"Moved selected lines up." : L"Moved selected lines down.");
 	RefreshRows(true);
 	return true;
 }
@@ -2012,7 +2065,7 @@ bool EditorWindow::MoveSelectedLines(bool up) {
 bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.SortLines(key, selected_only))
 		return false;
-	activity = selected_only ? L"Sorted each selected block; unselected lines stay in place." : L"Sorted all lines.";
+	SetActivity(selected_only ? L"Sorted each selected block; unselected lines stay in place." : L"Sorted all lines.");
 	RefreshRows(true);
 	return true;
 }
@@ -2028,11 +2081,11 @@ bool EditorWindow::CheckFonts() {
 		runner->Run([snapshot = std::move(snapshot)](agi::ProgressSink *sink) { RunFontCheck(*snapshot, *sink); });
 	}
 	catch (agi::UserCancelException const&) {
-		activity = L"Font check cancelled; subtitles are unchanged.";
+		SetActivity(L"Font check cancelled; subtitles are unchanged.");
 		RefreshState();
 		return false;
 	}
-	activity = L"Font check finished; subtitles are unchanged. No fonts were copied.";
+	SetActivity(L"Font check finished; subtitles are unchanged. No fonts were copied.");
 	RefreshState();
 	return true;
 }
@@ -2053,14 +2106,14 @@ void EditorWindow::Open() {
 		RunAction([&] {
 			cancel_requested = false;
 			if (result.cancelled)
-				activity = L"Load cancelled; previous document and draft retained.";
+				SetActivity(L"Load cancelled; previous document and draft retained.");
 			else if (result.error) {
-				activity = L"Load failed; previous document and draft retained.";
+				SetActivity(L"Load failed; previous document and draft retained.");
 				report_error(result.error);
 			}
 			else {
 				document.Adopt(std::move(*result.document));
-				activity = L"Loaded. Body edits are written to the document immediately.";
+				SetActivity(L"Loaded. Body edits are written to the document immediately.");
 				// Line ids are per file, so a replaced document must not inherit the
 				// original text captured for the one it replaced.
 				initial_line_id = 0;
@@ -2097,7 +2150,24 @@ bool EditorWindow::RequestClose() {
 }
 
 void EditorWindow::RegisterCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
-	commands.emplace(std::move(name), CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only});
+	auto caption = button->GetText();
+	static const std::map<std::string_view, wchar_t const *, std::less<>> icon_names{
+		{"edit/style/bold", L"Toggle Bold"},
+		{"edit/style/italic", L"Toggle Italics"},
+		{"edit/style/underline", L"Toggle Underline"},
+		{"edit/style/strikeout", L"Toggle Strikeout"},
+		{"edit/font", L"Font Face"},
+		{"edit/color/primary", L"Primary Color"},
+		{"edit/color/secondary", L"Secondary Color"},
+		{"edit/color/outline", L"Outline Color"},
+		{"edit/color/shadow", L"Shadow Color"},
+		{"grid/line/next/create", L"Next Line"},
+	};
+	if (!caption.Length()) {
+		if (auto found = icon_names.find(name); found != icon_names.end())
+			caption = found->second;
+	}
+	commands.emplace(std::move(name), CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only, .display_name = caption});
 }
 
 void EditorWindow::BindCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
@@ -2115,6 +2185,7 @@ void EditorWindow::BindColorButton(std::string open_command, char const *pick_co
 	// button, so neither command may bind the click itself: the gesture owns it.
 	RegisterCommand(std::move(open_command), button, [this, slot] { PickColor(slot); });
 	RegisterCommand(pick_command, button, [this, slot] { ArmVideoColorPick(slot); });
+	SetCommandDisplayName(pick_command, ColorPickModeName(slot));
 	auto *receiver = button->GetBoundsComposition()->GetEventReceiver();
 	// A press the framework did not pair only retires the swallow debt a rerouted
 	// press left, which would otherwise eat the next ordinary click.
@@ -2122,14 +2193,14 @@ void EditorWindow::BindColorButton(std::string open_command, char const *pick_co
 		if (args.button == NativeMouseButton::Left)
 			color_click.OnPlainPress();
 	});
-	Listen(receiver->mouseDoubleClick, [this, pick_command, slot](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+	Listen(receiver->mouseDoubleClick, [this, pick_command](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		if (args.button != NativeMouseButton::Left || color_click.OnDoublePress(pick_command) != subtitle_edit_box_color_click::Action::RunPick)
 			return;
 		// The rerouted press stops here. Letting it reach the button would push it
 		// again and pull the keyboard back from the video pane, which is what answers
 		// the pick's Escape.
 		args.handled = true;
-		RunAction([this, slot] { ArmVideoColorPick(slot); });
+		ExecuteCommand(pick_command);
 	});
 	Listen(button->Clicked, [this, pick_command, slot](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (color_click.OnButtonClick(pick_command) != subtitle_edit_box_color_click::Action::DeferOpen)
@@ -2151,8 +2222,8 @@ void EditorWindow::ConfirmPendingColorClick() {
 	auto const slot = deferred_color_open;
 	deferred_color_open = {};
 	if (slot) {
-		auto const deferred = *slot;
-		RunAction([this, deferred] { PickColor(deferred); });
+		static constexpr std::array open_commands{"edit/color/primary", "edit/color/secondary", "edit/color/outline", "edit/color/shadow"};
+		ExecuteCommand(open_commands.at(static_cast<std::size_t>(*slot)));
 	}
 }
 
@@ -2161,11 +2232,12 @@ void EditorWindow::ArmVideoColorPick(ColorSlot slot) {
 	// the dialog needs. Whether a frame can be read at all is the pane's decision, and
 	// the double click that cannot pick is told so rather than left silent.
 	if (!video_pick || loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty()) {
-		activity = L"Video color picking needs a loaded video and an active subtitle line.";
+		SetActivity(L"Video color picking needs a loaded video and an active subtitle line.");
 		RefreshState();
 		return;
 	}
 	color_pick_target = ColorPickTarget{
+		.slot = slot,
 		.revision = document.Revision(),
 		.active_row = document.ActiveRow(),
 		.selected_rows = document.SelectedRows(),
@@ -2177,11 +2249,11 @@ void EditorWindow::ArmVideoColorPick(ColorSlot slot) {
 				RunAction([this, slot, result] { FinishVideoColorPick(slot, result); });
 		})) {
 		color_pick_target = {};
-		activity = L"Video color picking needs a loaded video and an active subtitle line.";
+		SetActivity(L"Video color picking needs a loaded video and an active subtitle line.");
 		RefreshState();
 		return;
 	}
-	activity = vl::WString(ColorPickModeName(slot)) + L": click the video to sample, hover to magnify; Escape or right-click cancels.";
+	SetActivity({});
 	RefreshState();
 }
 
@@ -2193,7 +2265,7 @@ void EditorWindow::FinishVideoColorPick(ColorSlot slot, VideoColorPickResult con
 	if (!target)
 		return;
 	if (!result.sample) {
-		activity = result.message.empty() ? vl::WString() : ToGac(result.message);
+		SetActivity(result.message.empty() ? vl::WString() : ToGac(result.message));
 		// A cancelled pick took the keyboard from the body; hand it back. A failed
 		// sample leaves the focus where the pane put it and only says why.
 		FocusBody();
@@ -2207,13 +2279,13 @@ void EditorWindow::FinishVideoColorPick(ColorSlot slot, VideoColorPickResult con
 					   selection.selection_start != target->selection.selection_start ||
 					   selection.selection_end != target->selection.selection_end;
 	if (moved || !document.ApplyColorOverride(slot, result.sample->color)) {
-		activity = L"Video color pick cancelled: subtitles or video changed meanwhile.";
+		SetActivity(L"Video color pick cancelled: subtitles or video changed meanwhile.");
 		RefreshState();
 		return;
 	}
 	ReloadBodyText();
 	FocusBody();
-	activity = DescribeColorPick(*result.sample);
+	SetActivity(DescribeColorPick(*result.sample));
 	RefreshRows(false);
 	RefreshState();
 }
@@ -2248,8 +2320,10 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 	auto found = commands.find(name);
 	if (found == commands.end())
 		return workspace_command && workspace_command(name, false);
-	if (!CommandsBlocked() && found->second.button->GetEnabled() && (!found->second.enabled || found->second.enabled()))
+	if (!CommandsBlocked() && found->second.button->GetEnabled() && (!found->second.enabled || found->second.enabled())) {
+		SetLastCommand(found->second.display_name);
 		RunAction(found->second.execute);
+	}
 	// Snap commits bypass RefreshState; re-publish the menu/toolbar state after
 	// any handled command, not only ones which end in a full refresh.
 	NotifyCommandChanged();

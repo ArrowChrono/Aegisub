@@ -13,6 +13,7 @@
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/row_clipboard.h"
+#include "ui/gacui/runtime_host.h"
 #include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -325,8 +326,16 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 };
 class Clipboard final : public RowClipboard {
 	public:
+	bool allow_write = false;
+	int writes = 0;
+	aegisub::subtitle_clipboard::Data data;
 	aegisub::subtitle_clipboard::Data Read() override { throw std::runtime_error("Workflow unexpectedly read clipboard"); }
-	void Write(aegisub::subtitle_clipboard::Data const&) override { throw std::runtime_error("Workflow unexpectedly wrote clipboard"); }
+	void Write(aegisub::subtitle_clipboard::Data const& value) override {
+		if (!allow_write)
+			throw std::runtime_error("Workflow unexpectedly wrote clipboard");
+		data = value;
+		++writes;
+	}
 };
 class PreviousManager final : public GuiShortcutKeyManager {
 	public:
@@ -366,6 +375,7 @@ class WorkflowSmoke {
 	SubtitleDocument document;
 	SubtitleLoader loader;
 	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
+	std::shared_ptr<Clipboard> row_clipboard = std::make_shared<Clipboard>();
 	std::shared_ptr<PcmControl> pcm = std::make_shared<PcmControl>();
 	std::shared_ptr<OpenGates> gates = std::make_shared<OpenGates>();
 	Clock::time_point now = Clock::now();
@@ -503,6 +513,8 @@ class WorkflowSmoke {
 	void TimeInput();
 	void TimeClipboard();
 	void UiAlignment();
+	void StatusEvidence(WorkspaceLayout& layout, std::string const& name);
+	void StatusWorkflow(WorkspaceLayout& layout);
 	void ColorPick();
 	void Shutdown();
 
@@ -533,7 +545,7 @@ void WorkflowSmoke::MakeHost() {
 			control->Prepared(true, runner); return provider; }, [control = pcm](agi::AudioProvider *source) { return std::make_unique<PcmSink>(source, control); }, [control = gates](auto const& request, agi::BackgroundRunner *runner, auto choices) {
             ++control->attempted_video;
             auto provider = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
-            control->Prepared(false, runner); return provider; }, [this] { return now; }, std::make_shared<ManualTimers>(), std::make_shared<Clipboard>());
+            control->Prepared(false, runner); return provider; }, [this] { return now; }, std::make_shared<ManualTimers>(), row_clipboard);
 	workspace->SetDisplayMode(true, true);
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();
@@ -1603,6 +1615,7 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	Require(layout != nullptr, "UI-1 cannot inspect the actual compiled workspace layout");
 	std::ofstream geometry("ui1-layout.tsv");
 	geometry << "capture\tdpi\tregion\tx1\ty1\tx2\ty2\n";
+	std::ofstream("status-fields.tsv") << "capture\tdpi\tfield\ttext\tfield_x1\tfield_y1\tfield_x2\tfield_y2\tlabel_x1\tlabel_y1\tlabel_x2\tlabel_y2\tminimum_w\tminimum_h\trows\tactive\trange_anchor\tselected\trevision\tundo\tredo\tmodified\tdraft\txml_path\n";
 	std::ofstream grid_probe("ui1-grid.tsv");
 	grid_probe << "capture\tphase\tclient_h\tgrid_h\tcontainer_h\tview_h\tvisible\trealized\tfirst\tlast\tfirst_y\tlast_y\tscroll_page\tscroll_total\n";
 	auto observe_grid = [&](std::string const& name, char const *phase) {
@@ -1628,6 +1641,7 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 		auto dpi = GetDpiForWindow(native);
 		CheckProvider(false, "LsmasNative", "replacement.mkv");
 		smoke::CaptureWindow(*window, name + ".bmp");
+		StatusEvidence(*layout, name);
 		auto const audio_panel = layout->GetAudioPanelView();
 		Require(audio_panel.activity->GetText() == L"" && !audio_panel.activity->GetVisible(),
 				"The settled XML audio pane retained its permanent gesture instructions");
@@ -1758,8 +1772,150 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	io->Run(L"!KeyPress:Tab");
 	Require(window->GetGraphicsHost()->GetFocusedComposition() != Editor().GetTextEditor()->GetFocusableComposition() && Editor().GetTextEditor()->GetText() == body && State().rows == edited && !document.IsModified(), "UI-1 body Tab was trapped or inserted subtitle content instead of navigating");
 	Require(static_cast<bool>(geometry) && static_cast<bool>(state) && errors.empty(), "UI-1 artifacts failed or the workspace reported errors");
+	StatusWorkflow(*layout);
 	window->SetClientSize(Size(1400, 1040));
 	Pass("RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize");
+}
+void WorkflowSmoke::StatusEvidence(WorkspaceLayout& layout, std::string const& name) {
+	window->ForceCalculateSizeImmediately();
+	auto const view = layout.GetStatusView();
+	Require(view.table && Editor().GetStatusLabel() == view.labels[1] && Editor().GetSummaryLabel() == view.labels[3],
+			"Status fields are not the compiled workspace XML labels");
+	auto const table = view.table->GetGlobalBounds();
+	auto const mount = layout.GetStatusMount()->GetContainerComposition()->GetGlobalBounds();
+	Require(table.Width() > 0 && table.Height() > 0 && table.x1 >= mount.x1 && table.x2 <= mount.x2 && table.y1 >= mount.y1 && table.y2 <= mount.y2,
+			"Status fieldset escaped its XML mount after layout");
+	std::ofstream trace("status-fields.tsv", std::ios::app);
+	auto const native = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+	for (std::size_t index = 0; index < view.labels.size(); ++index) {
+		auto *label = view.labels[index];
+		auto *cell = view.table->GetSitedCell(0, static_cast<vl::vint>(index));
+		Require(label && cell, "A compiled XML status field is missing");
+		auto const field = cell->GetGlobalBounds();
+		auto const bounds = label->GetBoundsComposition()->GetGlobalBounds();
+		auto const minimum = label->GetBoundsComposition()->GetCachedMinSize();
+		auto const text = vl::wtou8(label->GetText());
+		trace << name << '	' << GetDpiForWindow(native) << '	' << index << '	' << reinterpret_cast<char const *>(text.Buffer()) << '	'
+			  << field.x1 << '	' << field.y1 << '	' << field.x2 << '	' << field.y2 << '	'
+			  << bounds.x1 << '	' << bounds.y1 << '	' << bounds.x2 << '	' << bounds.y2 << '	' << minimum.x << '	' << minimum.y << '	'
+			  << document.RowCount() << '	' << document.ActiveRow() << '	' << document.AnchorRow() << '	' << document.SelectedRows().size() << '	'
+			  << document.Revision() << '	' << document.CanUndo() << '	' << document.CanRedo() << '	' << document.IsModified() << '	' << Editor().HasDraft()
+			  << "	workspace.xml/statusTable/" << index << '\n';
+		trace.flush();
+		Require(label->GetBoundsComposition()->GetEventuallyVisible() && field.Width() > 0 && field.Height() > 0 &&
+					field.x1 >= table.x1 && field.x2 <= table.x2 && field.y1 >= table.y1 && field.y2 <= table.y2 &&
+					bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= field.x1 && bounds.x2 <= field.x2 && bounds.y1 >= field.y1 && bounds.y2 <= field.y2,
+				"A status field or label was clipped outside its XML fieldset: " + name + " field=" + std::to_string(index));
+		if (index > 0)
+			Require(view.table->GetSitedCell(0, static_cast<vl::vint>(index - 1))->GetGlobalBounds().x2 <= field.x1,
+					"Status fields overlap after workspace resize");
+	}
+	Require(static_cast<bool>(trace), "Cannot write actual status text and geometry evidence");
+}
+void WorkflowSmoke::StatusWorkflow(WorkspaceLayout& layout) {
+	auto const view = layout.GetStatusView();
+	auto capture = [&](std::string const& name) {
+		StatusEvidence(layout, name);
+		smoke::CaptureWindow(*window, name + ".bmp");
+	};
+	auto check_selection = [&](std::size_t count) {
+		auto const expected = count > 1 ? vl::itow(static_cast<vl::vint>(count)) + L" lines selected" : vl::WString();
+		Require(document.SelectedRows().size() == count && view.labels[3]->GetText() == expected,
+				"Status selection count does not match native grid selection");
+		Require(view.labels[0]->GetText() == L"", "Unimplemented pinned-anchor status displayed the grid range-selection anchor");
+	};
+	std::ofstream timers("status-timers.tsv");
+	timers << "scenario\telapsed_ms\tdeadline_ms\tactivity\n";
+	auto wait_timer = [&](char const *scenario) {
+		auto const start = Clock::now();
+		auto const deadline = start + std::chrono::milliseconds(10100);
+		while (Clock::now() < deadline) {
+			smoke::FlushOwnedWindowTasks(*window);
+			queue.Flush();
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		smoke::FlushOwnedWindowTasks(*window);
+		auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+		timers << scenario << '\t' << elapsed << "\t10100\t" << StatusText() << '\n'
+			   << std::flush;
+		Require(elapsed >= 10100 && elapsed < 12000 && static_cast<bool>(timers), "Status timer pumping exceeded its finite bound or failed to write evidence");
+	};
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Home");
+	check_selection(1);
+	auto const initial = State();
+	auto const range_anchor = document.AnchorRow();
+	io->Run(L"!KeyPress:Shift+Down");
+	check_selection(2);
+	Require(document.AnchorRow() == range_anchor && document.ActiveRow() == 1, "Native two-line selection moved its range anchor");
+	capture("status-select-two");
+	io->Run(L"!KeyPress:Shift+Down");
+	check_selection(3);
+	Require(document.AnchorRow() == range_anchor && document.ActiveRow() == 2 && State().rows == initial.rows && document.CanUndo() == initial.undo && document.CanRedo() == initial.redo,
+			"Native three-line selection changed the range anchor, content or history");
+	capture("status-select-three");
+	io->Run(L"!KeyPress:Home");
+	check_selection(1);
+	Focus(Editor().GetTextEditor());
+	auto const previous_command = view.labels[2]->GetText();
+	io->Run(L"!KeyPress:End");
+	io->Run(L"!Type: status probe");
+	Require(view.labels[2]->GetText() == previous_command && document.CanUndo() && document.ActiveText() != initial.rows[0].text,
+			"Typing was recorded as a registered command or did not edit shared history");
+	io->Run(L"!KeyPress:Ctrl+Z");
+	Require(view.labels[2]->GetText() == L"Undo" && State().rows == initial.rows, "Registered Undo did not publish its command caption or restore the body");
+	io->Run(L"!KeyPress:Ctrl+Shift+Z");
+	Require(view.labels[2]->GetText() == L"Redo" && !document.CanRedo(), "Registered Redo did not update its recent-command field");
+	auto const redone = State();
+	io->Run(L"!KeyPress:Ctrl+Shift+Z");
+	Require(State() == redone && view.labels[2]->GetText() == L"Redo", "A disabled registered Redo changed the model or recent-command field");
+	io->Run(L"!KeyPress:Ctrl+Z");
+	Require(State().rows == initial.rows && !document.IsModified(), "Status command probe failed to restore the saved checkpoint");
+	StatusEvidence(layout, "status-command-undo");
+	io->Run(L"!KeyPress:Ctrl+S");
+	Require(StatusText() == "Saved as ASS (UTF-8).", "Native Save did not publish its transient activity");
+	capture("status-command-transient");
+	auto const saved_command = view.labels[2]->GetText();
+	auto const saved_state = State();
+	auto const saved_anchor = view.labels[0]->GetText();
+	auto const saved_selection = view.labels[3]->GetText();
+	wait_timer("transient-to-idle");
+	Require(StatusText().empty() && view.labels[2]->GetText() == saved_command && view.labels[0]->GetText() == saved_anchor && view.labels[3]->GetText() == saved_selection && State() == saved_state,
+			"Expired transient activity did not clear independently of command, anchor, selection and shared history: " + StatusText());
+	capture("status-expired-idle");
+	Focus(Editor().GetStartEditor());
+	io->Run(L"!KeyPress:Ctrl+A");
+	io->Run(L"!Type:0:00:00.08");
+	Require(Editor().HasDraft() && State().rows == saved_state.rows, "Status draft scenario committed timing instead of staging it");
+	auto const before_copy = State();
+	auto const error_count = errors.size();
+	Require(row_clipboard->writes == 0 && !row_clipboard->allow_write, "Status copy started outside its isolated row-clipboard write scope");
+	{
+		row_clipboard->allow_write = true;
+		auto restore_clipboard_guard = agi::make_scope_exit([&] { row_clipboard->allow_write = false; });
+		Click(Editor().GetButton(EditorAction::CopyLines));
+	}
+	Require(row_clipboard->writes == 1 && !row_clipboard->allow_write && errors.size() == error_count && State() == before_copy &&
+				!row_clipboard->data.text.empty() && aegisub::subtitle_clipboard::CountPasteLines(row_clipboard->data) == 1,
+			"Native row copy failed its scoped clipboard write or changed document, draft, caret or history");
+	AssDialogue copied(row_clipboard->data.exact);
+	Require(copied.Text.get() == document.ActiveText() && copied.Start.GetMillisecond() == before_copy.rows[0].first && copied.End.GetMillisecond() == before_copy.rows[0].last,
+			"Native row copy wrote the wrong dialogue or staged rather than committed timing");
+	auto const draft_command = view.labels[2]->GetText();
+	Require(draft_command == L"Copy Lines" && draft_command != saved_command, "Native registered copy did not publish its XML command caption while timing remained staged");
+	auto const draft_state = State();
+	auto const draft_activity = StatusText();
+	Require(draft_activity == "Timing is staged. Press Enter in a time field or use the Timing menu to commit.", "Timing draft did not show its persistent status");
+	StatusEvidence(layout, "status-draft-pending-transient");
+	wait_timer("transient-over-persistent-draft");
+	Require(StatusText() == draft_activity && State() == draft_state && view.labels[2]->GetText() == draft_command && view.labels[0]->GetText() == saved_anchor && view.labels[3]->GetText() == saved_selection,
+			"Persistent timing-draft status disappeared after the transient lifetime");
+	capture("status-draft-expired");
+	Focus(Editor().GetGrid());
+	io->Run(L"!KeyPress:Down");
+	Require(document.ActiveRow() == 1 && !Editor().HasDraft() && State().rows == initial.rows && !document.IsModified() && StatusText().empty(),
+			"Native row navigation did not retire the uncommitted timing draft and reveal idle status without changing dialogue");
+	Pass("RealWorkflowStatusFieldsTrackNativeSelectionCommandsAndTimedActivity");
 }
 void WorkflowSmoke::ColorPick() {
 	// Row 0 starts at 0 ms, so navigating there is also the seek whose frame the pick
@@ -1808,10 +1964,16 @@ void WorkflowSmoke::ColorPick() {
 			Require(std::abs(byte(2 - channel) - static_cast<int>(nominal[channel])) <= 2,
 					"The sampled colour differs from the real frame at channel " + std::to_string(channel) + ": " + value);
 	};
-	auto sample = [&](EditorAction action, std::string const& tag, double fraction_x, double fraction_y, char const *armed_artifact) {
+	WorkspaceLayout *color_layout = nullptr;
+	for (vl::vint index = 0; index < window->GetChildrenCount(); ++index)
+		if (auto *candidate = dynamic_cast<WorkspaceLayout *>(window->GetChild(index)))
+			color_layout = candidate;
+	Require(color_layout, "Cannot inspect recent color gestures in the compiled XML status bar");
+	auto sample = [&](EditorAction action, std::string const& tag, double fraction_x, double fraction_y, char const *armed_artifact, wchar_t const *command_caption) {
 		auto const before = document.ActiveText();
 		DoubleClick(Editor().GetButton(action));
 		Require(Video().IsColorPickArmed(), "A double-clicked colour button did not arm a video pick");
+		Require(color_layout->GetStatusView().labels[2]->GetText() == command_caption, "A native color double-click did not publish its registered video-pick command");
 		Require(window->GetGraphicsHost()->GetFocusedComposition() == display, "Arming a video pick left the keyboard with the edit box");
 		Require(StatusText().find("click the video to sample") != std::string::npos, "An armed video pick did not say how to use it");
 		Require(document.ActiveText() == before, "Arming a pick wrote a colour before a pixel was read");
@@ -1842,13 +2004,15 @@ void WorkflowSmoke::ColorPick() {
 				"The magnifier predicted a different color than the pick wrote: " + badge);
 		Require(StatusText().find("video color pick: region") != std::string::npos, "The finished pick reported no region: " + StatusText());
 		require_pixel(StatusText(), fraction_x, fraction_y);
+		Require(color_layout->GetStatusView().labels[2]->GetText() == command_caption, "Finishing a video pick replaced the recent command with its activity report");
+		StatusEvidence(*color_layout, "status-color-" + std::to_string(static_cast<int>(action)));
 		// The colour write re-renders the overlay, which the next arm must not race.
 		WaitFrame(0);
 	};
-	sample(EditorAction::ColorPrimary, "\\c", .5, .5, "color-pick-armed.bmp");
-	sample(EditorAction::ColorSecondary, "\\2c", .5, .75, nullptr);
-	sample(EditorAction::ColorOutline, "\\3c", .25, .5, nullptr);
-	sample(EditorAction::ColorShadow, "\\4c", .75, .5, nullptr);
+	sample(EditorAction::ColorPrimary, "\\c", .5, .5, "color-pick-armed.bmp", L"Primary Color from Video");
+	sample(EditorAction::ColorSecondary, "\\2c", .5, .75, nullptr, L"Secondary Color from Video");
+	sample(EditorAction::ColorOutline, "\\3c", .25, .5, nullptr, L"Outline Color from Video");
+	sample(EditorAction::ColorShadow, "\\4c", .75, .5, nullptr, L"Shadow Color from Video");
 	// The magnifier follows the pointer, keeps a parked pointer on the frame the
 	// video stepped to, and goes away when either the pointer or the pick does.
 	DoubleClick(Editor().GetButton(EditorAction::ColorPrimary));
@@ -1990,6 +2154,7 @@ void WorkflowSmoke::Run() {
 	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
 	options.path_overrides.allow_portable_config = false;
 	options.main_queue_hooks = queue.Hooks();
+	options.ui_timer_host = CreateUiTimerHost([this](std::exception_ptr const& error) { errors.push_back(Describe(error)); });
 	options.initialize_commands = false;
 	options.initialize_ui_locale = false;
 	options.register_automation_script_factory = false;

@@ -131,6 +131,7 @@ class WorkspaceMediaCommands::Impl final {
 		audio_menu = menu_view.top_level.at("Audio");
 		view_menu = menu_view.top_level.at("View");
 		for (auto const& [name, item] : menu_view.editor_items) {
+			editor.SetCommandDisplayName(name, item->GetText());
 			BindItem(item, name, [this, name] { this->editor.ExecuteCommand(name); }, [this, name] { return this->editor.QueryCommand(name).enabled; });
 		}
 
@@ -251,6 +252,8 @@ class WorkspaceMediaCommands::Impl final {
 		auto const& command = found->second;
 		if (editor.CommandsBlocked() || (repeat && !command.repeat) || !command.enabled())
 			return true;
+		if (!editor.QueryCommand(name).exists)
+			editor.SetLastCommand(command.item->GetText());
 		auto action = command.execute;
 		auto on_error = report_error;
 		try {

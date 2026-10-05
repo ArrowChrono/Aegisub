@@ -252,6 +252,7 @@ try {
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',
         'PASS RealWorkflowTimeFieldsOverwriteTimestampDigitsWithNativeInput',
         'PASS RealWorkflowTimeClipboardAndModifiedKeysRespectNativeInputContracts',
+        'PASS RealWorkflowStatusFieldsTrackNativeSelectionCommandsAndTimedActivity',
         'PASS RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize',
         'PASS RealWorkflowColorButtonsSampleTheDisplayedFrame',
         'PASS RealWorkflowShutdownRevokesQueuedRealMediaCallbacks',

@@ -6,6 +6,7 @@
 #include "subtitle_edit_box_color_click.h"
 #include "time_display_mode.h"
 #include "ui_dispatch.h"
+#include "ui_timer.h"
 
 #include <GacUI.h>
 
@@ -114,9 +115,15 @@ struct EditorPanelView {
 	vl::presentation::compositions::GuiTableComposition *table = nullptr;
 };
 
+struct EditorStatusView {
+	std::array<vl::presentation::controls::GuiLabel *, 4> labels{};
+	vl::presentation::compositions::GuiTableComposition *table = nullptr;
+};
+
 // Optional workspace mounts; omitted mounts retain the standalone editor.
 struct EditorMounts {
 	EditorPanelView panel;
+	EditorStatusView status_panel;
 	vl::presentation::controls::GuiControl *grid = nullptr;
 	vl::presentation::controls::GuiControl *toolbar = nullptr;
 	vl::presentation::controls::GuiControl *status = nullptr;
@@ -148,6 +155,7 @@ class EditorWindow {
 		std::function<bool()> enabled;
 		std::function<bool()> checked;
 		bool grid_only;
+		vl::WString display_name;
 	};
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
@@ -172,6 +180,7 @@ class EditorWindow {
 	// still be where the button was when the colour goes in. A pick whose video was
 	// replaced is ended by the pane itself; the document half is checked here.
 	struct ColorPickTarget {
+		ColorSlot slot;
 		presentation::Revision revision = 0;
 		int active_row = -1;
 		std::vector<int> selected_rows;
@@ -244,6 +253,8 @@ class EditorWindow {
 	bool cancel_requested = false;
 	bool suppress_command_char = false;
 	vl::WString activity;
+	EditorStatusView status_panel;
+	std::unique_ptr<UiTimer> activity_timer;
 
 	template <typename Event, typename Callback>
 	void Listen(Event& event, Callback callback) {
@@ -253,6 +264,7 @@ class EditorWindow {
 
 	void RunAction(std::function<void()> const& action);
 	void RefreshState();
+	void SetActivity(vl::WString text);
 	// The edit-box font options are a point size and an optional face; an empty
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
@@ -425,6 +437,9 @@ class EditorWindow {
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetStatusLabel() const { return status; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetSummaryLabel() const { return summary; }
+	[[nodiscard]] vl::presentation::controls::GuiLabel *GetStatusLabel(std::size_t index) const { return status_panel.labels.at(index); }
+	void SetLastCommand(vl::WString const& caption);
+	void SetCommandDisplayName(std::string const& name, vl::WString const& caption);
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRowsMenuButton() const { return rows_menu; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetSortButton(SubtitleSortKey key, bool selected_only) const {
 		return sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key));

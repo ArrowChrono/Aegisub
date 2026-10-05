@@ -79,8 +79,13 @@ AudioPanelView WorkspaceLayout::GetAudioPanelView() const {
 		.activity_row = audioActivityRow};
 }
 
+EditorStatusView WorkspaceLayout::GetStatusView() const {
+	return {.labels = {statusAnchor, statusActivity, statusCommand, statusSelection}, .table = statusTable};
+}
+
 EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	EditorMounts mounts{.grid = gridMount, .toolbar = toolbarMount, .status = statusMount};
+	mounts.status_panel = GetStatusView();
 	mounts.buttons[static_cast<std::size_t>(EditorAction::New)] = mainButton0;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Open)] = mainButton1;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Save)] = mainButton2;

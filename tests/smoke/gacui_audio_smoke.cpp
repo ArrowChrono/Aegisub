@@ -8,6 +8,7 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/runtime_host.h"
 #include "ui/gacui/workspace_window.h"
 
 #include <libaegisub/audio/provider.h>
@@ -493,6 +494,7 @@ class AudioSmoke {
 		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
 		options.path_overrides.allow_portable_config = false;
 		options.main_queue_hooks = queue.Hooks();
+		options.ui_timer_host = aegisub::gacui::CreateUiTimerHost([](std::exception_ptr const& error) { std::rethrow_exception(error); });
 		options.initialize_commands = false;
 		options.initialize_ui_locale = false;
 		options.register_automation_script_factory = false;
