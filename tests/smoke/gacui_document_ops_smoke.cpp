@@ -336,6 +336,22 @@ class MainQueue {
 	}
 };
 
+std::vector<unsigned char> SourceViewportPixels(std::vector<unsigned char> const& pixels, aegisub::gacui::CompositedVideoSurfaceSnapshot const& surface) {
+	auto const& viewport = surface.viewport;
+	Require(surface.width > 0 && surface.height > 0 && pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4 &&
+				viewport.x >= 0 && viewport.y >= 0 && viewport.width > 0 && viewport.height > 0 && viewport.x + viewport.width <= surface.width &&
+				viewport.y + viewport.height <= surface.height,
+			"Complete source viewport does not lie inside its actual composited RGBA frame");
+	std::vector<unsigned char> result;
+	result.reserve(static_cast<std::size_t>(viewport.width) * viewport.height * 4);
+	auto const first_row = surface.height - viewport.y - viewport.height;
+	for (int row = 0; row < viewport.height; ++row) {
+		auto const offset = (static_cast<std::size_t>(first_row + row) * surface.width + viewport.x) * 4;
+		result.insert(result.end(), pixels.begin() + offset, pixels.begin() + offset + static_cast<std::size_t>(viewport.width) * 4);
+	}
+	return result;
+}
+
 class DocumentOpsSmoke {
 	std::ofstream report{"document-ops-result.txt"};
 	MainQueue queue;
@@ -419,9 +435,32 @@ class DocumentOpsSmoke {
 		});
 	}
 	std::vector<unsigned char> Capture() {
-		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		for (int phase = 0; phase < 3; ++phase) {
+			window->ForceCalculateSizeImmediately();
+			smoke::FlushOwnedWindowTasks(*window);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		}
 		auto state = workspace->Video().DebugSurfaceSnapshot();
 		auto pixels = workspace->Video().CaptureRgba();
+		std::ofstream geometry("document_ops-video-frame-geometry.tsv", std::ios::app);
+		auto const& video = workspace->Video().Snapshot();
+		geometry << video.source_generation << '\t' << video.requested_frame << '\t' << video.displayed_frame << '\t' << video.frame_revision
+				 << '\t' << workspace->Video().DebugAcceptedFrameCount() << '\t' << state.width << ',' << state.height << '\t'
+				 << state.viewport.x << ',' << state.viewport.y << ',' << state.viewport.width << ',' << state.viewport.height
+				 << '\t' << state.upload_revision << '\t' << state.drawn_revision;
+		aegisub::gacui::WorkspaceLayout *owner = nullptr;
+		for (GuiControl *control = workspace->Video().GetButton(VideoAction::Open); control && !owner; control = control->GetParent())
+			owner = dynamic_cast<aegisub::gacui::WorkspaceLayout *>(control);
+		if (owner) {
+			auto const panel = owner->GetVideoPanelView();
+			for (auto *control : std::array<GuiControl *, 3>{panel.content, panel.image_scroll, panel.display}) {
+				auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+				geometry << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+			}
+			auto const view = panel.image_scroll->GetViewSize();
+			geometry << '\t' << view.x << ',' << view.y << '\t' << panel.activity->GetVisible();
+		}
+		geometry << '\n';
 		Require(state.width > 0 && state.height > 0 && state.visible && pixels.size() == static_cast<std::size_t>(state.width) * state.height * 4, "Document smoke has no completed composited frame");
 		return pixels;
 	}
@@ -644,6 +683,7 @@ void DocumentOpsSmoke::LiveStructural() {
 	auto audio_generation = workspace->Audio().Snapshot().source_generation;
 	auto original = Lines(document);
 	auto pixels = Capture();
+	auto const before_surface = workspace->Video().DebugSurfaceSnapshot();
 	auto before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::InsertAfter);
 	WaitFrame(before, 50);
@@ -655,7 +695,13 @@ void DocumentOpsSmoke::LiveStructural() {
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
 	Grid(3, 0, {0});
-	Require(Lines(document) == original && Capture() == pixels, "Structural Undo failed to restore actual subtitle pixels and row identities");
+	auto const restored_pixels = Capture();
+	auto const after_surface = workspace->Video().DebugSurfaceSnapshot();
+	std::ofstream comparison("document-ops-undo-pixels.tsv", std::ios::app);
+	comparison << before_surface.width << ',' << before_surface.height << '\t' << after_surface.width << ',' << after_surface.height << '\t'
+			   << before_surface.viewport.width << ',' << before_surface.viewport.height << '\t' << after_surface.viewport.width << ',' << after_surface.viewport.height
+			   << '\t' << (restored_pixels == pixels) << '\t' << (SourceViewportPixels(restored_pixels, after_surface) == SourceViewportPixels(pixels, before_surface)) << '\n';
+	Require(Lines(document) == original && restored_pixels == pixels, "Structural Undo failed to restore actual subtitle pixels and row identities");
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Redo);
 	WaitFrame(before, 50);

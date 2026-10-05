@@ -254,6 +254,22 @@ struct ChoiceScenario {
 	}
 };
 
+std::vector<unsigned char> SourceViewportPixels(std::vector<unsigned char> const& pixels, aegisub::gacui::CompositedVideoSurfaceSnapshot const& surface) {
+	auto const& viewport = surface.viewport;
+	Require(surface.width > 0 && surface.height > 0 && pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4 &&
+				viewport.x >= 0 && viewport.y >= 0 && viewport.width > 0 && viewport.height > 0 && viewport.x + viewport.width <= surface.width &&
+				viewport.y + viewport.height <= surface.height,
+			"Complete source viewport does not lie inside its actual composited RGBA frame");
+	std::vector<unsigned char> result;
+	result.reserve(static_cast<std::size_t>(viewport.width) * viewport.height * 4);
+	auto const first_row = surface.height - viewport.y - viewport.height;
+	for (int row = 0; row < viewport.height; ++row) {
+		auto const offset = (static_cast<std::size_t>(first_row + row) * surface.width + viewport.x) * 4;
+		result.insert(result.end(), pixels.begin() + offset, pixels.begin() + offset + static_cast<std::size_t>(viewport.width) * 4);
+	}
+	return result;
+}
+
 class WorkspaceSmoke {
 	std::ofstream report{"workspace-result.txt"};
 	MainQueue queue;
@@ -269,6 +285,8 @@ class WorkspaceSmoke {
 	vl::vint subtitle_only_height = 0;
 	std::vector<std::string> errors;
 	std::vector<unsigned char> initial_pixels;
+	aegisub::gacui::CompositedVideoSurfaceSnapshot initial_surface;
+	std::size_t capture_sequence = 0;
 	std::string failure;
 	bool completed = false;
 
@@ -350,13 +368,30 @@ class WorkspaceSmoke {
 	}
 
 	std::vector<unsigned char> Capture() {
-		for (int phase = 0; phase < 2; ++phase) {
+		for (int phase = 0; phase < 3; ++phase) {
 			window->ForceCalculateSizeImmediately();
 			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		}
-		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto snapshot = workspace->Video().DebugSurfaceSnapshot();
 		auto pixels = workspace->Video().CaptureRgba();
+		std::ofstream trace_geometry("workspace-video-frame-geometry.tsv", std::ios::app);
+		auto const& state = workspace->Video().Snapshot();
+		trace_geometry << capture_sequence++ << '\t' << workspace->IsVideoVisible() << '\t' << workspace->IsAudioVisible() << '\t' << state.source_generation
+					   << '\t' << state.requested_frame << '\t' << state.displayed_frame << '\t' << state.frame_revision << '\t' << workspace->Video().DebugAcceptedFrameCount()
+					   << '\t' << snapshot.width << ',' << snapshot.height << '\t' << snapshot.viewport.x << ',' << snapshot.viewport.y << ',' << snapshot.viewport.width << ',' << snapshot.viewport.height
+					   << '\t' << snapshot.upload_revision << '\t' << snapshot.drawn_revision << '\t' << workspace->Video().GetZoom();
+		if (layout) {
+			auto const panel = layout->GetVideoPanelView();
+			for (auto *control : std::array<GuiControl *, 3>{panel.content, panel.image_scroll, panel.display}) {
+				auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+				trace_geometry << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+			}
+			auto const view = panel.image_scroll->GetViewSize();
+			trace_geometry << '\t' << view.x << ',' << view.y << '\t' << panel.activity->GetVisible();
+		}
+		trace_geometry << '\t' << (pixels == initial_pixels) << '\n';
+
 		auto rendered = snapshot.width > 0 && snapshot.height > 0 && snapshot.visible && pixels.size() == static_cast<std::size_t>(snapshot.width) * snapshot.height * 4;
 		if (!rendered) {
 			std::ofstream trace("workspace-layout-trace.txt", std::ios::app);
@@ -1099,6 +1134,7 @@ class WorkspaceSmoke {
 		workspace->Video().Seek(0);
 		WaitFrame(before, 0);
 		initial_pixels = Capture();
+		initial_surface = workspace->Video().DebugSurfaceSnapshot();
 		Require(LitPixels(initial_pixels) > 100, "The real libass renderer did not draw the initial white glyphs over black video");
 		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible(),
 				"Opening video did not reveal only its previously hidden media pane");
@@ -1593,8 +1629,23 @@ class WorkspaceSmoke {
 			Require(surface.visible == show_video && !surface.failed, "Composited video visibility disagrees with its display mode");
 			if (show_video) {
 				auto pixels = Capture();
-				Require(pixels == initial_pixels && workspace->Video().IsCurrentFrameDrawn(),
-						"Showing video did not redraw the retained subtitle frame without a new seek");
+				auto const current_surface = workspace->Video().DebugSurfaceSnapshot();
+				std::ofstream comparison("workspace-display-mode-pixels.tsv", std::ios::app);
+				comparison << show_video << '\t' << show_audio << '\t' << initial_surface.width << ',' << initial_surface.height << '\t'
+						   << current_surface.width << ',' << current_surface.height << '\t' << initial_surface.viewport.width << ',' << initial_surface.viewport.height
+						   << '\t' << current_surface.viewport.width << ',' << current_surface.viewport.height << '\t' << (pixels == initial_pixels)
+						   << '\t' << (SourceViewportPixels(pixels, current_surface) == SourceViewportPixels(initial_pixels, initial_surface)) << '\n';
+				Require(current_surface.viewport.width == initial_surface.viewport.width && current_surface.viewport.height == initial_surface.viewport.height &&
+							SourceViewportPixels(pixels, current_surface) == SourceViewportPixels(initial_pixels, initial_surface) && workspace->Video().IsCurrentFrameDrawn() &&
+							workspace->Video().Snapshot().source_generation == video.source_generation && workspace->Video().Snapshot().requested_frame == video.requested_frame &&
+							workspace->Video().Snapshot().displayed_frame == video.displayed_frame && workspace->Video().Snapshot().frame_revision == video.frame_revision &&
+							workspace->Video().DebugAcceptedFrameCount() == accepted,
+						"Showing video did not redraw every retained source/subtitle viewport pixel without a new seek");
+				auto const actual = workspace->Video().GetDisplayComposition()->GetGlobalBounds();
+				auto const scale = GetDpiForWindow(windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle()) / 96.0;
+				Require(current_surface.width == static_cast<int>(actual.x2 * scale) - static_cast<int>(actual.x1 * scale) &&
+							current_surface.height == static_cast<int>(actual.y2 * scale) - static_cast<int>(actual.y1 * scale),
+						"Retained video FBO dimensions do not match the settled physical display edges");
 				CheckOpaqueComposition();
 			}
 			Require(layout->GetWorkTable()->GetRowOption(0).absolute == (show_video || show_audio ? main_height : subtitle_only_height) &&
@@ -1633,7 +1684,36 @@ class WorkspaceSmoke {
 		auto before = workspace->Video().DebugAcceptedFrameCount();
 		workspace->Video().Seek(0);
 		WaitFrame(before, 0);
-		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible() && Capture() == initial_pixels &&
+		auto const original_source_pixels = SourceViewportPixels(initial_pixels, initial_surface);
+		auto const original_viewport = initial_surface.viewport;
+		std::vector<unsigned char> stable_original_pixels;
+		aegisub::gacui::CompositedVideoSurfaceSnapshot stable_original_surface;
+		auto matches_original_frame = [&](char const *stage) {
+			auto const source = workspace->Video().Snapshot();
+			auto const accepted_before_capture = workspace->Video().DebugAcceptedFrameCount();
+			auto pixels = Capture();
+			auto const surface = workspace->Video().DebugSurfaceSnapshot();
+			bool const matches = surface.viewport.width == original_viewport.width && surface.viewport.height == original_viewport.height &&
+								 SourceViewportPixels(pixels, surface) == original_source_pixels;
+			std::ofstream comparison("workspace-reopened-source-pixels.tsv", std::ios::app);
+			comparison << stage << '\t' << initial_surface.width << ',' << initial_surface.height << '\t' << surface.width << ',' << surface.height
+					   << '\t' << original_viewport.width << ',' << original_viewport.height << '\t' << surface.viewport.width << ',' << surface.viewport.height
+					   << '\t' << (pixels == initial_pixels) << '\t' << matches << '\n';
+			Require(workspace->Video().Snapshot().source_generation == source.source_generation && workspace->Video().Snapshot().requested_frame == source.requested_frame &&
+						workspace->Video().Snapshot().displayed_frame == source.displayed_frame && workspace->Video().Snapshot().frame_revision == source.frame_revision &&
+						workspace->Video().DebugAcceptedFrameCount() == accepted_before_capture && surface.frame_number == 0 && surface.drawn_frame_number == 0 &&
+						surface.drawn_revision == surface.upload_revision && workspace->Video().IsCurrentFrameDrawn(),
+					"Reopened source redraw changed its accepted frame authority or did not draw the complete current upload");
+			auto const actual = workspace->Video().GetDisplayComposition()->GetGlobalBounds();
+			auto const scale = GetDpiForWindow(windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle()) / 96.0;
+			Require(surface.width == static_cast<int>(actual.x2 * scale) - static_cast<int>(actual.x1 * scale) &&
+					surface.height == static_cast<int>(actual.y2 * scale) - static_cast<int>(actual.y1 * scale),
+					"Reopened video FBO does not match the settled physical image display edges");
+			stable_original_pixels = std::move(pixels);
+			stable_original_surface = surface;
+			return matches;
+		};
+		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible() && matches_original_frame("replacement") &&
 					workspace->Video().IsCurrentFrameDrawn() && errors.empty(),
 				"The replacement video pane did not render the unchanged committed subtitle frame");
 		require_draft();
@@ -1662,13 +1742,22 @@ class WorkspaceSmoke {
 		before = workspace->Video().DebugAcceptedFrameCount();
 		workspace->Video().Seek(0);
 		WaitFrame(before, 0);
-		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible() && Capture() == initial_pixels &&
+		Require(workspace->IsVideoVisible() && !workspace->IsAudioVisible() && matches_original_frame("reopen-after-failure") &&
 					workspace->Video().IsCurrentFrameDrawn() && errors.empty(),
 				"Opening valid video after a failed first open did not restore the original composited frame");
 		require_draft();
 		Click(EditorAction::Discard);
-		Require(!workspace->Editor().HasDraft() && document.Revision() == revision && Capture() == initial_pixels,
+		Require(!workspace->Editor().HasDraft() && document.Revision() == revision && matches_original_frame("draft-cleanup"),
 				"Layout-only draft cleanup unexpectedly changed the document or displayed subtitle");
+		Require(SourceViewportPixels(stable_original_pixels, stable_original_surface) == original_source_pixels,
+				"Stable reopened canvas does not contain every original source/subtitle viewport pixel");
+		std::ofstream rebase("workspace-stable-canvas-baseline.tsv", std::ios::app);
+		rebase << "after-verified-replacement-reopen-draft-cleanup\t" << initial_surface.width << ',' << initial_surface.height << '\t'
+			   << stable_original_surface.width << ',' << stable_original_surface.height << '\t' << original_viewport.width << ',' << original_viewport.height
+			   << '\t' << stable_original_surface.viewport.width << ',' << stable_original_surface.viewport.height << "\t1\n";
+		Require(static_cast<bool>(rebase), "Verified stable-canvas baseline artifact was not written");
+		initial_pixels = std::move(stable_original_pixels);
+		initial_surface = stable_original_surface;
 		Pass("WorkspaceDisplayModesPreserveDocumentDraftAndVideo");
 	}
 

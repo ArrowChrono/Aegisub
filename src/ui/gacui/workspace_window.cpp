@@ -10,9 +10,11 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "audio_waveform.h"
+#include <libaegisub/util.h>
 
 #include <algorithm>
 #include <utility>
+#include <stdexcept>
 
 namespace aegisub::gacui {
 namespace {
@@ -26,6 +28,26 @@ void HideVideoHost(GuiWindow& host) {
 	// host. A synchronous hide keeps the owned HWND and its GacUI show events.
 	if (auto *native = host.GetNativeWindow())
 		ShowWindow(windows::GetWindowsForm(native)->GetWindowHandle(), SW_HIDE);
+}
+
+void SizeVideoHost(GuiWindow& host, Size requested, bool grow_only) {
+	auto *native = host.GetNativeWindow();
+	auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+	if (IsZoomed(handle))
+		return;
+	RECT outer{}, client{};
+	MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+	if (!GetWindowRect(handle, &outer) || !GetClientRect(handle, &client) ||
+		!GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor))
+		throw std::runtime_error("Could not determine the video host's available work area");
+	auto const current = host.GetClientSize();
+	auto const desired = native->Convert(grow_only ? Size(std::max(current.x, requested.x), std::max(current.y, requested.y)) : requested);
+	auto const width = std::min<vl::vint>(desired.x.value + (outer.right - outer.left) - client.right, monitor.rcWork.right - monitor.rcWork.left);
+	auto const height = std::min<vl::vint>(desired.y.value + (outer.bottom - outer.top) - client.bottom, monitor.rcWork.bottom - monitor.rcWork.top);
+	auto const x = std::clamp<vl::vint>(outer.left, monitor.rcWork.left, monitor.rcWork.right - width);
+	auto const y = std::clamp<vl::vint>(outer.top, monitor.rcWork.top, monitor.rcWork.bottom - height);
+	if (!SetWindowPos(handle, nullptr, static_cast<int>(x), static_cast<int>(y), static_cast<int>(width), static_cast<int>(height), SWP_NOACTIVATE | SWP_NOZORDER))
+		throw std::runtime_error("Could not resize the video host within its work area");
 }
 }
 
@@ -99,6 +121,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		editor->RefreshVideoState();
 		playback->RefreshRangeState();
 		RefreshMediaVisibility();
+		if (video_size_pending)
+			RefreshVideoSize();
+	});
+	video->SetViewportSizeChangedCallback([this] {
+		requested_video_size = video->GetRequestedViewportSize();
+		video_size_pending = true;
+		RefreshVideoSize();
 	});
 	audio->SetStateChangedCallback([this] { RefreshMediaVisibility(); });
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
@@ -144,6 +173,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	audio->SetStateChangedCallback({});
 	video->SetOpenedCallback({});
 	video->SetStateChangedCallback({});
+	video->SetViewportSizeChangedCallback({});
 	video->SetSeekCallback({});
 	video->SetBeforeSourceChangeCallback({});
 	video->SetTransportCallbacks({}, {}, {});
@@ -201,7 +231,7 @@ void WorkspaceWindow::CreateDetachedVideo() {
 	detached_video = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	detached_video->SetText(L"AegisubGac | Detached video");
 	detached_video->SetClientSize(Size(800, 600));
-	detached_video->GetBoundsComposition()->SetPreferredMinSize(Size(380, 360));
+	detached_video->GetBoundsComposition()->SetPreferredMinSize(Size(360, 160));
 	detached_video->SetShowInTaskBar(false);
 	detached_video->GetNativeWindow()->SetParent(window.GetNativeWindow());
 	detached_video->SetEnabled(window.GetEnabled());
@@ -218,6 +248,29 @@ void WorkspaceWindow::CreateDetachedVideo() {
 	});
 	window_disconnect.emplace_back([this, closing] { detached_video->WindowClosing.Detach(closing); });
 	detached_keyboard = std::make_unique<KeyboardShortcuts>(*detached_video, [this](auto const& info) { return DetachedKey(info); });
+}
+
+void WorkspaceWindow::RefreshVideoSize() {
+	if (changing_video_host || sizing_video || !video->Snapshot().loaded || !IsVideoVisible())
+		return;
+	sizing_video = true;
+	auto reset = agi::make_scope_exit([this] { sizing_video = false; });
+	video_size_pending = false;
+	auto const size = requested_video_size;
+	if (size.x <= 0 || size.y <= 0)
+		return;
+	video->GetWindow().ForceCalculateSizeImmediately();
+	if (video_detached) {
+		auto const controls = video_content->GetBoundsComposition()->GetCachedMinSize();
+		SizeVideoHost(*detached_video, Size(std::max<vl::vint>(360, size.x + 6), size.y + controls.y), false);
+		detached_video->ForceCalculateSizeImmediately();
+	}
+	else {
+		SizeVideoHost(window, layout->GetRequestedWorkspaceSize(size), true);
+		window.ForceCalculateSizeImmediately();
+		layout->SetVideoViewportSize(size);
+		window.ForceCalculateSizeImmediately();
+	}
 }
 
 bool WorkspaceWindow::DetachedKey(NativeWindowKeyInfo const& info) {
@@ -254,6 +307,8 @@ void WorkspaceWindow::SetVideoDetached(bool detached) {
 		return;
 	if (detached)
 		CreateDetachedVideo();
+	changing_video_host = true;
+	auto restore_host_change = agi::make_scope_exit([this] { changing_video_host = false; });
 	auto const phase = playback->Snapshot().phase;
 	if (phase != PlaybackPhase::Stopped && phase != PlaybackPhase::Error)
 		playback->Stop();
@@ -272,6 +327,7 @@ void WorkspaceWindow::SetVideoDetached(bool detached) {
 		if (detached)
 			docked_repaint = std::make_unique<ResizeRepaint>(window, report_error);
 		video->RebindWindow(detached ? *detached_video : window);
+		video->SetDetachedViewport(detached);
 	}
 	catch (...) {
 		bounds->GetParent()->RemoveChild(bounds);
@@ -294,6 +350,9 @@ void WorkspaceWindow::SetVideoDetached(bool detached) {
 		window.GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
 	}
 	window.ForceCalculateSizeImmediately();
+	changing_video_host = false;
+	video_size_pending = true;
+	RefreshVideoSize();
 	if (media_commands)
 		media_commands->RefreshState();
 }

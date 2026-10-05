@@ -42,6 +42,7 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiTextList *zoom_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
 	vl::presentation::controls::GuiCustomControl *display = nullptr;
+	vl::presentation::controls::GuiScrollContainer *image_scroll = nullptr;
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 5> images{};
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
@@ -52,6 +53,8 @@ struct VideoPanelView {
 // The window owns controls; this adapter owns the session and graphics resources.
 // Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
 class VideoWindow {
+	class DpiListener;
+	std::unique_ptr<DpiListener> dpi_listener;
 	vl::presentation::controls::GuiWindow *window;
 	vl::presentation::controls::GuiControl& container;
 	bool manages_title;
@@ -63,6 +66,9 @@ class VideoWindow {
 	int last_displayed_frame = -1;
 	double zoom_value = 1.0;
 	bool updating_zoom = false;
+	bool detached_viewport = false;
+	double docked_zoom = 1.0;
+	std::function<void()> on_viewport_size_changed;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
@@ -123,6 +129,11 @@ class VideoWindow {
 	void RefreshColorZoomFrame();
 	void RefreshTransport();
 	void RefreshZoom();
+	void RefreshZoomText();
+	void RefreshViewportSize();
+	void RefreshCanvasSize();
+	void RefreshDetachedZoom();
+	[[nodiscard]] double GetHostScale() const;
 	void RefreshPresetZoom();
 	void CommitZoomInput();
 	void JumpToInputFrame(int step);
@@ -172,6 +183,9 @@ class VideoWindow {
 	void SetActiveLineRangeCallback(std::function<std::optional<std::pair<int, int>>()> callback);
 	void RefreshTimeFields();
 	bool SetZoom(double zoom);
+	void SetDetachedViewport(bool detached);
+	[[nodiscard]] vl::presentation::Size GetRequestedViewportSize() const;
+	void SetViewportSizeChangedCallback(std::function<void()> callback);
 	[[nodiscard]] double GetZoom() const { return zoom_value; }
 	void SetOpenedCallback(std::function<void()> callback);
 	void SetStateChangedCallback(std::function<void()> callback);

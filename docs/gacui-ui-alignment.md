@@ -2380,3 +2380,147 @@ local modernize/performance warnings. Modified lines were formatted; XML and
 diff checks passed. No unit tests, global input or native clipboard-content
 operation was added. Docked/source-derived sizing and detached manual-resize
 fit remain the next distinct increment.
+
+## Host-specific video sizing and complete docked access (2026-10-05)
+
+The user chose to retain the requested docked zoom: grow the main window within
+the monitor work area first, then allow image-only scrolling if the complete
+frame cannot fit. Automatic zoom reduction is not used. The XML declares the
+predefined ScrollContainer around the image only; transport, seek, frame/time
+and zoom controls remain outside it. Source geometry supplies a natural scroll
+canvas, including the existing display rotation/crop/SAR mapping and DPI policy.
+A one-DIP canvas guard also preserves the complete physical edge when negative
+scroll offsets and fractional DPI cause independently truncated bounds. Small
+frames retain a viewport-sized opaque black canvas; its geometry updates do not
+request another host resize. The main layout requests source/zoom-derived column
+and band allocations while
+retaining the editor/grid minimum space, and bounds native window growth to the
+current monitor work area. Manual smaller-window resizing uses the same fixed
+requested zoom and scroll ranges rather than cropping inaccessible frame edges.
+
+Detached uses aspect-fit in its available image area and updates the zoom readout
+from the actual fitted height. Its free-size view has no active image scrollbars.
+The pre-detach docked zoom is retained and restored on re-dock, following wx's
+two independent VideoDisplay instances: DialogDetachedVideo saves old_display,
+creates another VideoBox and restores the old display on close. Explicit zoom
+input resizes the detached host within the work area; manual resize changes only
+its effective zoom, not its source/decoder or subtitle document. Native DPI and
+option changes use the same sizing path. Source geometry is captured outside GL
+render callbacks, and a pending size request is captured synchronously before
+a fitted readout can replace the requested value.
+
+The incomplete frame chain originated in b33181baf7: source-sized fixed zoom was
+centered/clipped in the pre-existing fixed split pane, without a source geometry
+layout request or scrolling canvas. The shared detached host introduced by
+6395d7cdf also inherited that same fixed viewport rather than wx freeSize.
+The renderer now distinguishes explicit fit from fixed zoom; mode is not encoded
+by an invalid public zoom value. The vendor submodule and shared Exact arithmetic
+remain unchanged. The zoom field width and six-significant-digit display support
+the newly computed detached readout without a full round-trip decimal string.
+
+This increment does not add detached title/location persistence or source-close
+window lifetime parity. Those remain subsequent host-lifecycle work. Font/color
+component evaluation remains deferred until user consultation.
+
+### Development regression diagnosis
+
+Broad GUI regression found an uncommitted DPI-listener teardown defect: timing,
+clipboard and document operations could finish every behavior assertion and then
+crash, and media-seek reported heap corruption. CDB reproduced timing twice on a
+private desktop with matching EXE/PDB. First/second-chance AV stops showed
+DpiListener's destructor calling UninstallListener through released native memory
+(the virtual dispatch slot contained feeefeee). The captured stack, typed pointer
+and raw-memory evidence live in
+`build-gacui/artifacts/teardown-timing-cdb-5f0699abb9be45bd933892b4f64b5462` and
+`build-gacui/artifacts/teardown-timing-cdb-847e1360a1c74d0e9d8522b8662fae6a`.
+No callback hit-count or heap-symbol analysis is claimed: those diagnostic
+commands were unavailable/invalid, while exception/register/stack evidence was
+successful. Both owned debug sessions were terminated and disposed before repair.
+
+The pinned native Destroying dispatcher mutates its live listener list when the
+host/graphics listeners unregister, so a later adapter's Destroying can be skipped.
+The final native destructor uses copied-list/Contains-checked Destroyed dispatch.
+The adapter now clears its pointer at Destroyed, retaining the ability to uninstall
+while native destruction is merely in progress. The framework itself is unchanged.
+PASS text preceding a crashed process is explicitly not suite acceptance.
+
+### Final integrated acceptance
+
+The frozen final source was rebuilt as RelWithDebInfo/x64 for AegisubGac and all
+thirteen GUI suites. Every complete suite process, including teardown, exited
+successfully under its unchanged90-second bound:
+`build-gacui/video-sizing-accepted-build.log`,
+`build-gacui/video-sizing-accepted-suite-results.json` and
+`build-gacui/video-sizing-accepted-*-e2e.log`. Final timing, clipboard, document-ops
+and media-seek runs no longer exhibit the diagnosed teardown failure. These are
+ordinary fresh post-repair supervisor runs, not a claimed post-repair CDB session.
+
+Primary sizing artifact:
+`build-gacui/artifacts/gacui-media-commands-3dea290880db4f27b6dbf5af5b8b6373`.
+The scene uses1280x720 and720x1280 sources with independently colored corner
+patches. It observes actual initial window growth, work-area containment and
+unchanged200% zoom, then uses actual native scrollbar thumb dragging to reach
+all four corners. Each corner must be visible in the freshly captured owned-window
+composition and match the independent pixel color oracle. It never sets scroll
+position programmatically or treats an offscreen full-surface readback as proof
+of visible accessibility. All transport/seek/frame/time/zoom controls remain
+visible, within the pane, outside the scroll ancestry and nonoverlapping with the
+image viewport. Source generation, decode count, frame, document, history and
+transport are unchanged throughout. Main agent reviewed the final top-left and
+bottom-right captures for both orientations and the detached wide/tall captures.
+
+At120DPI, landscape200% has a3200x1800 physical viewport; portrait200% has1800x3200.
+The canvas remains at least that large at every observed scroll endpoint. The
+main client grows to the current2048x1104-DIP work-area capacity when required,
+without reducing zoom; deliberate smaller1040x800-DIP clients expose both native
+image scroll axes. Detached960x620 and620x900 requests aspect-fit the entire frame,
+show all four markers, update effective percentage text, and have hidden/disabled
+image scrollbars with actual view offset zero. Redocking restores200% rather than
+retaining the fitted percentage. `video-sizing-geometry.tsv`,
+`video-sizing-main-growth.tsv`, `video-sizing-native-scroll.tsv` and
+`video-sizing-scroll-layout.tsv` retain actual canvas/view/range/input measurements.
+Sizing scene elapsed about8.4seconds. Existing GPU/device limits still apply;
+physical multi-monitor DPI transitions and extreme zoom/device-limit boundaries
+are not part of this acceptance.
+
+Scroll calculation is asynchronously queued by the predefined framework control.
+Fixtures therefore use three bounded ordinary owned-window task/layout/render
+phases, not unbounded retries. Scrollview bars deliberately do not auto-focus;
+the native input scene uses their actual thumb/track geometry instead of changing
+product focus policy to satisfy a test. Both ExtendToFull axes are false for the
+docked world and true for detached: full parent alignment would otherwise ignore
+the docked natural minimum and remove the necessary scroll ranges.
+
+Retained-source pixel checks now distinguish an unchanged full source/subtitle
+viewport from a legitimately resized black canvas. Diagnostics demonstrated
+440x288 versus440x420 canvases with identical320x180 viewport and every RGBA byte
+unchanged. Only display-mode/source-reopen/failed-open retention sites compare
+complete viewport dimensions and every pixel/channel, with unchanged authority
+and exact settled physical-target checks. No clamped crop or small sample replaces
+that oracle. The immutable original source oracle survives replacement/reopen/
+draft-cleanup, and only after all those proofs does the workspace adopt a freshly
+captured stable whole-canvas baseline for its later unchanged Undo/glyph checks.
+White-pixel, black-letterbox, outside-parent opacity and other whole-FBO guards
+remain. Clipboard failed-Cut and document structural-Undo still pass their original
+whole-FBO comparisons after bounded native settling.
+
+Final workspace and real-media artifacts:
+`build-gacui/artifacts/gacui-workspace-dce2e3513aaf468293ac0509f72455cc` and
+`build-gacui/artifacts/gacui-media-workflow-41c08b7c0a254fcca916bf861074ed4a`.
+The main agent also reviewed the real decoder/multilingual subtitle compositions
+at1040x740,1280x800 and1600x1000. The real source and subtitle are complete, video
+controls remain present, and the temporary video header collapses at its XML
+outer boundary; the new one-DIP scroll border is checked separately rather than
+relaxing the header assertion. These are current-theme visual checks, not a
+whole-workspace same-DPI wx pixel-diff or physical scan-out guarantee.
+
+The full C++ target was rebuilt and run afresh on a private desktop under180seconds:
+2825 cases,2789 passed,36 conditional skips,zero failures/errors;
+`build-dir/video-sizing-final-desktop.json` and
+`build-dir/tests-runtime/video-sizing-final-results.xml` record the actual run.
+All nine changed CPP files received valid clang-tidy in the separate build-tidy
+database, with current generated-resource headers:
+`build-tidy/video-sizing/accepted-results.json` and `*-accepted.log`.
+No new local modernize/performance warnings remain. Modified lines were formatted;
+XML compilation and diff checks passed. No unit tests, global input, clipboard
+content operation, third-party submodule edit or shared Exact change was added.

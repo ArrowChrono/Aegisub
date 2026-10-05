@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 
+#include "gacui_owned_io.h"
+
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -19,6 +21,7 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui_services.h"
 
 #include <libaegisub/audio/provider.h>
@@ -316,6 +319,22 @@ std::vector<SubtitleGridFolding::Group> Groups(SubtitleDocument const& document)
 	AssFile copy(*document.ReadOnlyFile());
 	return copy.Folding().Groups();
 }
+std::vector<unsigned char> SourceViewportPixels(std::vector<unsigned char> const& pixels, aegisub::gacui::CompositedVideoSurfaceSnapshot const& surface) {
+	auto const& viewport = surface.viewport;
+	Require(surface.width > 0 && surface.height > 0 && pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4 &&
+				viewport.x >= 0 && viewport.y >= 0 && viewport.width > 0 && viewport.height > 0 && viewport.x + viewport.width <= surface.width &&
+				viewport.y + viewport.height <= surface.height,
+			"Complete source viewport does not lie inside its actual composited RGBA frame");
+	std::vector<unsigned char> result;
+	result.reserve(static_cast<std::size_t>(viewport.width) * viewport.height * 4);
+	auto const first_row = surface.height - viewport.y - viewport.height;
+	for (int row = 0; row < viewport.height; ++row) {
+		auto const offset = (static_cast<std::size_t>(first_row + row) * surface.width + viewport.x) * 4;
+		result.insert(result.end(), pixels.begin() + offset, pixels.begin() + offset + static_cast<std::size_t>(viewport.width) * 4);
+	}
+	return result;
+}
+
 class ClipboardSmoke {
 	std::ofstream report{"clipboard-result.txt"};
 	MainQueue queue;
@@ -364,9 +383,32 @@ class ClipboardSmoke {
 		queue.Until([&] {auto const& state=workspace->Video().Snapshot();return workspace->Video().DebugAcceptedFrameCount()>before && state.displayed_frame==frame && !state.frame_pending && state.subtitles_ready && !state.subtitles_pending; });
 	}
 	std::vector<unsigned char> Capture() {
-		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		for (int phase = 0; phase < 3; ++phase) {
+			window->ForceCalculateSizeImmediately();
+			smoke::FlushOwnedWindowTasks(*window);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		}
 		auto state = workspace->Video().DebugSurfaceSnapshot();
 		auto pixels = workspace->Video().CaptureRgba();
+		std::ofstream geometry("clipboard-video-frame-geometry.tsv", std::ios::app);
+		auto const& video = workspace->Video().Snapshot();
+		geometry << video.source_generation << '\t' << video.requested_frame << '\t' << video.displayed_frame << '\t' << video.frame_revision
+				 << '\t' << workspace->Video().DebugAcceptedFrameCount() << '\t' << state.width << ',' << state.height << '\t'
+				 << state.viewport.x << ',' << state.viewport.y << ',' << state.viewport.width << ',' << state.viewport.height
+				 << '\t' << state.upload_revision << '\t' << state.drawn_revision;
+		aegisub::gacui::WorkspaceLayout *owner = nullptr;
+		for (GuiControl *control = workspace->Video().GetButton(VideoAction::Open); control && !owner; control = control->GetParent())
+			owner = dynamic_cast<aegisub::gacui::WorkspaceLayout *>(control);
+		if (owner) {
+			auto const panel = owner->GetVideoPanelView();
+			for (auto *control : std::array<GuiControl *, 3>{panel.content, panel.image_scroll, panel.display}) {
+				auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+				geometry << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+			}
+			auto const view = panel.image_scroll->GetViewSize();
+			geometry << '\t' << view.x << ',' << view.y << '\t' << panel.activity->GetVisible();
+		}
+		geometry << '\n';
 		Require(state.width > 0 && state.height > 0 && state.visible && pixels.size() == static_cast<std::size_t>(state.width) * state.height * 4, "Clipboard smoke has no actual completed video surface");
 		return pixels;
 	}
@@ -523,6 +565,7 @@ void ClipboardSmoke::CutFailuresAndHistory() {
 	auto original = Lines(document);
 	auto revision = document.Revision();
 	auto pixels = Capture();
+	auto const before_surface = workspace->Video().DebugSurfaceSnapshot();
 	auto accepted = workspace->Video().DebugAcceptedFrameCount();
 	std::size_t lit = 0;
 	for (std::size_t i = 0; i + 3 < pixels.size(); i += 4)
@@ -536,7 +579,13 @@ void ClipboardSmoke::CutFailuresAndHistory() {
 	auto error_count = errors.size();
 	Menu(EditorAction::CutLines);
 	Require(errors.size() == error_count + 1 && clipboard->writes == 2 && SameData(clipboard->data, copied) && Lines(document) == original && document.Revision() == revision && !document.IsModified() && !document.CanUndo() && editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Failed clipboard Write deleted rows, changed history/caret or replaced old data");
-	Require(workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == pixels, "Failed Cut changed accepted media");
+	auto const retained_pixels = Capture();
+	auto const after_surface = workspace->Video().DebugSurfaceSnapshot();
+	std::ofstream comparison("clipboard-failed-cut-pixels.tsv", std::ios::app);
+	comparison << before_surface.width << ',' << before_surface.height << '\t' << after_surface.width << ',' << after_surface.height << '\t'
+			   << before_surface.viewport.width << ',' << before_surface.viewport.height << '\t' << after_surface.viewport.width << ',' << after_surface.viewport.height
+			   << '\t' << (retained_pixels == pixels) << '\t' << (SourceViewportPixels(retained_pixels, after_surface) == SourceViewportPixels(pixels, before_surface)) << '\n';
+	Require(workspace->Video().DebugAcceptedFrameCount() == accepted && retained_pixels == pixels, "Failed Cut changed accepted media");
 	clipboard->fail_write = false;
 	auto before = workspace->Video().DebugAcceptedFrameCount();
 	Menu(EditorAction::CutLines);

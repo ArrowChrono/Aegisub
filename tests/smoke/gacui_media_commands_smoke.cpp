@@ -142,6 +142,8 @@ struct DecodeControl {
 	std::mutex mutex;
 	std::vector<int> calls;
 	int created = 0, destroyed = 0;
+	int width = 64, height = 32;
+	bool corner_markers = false;
 	std::thread::id ui = std::this_thread::get_id();
 	std::vector<int> Calls() {
 		std::scoped_lock lock(mutex);
@@ -169,9 +171,9 @@ class ColoredVideo final : public VideoProvider {
 			std::scoped_lock lock(control->mutex);
 			control->calls.push_back(index);
 		}
-		frame.width = 64;
-		frame.height = 32;
-		frame.pitch = 256;
+		frame.width = control->width;
+		frame.height = control->height;
+		frame.pitch = frame.width * 4;
 		frame.flipped = false;
 		frame.data.resize(frame.pitch * frame.height);
 		auto color = Color(index);
@@ -181,12 +183,25 @@ class ColoredVideo final : public VideoProvider {
 			frame.data[i + 2] = color[0];
 			frame.data[i + 3] = color[3];
 		}
+		if (control->corner_markers) {
+			static constexpr std::array<std::array<unsigned char, 3>, 4> corners{{{240, 35, 25}, {25, 220, 45}, {30, 65, 240}, {235, 200, 30}}};
+			for (int corner = 0; corner < 4; ++corner)
+				for (int y = 0; y < 64; ++y)
+					for (int x = 0; x < 64; ++x) {
+						auto const target_x = corner % 2 ? frame.width - 1 - x : x;
+						auto const target_y = corner / 2 ? frame.height - 1 - y : y;
+						auto const at = static_cast<std::size_t>(target_y) * frame.pitch + target_x * 4;
+						frame.data[at] = corners[corner][2];
+						frame.data[at + 1] = corners[corner][1];
+						frame.data[at + 2] = corners[corner][0];
+					}
+		}
 	}
 	void SetColorSpace(std::string const&) override {}
 	[[nodiscard]] int GetFrameCount() const override { return 8; }
-	[[nodiscard]] int GetWidth() const override { return 64; }
-	[[nodiscard]] int GetHeight() const override { return 32; }
-	[[nodiscard]] double GetDAR() const override { return 2; }
+	[[nodiscard]] int GetWidth() const override { return control->width; }
+	[[nodiscard]] int GetHeight() const override { return control->height; }
+	[[nodiscard]] double GetDAR() const override { return static_cast<double>(control->width) / control->height; }
 	[[nodiscard]] agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(25.0); }
 	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return {0, 4}; }
 	[[nodiscard]] std::string GetColorSpace() const override { return "None"; }
@@ -427,6 +442,7 @@ class MediaSmoke {
 	void NativeMenus();
 	void CustomZoomInput();
 	void XmlMediaMenus();
+	void VideoSizingModes();
 	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
 	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
 	void EditorMenus();
@@ -1409,11 +1425,19 @@ void MediaSmoke::XmlMediaMenus() {
 	auto toggle_dpi = [&](char const *host) {
 		auto check_viewport = [&] {
 			Draw(Video().Snapshot().displayed_frame);
-			auto const viewport = Video().DebugSurfaceSnapshot().viewport;
+			auto const surface = Video().DebugSurfaceSnapshot();
+			auto const viewport = surface.viewport;
 			auto const native_dpi = GetDpiForWindow(windows::GetWindowsForm(Video().GetWindow().GetNativeWindow())->GetWindowHandle());
 			auto const scale = OPT_GET("Video/Scale with DPI")->GetBool() ? native_dpi / 96.0 : 1.0;
-			Require(viewport.width == std::lround(64 * Video().GetZoom() * scale) && viewport.height == std::lround(32 * Video().GetZoom() * scale),
-					"Actual Video viewport does not follow source dimensions, zoom and host DPI");
+			if (workspace->IsVideoDetached()) {
+				auto const width = surface.width / 2.0 > surface.height ? std::lround(surface.height * 2.0) : surface.width;
+				auto const height = surface.width / 2.0 > surface.height ? surface.height : std::lround(surface.width / 2.0);
+				Require(viewport.width == width && viewport.height == height && std::abs(Video().GetZoom() - height / (32.0 * scale)) < 1e-9,
+						"Detached Video DPI option did not preserve aspect-fit output and update its effective zoom");
+			}
+			else
+				Require(viewport.width == std::lround(64 * Video().GetZoom() * scale) && viewport.height == std::lround(32 * Video().GetZoom() * scale),
+						"Docked Video viewport does not follow source dimensions, requested zoom and host DPI");
 		};
 		check_viewport();
 		bool const original = OPT_GET("Video/Scale with DPI")->GetBool();
@@ -1552,6 +1576,240 @@ void MediaSmoke::XmlMediaMenus() {
 	Require(recorded.size() == view.media_items.size() && static_cast<bool>(layout) && static_cast<bool>(state), "XML media menu layout/state artifact lost actual bound leaves");
 	unchanged();
 	Pass("MediaMenusUseXmlLeavesAndNativeViewState");
+}
+
+void MediaSmoke::VideoSizingModes() {
+	std::ofstream geometry("video-sizing-geometry.tsv");
+	geometry << "source\taction\tdetached\tzoom\tmain_width\tmain_height\timage_width\timage_height\tviewport_width\tviewport_height\tscroll_x\tscroll_y\tgeneration\n";
+	for (auto const dimensions : {Size(1280, 720), Size(720, 1280)}) {
+		Reset(true, false, true);
+		decode->width = static_cast<int>(dimensions.x);
+		decode->height = static_cast<int>(dimensions.y);
+		decode->corner_markers = true;
+		window->SetClientSize(Size(960, 720));
+		window->ForceCalculateSizeImmediately();
+		smoke::FlushOwnedWindowTasks(*window);
+		auto const initial_main_size = window->GetClientSize();
+		OPT_SET("Video/Scale with DPI")->SetBool(true);
+		OpenVideo();
+		auto const opened_main_size = window->GetClientSize();
+		WorkspaceLayout *owner = nullptr;
+		for (GuiControl *control = Commands().GetMenuButton(false); control && !owner; control = control->GetParent())
+			owner = dynamic_cast<WorkspaceLayout *>(control);
+		Require(owner, "Video sizing acceptance has no generated workspace layout");
+		auto const panel = owner->GetVideoPanelView();
+		Require(panel.image_scroll, "Video sizing has no XML-owned image scroll container");
+		auto const before = State();
+		auto const generation = Video().Snapshot().source_generation;
+		auto const calls = decode->Calls();
+		bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto unchanged = [&] {
+			Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+						Video().Snapshot().source_generation == generation && Video().Snapshot().displayed_frame == 0 && decode->Calls() == calls &&
+						!Audio().Snapshot().playing && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+					"Video sizing, scrolling or docking changed shared subtitles, source, decode or playback authority");
+		};
+		auto render = [&] {
+			Video().GetWindow().ForceCalculateSizeImmediately();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto const surface = Video().DebugSurfaceSnapshot();
+			Require(surface.visible && !surface.failed && Video().IsCurrentFrameDrawn() && surface.drawn_frame_number == 0 &&
+						surface.drawn_revision == surface.upload_revision && surface.width > 0 && surface.height > 0,
+					"Sized video did not render its retained current frame");
+			return surface;
+		};
+		auto controls_contained = [&] {
+			Video().GetWindow().ForceCalculateSizeImmediately();
+			auto const content = panel.content->GetBoundsComposition()->GetGlobalBounds();
+			auto const image = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+			for (auto *control : std::array<GuiControl *, 12>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles,
+															  panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom, panel.frame_up, panel.frame_down}) {
+				auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+				Require(control->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= content.x1 &&
+							bounds.x2 <= content.x2 && bounds.y1 >= content.y1 && bounds.y2 <= content.y2,
+						"Video sizing clipped an actual transport, seek, frame, time or zoom control");
+				for (auto *ancestor = control->GetParent(); ancestor; ancestor = ancestor->GetParent())
+					Require(ancestor != panel.image_scroll, "A video control scrolls with the image instead of remaining outside its viewport");
+				Require(bounds.y1 >= image.y2 || bounds.y2 <= image.y1 || bounds.x1 >= image.x2 || bounds.x2 <= image.x1,
+						"Video image viewport overlaps a fixed interaction control");
+			}
+		};
+		auto main_in_workarea = [&] {
+			auto const bounds = window->GetNativeWindow()->GetBounds();
+			auto *screen = GetCurrentController()->ScreenService()->GetScreen(window->GetNativeWindow());
+			Require(screen, "Video sizing cannot identify its owned main window monitor");
+			auto const area = screen->GetClientBounds();
+			Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
+					"Docked video growth exceeded the monitor work area");
+		};
+		auto record = [&](char const *action) {
+			auto const surface = render();
+			geometry << dimensions.x << 'x' << dimensions.y << '\t' << action << '\t' << workspace->IsVideoDetached() << '\t' << Video().GetZoom()
+					 << '\t' << window->GetClientSize().x << '\t' << window->GetClientSize().y << '\t' << surface.width << '\t' << surface.height
+					 << '\t' << surface.viewport.width << '\t' << surface.viewport.height << '\t' << panel.image_scroll->GetViewPosition().x
+					 << '\t' << panel.image_scroll->GetViewPosition().y << '\t' << generation << '\n';
+		};
+		EditorLeaf("video/zoom/200");
+		render();
+		Require(Video().GetZoom() == 2.0, "Docked growth replaced the selected video zoom with an aspect-fit value");
+		Require(Video().GetRequestedViewportSize() == Size(dimensions.x * 2, dimensions.y * 2), "Docked DIP viewport does not retain source geometry at the selected DPI-scaled zoom");
+		main_in_workarea();
+		auto const grown_main_size = window->GetClientSize();
+		Require(grown_main_size.x > initial_main_size.x || grown_main_size.y > initial_main_size.y,
+				"Oversize source and specified zoom did not first grow the main window before using image scrolling");
+		std::ofstream growth("video-sizing-main-growth.tsv", std::ios::app);
+		growth << dimensions.x << 'x' << dimensions.y << '\t' << initial_main_size.x << ',' << initial_main_size.y << '\t'
+			   << opened_main_size.x << ',' << opened_main_size.y << '\t' << grown_main_size.x << ',' << grown_main_size.y << '\t' << Video().GetZoom() << '\n';
+		controls_contained();
+		unchanged();
+		record("grow-before-scroll");
+		window->SetClientSize(Size(1040, 800));
+		window->ForceCalculateSizeImmediately();
+		auto *horizontal = panel.image_scroll->GetHorizontalScroll();
+		auto *vertical = panel.image_scroll->GetVerticalScroll();
+		auto trace_scroll = [&](char const *stage) {
+			std::ofstream trace("video-sizing-scroll-layout.tsv", std::ios::app);
+			trace << dimensions.x << 'x' << dimensions.y << '\t' << stage;
+			for (auto *composition : std::array<GuiGraphicsComposition *, 3>{panel.display->GetBoundsComposition(),
+																			 panel.display->GetBoundsComposition()->GetParent(), panel.image_scroll->GetBoundsComposition()}) {
+				auto const bounds = composition->GetGlobalBounds();
+				trace << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+				if (auto *sized = dynamic_cast<GuiBoundsComposition *>(composition)) {
+					auto const preferred = sized->GetPreferredMinSize();
+					auto const minimum = sized->GetCachedMinSize();
+					trace << '\t' << preferred.x << ',' << preferred.y << '\t' << minimum.x << ',' << minimum.y;
+				}
+				else
+					trace << "\t-\t-";
+			}
+			auto const view = panel.image_scroll->GetViewSize();
+			auto const bounds = panel.image_scroll->GetViewBounds();
+			trace << '\t' << view.x << ',' << view.y << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+			for (auto *scroll : {horizontal, vertical})
+				trace << '\t' << scroll->GetPosition() << ',' << scroll->GetMinPosition() << ',' << scroll->GetMaxPosition() << ','
+					  << scroll->GetPageSize() << ',' << scroll->GetTotalSize() << ',' << scroll->GetVisible() << ',' << scroll->GetVisuallyEnabled();
+			trace << '\n';
+		};
+		trace_scroll("before-CalculateView");
+		panel.image_scroll->CalculateView();
+		for (int phase = 0; phase < 3; ++phase) {
+			smoke::FlushOwnedWindowTasks(*window);
+			window->ForceCalculateSizeImmediately();
+			render();
+			trace_scroll(("settle-" + std::to_string(phase)).c_str());
+		}
+		Require(horizontal->GetVisuallyEnabled() && vertical->GetVisuallyEnabled() && horizontal->GetMaxPosition() > 0 && vertical->GetMaxPosition() > 0,
+				"Oversize docked video has no usable native horizontal and vertical image scrollbars");
+		auto scroll_end = [&](GuiScroll *scroll, bool end) {
+			window->ForceCalculateSizeImmediately();
+			GuiPartialViewComposition *thumb = nullptr;
+			std::function<void(GuiGraphicsComposition *)> find_thumb = [&](GuiGraphicsComposition *composition) {
+				if (auto *candidate = dynamic_cast<GuiPartialViewComposition *>(composition); candidate && candidate->GetEventuallyVisible()) {
+					Require(!thumb, "Native image scrollbar has an ambiguous visible thumb inventory");
+					thumb = candidate;
+				}
+				for (vl::vint child = 0; child < composition->Children().Count(); ++child)
+					find_thumb(composition->Children()[child]);
+			};
+			find_thumb(scroll->GetBoundsComposition());
+			Require(thumb && thumb->GetParent(), "Native image scrollbar has no actual draggable thumb");
+			auto const bounds = thumb->GetGlobalBounds();
+			auto const track = thumb->GetParent()->GetGlobalBounds();
+			Require(bounds.Width() > 0 && bounds.Height() > 0 && track.Width() > 0 && track.Height() > 0, "Native image scrollbar thumb or track has empty bounds");
+			auto const start = Point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2);
+			auto const target = scroll == horizontal ? Point(end ? track.x2 - 1 : track.x1 + 1, start.y) : Point(start.x, end ? track.y2 - 1 : track.y1 + 1);
+			auto mouse = [&](wchar_t const *action, Point point) {
+				Key(vl::WString(action) + vl::itow(point.x) + L"," + vl::itow(point.y));
+			};
+			mouse(L"!LeftDown:", start);
+			mouse(L"!MouseMove:", target);
+			mouse(L"!LeftUp:", target);
+			std::ofstream trace("video-sizing-native-scroll.tsv", std::ios::app);
+			trace << dimensions.x << 'x' << dimensions.y << '\t' << (scroll == horizontal ? "horizontal" : "vertical") << '\t' << end
+				  << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\t' << track.x1 << ',' << track.y1 << ',' << track.x2 << ',' << track.y2
+				  << '\t' << start.x << ',' << start.y << '\t' << target.x << ',' << target.y << '\t' << scroll->GetPosition() << '\t' << scroll->GetMinPosition() << '\t' << scroll->GetMaxPosition() << '\n';
+			Require(scroll->GetPosition() == (end ? scroll->GetMaxPosition() : scroll->GetMinPosition()), "Native image scrollbar thumb drag did not reach the requested image edge");
+		};
+		static constexpr std::array<std::array<unsigned char, 3>, 4> colors{{{240, 35, 25}, {25, 220, 45}, {30, 65, 240}, {235, 200, 30}}};
+		for (int corner = 0; corner < 4; ++corner) {
+			scroll_end(horizontal, corner % 2 != 0);
+			scroll_end(vertical, corner / 2 != 0);
+			render();
+			Require(Video().GetZoom() == 2.0, "Native docked image scrolling changed the requested zoom");
+			controls_contained();
+			unchanged();
+			auto const name = std::string("video-sizing-") + std::to_string(dimensions.x) + "x" + std::to_string(dimensions.y) + "-corner-" + std::to_string(corner);
+			smoke::CaptureWindow(*window, name + ".bmp");
+			auto const display = panel.display->GetBoundsComposition()->GetGlobalBounds();
+			auto const view = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+			auto const point = Point(corner % 2 ? display.x2 - 48 : display.x1 + 48, corner / 2 ? display.y2 - 48 : display.y1 + 48);
+			Require(point.x > view.x1 && point.x < view.x2 && point.y > view.y1 && point.y < view.y2,
+					"Native image scrolling did not bring the source corner into the visible viewport");
+			std::ifstream capture(name + ".bmp", std::ios::binary);
+			BITMAPFILEHEADER header{};
+			BITMAPINFOHEADER info{};
+			capture.read(reinterpret_cast<char *>(&header), sizeof(header));
+			capture.read(reinterpret_cast<char *>(&info), sizeof(info));
+			Require(capture && header.bfType == 0x4d42 && info.biHeight < 0 && info.biBitCount == 32 && info.biCompression == BI_RGB,
+					"Owned video corner capture is not the expected top-down BGRA bitmap");
+			auto const x = static_cast<int>(std::lround(point.x * static_cast<double>(info.biWidth) / window->GetClientSize().x));
+			auto const y = static_cast<int>(std::lround(point.y * static_cast<double>(-info.biHeight) / window->GetClientSize().y));
+			Require(x >= 0 && x < info.biWidth && y >= 0 && y < -info.biHeight, "Visible video corner lies outside the actual owned-window capture");
+			capture.seekg(header.bfOffBits + (static_cast<std::streamoff>(y) * info.biWidth + x) * 4);
+			std::array<unsigned char, 4> pixel{};
+			capture.read(reinterpret_cast<char *>(pixel.data()), pixel.size());
+			Require(capture && std::abs(static_cast<int>(pixel[2]) - colors[corner][0]) <= 2 && std::abs(static_cast<int>(pixel[1]) - colors[corner][1]) <= 2 &&
+						std::abs(static_cast<int>(pixel[0]) - colors[corner][2]) <= 2,
+					"Actual owned-window composition does not show the independently marked source corner after native scrolling");
+			record(("corner-" + std::to_string(corner)).c_str());
+		}
+		EditorLeaf("video/detach");
+		auto *detached = workspace->GetDetachedVideoWindow();
+		Require(detached && detached->GetOpening() && workspace->IsVideoDetached(), "Sizing acceptance did not transfer video into its detached host");
+		for (auto const size : {Size(960, 620), Size(620, 900)}) {
+			detached->SetClientSize(size);
+			trace_scroll("detached-before-settle");
+			for (int phase = 0; phase < 3; ++phase) {
+				smoke::FlushOwnedWindowTasks(*detached);
+				detached->ForceCalculateSizeImmediately();
+				render();
+				trace_scroll(("detached-settle-" + std::to_string(phase)).c_str());
+			}
+			auto const surface = render();
+			auto const viewport = surface.viewport;
+			Require(viewport.width <= surface.width && viewport.height <= surface.height && viewport.width > 0 && viewport.height > 0 &&
+						(viewport.width == surface.width || viewport.height == surface.height) &&
+						std::abs(static_cast<double>(viewport.width) / viewport.height - static_cast<double>(dimensions.x) / dimensions.y) < .01 &&
+						std::abs(viewport.x - (surface.width - viewport.width) / 2) <= 1 && std::abs(viewport.y - (surface.height - viewport.height) / 2) <= 1,
+					"Detached manual resize did not aspect-fit and center the entire source image");
+			auto const native_dpi = GetDpiForWindow(windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle());
+			auto const effective_zoom = viewport.height / (static_cast<double>(dimensions.y) * native_dpi / 96.0);
+			Require(std::abs(Video().GetZoom() - effective_zoom) < 1e-9 && panel.zoom->GetText() == panel.zoom_editor->GetText() &&
+						std::abs(std::stod(FromGac(panel.zoom_editor->GetText())) / 100.0 - effective_zoom) <= std::max(1e-6, effective_zoom * 1e-5),
+					"Detached resize did not expose the actual fitted zoom in the editable readout");
+			trace_scroll("detached-before-scroll-assert");
+			Require(!horizontal->GetVisuallyEnabled() && !vertical->GetVisuallyEnabled() && !horizontal->GetVisible() && !vertical->GetVisible() &&
+						panel.image_scroll->GetViewPosition() == Point(0, 0),
+					"Detached free-size video retained usable docked scrolling or an offset image");
+			trace_scroll("detached-fit");
+			controls_contained();
+			unchanged();
+			auto const name = std::string("video-sizing-") + std::to_string(dimensions.x) + "x" + std::to_string(dimensions.y) + "-detached-" + std::to_string(size.x);
+			smoke::CaptureWindow(*detached, name + ".bmp");
+			record(size.x == 960 ? "detached-wide" : "detached-tall");
+		}
+		SendMessageW(windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle(), WM_CLOSE, 0, 0);
+		render();
+		Require(!workspace->IsVideoDetached() && &Video().GetWindow() == window.get() && Video().GetZoom() == 2.0,
+				"Detached close did not restore the saved docked zoom and existing video host");
+		controls_contained();
+		main_in_workarea();
+		unchanged();
+		record("redock-saved-zoom");
+		EditorLeaf("video/zoom/100");
+	}
+	Require(static_cast<bool>(geometry), "Video sizing geometry artifact was not written");
+	Pass("MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached");
 }
 
 void MediaSmoke::PopupKeyboard() {
@@ -1780,6 +2038,8 @@ void MediaSmoke::Run() {
 			CustomZoomInput();
 			phase = "XML media menu leaves";
 			XmlMediaMenus();
+			phase = "Video docked scroll and detached fit";
+			VideoSizingModes();
 			phase = "XML editor menu leaves";
 			EditorMenus();
 			phase = "owner popup keyboard";

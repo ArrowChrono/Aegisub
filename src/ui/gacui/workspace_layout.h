@@ -41,6 +41,9 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenuBar *GetMenuBar() const { return mainMenuBar; }
 	~WorkspaceLayout();
 	void SetMediaVisible(bool video, bool audio);
+	void SetVideoViewportSize(vl::presentation::Size size);
+	[[nodiscard]] vl::presentation::Size GetRequestedVideoPaneSize(vl::presentation::Size viewport) const;
+	[[nodiscard]] vl::presentation::Size GetRequestedWorkspaceSize(vl::presentation::Size viewport) const;
 	// wx fits its edit box to the revealed controls; the splitter here has to give
 	// the media band the same room and take it back afterwards.
 	void SetEditorExtraHeight(vl::vint extra);

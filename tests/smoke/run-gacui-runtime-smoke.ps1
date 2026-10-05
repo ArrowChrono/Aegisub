@@ -239,6 +239,7 @@ try {
         'PASS MediaMenusOpenNativePopupsAndRecheckLiveState',
         'PASS MediaCustomVideoZoomClearsNativePresetSelection',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
+        'PASS MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached',
         'PASS EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands',
         'PASS MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus',
         'PASS MediaCommandsRejectModalPendingAndOpeningActions',

@@ -29,6 +29,7 @@ class CompositedVideoSurface::Impl final {
 	double monitor_scale = 1.0;
 	GLint maximum_viewport[2]{};
 	bool scale_with_dpi = false;
+	bool fit_viewport = false;
 	int source_height = 0;
 	// The surface retires callbacks and its GL context before the renderer owner.
 	std::unique_ptr<CompositedGlSurface> surface;
@@ -45,7 +46,7 @@ class CompositedVideoSurface::Impl final {
 	void Render(CompositedGlTarget const& target) {
 		auto& viewport = snapshot.viewport;
 		viewport = {.x = 0, .y = 0, .width = target.width, .height = target.height};
-		if (zoom > 0.0 && aspect > 0.0 && source_height > 0) {
+		if (!fit_viewport && zoom > 0.0 && aspect > 0.0 && source_height > 0) {
 			auto size = ZoomedSize(zoom, dpi_scale);
 			if (!size)
 				throw std::runtime_error("Video zoom exceeds the current OpenGL viewport limits");
@@ -125,6 +126,14 @@ class CompositedVideoSurface::Impl final {
 			throw std::invalid_argument("Video zoom exceeds the current viewport limits");
 	}
 
+	void SetFitViewport(bool fit) {
+		fit_viewport = fit;
+		surface->Invalidate();
+	}
+	[[nodiscard]] std::pair<double, double> GetSourceDisplaySize() const {
+		return {source_height * aspect, source_height};
+	}
+
 	void RebindWindow(GuiWindow& window) { surface->RebindWindow(window); }
 
 	void Clear() {
@@ -132,6 +141,7 @@ class CompositedVideoSurface::Impl final {
 		surface->WithCurrentContext([this] { renderer->Reset(); });
 		snapshot.frame_number = -1;
 		aspect = 0;
+		source_height = 0;
 	}
 
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const {
@@ -160,6 +170,8 @@ void CompositedVideoSurface::Present(SourceFrame const& frame, int frame_number,
 void CompositedVideoSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }
 void CompositedVideoSurface::SetZoom(double zoom, bool scale_with_dpi) { impl->SetZoom(zoom, scale_with_dpi); }
 bool CompositedVideoSurface::TrySetZoom(double zoom, bool scale_with_dpi) { return impl->TrySetZoom(zoom, scale_with_dpi); }
+void CompositedVideoSurface::SetFitViewport(bool fit) { impl->SetFitViewport(fit); }
+std::pair<double, double> CompositedVideoSurface::GetSourceDisplaySize() const { return impl->GetSourceDisplaySize(); }
 void CompositedVideoSurface::Clear() { impl->Clear(); }
 CompositedVideoSurfaceSnapshot CompositedVideoSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }
 uint64_t CompositedVideoSurface::DebugInteropRenderCount() const { return impl->DebugInteropRenderCount(); }

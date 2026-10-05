@@ -48,6 +48,7 @@ VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
 		.zoom_items = videoZoomItems,
 		.zoom_editor = videoZoomEditor,
 		.display = videoDisplay,
+		.image_scroll = videoViewport,
 		.buttons = {videoOpen, videoPrevious, videoNext, videoClose, videoCancelOpen, videoChooseTrack, videoPlay, videoPlayLine, videoStop},
 		.images = {videoImage0.Obj(), videoImage1.Obj(), videoImage2.Obj(), videoImage3.Obj(), videoImage4.Obj()},
 		.tracks = videoTracks,
@@ -293,4 +294,32 @@ void WorkspaceLayout::SetEditorExtraHeight(vl::vint extra) {
 	ClampSizes();
 }
 
+Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
+	auto const controls = videoContent->GetBoundsComposition()->GetCachedMinSize();
+	auto const pane = videoContent->GetBoundsComposition()->GetCachedBounds().GetSize();
+	auto const view = videoViewport->GetViewSize();
+	auto const padding = Size(pane.x - view.x, std::max(controls.y, pane.y - view.y));
+	return Size(std::max(VideoMinWidth, viewport.x + padding.x + 1), std::max(VideoMinHeight, viewport.y + padding.y + 1));
+}
+
+Size WorkspaceLayout::GetRequestedWorkspaceSize(Size viewport) const {
+	auto const pane = GetRequestedVideoPaneSize(viewport);
+	auto const editor = EditorMinHeight + editor_extra_height + (audio_visible ? AudioMinHeight + SplitterSize : 0);
+	auto const outside = table->GetCachedBounds().Height() - workTable->GetCachedBounds().Height();
+	auto const horizontal_outside = table->GetCachedBounds().Width() - mediaTable->GetCachedBounds().Width();
+	return Size(pane.x + SplitterSize + EditorMinWidth + horizontal_outside, std::max(pane.y, editor) + SplitterSize + GridMinHeight + outside);
+}
+
+void WorkspaceLayout::SetVideoViewportSize(Size size) {
+	auto const pane = GetRequestedVideoPaneSize(size);
+	adjusting = true;
+	video_width = pane.x;
+	media_height = pane.y;
+	if (video_visible) {
+		mediaTable->SetColumnOption(0, GuiCellOption::AbsoluteOption(video_width));
+		workTable->SetRowOption(0, GuiCellOption::AbsoluteOption(media_height));
+	}
+	adjusting = false;
+	ClampSizes();
+}
 }

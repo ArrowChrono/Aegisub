@@ -23,6 +23,7 @@
 #include <charconv>
 #include <format>
 #include <cmath>
+#include <stdexcept>
 
 namespace aegisub::gacui {
 namespace {
@@ -77,6 +78,26 @@ std::optional<std::pair<double, double>> MapDisplayPoint(GuiGraphicsComposition&
 }
 
 }
+
+class VideoWindow::DpiListener final : public INativeWindowListener {
+	INativeWindow *native = nullptr;
+	VideoWindow& video;
+
+	public:
+	DpiListener(GuiWindow& window, VideoWindow& video) : native(window.GetNativeWindow()), video(video) {
+		if (!native || !native->InstallListener(this))
+			throw std::runtime_error("Could not observe video host DPI changes");
+	}
+	~DpiListener() override {
+		if (native)
+			native->UninstallListener(this);
+	}
+	void DpiChanged(bool preparing) override {
+		if (!preparing)
+			video.RefreshZoom();
+	}
+	void Destroyed() override { native = nullptr; }
+};
 
 VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogService> files,
 						 std::function<void(std::exception_ptr)> report_error, GuiControl *container,
@@ -188,10 +209,12 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 												 .on_frame_ready = [this](VideoRenderPacket packet, double) {
 			// Packet ownership lasts through the synchronous GL upload. Only this
 			// UI-thread consumer touches graphics; the parent still owns presentation.
+			auto const previous_size = surface->GetSourceDisplaySize();
 			surface->Present(packet.source_frame, packet.frame_number,
 				packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr);
 			++accepted_frames;
-			video_error.clear(); },
+			video_error.clear();
+			if (previous_size != surface->GetSourceDisplaySize()) RefreshViewportSize(); },
 												 .on_error = [this](std::string const& message) {
 			video_error = message;
 			Refresh(session->Snapshot()); },
@@ -199,8 +222,13 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 											 },
 											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
+	dpi_listener = std::make_unique<DpiListener>(window, *this);
 	color_zoom = std::make_unique<VideoColorZoom>(this->report_error);
 	if (panel.display) {
+		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); });
+		if (panel.image_scroll)
+			Listen(panel.image_scroll->TypedControlTemplateObject(true)->GetContainerComposition()->CachedBoundsChanged,
+				   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshCanvasSize(); });
 		RefreshAutoscroll();
 		autoscroll_connection = OPT_SUB("Video/Subtitle Sync", &VideoWindow::RefreshAutoscroll, this);
 		Listen(panel.autoscroll->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -320,6 +348,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	dpi_listener.reset();
 	DismissChoice();
 	for (auto const& detach : disconnect)
 		detach();
@@ -331,9 +360,12 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 		return;
 	DismissChoice();
 	auto next_repaint = std::make_unique<ResizeRepaint>(owner, report_error);
+	auto next_dpi_listener = std::make_unique<DpiListener>(owner, *this);
 	surface->RebindWindow(owner);
 	repaint = std::move(next_repaint);
+	dpi_listener = std::move(next_dpi_listener);
 	window = &owner;
+	RefreshZoom();
 }
 
 void VideoWindow::RunAction(std::function<void()> const& action) {
@@ -477,6 +509,7 @@ void VideoWindow::Close() {
 	video_error.clear();
 	session->Close();
 	surface->Clear();
+	RefreshViewportSize();
 }
 
 void VideoWindow::CancelOpen() {
@@ -688,7 +721,10 @@ void VideoWindow::RefreshAutoscroll() {
 }
 
 void VideoWindow::RefreshZoom() {
-	RunAction([this] { surface->SetZoom(zoom_value, OPT_GET("Video/Scale with DPI")->GetBool()); });
+	RunAction([this] {
+		surface->SetZoom(zoom_value, OPT_GET("Video/Scale with DPI")->GetBool());
+		RefreshViewportSize();
+	});
 }
 
 void VideoWindow::RefreshPresetZoom() {
@@ -708,18 +744,103 @@ bool VideoWindow::SetZoom(double zoom) {
 		!surface->TrySetZoom(zoom, OPT_GET("Video/Scale with DPI")->GetBool()))
 		return false;
 	zoom_value = zoom;
-	if (panel.zoom) {
-		updating_zoom = true;
-		auto reset = agi::make_scope_exit([this] { updating_zoom = false; });
-		auto const preset = zoom / .125;
-		panel.zoom->SetSelectedIndex(zoom <= 3.0 && preset == std::floor(preset) ? static_cast<vl::vint>(preset) - 1 : -1);
-		auto text = ToGac(std::format("{:g}%", zoom * 100.0));
-		panel.zoom->SetText(text);
-		panel.zoom_editor->SetText(text);
-	}
+	RefreshZoomText();
+	RefreshViewportSize();
 	if (on_state_changed)
 		on_state_changed();
 	return true;
+}
+
+double VideoWindow::GetHostScale() const {
+	auto native = window->GetNativeWindow();
+	return native ? static_cast<double>(native->Convert(Size(9600, 9600)).y.value) / 9600.0 : 1.0;
+}
+
+Size VideoWindow::GetRequestedViewportSize() const {
+	auto const [width, height] = surface->GetSourceDisplaySize();
+	if (width <= 0.0 || height <= 0.0)
+		return {};
+	auto const host_scale = GetHostScale();
+	auto const scale = OPT_GET("Video/Scale with DPI")->GetBool() ? host_scale : 1.0;
+	return Size(static_cast<vl::vint>(std::ceil(std::max(1.0, std::round(width * zoom_value * scale)) / host_scale)),
+				static_cast<vl::vint>(std::ceil(std::max(1.0, std::round(height * zoom_value * scale)) / host_scale)));
+}
+
+void VideoWindow::RefreshZoomText() {
+	if (panel.zoom) {
+		updating_zoom = true;
+		auto reset = agi::make_scope_exit([this] { updating_zoom = false; });
+		auto const preset = zoom_value / .125;
+		panel.zoom->SetSelectedIndex(zoom_value <= 3.0 && preset == std::floor(preset) ? static_cast<vl::vint>(preset) - 1 : -1);
+		auto text = ToGac(std::format("{:.6g}%", zoom_value * 100.0));
+		panel.zoom->SetText(text);
+		panel.zoom_editor->SetText(text);
+	}
+}
+
+void VideoWindow::RefreshViewportSize() {
+	RefreshCanvasSize();
+	if (on_viewport_size_changed)
+		on_viewport_size_changed();
+	RefreshDetachedZoom();
+}
+
+void VideoWindow::RefreshCanvasSize() {
+	if (!panel.image_scroll)
+		return;
+	if (detached_viewport) {
+		display->SetPreferredMinSize(Size());
+		return;
+	}
+	auto size = GetRequestedViewportSize();
+	if (size.x > 0 && size.y > 0) {
+		++size.x;
+		++size.y;
+	}
+	auto const view = panel.image_scroll->GetViewSize();
+	display->SetPreferredMinSize(Size(std::max(size.x, view.x), std::max(size.y, view.y)));
+}
+
+void VideoWindow::RefreshDetachedZoom() {
+	if (!detached_viewport)
+		return;
+	auto const [width, height] = surface->GetSourceDisplaySize();
+	auto native = window->GetNativeWindow();
+	if (width <= 0.0 || height <= 0.0 || !native)
+		return;
+	auto const bounds = display->GetGlobalBounds();
+	auto const top_left = native->Convert(bounds.LeftTop());
+	auto const bottom_right = native->Convert(bounds.RightBottom());
+	auto const physical_width = bottom_right.x.value - top_left.x.value;
+	auto const physical_height = bottom_right.y.value - top_left.y.value;
+	if (physical_width <= 0 || physical_height <= 0)
+		return;
+	auto const aspect = width / height;
+	auto const viewport_height = std::min(physical_height, static_cast<vl::vint>(std::max(1.0, std::round(physical_width / aspect))));
+	auto const dpi = OPT_GET("Video/Scale with DPI")->GetBool() ? GetHostScale() : 1.0;
+	zoom_value = viewport_height / (height * dpi);
+	RefreshZoomText();
+}
+
+void VideoWindow::SetDetachedViewport(bool detached) {
+	if (detached_viewport == detached)
+		return;
+	if (detached)
+		docked_zoom = zoom_value;
+	else
+		zoom_value = docked_zoom;
+	detached_viewport = detached;
+	if (panel.image_scroll) {
+		panel.image_scroll->SetExtendToFullWidth(detached);
+		panel.image_scroll->SetExtendToFullHeight(detached);
+	}
+	surface->SetFitViewport(detached);
+	RefreshZoomText();
+	RefreshZoom();
+}
+
+void VideoWindow::SetViewportSizeChangedCallback(std::function<void()> callback) {
+	on_viewport_size_changed = std::move(callback);
 }
 
 void VideoWindow::JumpToInputFrame(int step) {

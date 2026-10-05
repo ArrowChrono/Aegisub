@@ -368,6 +368,22 @@ std::array<unsigned char, 4> Color(int frame, bool replacement) {
 	return replacement ? std::array<unsigned char, 4>{static_cast<unsigned char>(220 - 2 * frame), static_cast<unsigned char>(160 - frame), static_cast<unsigned char>(30 + 2 * frame), 255}
 					   : std::array<unsigned char, 4>{static_cast<unsigned char>(20 + 3 * frame), static_cast<unsigned char>(40 + 2 * frame), static_cast<unsigned char>(80 + frame), 255};
 }
+std::vector<unsigned char> SourceViewportPixels(std::vector<unsigned char> const& pixels, aegisub::gacui::CompositedVideoSurfaceSnapshot const& surface) {
+	auto const& viewport = surface.viewport;
+	Require(surface.width > 0 && surface.height > 0 && pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4 &&
+				viewport.x >= 0 && viewport.y >= 0 && viewport.width > 0 && viewport.height > 0 && viewport.x + viewport.width <= surface.width &&
+				viewport.y + viewport.height <= surface.height,
+			"Complete source viewport does not lie inside its actual composited RGBA frame");
+	std::vector<unsigned char> result;
+	result.reserve(static_cast<std::size_t>(viewport.width) * viewport.height * 4);
+	auto const first_row = surface.height - viewport.y - viewport.height;
+	for (int row = 0; row < viewport.height; ++row) {
+		auto const offset = (static_cast<std::size_t>(first_row + row) * surface.width + viewport.x) * 4;
+		result.insert(result.end(), pixels.begin() + offset, pixels.begin() + offset + static_cast<std::size_t>(viewport.width) * 4);
+	}
+	return result;
+}
+
 class WorkflowSmoke {
 	std::ofstream report{"media-workflow-result.txt"};
 	MainQueue queue;
@@ -637,8 +653,22 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 		window->ForceCalculateSizeImmediately();
 		auto const pane_bounds = video_pane->GetContainerComposition()->GetGlobalBounds();
 		auto const display_bounds = Video().GetDisplayComposition()->GetGlobalBounds();
-		Require(display_bounds.y1 == pane_bounds.y1 + 5,
-				"Settled XML video header did not collapse: display=" + std::to_string(display_bounds.y1) + " pane=" + std::to_string(pane_bounds.y1));
+		WorkspaceLayout *owner = nullptr;
+		for (auto *control = video_pane; control && !owner; control = control->GetParent())
+			owner = dynamic_cast<WorkspaceLayout *>(control);
+		Require(owner, "Settled video header acceptance has no generated workspace layout");
+		auto const panel = owner->GetVideoPanelView();
+		Require(panel.image_scroll && panel.tracks && panel.activity && !panel.tracks->GetVisible() && !panel.activity->GetVisible(),
+				"Settled XML video track or activity header still consumes image viewport space");
+		auto const viewport_bounds = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+		Require(viewport_bounds.y1 == pane_bounds.y1 + 5,
+				"Settled XML video header did not collapse: viewport=" + std::to_string(viewport_bounds.y1) + " pane=" + std::to_string(pane_bounds.y1));
+		Require(display_bounds.y1 == viewport_bounds.y1 + 1,
+				"Actual video image does not follow the scroll viewport's one-DIP content border: display=" + std::to_string(display_bounds.y1) + " viewport=" + std::to_string(viewport_bounds.y1));
+		std::ofstream header("video-header-geometry.tsv", std::ios::app);
+		header << path << '\t' << name << '\t' << pane_bounds.y1 << '\t' << viewport_bounds.y1 << '\t' << display_bounds.y1
+			   << '\t' << panel.tracks->GetVisible() << '\t' << panel.activity->GetVisible() << '\n';
+		Require(static_cast<bool>(header), "Settled video header geometry artifact was not written");
 	}
 }
 void WorkflowSmoke::CheckAudioView() {
@@ -767,9 +797,32 @@ void WorkflowSmoke::Pixel(std::vector<unsigned char> const& pixels, int source_x
 	}
 }
 std::vector<unsigned char> WorkflowSmoke::Draw(int frame, bool replacement) {
-	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	for (int phase = 0; phase < 3; ++phase) {
+		window->ForceCalculateSizeImmediately();
+		smoke::FlushOwnedWindowTasks(*window);
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	}
 	auto state = Video().DebugSurfaceSnapshot();
 	auto pixels = Video().CaptureRgba();
+	std::ofstream geometry("real-video-frame-geometry.tsv", std::ios::app);
+	auto const& video = Video().Snapshot();
+	geometry << phase << '\t' << frame << '\t' << video.source_generation << '\t' << video.requested_frame << '\t' << video.displayed_frame
+			 << '\t' << video.frame_revision << '\t' << Video().DebugAcceptedFrameCount() << '\t' << state.width << ',' << state.height
+			 << '\t' << state.viewport.x << ',' << state.viewport.y << ',' << state.viewport.width << ',' << state.viewport.height
+			 << '\t' << state.upload_revision << '\t' << state.drawn_revision << '\t' << Video().GetZoom();
+	WorkspaceLayout *owner = nullptr;
+	for (GuiControl *control = Video().GetButton(VideoAction::Open); control && !owner; control = control->GetParent())
+		owner = dynamic_cast<WorkspaceLayout *>(control);
+	if (owner) {
+		auto const panel = owner->GetVideoPanelView();
+		for (auto *control : std::array<GuiControl *, 3>{panel.content, panel.image_scroll, panel.display}) {
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			geometry << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2;
+		}
+		auto const view = panel.image_scroll->GetViewSize();
+		geometry << '\t' << view.x << ',' << view.y << '\t' << panel.activity->GetVisible();
+	}
+	geometry << '\n';
 	Require(state.visible && !state.failed && state.width > 0 && state.height > 0 && pixels.size() == static_cast<std::size_t>(state.width) * state.height * 4 && state.frame_number == frame && state.drawn_frame_number == frame && state.drawn_revision == state.upload_revision && Video().IsCurrentFrameDrawn(), "Real media upload was not drawn by the current composited surface");
 	Pixel(pixels, 160, 90, Color(frame, replacement));
 	return pixels;
@@ -1166,11 +1219,30 @@ void WorkflowSmoke::Replacement() {
 	for (bool audio : {false, true}) {
 		PlayLine(true, true);
 		auto pixels = Draw(10, true);
+		auto const before_surface = Video().DebugSurfaceSnapshot();
+		auto const before_video = Video().Snapshot();
+		auto const before_accepted = Video().DebugAcceptedFrameCount();
 		auto count = pcm->Ranges().size();
 		Open(audio, "broken.mkv", false);
 		WaitStopped();
 		check_retained();
-		Require(Draw(10, true) == pixels && pcm->Ranges().size() == count, "Failed real container open changed accepted pixels or restarted output");
+		auto const retained_pixels = Draw(10, true);
+		auto const after_surface = Video().DebugSurfaceSnapshot();
+		std::ofstream comparison("real-failed-open-pixels.tsv", std::ios::app);
+		comparison << audio << '\t' << before_surface.width << ',' << before_surface.height << '\t' << after_surface.width << ',' << after_surface.height
+				   << '\t' << before_surface.viewport.width << ',' << before_surface.viewport.height << '\t' << after_surface.viewport.width << ',' << after_surface.viewport.height
+				   << '\t' << (retained_pixels == pixels) << '\t' << (SourceViewportPixels(retained_pixels, after_surface) == SourceViewportPixels(pixels, before_surface)) << '\n';
+		Require(after_surface.viewport.width == before_surface.viewport.width && after_surface.viewport.height == before_surface.viewport.height &&
+					SourceViewportPixels(retained_pixels, after_surface) == SourceViewportPixels(pixels, before_surface) && pcm->Ranges().size() == count &&
+					Video().Snapshot().source_generation == before_video.source_generation && Video().Snapshot().requested_frame == before_video.requested_frame &&
+					Video().Snapshot().displayed_frame == before_video.displayed_frame && Video().Snapshot().frame_revision == before_video.frame_revision &&
+					Video().DebugAcceptedFrameCount() == before_accepted,
+				"Failed real container open changed complete accepted source/subtitle viewport pixels, decoded another frame or restarted output");
+		auto const actual = Video().GetDisplayComposition()->GetGlobalBounds();
+		auto const scale = GetDpiForWindow(windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle()) / 96.0;
+		Require(after_surface.width == static_cast<int>(actual.x2 * scale) - static_cast<int>(actual.x1 * scale) &&
+					after_surface.height == static_cast<int>(actual.y2 * scale) - static_cast<int>(actual.y1 * scale),
+				"Failed-open retained video FBO dimensions do not match the settled physical display edges");
 		Require(gates->attempted_audio == accepted_audio_attempts + (audio ? 1 : 0), "Failed video opening attempted to replace linked audio");
 	}
 	// A real decoder opens successfully before the gate. Cancel is tested at

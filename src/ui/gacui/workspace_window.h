@@ -33,6 +33,10 @@ class WorkspaceWindow {
 	std::unique_ptr<ResizeRepaint> docked_repaint;
 	std::vector<std::function<void()>> window_disconnect;
 	bool video_detached = false;
+	bool changing_video_host = false;
+	bool sizing_video = false;
+	bool video_size_pending = false;
+	vl::presentation::Size requested_video_size;
 	std::unique_ptr<VideoWindow> video;
 	std::unique_ptr<AudioWindow> audio;
 	std::unique_ptr<EditorWindow> editor;
@@ -51,6 +55,7 @@ class WorkspaceWindow {
 	void RefreshMediaVisibility();
 	void RefreshAudioMarkers();
 	void CreateDetachedVideo();
+	void RefreshVideoSize();
 	bool DetachedKey(vl::presentation::NativeWindowKeyInfo const& info);
 
 	public:
