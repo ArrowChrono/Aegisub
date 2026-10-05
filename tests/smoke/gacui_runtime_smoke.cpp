@@ -115,12 +115,50 @@ bool NativeFileDialogFolderMatches(HWND dialog, std::filesystem::path const& exp
 	return verified;
 }
 
-HWND FindOwnedFileDialog(HWND owner, bool require_filename_control = true) {
+HWND FindNativeFilenameEdit(HWND dialog, bool save) {
+	struct Search {
+		HWND dialog;
+		bool save;
+		HWND edit = nullptr;
+	} search{.dialog = dialog, .save = save};
+	auto container = save ? dialog : GetDlgItem(dialog, cmb13);
+	if (!container)
+		return nullptr;
+	EnumChildWindows(container, [](HWND child, LPARAM data) -> BOOL {
+		auto& search = *reinterpret_cast<Search *>(data);
+		DWORD process = 0;
+		GetWindowThreadProcessId(child, &process);
+		if (process != GetCurrentProcessId() || GetAncestor(child, GA_ROOT) != search.dialog)
+			return TRUE;
+		auto has_class = [](HWND window, std::wstring_view expected) {
+			std::array<wchar_t, 64> name{};
+			GetClassNameW(window, name.data(), static_cast<int>(name.size()));
+			return std::wstring_view(name.data()) == expected;
+		};
+		if (!has_class(child, L"Edit"))
+			return TRUE;
+		if (search.save) {
+			auto combo = GetParent(child);
+			auto sink = GetParent(combo);
+			auto direct_ui = GetParent(sink);
+			auto view = GetParent(direct_ui);
+			if (GetDlgCtrlID(child) != 1001 || GetDlgCtrlID(combo) != 0 || GetDlgCtrlID(sink) != 0 ||
+				!has_class(combo, L"ComboBox") || !has_class(sink, L"FloatNotifySink") ||
+				!has_class(direct_ui, L"DirectUIHWND") || !has_class(view, L"DUIViewWndClassName") || GetParent(view) != search.dialog)
+				return TRUE;
+		}
+		search.edit = child;
+		return FALSE; }, reinterpret_cast<LPARAM>(&search));
+	return search.edit;
+}
+
+HWND FindOwnedFileDialog(HWND owner, bool require_filename_control = true, bool save = false) {
 	struct Search {
 		HWND owner;
 		HWND dialog = nullptr;
 		bool require_filename_control;
-	} search{.owner = owner, .require_filename_control = require_filename_control};
+		bool save;
+	} search{.owner = owner, .require_filename_control = require_filename_control, .save = save};
 	EnumDesktopWindows(GetThreadDesktop(GetCurrentThreadId()), [](HWND candidate, LPARAM data) -> BOOL {
 		auto& search = *reinterpret_cast<Search *>(data);
 		DWORD process = 0;
@@ -130,7 +168,7 @@ HWND FindOwnedFileDialog(HWND owner, bool require_filename_control = true) {
 		if (process == GetCurrentProcessId() && GetWindow(candidate, GW_OWNER) == search.owner &&
 			std::wstring_view(name.data()) == L"#32770" && IsWindowVisible(candidate) &&
 			GetDlgItem(candidate, IDOK) && GetDlgItem(candidate, IDCANCEL) &&
-			(!search.require_filename_control || GetDlgItem(candidate, cmb13))) {
+			(!search.require_filename_control || FindNativeFilenameEdit(candidate, search.save))) {
 			search.dialog = candidate;
 			return FALSE;
 		}
@@ -640,7 +678,8 @@ class RuntimeSmoke {
 	}
 
 	void CheckInactiveDialogServices() {
-		CheckActiveFileDialogService();
+		CheckActiveFileDialogService(false);
+		CheckActiveFileDialogService(true);
 		agi::ui::UiActivationScope lifetime;
 		auto owner = std::make_unique<vl::presentation::controls::GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		auto notifications = aegisub::gacui::CreateNotificationSink(*owner, lifetime.GetLifetime());
@@ -669,14 +708,17 @@ class RuntimeSmoke {
 		Pass("InactiveDialogServicesDoNotUseDestroyedOwnerOrMutateState");
 	}
 
-	void CheckActiveFileDialogService() {
+	void CheckActiveFileDialogService(bool save) {
 		using namespace aegisub::gacui::smoke;
 		RequireIsolatedKeyDesktop();
 		VerifyMainThread();
 		auto const original_directory = std::filesystem::current_path();
-		std::ofstream checks(original_directory / "native-file-dialog-checks.tsv");
+		std::ofstream checks(original_directory / (save ? "native-save-dialog-checks.tsv" : "native-file-dialog-checks.tsv"));
 		Require(static_cast<bool>(checks), "Could not create the native file dialog evidence report");
-		checks << "action\tfilename\tdefault-directory\tdefault-filename\tmodal-owner\tfocus-return\tcwd-preserved\toption-on-accept\n";
+		checks << "action\tfilename\tdefault-directory\tdefault-filename\tmodal-owner\tfocus-return\tcwd-preserved\toption-on-accept";
+		if (save)
+			checks << "\tdefault-extension\tservice-no-write";
+		checks << '\n';
 		std::array<wchar_t, 32768> profile_name{};
 		auto profile_length = GetEnvironmentVariableW(L"USERPROFILE", profile_name.data(), static_cast<DWORD>(profile_name.size()));
 		Require(profile_length > 0 && profile_length < profile_name.size(), "The native file dialog scene has no isolated USERPROFILE");
@@ -691,30 +733,39 @@ class RuntimeSmoke {
 		std::filesystem::create_directories(desktop_fixture);
 		checks << "fixture\tUSERPROFILE/Desktop\tcreated-in-isolated-artifacts\n"
 			   << std::flush;
-		auto const fixture_directory = original_directory / "file-dialog-fixtures";
+		auto const fixture_directory = (save ? isolated_profile : original_directory) / (save ? "save-dialog-fixtures" : "file-dialog-fixtures");
 		auto const cancel_directory = fixture_directory / "cancel";
 		std::filesystem::create_directories(cancel_directory);
-		for (auto const& fixture : {fixture_directory / "requested.ass", fixture_directory / "selected.ass", cancel_directory / "cancel.ass"}) {
-			std::ofstream output(fixture);
-			output << "[Script Info]\nTitle: Native file dialog smoke\nScriptType: v4.00+\n";
-			Require(static_cast<bool>(output), "Could not write a native file dialog fixture");
+		if (!save) {
+			for (auto const& fixture : {fixture_directory / "requested.ass", fixture_directory / "selected.ass", cancel_directory / "cancel.ass"}) {
+				std::ofstream output(fixture);
+				output << "[Script Info]\nTitle: Native file dialog smoke\nScriptType: v4.00+\n";
+				Require(static_cast<bool>(output), "Could not write a native file dialog fixture");
+			}
 		}
 		agi::ui::UiActivationScope lifetime;
 		auto files = aegisub::gacui::CreateFileDialogService(*window, lifetime.GetLifetime());
 		auto owner = vl::presentation::windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
 		SetFocus(owner);
 		Require(GetFocus() == owner, "The active file dialog scene could not focus its owner");
-		OPT_SET("Path/Last/Video")->SetString("unchanged-before-native-accept");
+		auto const option_name = save ? "Path/Last/Subtitles" : "Path/Last/Video";
+		OPT_SET(option_name)->SetString("unchanged-before-native-accept");
 		for (bool accept : {true, false}) {
 			auto const directory = accept ? fixture_directory : cancel_directory;
-			auto const initial_filename = accept ? L"requested.ass" : L"cancel.ass";
-			auto const option_before = OPT_GET("Path/Last/Video")->GetString();
+			auto const initial_filename = save ? (accept ? L"suggested.ass" : L"cancel-suggestion.ass") : (accept ? L"requested.ass" : L"cancel.ass");
+			auto const entered_filename = save ? L"saved-subtitles" : L"selected.ass";
+			auto const expected_path = directory / (save ? "saved-subtitles.ass" : "selected.ass");
+			auto const option_before = OPT_GET(option_name)->GetString();
+			if (save)
+				Require(!std::filesystem::exists(expected_path) && !std::filesystem::exists(directory / "saved-subtitles") && !std::filesystem::exists(directory / initial_filename),
+						"The native save scenario requires a new path without an overwrite prompt");
+			auto const artifact_prefix = std::string(save ? "native-save-dialog-" : "native-file-dialog-") + (accept ? "accept" : "cancel");
 			std::atomic<bool> finished = false;
 			std::exception_ptr helper_error;
 			std::thread helper([&] {
 				HWND dialog = nullptr;
 				HWND verified_dialog = nullptr;
-				std::ofstream diagnostics(original_directory / (accept ? "native-file-dialog-accept-automation.tsv" : "native-file-dialog-cancel-automation.tsv"));
+				std::ofstream diagnostics(original_directory / (artifact_prefix + "-automation.tsv"));
 				try {
 					auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 					Require(static_cast<bool>(diagnostics), "Could not create the native file dialog automation diagnostics");
@@ -725,7 +776,7 @@ class RuntimeSmoke {
 					RecordNativeDialogWindows(diagnostics, owner);
 					bool folder_verified = false;
 					while (!finished && std::chrono::steady_clock::now() < deadline) {
-						dialog = FindOwnedFileDialog(owner);
+						dialog = FindOwnedFileDialog(owner, true, save);
 						if (dialog && dialog != verified_dialog) {
 							Require(CheckNativeDialogDesktop(dialog, owner, diagnostics), "Refusing native file dialog input outside the owner's private desktop");
 							verified_dialog = dialog;
@@ -743,27 +794,23 @@ class RuntimeSmoke {
 						std::this_thread::sleep_for(std::chrono::milliseconds(20));
 					}
 					RecordNativeDialogWindows(diagnostics, owner);
-					Require(dialog && folder_verified, "The real native file dialog did not prove its exact default directory within ten seconds");
+					Require(dialog != nullptr, "The native file dialog helper did not discover an owned dialog with the observed filename controls within ten seconds");
+					Require(folder_verified, "The real native file dialog did not prove its exact default directory within ten seconds");
 					Require(IsWindowEnabled(dialog) != 0, "An unexpected nested modal blocked the native file dialog");
 					Require(!IsWindowEnabled(owner), "The native file dialog left its owner enabled while modal");
-					HWND edit = nullptr;
-					EnumChildWindows(GetDlgItem(dialog, cmb13), [](HWND child, LPARAM data) -> BOOL {
-						std::array<wchar_t, 32> name{};
-						GetClassNameW(child, name.data(), static_cast<int>(name.size()));
-						if (std::wstring_view(name.data()) == L"Edit") {
-							*reinterpret_cast<HWND *>(data) = child;
-							return FALSE;
-						}
-						return TRUE; }, reinterpret_cast<LPARAM>(&edit));
+					auto edit = FindNativeFilenameEdit(dialog, save);
 					Require(edit != nullptr, "The owned native file dialog has no filename edit control");
+					Require(CheckNativeDialogDesktop(edit, owner, diagnostics), "Refusing filename control input outside the owner's private desktop");
 					std::array<wchar_t, 256> filename{};
 					DialogMessage(edit, WM_GETTEXT, filename.size(), reinterpret_cast<LPARAM>(filename.data()));
 					Require(std::wstring_view(filename.data()) == initial_filename, "The native file dialog ignored the default filename");
 					if (accept) {
-						Require(DialogMessage(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"selected.ass")) != 0,
+						Require(DialogMessage(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(entered_filename)) != 0,
 								"The native file dialog rejected the selected fixture name");
+						DialogMessage(edit, WM_GETTEXT, filename.size(), reinterpret_cast<LPARAM>(filename.data()));
+						Require(std::wstring_view(filename.data()) == entered_filename, "The native file dialog did not retain the entered filename");
 					}
-					CaptureNativeFileDialog(dialog, original_directory / (accept ? "native-file-dialog-accept.bmp" : "native-file-dialog-cancel.bmp"));
+					CaptureNativeFileDialog(dialog, original_directory / (artifact_prefix + ".bmp"));
 					Require(std::chrono::steady_clock::now() < deadline, "The native file dialog automation exceeded ten seconds");
 					DialogMessage(dialog, WM_COMMAND, MAKEWPARAM(accept ? IDOK : IDCANCEL, BN_CLICKED),
 								  reinterpret_cast<LPARAM>(GetDlgItem(dialog, accept ? IDOK : IDCANCEL)));
@@ -824,12 +871,23 @@ class RuntimeSmoke {
 				finished = true;
 				helper.join();
 			});
-			auto selected = files->RequestOpenFile({.title = "Aegisub owned native file dialog smoke",
-													.option_name = "Path/Last/Video",
-													.default_filename = accept ? "requested.ass" : "cancel.ass",
-													.default_extension = "ass",
-													.wildcard = "ASS subtitles|*.ass",
-													.default_path = agi::fs::PathToString(directory)});
+			agi::fs::path selected;
+			if (save) {
+				selected = files->RequestSaveFile({.title = "Aegisub owned native file dialog smoke",
+												   .option_name = option_name,
+												   .default_filename = accept ? "suggested.ass" : "cancel-suggestion.ass",
+												   .default_extension = "ass",
+												   .wildcard = "ASS subtitles|*.ass",
+												   .default_path = agi::fs::PathToString(directory)});
+			}
+			else {
+				selected = files->RequestOpenFile({.title = "Aegisub owned native file dialog smoke",
+												   .option_name = option_name,
+												   .default_filename = accept ? "requested.ass" : "cancel.ass",
+												   .default_extension = "ass",
+												   .wildcard = "ASS subtitles|*.ass",
+												   .default_path = agi::fs::PathToString(directory)});
+			}
 			finished = true;
 			helper.join();
 			join.release();
@@ -838,20 +896,35 @@ class RuntimeSmoke {
 			Require(IsWindowEnabled(owner) && GetFocus() == owner, "Closing the native file dialog did not restore owner enablement and focus");
 			Require(std::filesystem::current_path() == original_directory, "The active native file dialog changed the working directory");
 			if (accept) {
-				Require(!selected.empty() && std::filesystem::equivalent(selected, fixture_directory / "selected.ass"),
-						"The native file dialog did not return the fixture selected through its filename control");
-				Require(OPT_GET("Path/Last/Video")->GetString() == agi::fs::PathToString(fixture_directory),
-						"The accepted native file dialog did not update Path/Last/Video");
+				if (save) {
+					Require(!selected.empty() && selected.extension() == ".ass" && std::filesystem::weakly_canonical(selected) == std::filesystem::weakly_canonical(expected_path),
+							"The native save dialog did not append the default extension to the selected basename");
+				}
+				else {
+					Require(!selected.empty() && std::filesystem::equivalent(selected, expected_path),
+							"The native file dialog did not return the fixture selected through its filename control");
+				}
+				Require(OPT_GET(option_name)->GetString() == agi::fs::PathToString(fixture_directory),
+						"The accepted native file dialog did not update its directory option");
 			}
 			else {
 				Require(selected.empty(), "The cancelled native file dialog returned a filename");
-				Require(OPT_GET("Path/Last/Video")->GetString() == option_before, "The cancelled native file dialog changed Path/Last/Video");
+				Require(OPT_GET(option_name)->GetString() == option_before, "The cancelled native file dialog changed its directory option");
 			}
-			checks << (accept ? "accept\tselected.ass" : "cancel\tcancel.ass")
-				   << "\tverified\tverified\tverified\tverified\tverified\tverified\n"
+			if (save)
+				Require(!std::filesystem::exists(expected_path) && !std::filesystem::exists(directory / "saved-subtitles") && !std::filesystem::exists(directory / initial_filename),
+						"The native save dialog service unexpectedly wrote a file");
+			checks << (accept ? "accept\t" : "cancel\t")
+				   << (save ? (accept ? "saved-subtitles.ass" : "cancel-suggestion.ass") : (accept ? "selected.ass" : "cancel.ass"))
+				   << "\tverified\tverified\tverified\tverified\tverified\tverified";
+			if (save)
+				checks << (accept ? "\tverified\tverified" : "\tnot-applicable\tverified");
+			checks << '\n'
 				   << std::flush;
 			Require(static_cast<bool>(checks), "Could not write the native file dialog evidence report");
 		}
+		if (save)
+			Pass("NativeSaveDialogAcceptCancelAndDefaultExtensionPreserveState");
 	}
 
 	public:

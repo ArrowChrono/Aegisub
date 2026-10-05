@@ -1795,3 +1795,52 @@ warning in modified code. Smoke log:
 and diff checks passed.
 No global keyboard/mouse or clipboard input, desktop switch, shared Exact helper,
 grid projection, wx source or unit-test modification is part of this increment.
+
+
+## Active native Save dialog verification
+
+The runtime scene now calls the real CreateFileDialogService Save adapter, not
+an injected file reply. It opens the actual owned Windows Save dialog with a
+new suggested ASS filename and an isolated default directory, enters an
+extensionless basename through its verified filename control, then requires
+an exact canonical returned `saved-subtitles.ass` path. No target file remains
+created by the chooser service; document writing remains the consumer's job.
+A second scene cancels in a different subdirectory and must return empty without
+changing Path/Last/Subtitles. Both scenes verify owner disablement/restoration,
+native owner focus, CWD preservation and accepted-only directory option updates.
+
+The first Save run exposed an Open-only harness assumption, not a demonstrated
+product directory bug. Open uses the cmb13 filename subtree, but the actual
+Save dialog has Edit1001 below ComboBox0/FloatNotifySink0/DirectUIHWND/
+DUIViewWndClassName. The old discovery rejected Save before probing any folder.
+Its retained diagnostic PrintWindow image already showed the correct directory:
+`build-gacui/artifacts/gacui-runtime-cbcf1cd123b14441b079002bdc90e74c`.
+The test-only correction recognizes that observed Save ancestry while retaining
+Open discovery, current-process/native-root/direct-owner checks, actual private
+desktop verification, suggested-filename readback and exact directory proof.
+Failure messages now separate discovery from directory-proof failure. No
+navigation injection, increased timeout, weaker assertion or product change
+was needed. These ordinary test corrections are part of this atomic scene.
+
+Fresh RelWithDebInfo/x64 runtime target build:
+`build-gacui/native-save-observed-build.log`. Runtime E2E passed on a private
+desktop in about2.9seconds within its90-second total bound:
+`build-gacui/native-save-observed-e2e.log`. Final artifacts:
+`build-gacui/artifacts/gacui-runtime-095c5173078744de91c840c2e30fe20b`.
+The main agent reviewed `native-save-dialog-accept.bmp` and
+`native-save-dialog-cancel.bmp`: actual filename/type/directory controls are
+complete and readable, with the extensionless accepted basename and the separate
+cancel suggestion visible. Canonical folder and control-desktop evidence is in
+the `native-save-dialog-*-automation.tsv` reports; extension/no-output-file and
+option/CWD/owner/focus outcomes are in `native-save-dialog-checks.tsv`.
+Existing native Open acceptance/cancellation and runtime lifetime scenes passed
+too. Full C++ results from the adjacent input verification remain unchanged;
+this scene changes only tests, not the runtime adapter or shared production code.
+
+Changed runtime CPP passed fresh clang-tidy with exit0:
+`build-tidy/time-input-independent/native-save-observed.log`, with no new local
+modernize/performance warning. Supervisor syntax and diff checks passed. No
+new unit tests, global keyboard/mouse/clipboard input or desktop switch were used.
+This accepts new-path Save and cancellation/default-extension behavior, not
+native overwrite confirmation, multiple-open, directory-picker or every dialog
+layout. Overwrite confirmation is the next reachable Save As verification scope.

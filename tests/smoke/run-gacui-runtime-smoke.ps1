@@ -150,6 +150,7 @@ try {
         'PASS UiTimersRunOnMainThreadAndContainExceptions',
         'PASS UiTimerStopRestartAndDestructionRejectExpiredCallbacks',
         'PASS DeactivatedUiRejectsQueuedCallbacks',
+        'PASS NativeSaveDialogAcceptCancelAndDefaultExtensionPreserveState',
         'PASS InactiveDialogServicesDoNotUseDestroyedOwnerOrMutateState',
         'PASS RuntimeShutdownPersistsAndResets',
         'PASS ShutdownOrderDrainsThenClosesQueue',
