@@ -106,6 +106,7 @@ class WorkspaceMediaCommands::Impl final {
 				command.item->SetSelected(command.checked && command.checked());
 			}
 		}
+		video.RefreshContextCommands();
 	}
 
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
@@ -205,6 +206,15 @@ class WorkspaceMediaCommands::Impl final {
 
 		BindItem(menu_view.media_items.at("video/open"), "video/open", [this] { this->video.Open(); }, [] { return true; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
+		for (std::size_t index = 0; index < VideoWindow::ContextCommandNames.size(); ++index) {
+			std::string name = VideoWindow::ContextCommandNames[index];
+			BindItem(nullptr, name, [this, name] { this->video.ExecuteContextCommand(name); }, [this, name] { return this->video.ContextCommandEnabled(name); }, false, {}, video.GetContextButton(index)->GetText());
+		}
+		video.SetContextCommandCallbacks([this](std::string const& name) { return Execute(name, false); },
+										 [this](std::string_view name) {
+											 auto const found = commands.find(name);
+											 return found != commands.end() && !this->editor.CommandsBlocked() && found->second.enabled();
+										 });
 		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, L"Cancel Open");
 		BindItem(nullptr, "video/play", [this] {
 			if (PlayingVideo()) this->playback.Stop();
@@ -227,6 +237,8 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	~Impl() {
+		video.SetContextCommandCallbacks({}, {});
+		video.GetContextMenu()->Hide();
 		editor.SetCommandChangedCallback({});
 		option_connections.clear();
 		file_menu->SetEnabled(false);

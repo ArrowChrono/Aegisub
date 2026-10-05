@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#include <string_view>
 
 namespace aegisub::gacui {
 
@@ -78,7 +79,9 @@ class VideoWindow {
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
 	std::unique_ptr<VideoContextMenu> context_menu;
-	vl::presentation::Point context_point;
+	std::optional<vl::presentation::Point> mouse_position;
+	std::function<bool(std::string const&)> execute_context_command;
+	std::function<bool(std::string_view)> query_context_command;
 	int script_width = 384, script_height = 288;
 	std::vector<std::function<void()>> disconnect;
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
@@ -128,6 +131,7 @@ class VideoWindow {
 	}
 	void RunAction(std::function<void()> const& action);
 	void ShowContextMenu(vl::vint x, vl::vint y);
+	void ResetPan();
 	void CopyFrame(bool raw);
 	void SaveFrame(bool raw);
 	void CopyCoordinates();
@@ -160,6 +164,12 @@ class VideoWindow {
 	void SampleColorPick(vl::vint x, vl::vint y);
 
 	public:
+	inline static constexpr std::array<char const *, 6> ContextCommandNames{
+		"video/frame/save", "video/frame/copy", "video/frame/save/raw", "video/frame/copy/raw", "video/copy_coordinates", "video/pan_reset"};
+	void SetContextCommandCallbacks(std::function<bool(std::string const&)> execute, std::function<bool(std::string_view)> query);
+	void RefreshContextCommands();
+	[[nodiscard]] bool ContextCommandEnabled(std::string_view name) const;
+	bool ExecuteContextCommand(std::string_view name);
 	VideoWindow(vl::presentation::controls::GuiWindow& window,
 				std::shared_ptr<agi::FileDialogService> files,
 				std::function<void(std::exception_ptr)> report_error,

@@ -2734,3 +2734,114 @@ No new local modernize/performance warning remains; nonblocking readability
 warnings are not represented as a warning-free result. Modified lines were
 formatted and diff checks passed. No unit tests, shared Exact arithmetic changes,
 configuration-schema extensions or third-party submodule edits were added.
+
+
+## Shared video context commands and configured shortcuts (2026-10-05)
+
+The earlier context-leaf shortcut follow-up is now implemented. All six existing
+wx command names are registered in WorkspaceMediaCommands. The XML popup retains
+its visual inventory and supplies command captions; its one click listener
+chooses the workspace dispatcher when installed, otherwise the standalone video
+controller. Registration adds no second click listener, no visible controls and
+no default keyboard mappings. wx's default hotkey resource has no bindings for
+these six actions, so configured Video, Default and application-local GacUI
+contexts remain user choices rather than invented defaults.
+
+The shared dispatcher applies editor/modal/lifetime authority and nonrepeat
+policy before execution or status publication. The local controller also checks
+recognized names, loaded source, no replacement opening, an accepted frame and
+healthy presentation. Popup enablement queries the same registered predicates.
+Known disabled/repeated commands are consumed without clipboard, chooser or pan
+effects, preventing fallthrough to an unrelated previous manager. Pending frame
+adoption with an accepted upload remains ready: subtitled capture exports the
+accepted frame and raw capture reads the requested frame, as in the preceding
+increment. Workspace teardown removes both context callbacks and dismisses the
+popup before video ownership is released; standalone action execution remains
+available without retaining a destroyed workspace dispatcher.
+
+Coordinates now track actual display mouse move/down/up rather than only a
+context-click point, making configured keyboard copy useful after pointer motion.
+Leave, source changes and reparenting retain the last display point like wx;
+without a previous point Vector2D's default string is copied. Existing text-input
+protection, popup shielding, exact Video focus selection and the detached host's
+own shortcut manager remain the routing boundaries. Native text Ctrl+C is not
+replaced by a conflicting configured Default image-copy chord. Command status
+uses the existing XML captions, not internal command identifiers.
+
+### Fresh native-key and authority verification
+
+AegisubGac and fifteen GUI targets built in RelWithDebInfo/x64:
+`build-gacui/video-context-commands-integrated-build.log`. Fifteen complete GUI
+suites and video/media-commands compatibility runs passed under unchanged90-second
+private-desktop bounds: `build-gacui/video-context-commands-integrated-suite-results.json`
+and `build-gacui/video-context-commands-integrated-*-e2e.log`.
+
+Final default artifact:
+`build-gacui/artifacts/gacui-media-commands-afbc5444026b41449a88281ebbd21f8e`.
+Final compatibility artifact:
+`build-gacui/artifacts/gacui-media-commands-6fa76f93a9cb4f8aa72432be470ba55e`.
+The full scene finishes after teardown in about10.5 and12.2seconds respectively.
+Its existing natural-frame/crop/lifecycle cases also remain present and passing.
+
+The new scenario executes six actions through each of three custom hotkey
+contexts (18 actual native-key executions), then all six actual popup mouse
+leaves. A mandatory process-local FakeClipboardService subclass counts writer
+creation; independent chooser and clipboard deltas reject duplicate execution.
+Saved images are independently decoded, pan reset checks real nonzero offsets,
+and native WM_KEYDOWN repeat-bit messages plus dispatcher repeats must have no
+action. Live copy remapping from F3 to F12 is exercised. Native Ctrl+C copies the
+selected word Native from a pre-established transparent ASS body without changing
+text, selection or document/history. Popup-owned function keys/characters do not
+reach export or underlying editing. Detached input uses its own real host/focus
+and copies coordinates from a newer delivered mouse move, not the older popup
+click. Source generation, frame choice, stopped playback and history invariants
+remain checked.
+
+Empty, failed-first-open, pending-first-open, pending-replacement-open, modal and
+modal-pending-completion states recognize and consume all six commands without
+execution; their native popup buttons are disabled by the shared query. Pending
+request1/accepted0 remains enabled and yields accepted subtitled and requested raw
+images without prematurely dispatching adoption callbacks. Fixture viewport and
+focus acquisition use bounded owned layout/render barriers and actual visible
+image/clip intersections, not clicks outside a scroll viewport or relaxed
+assertions. The text-copy setup occurs before the history baseline: clearing a
+body after typing would still create revisions, so the scenario does not conceal
+intentional edits inside a no-mutation invariant.
+
+video-context-shortcuts.tsv records actual execution counts, source/viewport and
+pointer geometry, command names, expected/copied coordinates and authority stages.
+The actual main window, native context popup, detached window and natural PNGs
+are retained. The main agent reviewed these fresh window compositions: the popup
+inventory is unchanged, the Native body selection is preserved, and the complete
+detached video/transport/fit readout remains visible. All input is owned/private;
+no global mouse/keyboard or system clipboard-content operation is used. Default
+maps and real-user profile files are untouched.
+
+The complete C++ target and a fresh private-desktop run passed:2825 cases,
+2789 passed,36 conditional skips,zero failures/errors;
+`build-dir/video-context-commands-final-build.log`,
+`build-dir/video-context-commands-final-desktop.json` and
+`build-dir/tests-runtime/video-context-commands-final-results.xml`. All three
+changed CPP files completed clang-tidy against the separate build-tidy database
+with current generated headers:
+`build-tidy/video-context-commands/results-final.json` and `*-final.log`.
+No new local modernize/performance warning remains; nonblocking readability
+warnings remain distinct from successful analysis. Modified lines were formatted
+and diff checks passed. No new unit test, shared Exact arithmetic change,
+third-party edit, font/color component evaluation or additional default binding
+was introduced. Remaining disabled Video menu capabilities, shortcut-caption
+presentation and earlier rotation/vflip export coverage are not claimed complete.
+
+Follow-up acceptance of the same context-shortcut port found that a newly opened
+native popup needs its queued layout and render work to settle before owned mouse
+input. A layout-only barrier could leave stale hit testing; diagnostic capture
+incidentally rendered the popup and hid the race. The acceptance scene now uses
+two fixed owned layout/task/render phases, without diagnostic capture, retries or
+weaker action assertions. Default and compatibility pipeline runs both passed
+all 15 media-command scenarios with fresh artifacts, recorded in
+`build-gacui/popup-render-barrier-e2e.log` and
+`build-gacui/popup-render-barrier-compat-e2e.log`. The fresh actual context popup
+was reviewed and retains exactly the six wx actions. The modified smoke CPP was
+formatted and clang-tidy completed against the separate database with current
+generated include precedence; `build-tidy/popup-render-barrier-final.log`
+contains no new modernize/performance warning on the changed lines.
