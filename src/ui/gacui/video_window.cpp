@@ -12,6 +12,7 @@
 #include <limits>
 #include "single_choice_dialog.h"
 #include "video_details_dialog.h"
+#include "video_jump_dialog.h"
 
 #include "composited_video_surface.h"
 #include "options.h"
@@ -415,6 +416,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 
 VideoWindow::~VideoWindow() {
 	details_dialog.reset();
+	jump_dialog.reset();
 	context_menu->GetMenu()->Hide();
 	dpi_listener.reset();
 	DismissChoice();
@@ -428,6 +430,7 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 	context_menu->GetMenu()->Hide();
 	if (window == &owner)
 		return;
+	CancelJump();
 	DismissChoice();
 	auto next_repaint = std::make_unique<ResizeRepaint>(owner, report_error);
 	auto next_dpi_listener = std::make_unique<DpiListener>(owner, *this);
@@ -640,6 +643,8 @@ void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 }
 
 void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
+	if (jump_dialog && (!state.loaded || state.opening || state.source_generation != jump_generation))
+		CancelJump();
 	// A pick belongs to the video it was armed against, so a replaced source ends
 	// it rather than sampling a frame nobody pointed at.
 	if (color_pick && state.source_generation != color_pick_generation)
@@ -723,6 +728,7 @@ void VideoWindow::Open() {
 		return;
 	details_dialog.reset();
 	// A second source replaces the image a waiting pick was aimed at.
+	CancelJump();
 	CancelColorPick();
 	if (before_source_change)
 		before_source_change();
@@ -738,6 +744,7 @@ void VideoWindow::Open() {
 
 void VideoWindow::Close() {
 	details_dialog.reset();
+	CancelJump();
 	context_menu->GetMenu()->Hide();
 	// A pick waits for a frame that is about to stop existing.
 	CancelColorPick();
@@ -764,6 +771,37 @@ void VideoWindow::ShowDetails(GuiWindow& owner) {
 		return;
 	details_dialog = std::make_unique<VideoDetailsDialog>(Snapshot(), *details);
 	details_dialog->Show(owner);
+}
+
+bool VideoWindow::IsJumpDialogOpen() const { return jump_dialog && jump_dialog->IsOpen(); }
+
+void VideoWindow::CancelJump() {
+	if (jump_dialog)
+		jump_dialog->Cancel();
+}
+
+void VideoWindow::ShowJumpTo(GuiWindow& owner) {
+	auto const& state = Snapshot();
+	if (!state.loaded || state.opening || !state.summary.timecodes.IsLoaded() || IsJumpDialogOpen())
+		return;
+	CancelColorPick();
+	jump_generation = state.source_generation;
+	jump_dialog = std::make_unique<VideoJumpDialog>(state.frame_count, state.requested_frame, state.summary.timecodes, [this, generation = jump_generation](std::optional<int> frame) {
+		jump_dialog.reset();
+		RunAction([this, generation, frame] {
+			auto const& state = Snapshot();
+			if (state.loaded && !state.opening && state.source_generation == generation) {
+				if (frame)
+					Seek(*frame);
+				seek->SetFocused();
+			}
+			if (on_state_changed)
+				on_state_changed();
+		});
+	});
+	jump_dialog->Show(owner);
+	if (on_state_changed)
+		on_state_changed();
 }
 
 void VideoWindow::Seek(int frame) {

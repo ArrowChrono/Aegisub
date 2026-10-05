@@ -18,6 +18,7 @@
 namespace aegisub::gacui {
 
 class SingleChoiceDialog;
+class VideoJumpDialog;
 class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
@@ -98,6 +99,8 @@ class VideoWindow {
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
 	std::unique_ptr<SingleChoiceDialog> choice_dialog;
+	std::unique_ptr<VideoJumpDialog> jump_dialog;
+	std::uint64_t jump_generation = 0;
 	std::string video_error;
 	// The armed pick's callback, cleared once it ends. The generation it was armed
 	// against belongs to one video only: replacing the source ends the wait.
@@ -155,6 +158,7 @@ class VideoWindow {
 	void JumpToInputFrame(int step);
 	void RefreshAutoscroll();
 	void DismissChoice();
+	void CancelJump();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
 	// A pick ends exactly once, whether the sample landed, the user backed out or
@@ -170,6 +174,9 @@ class VideoWindow {
 		"video/frame/save", "video/frame/copy", "video/frame/save/raw", "video/frame/copy/raw", "video/copy_coordinates", "video/pan_reset"};
 	void SetContextCommandCallbacks(std::function<bool(std::string const&)> execute, std::function<bool(std::string_view)> query);
 	void RefreshContextCommands();
+	void ShowJumpTo(vl::presentation::controls::GuiWindow& owner);
+	[[nodiscard]] bool IsJumpDialogOpen() const;
+	[[nodiscard]] VideoJumpDialog *GetJumpDialog() const { return jump_dialog.get(); }
 	[[nodiscard]] bool ContextCommandEnabled(std::string_view name) const;
 	bool ExecuteContextCommand(std::string_view name);
 	VideoWindow(vl::presentation::controls::GuiWindow& window,

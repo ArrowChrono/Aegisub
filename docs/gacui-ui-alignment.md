@@ -2898,3 +2898,39 @@ clang-tidy-checked lane sources. Their successful separate-database analysis log
 are preserved under `build-gacui/artifacts/parallel-ports/video-details/logs/`,
 without new local modernize/performance diagnostics. This acceptance does not
 extend to the not-yet-integrated Jump To, subtitle properties or style components.
+
+## Jump To XML port
+
+The existing Video Jump command now opens a two-field XML modal using wx's
+frame/time coupling and existing time/frame conversion semantics. Native input
+supports digit-overwrite time editing, insert-mode configuration and whole-time
+clipboard operations. Out-of-range frame input remains permitted and the existing
+seek path performs final clamping; malformed edits retain the last valid target.
+No shared Exact arithmetic change or invented default binding is included.
+
+Playback stops before opening; the main workspace owns the modal for docked and
+detached video. Source generation and pending-completion guards prevent stale
+acceptance, retain command authority until the queued completion retires and
+restore video seek focus. Source replacement/close, reparent and destruction
+cancel source-owned work rather than seeking a replacement source.
+
+Integrated RelWithDebInfo AegisubGac, video-jump, video-details and media-command
+target builds passed (`build-gacui/video-jump-integrated-build.log`). Fresh bounded
+private-desktop acceptance passed four Jump scenarios plus the two Details and
+fifteen media-command scenarios; records are
+`build-gacui/video-jump-integrated-video-jump-e2e.log`,
+`build-gacui/video-jump-integrated-video-details-e2e.log` and
+`build-gacui/video-jump-integrated-media-commands-e2e.log`.
+The main agent reviewed the fresh VFR frame dialog: frame 7 couples to 0:00:00.44,
+with both fields and OK/Cancel completely visible. Native mask, clipboard,
+out-of-range clamp, detached routing, stale acceptance and shutdown cases are
+covered by the retained artifact directory
+`build-gacui/artifacts/gacui-video-jump-6370765385e449008ef430dc09ff3acd`.
+
+The current complete C++ binary passed another finite private-desktop run:
+2825 cases, 2789 passes, 36 conditional skips and zero failures/errors,
+`build-dir/video-jump-integrated-final-desktop.json`. The integrated shared
+video/window/menu CPP files completed separate-database clang-tidy, with no local
+modernize/performance diagnostics (`build-tidy/video-jump-integrated-*.log`).
+Unchanged new dialog and smoke sources retain their independent lane formatting
+and successful tidy logs under `build-gacui/artifacts/parallel-ports/video-jump/`.
