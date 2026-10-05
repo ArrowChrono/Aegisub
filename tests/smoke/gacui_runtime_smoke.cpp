@@ -16,6 +16,7 @@
 #include <GacUI.h>
 
 #include <commdlg.h>
+#include <commctrl.h>
 #include <dlgs.h>
 #include <UIAutomation.h>
 #include <wrl/client.h>
@@ -844,6 +845,7 @@ class RuntimeSmoke {
 		CheckActiveFileDialogService(true);
 		CheckEditorSaveAsOverwrite();
 		CheckActiveMultiOpen();
+		CheckActiveDirectoryPicker();
 		agi::ui::UiActivationScope lifetime;
 		auto owner = std::make_unique<vl::presentation::controls::GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		auto notifications = aegisub::gacui::CreateNotificationSink(*owner, lifetime.GetLifetime());
@@ -1479,6 +1481,219 @@ class RuntimeSmoke {
 			Require(static_cast<bool>(checks), "Could not persist native multi-open behavior evidence");
 		}
 		Pass("NativeMultiOpenAcceptCancelPreserveCanonicalPathsAndState");
+	}
+
+	void CheckActiveDirectoryPicker() {
+		using namespace aegisub::gacui::smoke;
+		VerifyMainThread();
+		RequireIsolatedKeyDesktop();
+		auto const original_directory = std::filesystem::current_path();
+		auto const isolated_profile = std::filesystem::canonical(profile);
+		Require(isolated_profile.parent_path() == std::filesystem::canonical(original_directory), "Directory picker fixtures escaped the isolated artifact profile");
+		auto root = isolated_profile / "directory-picker-fixtures";
+		std::vector<std::filesystem::path> directories{root / L"字幕 集合" / L"Nested Folder Ω", root / L"字幕 集合" / L"Nested Folder Ω" / L"另一个 子目录", root / L"cancel directory" / L"取消 Λ"};
+		std::filesystem::create_directories(directories[1]);
+		std::filesystem::create_directories(directories.back());
+		std::vector<std::string> fixture_bytes;
+		fixture_bytes.reserve(directories.size());
+		for (auto& directory : directories) {
+			directory = std::filesystem::canonical(directory);
+			{
+				std::ofstream output(directory / "sentinel.txt", std::ios::binary);
+				output << "Native directory picker fixture must remain unchanged\n";
+				Require(static_cast<bool>(output), "Could not write a directory picker fixture");
+			}
+			fixture_bytes.push_back(ReadNativeFixtureBytes(directory / "sentinel.txt"));
+		}
+		auto entries = [&] {
+			std::vector<std::filesystem::path> result;
+			for (auto const& entry : std::filesystem::recursive_directory_iterator(root))
+				result.push_back(entry.path().lexically_relative(root));
+			std::ranges::sort(result);
+			return result;
+		};
+		auto const initial_entries = entries();
+		agi::ui::UiActivationScope lifetime;
+		auto files = aegisub::gacui::CreateFileDialogService(*window, lifetime.GetLifetime());
+		auto owner = vl::presentation::windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto const option_before = OPT_GET("Path/Last/Subtitles")->GetString();
+		std::ofstream checks(original_directory / "native-directory-picker-checks.tsv");
+		Require(static_cast<bool>(checks), "Could not create directory picker behavior evidence");
+		checks << "scenario\treturned-directory\tdefault-tree-chain\tedit-leaf\tmodal-owner\tfocus-return\tcwd\toptionless-request\tfixture-entries\tfixture-bytes\n";
+		for (std::size_t index = 0; index < directories.size(); ++index) {
+			bool const accept = index != 2;
+			bool const select_child = index == 1;
+			auto const requested_directory = select_child ? directories[0] : directories[index];
+			auto const scenario = index == 0 ? "default-accept" : (select_child ? "child-accept" : "cancel");
+			auto const title = std::string("Native directory picker ") + scenario;
+			auto const wide_title = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(title.data()), static_cast<vl::vint>(title.size())));
+			SetFocus(owner);
+			Require(GetFocus() == owner, "Could not focus the private directory picker owner");
+			auto const prefix = std::string("native-directory-picker-") + scenario;
+			std::atomic<bool> finished = false;
+			std::exception_ptr helper_error;
+			std::thread helper([&] {
+				HWND dialog = nullptr;
+				auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				std::ofstream diagnostics(original_directory / (prefix + ".tsv"));
+				try {
+					Require(static_cast<bool>(diagnostics), "Could not create directory picker automation evidence");
+					Require(SetThreadDesktop(GetThreadDesktop(GetWindowThreadProcessId(owner, nullptr))) != 0, "Could not attach the directory helper to its private owner desktop");
+					RequireIsolatedKeyDesktop();
+					while (!finished && std::chrono::steady_clock::now() < deadline && !dialog) {
+						dialog = FindOwnedOverwritePrompt(owner);
+						if (!dialog)
+							std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					}
+					Require(dialog != nullptr, "No directly owned native directory window appeared within the total deadline");
+					Require(CheckNativeDialogDesktop(dialog, owner, diagnostics) && !IsWindowEnabled(owner), "The directory picker did not disable its private owner");
+					auto control = [&](int id, std::wstring_view expected_class) {
+						auto child = GetDlgItem(dialog, id);
+						DWORD process = 0;
+						GetWindowThreadProcessId(child, &process);
+						std::array<wchar_t, 128> name{};
+						GetClassNameW(child, name.data(), static_cast<int>(name.size()));
+						Require(child && process == GetCurrentProcessId() && GetParent(child) == dialog && GetAncestor(child, GA_ROOT) == dialog &&
+									std::wstring_view(name.data()) == expected_class && CheckNativeDialogDesktop(child, owner, diagnostics),
+								"The directory picker lost its observed private control shape");
+						return child;
+					};
+					control(IDOK, L"Button");
+					control(IDCANCEL, L"Button");
+					auto label = control(14146, L"Static");
+					auto edit = control(14148, L"Edit");
+					auto tree = control(14145, L"SysTreeView32");
+					auto text = [&](HWND child) {
+						std::array<wchar_t, 32768> value{};
+						DialogMessage(child, WM_GETTEXT, value.size(), reinterpret_cast<LPARAM>(value.data()));
+						return std::wstring(value.data());
+					};
+					Require(text(label) == std::wstring(wide_title.Buffer()), "The directory picker did not display the exact requested title in its static label");
+					auto tree_text = [&](HTREEITEM selected) {
+						Require(selected && std::chrono::steady_clock::now() < deadline, "Directory tree inspection exceeded its item or total deadline");
+						std::array<wchar_t, 32768> value{};
+						TVITEMW item{};
+						item.mask = TVIF_TEXT;
+						item.hItem = selected;
+						item.pszText = value.data();
+						item.cchTextMax = static_cast<int>(value.size());
+						Require(DialogMessage(tree, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item)) != 0, "Could not read an actual directory tree item");
+						return std::wstring(value.data());
+					};
+					auto caret = [&] { return reinterpret_cast<HTREEITEM>(DialogMessage(tree, TVM_GETNEXTITEM, TVGN_CARET)); };
+					auto verify_chain = [&](HTREEITEM selected, std::filesystem::path expected_directory) {
+						for (int depth = 0; depth < 32; ++depth) {
+							auto const actual = tree_text(selected);
+							Require(actual == expected_directory.filename().native(), "The selected directory tree ancestry does not match the isolated fixture path");
+							diagnostics << "selected-ancestor\t" << EscapeDiagnosticText(actual) << '\n'
+										<< std::flush;
+							if (expected_directory == original_directory)
+								return;
+							expected_directory = expected_directory.parent_path();
+							selected = reinterpret_cast<HTREEITEM>(DialogMessage(tree, TVM_GETNEXTITEM, TVGN_PARENT, reinterpret_cast<LPARAM>(selected)));
+						}
+						throw std::runtime_error("Directory tree ancestry did not reach the unique artifact root within its depth bound");
+					};
+					HTREEITEM selected = nullptr;
+					while (std::chrono::steady_clock::now() < deadline) {
+						selected = caret();
+						if (selected && tree_text(selected) == requested_directory.filename().native() && text(edit) == requested_directory.filename().native())
+							break;
+						std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					}
+					Require(selected && tree_text(selected) == requested_directory.filename().native() && text(edit) == requested_directory.filename().native(), "The directory picker did not preselect its requested default leaf");
+					verify_chain(selected, requested_directory);
+					diagnostics << "requested-title\t" << EscapeDiagnosticText(wide_title.Buffer()) << "\ndefault-directory\t" << EscapeDiagnosticText(requested_directory.lexically_relative(original_directory).native()) << '\n'
+								<< std::flush;
+					DialogMessage(dialog, WM_PAINT);
+					CaptureNativeFileDialog(dialog, original_directory / (prefix + "-initial.bmp"));
+					if (select_child) {
+						DialogMessage(tree, TVM_EXPAND, TVE_EXPAND, reinterpret_cast<LPARAM>(selected));
+						HTREEITEM child = nullptr;
+						bool enumerated = false;
+						while (!enumerated && std::chrono::steady_clock::now() < deadline) {
+							auto current = reinterpret_cast<HTREEITEM>(DialogMessage(tree, TVM_GETNEXTITEM, TVGN_CHILD, reinterpret_cast<LPARAM>(selected)));
+							int count = 0;
+							child = nullptr;
+							for (; current && count < 128; ++count) {
+								if (tree_text(current) == directories[index].filename().native()) {
+									Require(!child, "The fixture child directory is not unique in the actual tree");
+									child = current;
+								}
+								current = reinterpret_cast<HTREEITEM>(DialogMessage(tree, TVM_GETNEXTITEM, TVGN_NEXT, reinterpret_cast<LPARAM>(current)));
+							}
+							Require(!current, "The actual default directory child list exceeded its traversal bound");
+							enumerated = child != nullptr;
+							if (!enumerated)
+								std::this_thread::sleep_for(std::chrono::milliseconds(20));
+						}
+						Require(child && DialogMessage(tree, TVM_SELECTITEM, TVGN_CARET, reinterpret_cast<LPARAM>(child)) != 0, "Could not select the actual unique fixture child directory");
+						while (std::chrono::steady_clock::now() < deadline && (caret() != child || text(edit) != directories[index].filename().native()))
+							std::this_thread::sleep_for(std::chrono::milliseconds(20));
+						Require(caret() == child && tree_text(child) == directories[index].filename().native() && text(edit) == directories[index].filename().native(), "The directory tree and edit leaf did not reflect the actual child selection");
+						verify_chain(child, directories[index]);
+						DialogMessage(dialog, WM_PAINT);
+						CaptureNativeFileDialog(dialog, original_directory / (prefix + "-selected-child.bmp"));
+					}
+					Require(std::chrono::steady_clock::now() < deadline, "The directory picker scene exceeded its total helper deadline");
+					control(14145, L"SysTreeView32");
+					auto button = control(accept ? IDOK : IDCANCEL, L"Button");
+					Require(IsWindowEnabled(button) != 0, "The verified directory command button is disabled");
+					DialogMessage(dialog, WM_COMMAND, MAKEWPARAM(accept ? IDOK : IDCANCEL, BN_CLICKED), reinterpret_cast<LPARAM>(button));
+					while (!finished && std::chrono::steady_clock::now() < deadline)
+						std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					Require(finished, "The directory picker command did not return within its total helper deadline");
+				}
+				catch (...) {
+					helper_error = std::current_exception();
+					diagnostics << "directory-scene\tfailed\n"
+								<< std::flush;
+					try {
+						std::rethrow_exception(helper_error);
+					}
+					catch (std::exception const& error) {
+						diagnostics << "failure\t" << EscapeDiagnosticText(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(error.what()), static_cast<vl::vint>(std::char_traits<char>::length(error.what())))).Buffer()) << '\n'
+									<< std::flush;
+					}
+					catch (...) {
+						diagnostics << "failure\tnon-standard directory observation exception\n"
+									<< std::flush;
+					}
+					try {
+						if (dialog && IsWindow(dialog) && CheckNativeDialogDesktop(dialog, owner, diagnostics))
+							DialogMessage(dialog, WM_CLOSE);
+					}
+					catch (...) {
+						diagnostics << "failure-cleanup\tnative directory window could not close\n"
+									<< std::flush;
+					}
+				}
+			});
+			auto join = agi::make_scope_exit([&] {
+				finished = true;
+				helper.join();
+			});
+			auto selected = files->RequestSelectDirectory({.title = title, .default_path = agi::fs::PathToString(requested_directory)});
+			finished = true;
+			helper.join();
+			join.release();
+			if (helper_error)
+				std::rethrow_exception(helper_error);
+			Require(IsWindowEnabled(owner) && GetFocus() == owner, "The directory picker did not restore its owner enablement and focus");
+			if (accept)
+				Require(!selected.empty() && std::filesystem::canonical(selected) == directories[index], "The native directory picker returned an incorrect canonical fixture path");
+			else
+				Require(selected.empty(), "The cancelled native directory picker returned a directory");
+			Require(std::filesystem::current_path() == original_directory && OPT_GET("Path/Last/Subtitles")->GetString() == option_before, "The optionless directory picker request changed caller directory state");
+			Require(entries() == initial_entries, "The directory picker changed fixture directory entries");
+			for (std::size_t fixture = 0; fixture < directories.size(); ++fixture)
+				Require(std::filesystem::is_directory(directories[fixture]) && ReadNativeFixtureBytes(directories[fixture] / "sentinel.txt") == fixture_bytes[fixture], "The directory picker changed fixture directories or bytes");
+			checks << scenario << '\t' << (selected.empty() ? "empty" : EscapeDiagnosticText(std::filesystem::canonical(selected).lexically_relative(original_directory).native()))
+				   << "\tverified\tverified\tverified\tverified\tunchanged\tunchanged\tunchanged\tunchanged\n"
+				   << std::flush;
+			Require(static_cast<bool>(checks), "Could not persist native directory picker behavior evidence");
+		}
+		Pass("NativeDirectoryPickerDefaultChildAndCancelPreserveState");
 	}
 
 	public:

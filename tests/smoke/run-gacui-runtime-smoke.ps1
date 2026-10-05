@@ -153,6 +153,7 @@ try {
         'PASS NativeSaveDialogAcceptCancelAndDefaultExtensionPreserveState',
         'PASS NativeEditorSaveAsOverwriteRejectCancelAndConfirmPreserveDocument',
         'PASS NativeMultiOpenAcceptCancelPreserveCanonicalPathsAndState',
+        'PASS NativeDirectoryPickerDefaultChildAndCancelPreserveState',
         'PASS InactiveDialogServicesDoNotUseDestroyedOwnerOrMutateState',
         'PASS RuntimeShutdownPersistsAndResets',
         'PASS ShutdownOrderDrainsThenClosesQueue',

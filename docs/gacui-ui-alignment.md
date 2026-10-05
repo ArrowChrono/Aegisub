@@ -2059,3 +2059,56 @@ No unit tests were added. The full C++ results from the preceding time-input
 increment are unchanged, not presented as a new run for this test-only addition.
 Directory selection remains the next separate scope; font/color evaluation is
 deferred pending consultation with the user.
+
+## Active native directory-picker verification
+
+The current GacUI import exposes file dialogs but no discovered folder-picker
+component or native folder service method. RequestSelectDirectory already uses
+Windows SHBrowseForFolderW with an owner, filesystem-only selection and an edit
+box; no new custom visual controls are needed to verify that boundary. The host
+initializes COM as MTA, so the current adapter deliberately uses the classic
+picker rather than requiring an STA host for the newer dialog style. The wx
+service passes title, default directory and parent to wxDirSelector. Both
+request interfaces omit a directory preference option name.
+
+A private-desktop observation first established the actual classic picker
+structure: requested title in Static14146, leaf in Edit14148, SysTreeView32 at
+14145, and direct Button1/2. Its two WM_CLOSE probes were explicitly pending,
+not acceptance/cancellation evidence:
+`build-gacui/artifacts/gacui-runtime-752663f1362d42ac9e366d36cca70e80`.
+The final scene removes the pending observation logic and uses verified native
+OK/Cancel controls. It does not depend on localized button captions.
+
+Three real RequestSelectDirectory commands now prove default-path acceptance,
+selection of an actual unique child tree item followed by acceptance, and Cancel
+from a different default directory. The helper checks observed control shape,
+process/direct-owner/private desktop and exact requested static title. Selected
+leaf, edit leaf and native parent chain must agree up to the unique artifact
+root. Child selection uses documented tree messages on the real item; it does
+not inject BFFM selection or text into the edit box. Accepted paths must match
+complete canonical fixture paths; Cancel must return empty. Owner enablement
+and focus, CWD, optionless request state, fixture directory entries and sentinel
+bytes are preserved. Tree ancestry/child traversal and native messages remain
+bounded by the same ten-second helper deadline.
+
+Fresh RelWithDebInfo/x64 runtime target build and complete runtime E2E passed:
+`build-gacui/native-directory-final-build.log` and
+`build-gacui/native-directory-final-e2e.log`. Final artifacts:
+`build-gacui/artifacts/gacui-runtime-fd04293b362a4a4db2323fc728f21bb1`.
+Supervisor: about11.4seconds,90-second total timeout, private desktop, no global
+input. The main agent reviewed four actual captures (default initial, child
+initial/selected and Cancel initial). Unicode leaves and hierarchy are readable,
+the child choice changes the displayed leaf, and native OK/Cancel controls are
+present. Corresponding TSVs retain actual native ancestry and returned relative
+canonical paths. Existing Open/Save/overwrite/multiple-open/lifetime scenes
+passed unchanged. This verifies the classic picker selection contract, not full
+visual parity with wx's newer directory UI, new-folder creation, directory-edit
+validation or attachment/font-collection consumer workflows.
+
+Changed CPP passed valid clang-tidy with exit0 and no new local modernize or
+performance warnings: `build-tidy/time-input-independent/native-directory-final.log`.
+Modified lines were formatted and supervisor syntax/diff checks passed. No
+product, XML, shared arithmetic or unit-test change is included. Earlier full
+C++ results remain the preceding production-change verification, not a new
+run for this test-only addition. Further wx layout alignment is the next scope;
+font/color component evaluation remains deferred until user consultation.
