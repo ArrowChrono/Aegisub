@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_io_core.h"
@@ -1084,10 +1085,13 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		try {
 			auto *picker = editor->GetColorPickerDialog();
 			if (picker && picker->IsOpen()) {
-				picker->GetValueEditor()->LoadTextAndClearUndoRedo(ToGac("&H40332211"));
-				auto *accept = picker->GetButton(ColorPickerAction::Accept);
-				GuiEventArgs event(accept->GetBoundsComposition());
-				accept->Clicked.Execute(event);
+				picker->GetValueEditor()->SetFocused();
+				Require(picker->GetWindow()->GetGraphicsHost()->GetFocusedComposition() == picker->GetValueEditor()->GetFocusableComposition(), "Could not focus the colour entry for native high-alpha input");
+				aegisub::gacui::smoke::OwnedKeyIo picker_io(*picker->GetWindow());
+				picker_io.Run(L"!KeyPress:Ctrl+A");
+				picker_io.Run(L"!Type:&HFF332211");
+				aegisub::gacui::smoke::CaptureWindow(*picker->GetWindow(), "color-ass-high-alpha.bmp");
+				picker_io.Run(L"!KeyPress:Enter");
 				GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 10);
 				return;
 			}
@@ -1123,7 +1127,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			auto *picker = editor->GetColorPickerDialog();
 			Require(picker && !picker->IsOpen(), "The colour picker stayed open after it was accepted");
 			auto *body = editor->GetTextEditor();
-			Require(ui_document.ActiveText() == R"({\u1\c&H332211&\1a&H40&}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
+			Require(ui_document.ActiveText() == R"({\u1\c&H332211&\1a&HFF&}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
 					"The accepted colour did not reach both the shared document and the body control");
 			Click(EditorAction::Undo);
 			Require(ui_document.ActiveText() == R"({\u1}你好 🌏\N日本語, café)", "Undo did not restore the row after the picker edit");

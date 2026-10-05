@@ -4,6 +4,7 @@
 #undef GetMessage
 
 #include <cctype>
+#include <cstdint>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -51,12 +52,12 @@ std::optional<agi::Color> ParseColorText(std::string const& text) {
 		body.pop_back();
 	if (body.size() != 6 && body.size() != 8)
 		return std::nullopt;
-	int value = 0;
+	std::uint32_t value = 0;
 	for (auto ch : body) {
 		auto digit = HexDigit(ch);
 		if (!digit)
 			return std::nullopt;
-		value = value * 16 + *digit;
+		value = value * 16u + static_cast<std::uint32_t>(*digit);
 	}
 	// The bytes are written blue-first, as ASS spells them; an omitted alpha byte
 	// is 0, which is opaque.

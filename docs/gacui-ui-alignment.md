@@ -2979,3 +2979,27 @@ and formatting evidence under
 `build-gacui/artifacts/parallel-ports/subtitle-properties/logs/`.
 This batch claims menu/dialog integration, not activation of all remaining wx
 main-toolbar entries or the still-independent font/color/style components.
+
+## Unsigned ASS colour parsing checkpoint
+
+The Gac colour entry parser introduced in `131fc807b4` accumulated eight hex digits
+in signed int. Alpha bytes at or above 0x80 make that multiplication/addition
+overflow signed range, so the otherwise valid ASS word relies on undefined C++
+behavior before channel extraction. The minimal fix uses uint32_t arithmetic;
+accepted syntax, byte order, alpha meaning and invalid-input rejection are
+unchanged. This bug fix is separate from the larger XML colour-picker port.
+
+RelWithDebInfo AegisubGac and gacui-editor-smoke built successfully. The existing
+representative multilingual editor E2E now types &HFF332211 through the owned
+native colour entry and accepts with Enter, checking the exact colour/alpha tags,
+body synchronization and Undo before continuing the font/dialog flow. Fresh
+private-desktop execution passed with a 90-second bound:
+`build-gacui/color-ass-unsigned-e2e.log`; actual entry composition is retained in
+`build-gacui/artifacts/gacui-editor-9c8ff7b8d3d64bb2bd24e67eb0e2eb69`.
+This validates high-bit input behavior, not a deterministic symptom of undefined
+behavior on the old compiler. The complete C++ target built and a fresh finite
+private-desktop run passed 2825 cases, 2789 passes, 36 conditional skips, zero
+failures/errors (`build-dir/color-ass-unsigned-final-desktop.json`). Both changed
+CPP files completed separate-database clang-tidy with no new warnings in the
+added lines; inherited constructor/readability warnings remain, recorded in
+`build-tidy/color-ass-unsigned-*.log`. Modified ranges were formatted.
