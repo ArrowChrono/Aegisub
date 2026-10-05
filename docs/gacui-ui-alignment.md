@@ -2845,3 +2845,23 @@ was reviewed and retains exactly the six wx actions. The modified smoke CPP was
 formatted and clang-tidy completed against the separate database with current
 generated include precedence; `build-tidy/popup-render-barrier-final.log`
 contains no new modernize/performance warning on the changed lines.
+
+## Multi-config generated include propagation
+
+Ninja Multi-Config exposed a code-generation integration defect introduced by
+`0fd334207a`: the legacy `CMAKE_CFG_INTDIR` spelling remained literal in propagated
+compiler include paths even though the XML generator produced the expected
+configuration-specific source directory. Multi-config compiler includes now use
+`$<CONFIG>` while existing staging/output paths and single-config behavior remain
+unchanged, preserving the project's CMake compatibility floor.
+
+The existing Visual Studio RelWithDebInfo application and media-command target
+built successfully (`build-gacui/gac-generated-includes-vs-build.log` and
+`build-gacui/popup-render-barrier-build.log`). The three independent Ninja
+Multi-Config lanes built the application and their video-details, video-jump and
+subtitle-properties smoke targets using the same fix; their retained build and
+analysis records are under `build-gacui/artifacts/parallel-ports/`. This does not
+claim those components have passed integrated acceptance. A fresh complete C++
+run passed 2825 cases, with 2789 passes, 36 conditional skips and no failures:
+`build-dir/gac-generated-includes-final-desktop.json` and
+`build-dir/tests-runtime/gac-generated-includes-final-results.xml`.
