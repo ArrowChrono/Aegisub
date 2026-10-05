@@ -46,6 +46,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <wincodec.h>
 
 namespace {
 using namespace aegisub::gacui;
@@ -61,6 +62,23 @@ void Require(bool value, std::string_view why) {
 std::string FromGac(vl::WString const& value) {
 	auto bytes = vl::wtou8(value);
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+CompositedVideoFrameImage ReadNativeImage(vl::Ptr<INativeImage> const& image) {
+	Require(image && image->GetFrameCount() == 1, "Snapshot has no single decoded native image frame");
+	auto *frame = image->GetFrame(0);
+	Require(frame, "Snapshot decoder returned no frame");
+	auto *bitmap = windows::GetWICBitmap(frame);
+	Require(bitmap, "Snapshot has no independently readable WIC bitmap");
+	Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+	Require(SUCCEEDED(windows::GetWICImagingFactory()->CreateFormatConverter(&converter)) &&
+				SUCCEEDED(converter->Initialize(bitmap, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)),
+			"Could not independently convert snapshot pixels to RGBA");
+	UINT width = 0, height = 0;
+	Require(SUCCEEDED(converter->GetSize(&width, &height)) && width > 0 && height > 0, "Snapshot has empty decoded dimensions");
+	CompositedVideoFrameImage result{.width = static_cast<int>(width), .height = static_cast<int>(height), .rgba = std::vector<unsigned char>(static_cast<std::size_t>(width) * height * 4)};
+	Require(SUCCEEDED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(result.rgba.size()), result.rgba.data())), "Could not independently read snapshot pixels");
+	return result;
 }
 
 std::string Describe(std::exception_ptr const& error) {
@@ -145,6 +163,7 @@ struct DecodeControl {
 	int created = 0, destroyed = 0;
 	int width = 64, height = 32;
 	bool corner_markers = false;
+	bool cropped = false;
 	std::thread::id ui = std::this_thread::get_id();
 	std::vector<int> Calls() {
 		std::scoped_lock lock(mutex);
@@ -200,9 +219,12 @@ class ColoredVideo final : public VideoProvider {
 	}
 	void SetColorSpace(std::string const&) override {}
 	[[nodiscard]] int GetFrameCount() const override { return 8; }
-	[[nodiscard]] int GetWidth() const override { return control->width; }
-	[[nodiscard]] int GetHeight() const override { return control->height; }
-	[[nodiscard]] double GetDAR() const override { return static_cast<double>(control->width) / control->height; }
+	[[nodiscard]] int GetWidth() const override { return control->cropped ? control->width - 32 : control->width; }
+	[[nodiscard]] int GetHeight() const override { return control->cropped ? control->height - 24 : control->height; }
+	[[nodiscard]] double GetDAR() const override { return static_cast<double>(GetWidth()) * (control->cropped ? 1.5 : 1.0) / GetHeight(); }
+	[[nodiscard]] SourceFrameGeometry GetFrameGeometry() const override {
+		return {.storage_width = control->width, .storage_height = control->height, .visible_rect = {.x = control->cropped ? 16 : 0, .y = control->cropped ? 12 : 0, .width = GetWidth(), .height = GetHeight()}, .rotation = 0, .display_vflip = false, .pixel_aspect_ratio = control->cropped ? 1.5 : 1.0};
+	}
 	[[nodiscard]] agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(25.0); }
 	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return {0, 4}; }
 	[[nodiscard]] std::string GetColorSpace() const override { return "None"; }
@@ -316,13 +338,14 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	int opens = 0;
 	agi::fs::path save_path;
 	int saves = 0;
+	bool allow_save_cancel = false;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override {
 		++opens;
 		return path;
 	}
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected media multi-open"); }
 	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override {
-		Require(!save_path.empty(), "Unexpected media save");
+		Require(allow_save_cancel || !save_path.empty(), "Unexpected media save");
 		++saves;
 		return save_path;
 	}
@@ -445,6 +468,7 @@ class MediaSmoke {
 	void XmlMediaMenus();
 	void VideoSizingModes();
 	void DetachedLifecyclePersistence();
+	void VideoContextMenu();
 	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
 	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
 	void EditorMenus();
@@ -1819,6 +1843,336 @@ void MediaSmoke::VideoSizingModes() {
 	Pass("MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached");
 }
 
+void MediaSmoke::VideoContextMenu() {
+	auto *local_clipboard = GetCurrentController()->ClipboardService();
+	Require(dynamic_cast<FakeClipboardService *>(local_clipboard), "Video context requires mandatory process-local clipboard substitution");
+	Reset(false, false);
+	decode->width = 640;
+	decode->height = 360;
+	std::ofstream("video-context.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n"
+									   << "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+									   << "Style: Default,Arial,64,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n"
+									   << "[Events]\nDialogue: 0,0:00:00.00,0:00:00.32,Default,,0,0,0,,{\\an5\\pos(640,560)}Snapshot overlay\n";
+	document.Load("video-context.ass");
+	OpenVideo();
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "Context snapshot has no generated workspace layout");
+	auto const panel = layout->GetVideoPanelView();
+	auto const before = State();
+	auto const generation = Video().Snapshot().source_generation;
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	std::ofstream evidence("video-context-state.tsv");
+	evidence << "host\tactual_zoom\taction\twidth\theight\tvalue\n";
+	auto invariant = [&] {
+		Require(GetCurrentController()->ClipboardService() == local_clipboard && dynamic_cast<FakeClipboardService *>(local_clipboard), "Video context bypassed the process-local clipboard service");
+		Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().source_generation == generation && Video().Snapshot().displayed_frame == 0 && Video().Snapshot().requested_frame == 0 &&
+					workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+				"Video context changed document/history, accepted source, requested frame or playback authority");
+	};
+	auto raw_oracle = [&](CompositedVideoFrameImage const& image, int frame = 0) {
+		Require(image.width == 640 && image.height == 360 && image.rgba.size() == 640 * 360 * 4, "Raw context image changed natural source dimensions");
+		auto const color = Color(frame);
+		for (std::size_t at = 0; at < image.rgba.size(); at += 4)
+			for (std::size_t channel = 0; channel < 4; ++channel)
+				Require(std::abs(static_cast<int>(image.rgba[at + channel]) - color[channel]) <= 1, "Raw context image contains subtitles or wrong source pixels");
+	};
+	auto image_equal = [&](CompositedVideoFrameImage const& actual, CompositedVideoFrameImage const& expected) {
+		Require(actual.width == expected.width && actual.height == expected.height && actual.rgba == expected.rgba, "Context image serialization changed natural composited pixels");
+	};
+	auto clipboard_image = [&] {
+		Require(GetCurrentController()->ClipboardService() == local_clipboard, "Snapshot attempted native clipboard fallback");
+		auto reader = local_clipboard->ReadClipboard();
+		Require(reader && reader->ContainsImage(), "Native context leaf did not publish an image to the fake clipboard");
+		return ReadNativeImage(reader->GetImage());
+	};
+	auto const retained_frame = Video().CaptureFrameRgba(false);
+	Video().SeekForPlayback(1);
+	Require(Video().Snapshot().requested_frame == 1 && Video().Snapshot().displayed_frame == 0 && Video().Snapshot().frame_pending,
+			"Pending playback request did not retain the accepted frame before UI dispatch");
+	auto const retained_snapshot = Video().CaptureFrameRgba(false);
+	auto const requested_raw = Video().CaptureFrameRgba(true);
+	image_equal(retained_snapshot, retained_frame);
+	raw_oracle(requested_raw, 1);
+	auto const center_pixel = (static_cast<std::size_t>(retained_snapshot.height / 2) * retained_snapshot.width + retained_snapshot.width / 2) * 4;
+	auto const accepted_color = Color(0);
+	for (std::size_t channel = 0; channel < 4; ++channel)
+		Require(std::abs(static_cast<int>(retained_snapshot.rgba.at(center_pixel + channel)) - accepted_color[channel]) <= 1,
+				"Subtitled pending snapshot advanced beyond the accepted frame");
+	Require(retained_snapshot.rgba != requested_raw.rgba && Video().Snapshot().requested_frame == 1 && Video().Snapshot().displayed_frame == 0,
+			"Raw snapshot consumed UI frame adoption or subtitled snapshot used the requested frame");
+	evidence << "docked\t" << Video().GetZoom() << "\tpending-request-versus-accepted\t640\t360\trequested=1 accepted=0 raw-color=195,95,27 accepted-color=200,95,20\n";
+	queue.Until([&] { return Video().Snapshot().displayed_frame == 1 && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+	Video().Seek(0);
+	WaitFrame(0);
+	Draw(0);
+	invariant();
+	std::array<vl::WString, 6> const labels{L"Save PNG snapshot", L"Copy image to Clipboard", L"Save PNG snapshot (no subtitles)",
+											L"Copy image to Clipboard (no subtitles)", L"Copy coordinates to Clipboard", L"Reset Video Pan"};
+	Point delivered_context_point;
+	auto popup_at = [&](Point local) {
+		auto& host = Video().GetWindow();
+		host.ForceCalculateSizeImmediately();
+		smoke::OwnedKeyIo host_io(host);
+		auto const bounds = Video().GetDisplayComposition()->GetGlobalBounds();
+		bool delivered = false;
+		auto& mouse_down = Video().GetDisplayComposition()->GetEventReceiver()->mouseDown;
+		auto observer = mouse_down.AttachLambda([&](auto *, GuiMouseEventArgs& args) {
+			if (args.button == NativeMouseButton::Right) {
+				delivered = true;
+				delivered_context_point = Point(args.x, args.y);
+			}
+		});
+		auto detach_observer = agi::make_scope_exit([&] { mouse_down.Detach(observer); });
+		Point const requested(bounds.x1 + local.x, bounds.y1 + local.y);
+		auto *native = host.GetNativeWindow();
+		auto const rounded = native->Convert(native->Convert(requested));
+		host_io.Run(vl::WString(L"!RightClick:") + vl::itow(requested.x) + L"," + vl::itow(requested.y));
+		Require(delivered, "Owned right-click did not deliver a native display mouse event");
+		Require(delivered_context_point == Point(rounded.x - bounds.x1, rounded.y - bounds.y1), "Delivered video pointer does not match native DPI input rounding");
+		std::ofstream("video-context-input.tsv", std::ios::app) << workspace->IsVideoDetached() << '\t' << Video().GetZoom() << '\t'
+																<< local.x << ',' << local.y << '\t' << delivered_context_point.x << ',' << delivered_context_point.y << '\t'
+																<< bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n';
+		auto *menu = Video().GetContextMenu();
+		Require(menu && menu->GetOpening() && menu->GetNativeWindow() != host.GetNativeWindow() && menu->GetNativeWindow()->GetParent() == host.GetNativeWindow(), "Native video right-click did not open its distinct owned context popup");
+		menu->ForceCalculateSizeImmediately();
+		Require(menu->GetToolstripItems().Count() == 9, "Video context does not contain exact wx six buttons and three separators");
+		std::array<int, 9> const indices{0, 1, -1, 2, 3, -1, 4, -1, 5};
+		for (vl::vint position = 0; position < 9; ++position) {
+			auto *item = menu->GetToolstripItems().Get(position);
+			auto const index = indices[static_cast<std::size_t>(position)];
+			if (index < 0)
+				Require(item && !dynamic_cast<GuiMenuButton *>(item), "Video context wx separator position contains an action");
+			else {
+				auto *button = Video().GetContextButton(static_cast<std::size_t>(index));
+				Require(item == button && button->GetText() == labels[static_cast<std::size_t>(index)] && button->GetEnabled(), "Video context wx action text, order or live loaded-state guard differs");
+			}
+		}
+		return menu;
+	};
+	auto center = [&] {
+		auto const display = Video().GetDisplayComposition()->GetGlobalBounds();
+		auto const visible = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+		auto const left = std::max(display.x1, visible.x1), right = std::min(display.x2, visible.x2);
+		auto const top = std::max(display.y1, visible.y1), bottom = std::min(display.y2, visible.y2);
+		Require(right > left && bottom > top, "Context input has no visible video image area");
+		return Point((left + right) / 2 - display.x1, (top + bottom) / 2 - display.y1);
+	};
+	auto leaf = [&](std::size_t index) {
+		auto *popup = Video().GetContextMenu();
+		smoke::OwnedKeyIo popup_io(*popup);
+		Click(popup_io, Video().GetContextButton(index)->GetBoundsComposition());
+		DrainClose(*popup);
+		Require(!popup->GetOpening(), "Native video context leaf did not dismiss its owned popup");
+		invariant();
+	};
+	for (bool detached : {false, true}) {
+		workspace->SetVideoDetached(detached);
+		auto const name = detached ? std::string("detached") : std::string("docked");
+		double previous_fit_zoom = 0;
+		for (double zoom : {.73, 2.0}) {
+			if (detached)
+				Video().GetWindow().SetClientSize(zoom == .73 ? Size(900, 500) : Size(1100, 850));
+			else
+				Require(Video().SetZoom(zoom), "Could not select context snapshot zoom");
+			Video().GetWindow().ForceCalculateSizeImmediately();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			if (detached) {
+				Require(Video().GetZoom() > 0 && Video().GetZoom() != previous_fit_zoom, "Different detached host sizes did not produce different actual fit zooms");
+				previous_fit_zoom = Video().GetZoom();
+			}
+			auto const image = Video().CaptureFrameRgba(false);
+			auto const raw = Video().CaptureFrameRgba(true);
+			raw_oracle(raw);
+			Require(image.width == 640 && image.height == 360 && image.rgba.size() == raw.rgba.size() && image.rgba != raw.rgba, "Subtitled snapshot lost natural geometry or visible ASS overlay independently of zoom");
+			int glyph_pixels = 0;
+			for (int y = 0; y < image.height; ++y)
+				for (int x = 0; x < image.width; ++x) {
+					auto const at = (static_cast<std::size_t>(y) * image.width + x) * 4;
+					int difference = 0;
+					for (std::size_t channel = 0; channel < 3; ++channel)
+						difference += std::abs(static_cast<int>(image.rgba[at + channel]) - raw.rgba[at + channel]);
+					if (difference > 15) {
+						Require(y > 220, "Subtitled natural capture changed source pixels outside the independent glyph region");
+						++glyph_pixels;
+					}
+				}
+			Require(glyph_pixels > 100, "Subtitled snapshot did not actually render the visible ASS glyph fixture");
+			auto *popup = popup_at(center());
+			if (zoom == .73)
+				smoke::CaptureWindow(*popup, "video-context-" + name + ".bmp");
+			leaf(1);
+			image_equal(clipboard_image(), image);
+			popup_at(center());
+			leaf(3);
+			raw_oracle(clipboard_image());
+			evidence << name << '\t' << Video().GetZoom() << "\tclipboard-subtitled-and-raw\t640\t360\tverified\n";
+			invariant();
+		}
+		if (!detached)
+			Require(Video().SetZoom(.73), "Could not reset context coordinate zoom");
+		Video().GetWindow().ForceCalculateSizeImmediately();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto const point = center();
+		auto const area = Video().GetDisplayComposition()->GetCachedClientArea();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		popup_at(point);
+		auto const expected_x = ((static_cast<double>(delivered_context_point.x) * surface.width / area.Width()) - surface.viewport.x) * 1280 / surface.viewport.width;
+		auto const expected_y = ((static_cast<double>(delivered_context_point.y) * surface.height / area.Height()) - surface.viewport.y) * 720 / surface.viewport.height;
+		leaf(4);
+		auto reader = local_clipboard->ReadClipboard();
+		Require(reader && reader->ContainsText(), "Context coordinates were not written to fake clipboard");
+		auto const text = FromGac(reader->GetText());
+		auto const comma = text.find(',');
+		evidence << name << "\t" << Video().GetZoom() << "\tcoordinate-diagnostic\t" << area.Width() << '\t' << area.Height()
+				 << "\trequested=" << point.x << ',' << point.y << " delivered=" << delivered_context_point.x << ',' << delivered_context_point.y
+				 << " surface=" << surface.width << ',' << surface.height << " viewport=" << surface.viewport.x << ',' << surface.viewport.y << ',' << surface.viewport.width << ',' << surface.viewport.height
+				 << " expected=" << expected_x << ',' << expected_y << " copied=" << text << '\n'
+				 << std::flush;
+		Require(comma != std::string::npos && text.find(',', comma + 1) == std::string::npos &&
+					std::abs(std::stod(text.substr(0, comma)) - expected_x) < .01 && std::abs(std::stod(text.substr(comma + 1)) - expected_y) < .01,
+				"Copied context coordinates do not match clicked script-resolution point");
+		evidence << name << '\t' << Video().GetZoom() << "\tcoordinates\t1280\t720\t" << text << '\n';
+		auto const zoom_before_reset = Video().GetZoom();
+		popup_at(center());
+		leaf(5);
+		Require(Video().GetZoom() == zoom_before_reset, "Reset Video Pan changed selected zoom");
+		if (!detached) {
+			Require(Video().SetZoom(3.5), "Could not establish oversize context pan fixture");
+			window->SetClientSize(Size(1100, 900));
+			window->ForceCalculateSizeImmediately();
+			panel.image_scroll->CalculateView();
+			auto *horizontal = panel.image_scroll->GetHorizontalScroll();
+			auto *vertical = panel.image_scroll->GetVerticalScroll();
+			Require(horizontal->GetMaxPosition() > 0 && vertical->GetMaxPosition() > 0, "Context pan reset fixture has no scrollable source edges");
+			horizontal->SetPosition(horizontal->GetMaxPosition() / 2);
+			vertical->SetPosition(vertical->GetMaxPosition() / 2);
+			window->ForceCalculateSizeImmediately();
+			Require(horizontal->GetPosition() > 0 && vertical->GetPosition() > 0, "Context pan reset fixture remained at origin");
+			popup_at(center());
+			leaf(5);
+			Require(horizontal->GetPosition() == 0 && vertical->GetPosition() == 0 && Video().GetZoom() == 3.5, "Native Reset Video Pan did not restore image scroll origin while preserving zoom");
+			smoke::CaptureWindow(*window, "video-context-pan-reset.bmp");
+			Require(Video().SetZoom(.73), "Could not restore context snapshot zoom after pan reset");
+		}
+		popup_at(center());
+		smoke::OwnedKeyIo popup_io(*Video().GetContextMenu());
+		popup_io.Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+		DrainClose(*Video().GetContextMenu());
+		Require(!Video().GetContextMenu()->GetOpening() && Video().Snapshot().loaded, "Escape did not dismiss context without closing video");
+		invariant();
+	}
+	Video().GetWindow().SetClientSize(Size(1000, 800));
+	Video().GetWindow().ForceCalculateSizeImmediately();
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto const letterbox_surface = Video().DebugSurfaceSnapshot();
+	auto const letterbox_area = Video().GetDisplayComposition()->GetCachedClientArea();
+	auto const image_top = static_cast<double>(letterbox_surface.viewport.y) * letterbox_area.Height() / letterbox_surface.height;
+	Require(image_top > 8, "Detached context fixture did not produce an actual top letterbox margin");
+	Point const outside(letterbox_area.Width() / 2, static_cast<vl::vint>(image_top) - 5);
+	popup_at(outside);
+	auto const outside_y = (static_cast<double>(delivered_context_point.y) * letterbox_surface.height / letterbox_area.Height() - letterbox_surface.viewport.y) * 720 / letterbox_surface.viewport.height;
+	leaf(4);
+	auto const outside_text = FromGac(local_clipboard->ReadClipboard()->GetText());
+	auto const outside_comma = outside_text.find(',');
+	evidence << "detached\t" << Video().GetZoom() << "\tletterbox-coordinate-diagnostic\t" << letterbox_area.Width() << '\t' << letterbox_area.Height()
+			 << "\trequested=" << outside.x << ',' << outside.y << " delivered=" << delivered_context_point.x << ',' << delivered_context_point.y
+			 << " expected-y=" << outside_y << " copied=" << outside_text << '\n'
+			 << std::flush;
+	Require(outside_comma != std::string::npos && outside_y < 0 && std::abs(std::stod(outside_text.substr(outside_comma + 1)) - outside_y) < .01,
+			"Context coordinates outside the letterbox were clamped or rejected instead of using script-resolution transform");
+	evidence << "detached\t" << Video().GetZoom() << "\tletterbox-coordinates\t1280\t720\t" << outside_text << '\n';
+	smoke::CaptureWindow(Video().GetWindow(), "video-context-letterbox.bmp");
+	std::filesystem::create_directories("video-context-output");
+	for (bool raw : {false, true}) {
+		dialogs->save_path = raw ? agi::fs::path(L"video-context-output/字幕 raw.extension") : agi::fs::path(L"video-context-output/片段 café");
+		auto const path = raw ? dialogs->save_path : agi::fs::path(dialogs->save_path.wstring() + L".png");
+		auto const expected = Video().CaptureFrameRgba(raw);
+		auto const saves = dialogs->saves;
+		popup_at(center());
+		leaf(raw ? 2 : 0);
+		Require(dialogs->saves == saves + 1 && std::filesystem::is_regular_file(path), "Context snapshot did not request exactly one Unicode filename or preserve extension policy");
+		std::ifstream bytes(path, std::ios::binary);
+		std::array<unsigned char, 8> signature{};
+		bytes.read(reinterpret_cast<char *>(signature.data()), signature.size());
+		Require(signature == std::array<unsigned char, 8>{137, 80, 78, 71, 13, 10, 26, 10}, "Context save did not write actual PNG bytes");
+		image_equal(ReadNativeImage(GetCurrentController()->ImageService()->CreateImageFromFile(vl::WString(path.c_str()))), expected);
+		evidence << "detached\t" << Video().GetZoom() << '\t' << (raw ? "save-raw" : "save-subtitled") << "\t640\t360\t" << agi::fs::PathToString(path) << '\n';
+	}
+	dialogs->allow_save_cancel = true;
+	dialogs->save_path.clear();
+	auto const saves = dialogs->saves;
+	auto const errors_before = errors.size();
+	popup_at(center());
+	leaf(0);
+	Require(dialogs->saves == saves + 1 && errors.size() == errors_before, "Cancelled snapshot emitted an error or skipped its chooser");
+	dialogs->allow_save_cancel = false;
+	dialogs->save_path = "video-context-missing-directory/fail.png";
+	Require(!std::filesystem::exists(dialogs->save_path.parent_path()), "Snapshot failure fixture unexpectedly exists");
+	popup_at(center());
+	leaf(2);
+	Require(errors.size() == errors_before + 1 && !errors.back().empty() && !std::filesystem::exists(dialogs->save_path), "Snapshot save failure was hidden or created a misleading output");
+	evidence << "detached\t" << Video().GetZoom() << "\tsave-failure\t640\t360\t" << errors.back() << '\n';
+	errors.pop_back();
+	popup_at(center());
+	auto *popup = Video().GetContextMenu();
+	Require(Commands().Execute("video/close"), "Context source-close command was unavailable");
+	DrainClose(*popup);
+	Require(!popup->GetOpening() && !Video().Snapshot().loaded && !workspace->IsVideoDetached() && Video().GetWindow().GetNativeWindow() == window->GetNativeWindow(), "Closing a source retained the context popup or detached media authority");
+	Require(GetCurrentController()->ClipboardService() == local_clipboard && State() == before, "Context source-close changed clipboard service or document");
+	decode->cropped = true;
+	decode->corner_markers = true;
+	Video().SetSubtitles(nullptr);
+	OpenVideo();
+	Require(Video().Snapshot().width == 608 && Video().Snapshot().height == 336 && workspace->IsVideoDetached(), "Cropped source did not adopt visible geometry or restore wanted detachment");
+	auto const cropped_generation = Video().Snapshot().source_generation;
+	auto cropped_oracle = [&](CompositedVideoFrameImage const& image) {
+		Require(image.width == 608 && image.height == 336 && image.rgba.size() == 608 * 336 * 4, "Cropped snapshot retained storage padding or applied SAR pixel resampling");
+		std::array<std::array<unsigned char, 4>, 4> const corners{{{240, 35, 25, 255}, {25, 220, 45, 255}, {30, 65, 240, 255}, {235, 200, 30, 255}}};
+		for (int y = 0; y < 336; ++y)
+			for (int x = 0; x < 608; ++x) {
+				auto expected = Color(0);
+				if (x < 48 && y < 52)
+					expected = corners[0];
+				else if (x >= 560 && y < 52)
+					expected = corners[1];
+				else if (x < 48 && y >= 284)
+					expected = corners[2];
+				else if (x >= 560 && y >= 284)
+					expected = corners[3];
+				auto const at = (static_cast<std::size_t>(y) * 608 + x) * 4;
+				for (std::size_t channel = 0; channel < 4; ++channel)
+					Require(std::abs(static_cast<int>(image.rgba[at + channel]) - expected[channel]) <= 1, "Cropped snapshot lost the independent storage-origin corner marker extents");
+			}
+	};
+	for (Size size : {Size(900, 500), Size(1100, 850)}) {
+		Video().GetWindow().SetClientSize(size);
+		Video().GetWindow().ForceCalculateSizeImmediately();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		Require(surface.viewport.height > 0 && std::abs(static_cast<double>(surface.viewport.width) / surface.viewport.height - 608.0 * 1.5 / 336.0) < .03,
+				"Cropped source display ignored SAR while natural snapshots remained unresampled");
+		for (std::size_t index : {std::size_t{1}, std::size_t{3}}) {
+			auto *menu = popup_at(center());
+			smoke::OwnedKeyIo popup_io(*menu);
+			Click(popup_io, Video().GetContextButton(index)->GetBoundsComposition());
+			DrainClose(*menu);
+			Require(!menu->GetOpening(), "Cropped snapshot menu leaf did not dismiss its popup");
+			cropped_oracle(clipboard_image());
+			Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+						Video().Snapshot().source_generation == cropped_generation && Video().Snapshot().displayed_frame == 0 && Video().Snapshot().requested_frame == 0 &&
+						workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+					"Cropped context snapshot changed document/history, frame or source authority");
+			evidence << "detached-crop\t" << Video().GetZoom() << '\t' << (index == 1 ? "clipboard-subtitled" : "clipboard-raw") << "\t608\t336\tstorage=640,360 crop=16,12,608,336 SAR=1.5 corners=48x52\n";
+		}
+	}
+	smoke::CaptureWindow(Video().GetWindow(), "video-context-cropped-sar.bmp");
+	Require(static_cast<bool>(evidence), "Could not write repeatable context-menu state evidence");
+	Pass("MediaVideoContextUsesOwnedWxMenuNaturalSnapshotsAndLocalClipboard");
+}
+
 void MediaSmoke::DetachedLifecyclePersistence() {
 	bool const original_wanted = OPT_GET("Video/Detached/Enabled")->GetBool();
 	bool const original_maximized = OPT_GET("Video/Detached/Maximized")->GetBool();
@@ -2310,6 +2664,8 @@ void MediaSmoke::Run() {
 			VideoSizingModes();
 			phase = "detached title location and preference lifecycle";
 			DetachedLifecyclePersistence();
+			phase = "owned Video context menu snapshots and local clipboard";
+			VideoContextMenu();
 			phase = "XML editor menu leaves";
 			EditorMenus();
 			phase = "owner popup keyboard";

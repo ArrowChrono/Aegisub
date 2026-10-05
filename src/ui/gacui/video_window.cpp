@@ -1,4 +1,15 @@
 #include "video_window.h"
+#include "workspace_layout.h"
+#include <GacUI.Windows.h>
+#include <ShlObj.h>
+#include "ass_file.h"
+#include "video_snapshot_ops.h"
+#include "vector2d.h"
+#include <libaegisub/path.h>
+#include <cstring>
+#include <fstream>
+#include <filesystem>
+#include <limits>
 #include "single_choice_dialog.h"
 
 #include "composited_video_surface.h"
@@ -77,6 +88,40 @@ std::optional<std::pair<double, double>> MapDisplayPoint(GuiGraphicsComposition&
 	return std::pair{((x - left) * target_width) / width, ((y - top) * target_height) / height};
 }
 
+}
+
+namespace {
+vl::Ptr<INativeImage> CreateFrameImage(CompositedVideoFrameImage const& frame) {
+	if (frame.width <= 0 || frame.height <= 0 || frame.rgba.size() != static_cast<std::size_t>(frame.width) * frame.height * 4)
+		throw std::runtime_error("No video frame is available for export");
+	auto const offset = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+	if (frame.rgba.size() > std::numeric_limits<DWORD>::max() - offset)
+		throw std::runtime_error("Video snapshot is too large");
+	std::vector<unsigned char> bmp(offset + frame.rgba.size());
+	BITMAPFILEHEADER file{};
+	file.bfType = 0x4d42;
+	file.bfSize = static_cast<DWORD>(bmp.size());
+	file.bfOffBits = static_cast<DWORD>(offset);
+	BITMAPINFOHEADER info{};
+	info.biSize = sizeof(info);
+	info.biWidth = frame.width;
+	info.biHeight = -frame.height;
+	info.biPlanes = 1;
+	info.biBitCount = 32;
+	info.biCompression = BI_RGB;
+	std::memcpy(bmp.data(), &file, sizeof(file));
+	std::memcpy(bmp.data() + sizeof(file), &info, sizeof(info));
+	for (std::size_t i = 0; i < frame.rgba.size(); i += 4) {
+		bmp[offset + i] = frame.rgba[i + 2];
+		bmp[offset + i + 1] = frame.rgba[i + 1];
+		bmp[offset + i + 2] = frame.rgba[i];
+		bmp[offset + i + 3] = 255;
+	}
+	auto image = GetCurrentController()->ImageService()->CreateImageFromMemory(bmp.data(), static_cast<vl::vint>(bmp.size()));
+	if (!image || image->GetFrameCount() != 1 || !image->GetFrame(0) || !windows::GetWICBitmap(image->GetFrame(0)) || image->GetFrame(0)->GetSize() != Size(frame.width, frame.height))
+		throw std::runtime_error("Could not create video snapshot image");
+	return image;
+}
 }
 
 class VideoWindow::DpiListener final : public INativeWindowListener {
@@ -224,6 +269,19 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
 	dpi_listener = std::make_unique<DpiListener>(window, *this);
 	color_zoom = std::make_unique<VideoColorZoom>(this->report_error);
+	context_menu = std::make_unique<VideoContextMenu>();
+	auto items = context_menu->GetButtons();
+	Listen(items[0]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SaveFrame(false); }); });
+	Listen(items[1]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyFrame(false); }); });
+	Listen(items[2]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { SaveFrame(true); }); });
+	Listen(items[3]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyFrame(true); }); });
+	Listen(items[4]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { CopyCoordinates(); }); });
+	Listen(items[5]->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] {
+																					if (this->panel.image_scroll) {
+																						this->panel.image_scroll->GetHorizontalScroll()->SetPosition(0);
+																						this->panel.image_scroll->GetVerticalScroll()->SetPosition(0);
+																					}
+																				}); });
 	if (panel.display) {
 		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); });
 		if (panel.image_scroll)
@@ -269,6 +327,10 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			// out of a mode is the button that would otherwise open one.
 			if (color_pick) {
 				FinishColorPick({});
+				args.handled = true;
+			}
+			else {
+				RunAction([this, x = args.x, y = args.y] { ShowContextMenu(x, y); });
 				args.handled = true;
 			}
 			return;
@@ -348,6 +410,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	context_menu->GetMenu()->Hide();
 	dpi_listener.reset();
 	DismissChoice();
 	for (auto const& detach : disconnect)
@@ -356,6 +419,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
+	context_menu->GetMenu()->Hide();
 	if (window == &owner)
 		return;
 	DismissChoice();
@@ -366,6 +430,121 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 	dpi_listener = std::move(next_dpi_listener);
 	window = &owner;
 	RefreshZoom();
+}
+
+GuiToolstripMenu *VideoWindow::GetContextMenu() const { return context_menu->GetMenu(); }
+GuiMenuButton *VideoWindow::GetContextButton(std::size_t index) const { return context_menu->GetButtons().at(index); }
+
+void VideoWindow::ShowContextMenu(vl::vint x, vl::vint y) {
+	if (!Snapshot().loaded)
+		return;
+	context_point = Point(x, y);
+	for (auto *button : context_menu->GetButtons())
+		button->SetEnabled(Snapshot().displayed_frame >= 0);
+	auto *control = display->GetRelatedControl();
+	context_menu->GetMenu()->ShowPopup(control, context_point);
+}
+
+CompositedVideoFrameImage VideoWindow::CaptureFrameRgba(bool raw) {
+	if (!Snapshot().loaded)
+		throw std::runtime_error("No video is loaded");
+	if (!raw)
+		return surface->CaptureFrameRgba();
+	auto frame = session->RawFrame(Snapshot().requested_frame);
+	if (!frame || !frame->width || !frame->height || frame->pitch < frame->width * 4 || frame->data.size() < frame->pitch * frame->height)
+		throw std::runtime_error("Could not decode the raw snapshot frame");
+	CompositedVideoFrameImage image;
+	auto geometry = session->FrameGeometry();
+	auto visible = GetSourceFrameVisibleRect(geometry.value_or(SourceFrameGeometry{}), static_cast<int>(frame->width), static_cast<int>(frame->height));
+	image.width = visible.width;
+	image.height = visible.height;
+	image.rgba.resize(static_cast<std::size_t>(image.width) * image.height * 4);
+	for (int y = 0; y < image.height; ++y) {
+		auto source_y = static_cast<std::size_t>(y + visible.y);
+		auto const *row = frame->data.data() + (frame->flipped ? frame->height - 1 - source_y : source_y) * frame->pitch + static_cast<std::size_t>(visible.x) * 4;
+		for (int x = 0; x < image.width; ++x) {
+			auto *pixel = image.rgba.data() + (static_cast<std::size_t>(y) * image.width + x) * 4;
+			pixel[0] = row[x * 4 + 2];
+			pixel[1] = row[x * 4 + 1];
+			pixel[2] = row[x * 4];
+			pixel[3] = 255;
+		}
+	}
+	return image;
+}
+
+void VideoWindow::CopyFrame(bool raw) {
+	if (!Snapshot().loaded)
+		return;
+	auto image = CreateFrameImage(CaptureFrameRgba(raw));
+	auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
+	writer->SetImage(image);
+	if (!writer->Submit())
+		throw std::runtime_error("Could not copy video snapshot to Clipboard");
+}
+
+void VideoWindow::CopyCoordinates() {
+	if (!Snapshot().loaded)
+		return;
+	auto surface_state = surface->DebugSnapshot();
+	auto const area = display->GetCachedClientArea();
+	if (area.Width() <= 0 || area.Height() <= 0 || surface_state.width <= 0 || surface_state.height <= 0 || surface_state.viewport.width <= 0 || surface_state.viewport.height <= 0)
+		throw std::runtime_error("No video viewport is available");
+	auto x = (static_cast<double>(context_point.x) * surface_state.width / area.Width() - surface_state.viewport.x) * script_width / surface_state.viewport.width;
+	auto y = (static_cast<double>(context_point.y) * surface_state.height / area.Height() - surface_state.viewport.y) * script_height / surface_state.viewport.height;
+	auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
+	writer->SetText(ToGac(Vector2D(static_cast<float>(x), static_cast<float>(y)).Str()));
+	if (!writer->Submit())
+		throw std::runtime_error("Could not copy video coordinates to Clipboard");
+}
+
+void VideoWindow::SaveFrame(bool raw) {
+	if (!Snapshot().loaded)
+		return;
+	auto const& state = Snapshot();
+	bool dummy = agi::fs::PathToString(state.path).starts_with("?dummy");
+	auto option = OPT_GET("Path/Screenshot")->GetString();
+	agi::Path paths = *config::path;
+	paths.SetToken("?video", dummy ? agi::fs::path{} : std::filesystem::absolute(state.path).parent_path());
+	paths.SetToken("?script", script_path ? script_path() : agi::fs::path{});
+	auto directory = video_snapshot_ops::UsesPathToken(option)
+						 ? paths.Decode(video_snapshot_ops::ResolvePathToken(option, dummy))
+						 : paths.MakeAbsolute(option, "?user/");
+	if (video_snapshot_ops::UsesPathToken(agi::fs::PathToString(directory)))
+		directory.clear();
+	directory = video_snapshot_ops::NormalizeRootDirectory(directory, {});
+	if (directory.empty()) {
+		std::array<wchar_t, MAX_PATH> home{};
+		if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, home.data())))
+			throw std::runtime_error("Could not resolve the snapshot home directory");
+		directory = agi::fs::path{std::wstring(home.data())};
+	}
+	auto base = video_snapshot_ops::BuildSnapshotBasePath(directory, state.path, dummy);
+	auto proposed = video_snapshot_ops::BuildNextSnapshotPath(base, state.requested_frame, [](auto const& path) { return agi::fs::FileExists(path); });
+	auto path = files->RequestSaveFile({.title = raw ? "Save PNG snapshot (no subtitles)" : "Save PNG snapshot", .option_name = "", .default_filename = agi::fs::PathToString(proposed.filename()), .default_extension = ".png", .wildcard = "PNG images (*.png)|*.png", .default_path = agi::fs::PathToString(proposed.parent_path())});
+	if (path.empty())
+		return;
+	if (path.extension().empty())
+		path += ".png";
+	auto image = CreateFrameImage(CaptureFrameRgba(raw));
+	vl::stream::MemoryStream encoded;
+	image->SaveToStream(encoded, INativeImage::Png);
+	std::vector<unsigned char> bytes(static_cast<std::size_t>(encoded.Size()));
+	encoded.SeekFromBegin(0);
+	if (encoded.Read(bytes.data(), static_cast<vl::vint>(bytes.size())) != static_cast<vl::vint>(bytes.size()) || bytes.size() < 20 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) != 0 || std::memcmp(bytes.data() + bytes.size() - 12, "\0\0\0\0IEND\xae\x42\x60\x82", 12) != 0)
+		throw std::runtime_error("Could not encode video snapshot as PNG");
+	auto verified = GetCurrentController()->ImageService()->CreateImageFromMemory(bytes.data(), static_cast<vl::vint>(bytes.size()));
+	if (!verified || verified->GetFrameCount() != 1 || !verified->GetFrame(0) || !windows::GetWICBitmap(verified->GetFrame(0)) || verified->GetFrame(0)->GetSize() != image->GetFrame(0)->GetSize())
+		throw std::runtime_error("Could not decode the encoded PNG snapshot");
+	auto *bitmap = windows::GetWICBitmap(verified->GetFrame(0));
+	std::vector<unsigned char> decoded(static_cast<std::size_t>(bitmap ? image->GetFrame(0)->GetSize().x * 4 : 0) * image->GetFrame(0)->GetSize().y);
+	if (!bitmap || FAILED(bitmap->CopyPixels(nullptr, static_cast<UINT>(image->GetFrame(0)->GetSize().x * 4), static_cast<UINT>(decoded.size()), decoded.data())))
+		throw std::runtime_error("Could not decode all PNG snapshot pixels");
+	std::ofstream output(path, std::ios::binary | std::ios::trunc);
+	output.write(reinterpret_cast<char const *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+	output.close();
+	if (!output)
+		throw std::runtime_error("Could not save video snapshot");
 }
 
 void VideoWindow::RunAction(std::function<void()> const& action) {
@@ -501,6 +680,7 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Close() {
+	context_menu->GetMenu()->Hide();
 	// A pick waits for a frame that is about to stop existing.
 	CancelColorPick();
 	if (before_source_change)
@@ -541,6 +721,8 @@ void VideoWindow::SeekTime(int milliseconds) {
 }
 
 void VideoWindow::SetSubtitles(AssFile const *file) {
+	if (file)
+		file->GetResolution(ScriptResolutionType::PlayRes, script_width, script_height);
 	if (before_source_change)
 		before_source_change();
 	session->SetSubtitles(file);

@@ -6,10 +6,17 @@
 #include "video_window.h"
 #include "workspace_media_commands.h"
 
+#include <array>
 #include <functional>
 #include <vector>
 
 namespace aegisub::gacui {
+
+class VideoContextMenu final : public generated::VideoContextMenu {
+	public:
+	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *GetMenu() const { return popup; }
+	[[nodiscard]] std::array<vl::presentation::controls::GuiMenuButton *, 6> GetButtons() const;
+};
 
 // The generated control owns the visual tree; existing C++ controllers own
 // document and media behavior. No runtime reflection is needed for these mounts.

@@ -7,9 +7,14 @@
 #define NOMINMAX
 #endif
 #include "video_renderer_opengl.h"
+#include "video_render_opengl_proc_loader.h"
+
+#include <libaegisub/scope_exit.h>
+#include <GL/glext.h>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <optional>
 #include <utility>
@@ -18,10 +23,24 @@ namespace aegisub::gacui {
 namespace {
 using vl::presentation::compositions::GuiBoundsComposition;
 using vl::presentation::controls::GuiWindow;
+
+void CheckCaptureGl(char const *operation) {
+	if (auto error = glGetError(); error != GL_NO_ERROR)
+		throw std::runtime_error(std::string(operation) + " failed: " + std::to_string(error));
+}
+
+template <typename T>
+T LoadCaptureFunction(char const *name) {
+	auto function = reinterpret_cast<T>(opengl::GetProcAddress(name));
+	if (!function)
+		throw std::runtime_error(std::string("Video capture requires ") + name);
+	return function;
+}
 }
 
 class CompositedVideoSurface::Impl final {
 	std::unique_ptr<OpenGLVideoRenderer> renderer;
+	std::unique_ptr<OpenGLVideoRenderer> overlay_renderer;
 	CompositedVideoSurfaceSnapshot snapshot;
 	double aspect = 0.0;
 	double zoom = 0.0;
@@ -31,6 +50,8 @@ class CompositedVideoSurface::Impl final {
 	bool scale_with_dpi = false;
 	bool fit_viewport = false;
 	int source_height = 0;
+	int frame_width = 0;
+	int frame_height = 0;
 	// The surface retires callbacks and its GL context before the renderer owner.
 	std::unique_ptr<CompositedGlSurface> surface;
 
@@ -63,8 +84,10 @@ class CompositedVideoSurface::Impl final {
 			viewport.x = (target.width - viewport.width) / 2;
 			viewport.y = (target.height - viewport.height) / 2;
 		}
-		if (snapshot.frame_number >= 0)
+		if (snapshot.frame_number >= 0) {
 			renderer->Render(viewport, target.width, target.height);
+			overlay_renderer->Render(viewport, target.width, target.height);
+		}
 	}
 
 	public:
@@ -72,12 +95,13 @@ class CompositedVideoSurface::Impl final {
 		surface = std::make_unique<CompositedGlSurface>(window, composition, CompositedGlCallbacks{
 																				 .render = [this](CompositedGlTarget const& target) { Render(target); },
 																				 .release_output = {},
-																				 .release_context = [this](bool) { renderer.reset(); },
+																				 .release_context = [this](bool) { overlay_renderer.reset(); renderer.reset(); },
 																				 .prepare = [this](CompositedGlLayout const& layout) { monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
 																			 },
 														std::move(report_error));
 		surface->WithCurrentContext([this] {
-			renderer = std::make_unique<OpenGLVideoRenderer>(true, true, false);
+			renderer = std::make_unique<OpenGLVideoRenderer>(true, false, false);
+			overlay_renderer = std::make_unique<OpenGLVideoRenderer>(false, true, false);
 			glGetIntegerv(GL_MAX_VIEWPORT_DIMS, maximum_viewport);
 			if (glGetError() != GL_NO_ERROR || maximum_viewport[0] <= 0 || maximum_viewport[1] <= 0)
 				throw std::runtime_error("Could not query OpenGL viewport limits");
@@ -91,11 +115,13 @@ class CompositedVideoSurface::Impl final {
 		surface->WithCurrentContext([&] {
 			try {
 				renderer->UploadFrame(frame);
-				renderer->UploadOverlay(overlay);
+				overlay_renderer->UploadFrame(frame);
+				overlay_renderer->UploadOverlay(overlay);
 			}
 			catch (...) {
 				snapshot.frame_number = -1;
 				renderer->Reset();
+				overlay_renderer->Reset();
 				throw;
 			}
 		});
@@ -103,6 +129,9 @@ class CompositedVideoSurface::Impl final {
 		if (!(aspect > 0.0) || !std::isfinite(aspect))
 			aspect = static_cast<double>(frame.width) / frame.height;
 		snapshot.frame_number = frame_number;
+		auto const visible = GetSourceFrameVisibleRect(frame);
+		frame_width = visible.width;
+		frame_height = visible.height;
 		source_height = GetSourceFrameDisplayOutputRect(frame.geometry).height;
 		if (source_height <= 0)
 			source_height = frame.height;
@@ -138,10 +167,12 @@ class CompositedVideoSurface::Impl final {
 
 	void Clear() {
 		surface->Invalidate();
-		surface->WithCurrentContext([this] { renderer->Reset(); });
+		surface->WithCurrentContext([this] { renderer->Reset(); overlay_renderer->Reset(); });
 		snapshot.frame_number = -1;
 		aspect = 0;
 		source_height = 0;
+		frame_width = 0;
+		frame_height = 0;
 	}
 
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const {
@@ -159,6 +190,124 @@ class CompositedVideoSurface::Impl final {
 		return result;
 	}
 	[[nodiscard]] uint64_t DebugInteropRenderCount() const { return surface->DebugInteropRenderCount(); }
+	CompositedVideoFrameImage CaptureFrameRgba(bool raw) {
+		if (snapshot.frame_number < 0 || frame_width <= 0 || frame_height <= 0)
+			throw std::runtime_error("No uploaded video frame is available for capture");
+		if (frame_width > maximum_viewport[0] || frame_height > maximum_viewport[1])
+			throw std::runtime_error("Video capture exceeds the current OpenGL viewport limits");
+		auto pitch = static_cast<size_t>(frame_width) * 4;
+		if (static_cast<size_t>(frame_height) > std::numeric_limits<size_t>::max() / pitch)
+			throw std::overflow_error("Video capture is too large");
+		CompositedVideoFrameImage image{.width = frame_width, .height = frame_height, .rgba = std::vector<unsigned char>(pitch * frame_height)};
+		std::exception_ptr capture_error;
+		surface->WithCurrentContext([&] {
+			try {
+				auto gen = LoadCaptureFunction<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers");
+				auto remove = LoadCaptureFunction<PFNGLDELETEFRAMEBUFFERSPROC>("glDeleteFramebuffers");
+				auto bind = LoadCaptureFunction<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+				auto attach = LoadCaptureFunction<PFNGLFRAMEBUFFERTEXTURE2DPROC>("glFramebufferTexture2D");
+				auto check = LoadCaptureFunction<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus");
+				auto bind_buffer = LoadCaptureFunction<PFNGLBINDBUFFERPROC>("glBindBuffer");
+				auto use_program = LoadCaptureFunction<PFNGLUSEPROGRAMPROC>("glUseProgram");
+				GLint framebuffer = 0, program = 0, array_buffer = 0, element_buffer = 0, pack_buffer = 0, matrix_mode = 0;
+				glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+				glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+				glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array_buffer);
+				glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &element_buffer);
+				glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
+				glGetIntegerv(GL_MATRIX_MODE, &matrix_mode);
+				CheckCaptureGl("Query video capture state");
+				glPushAttrib(GL_ALL_ATTRIB_BITS);
+				CheckCaptureGl("Save video capture attributes");
+				auto restore_attributes = agi::make_scope_exit([&] {
+					bind(GL_FRAMEBUFFER, framebuffer);
+					glPopAttrib();
+				});
+				glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
+				CheckCaptureGl("Save video capture client attributes");
+				auto restore_client = agi::make_scope_exit([&] {
+					glPopClientAttrib();
+					bind_buffer(GL_ARRAY_BUFFER, array_buffer);
+					bind_buffer(GL_ELEMENT_ARRAY_BUFFER, element_buffer);
+					bind_buffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
+					use_program(program);
+				});
+				glMatrixMode(GL_PROJECTION);
+				glPushMatrix();
+				CheckCaptureGl("Save video capture projection");
+				auto restore_projection = agi::make_scope_exit([&] {
+					glMatrixMode(GL_PROJECTION);
+					glPopMatrix();
+					glMatrixMode(matrix_mode);
+				});
+				glMatrixMode(GL_MODELVIEW);
+				glPushMatrix();
+				CheckCaptureGl("Save video capture model view");
+				auto restore_modelview = agi::make_scope_exit([] {
+					glMatrixMode(GL_MODELVIEW);
+					glPopMatrix();
+				});
+				GLuint output_framebuffer = 0, texture = 0;
+				auto cleanup = agi::make_scope_exit([&] {
+					if (texture)
+						glDeleteTextures(1, &texture);
+					if (output_framebuffer)
+						remove(1, &output_framebuffer);
+				});
+				gen(1, &output_framebuffer);
+				CheckCaptureGl("Create video capture framebuffer");
+				bind(GL_FRAMEBUFFER, output_framebuffer);
+				CheckCaptureGl("Bind video capture framebuffer");
+				glGenTextures(1, &texture);
+				glBindTexture(GL_TEXTURE_2D, texture);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, frame_width, frame_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+				attach(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+				CheckCaptureGl("Allocate video capture framebuffer");
+				if (check(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+					throw std::runtime_error("Video capture framebuffer is incomplete");
+				glDrawBuffer(GL_COLOR_ATTACHMENT0);
+				glReadBuffer(GL_COLOR_ATTACHMENT0);
+				glDisable(GL_SCISSOR_TEST);
+				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+				glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+				glClear(GL_COLOR_BUFFER_BIT);
+				RenderViewport viewport{.x = 0, .y = 0, .width = frame_width, .height = frame_height};
+				renderer->Render(viewport, frame_width, frame_height);
+				if (!raw)
+					overlay_renderer->Render(viewport, frame_width, frame_height);
+				bind_buffer(GL_PIXEL_PACK_BUFFER, 0);
+				glPixelStorei(GL_PACK_ALIGNMENT, 1);
+				glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+				glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+				glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+				glReadPixels(0, 0, frame_width, frame_height, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
+				CheckCaptureGl("Read video capture framebuffer");
+			}
+			catch (...) {
+				capture_error = std::current_exception();
+			}
+			try {
+				CheckCaptureGl("Restore video capture state");
+			}
+			catch (...) {
+				if (!capture_error)
+					capture_error = std::current_exception();
+			}
+			if (capture_error)
+				for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
+				}
+		});
+		if (capture_error)
+			std::rethrow_exception(capture_error);
+		for (int y = 0; y < frame_height / 2; ++y) {
+			auto first = image.rgba.begin() + static_cast<ptrdiff_t>(pitch * y);
+			auto last = image.rgba.begin() + static_cast<ptrdiff_t>(pitch * (frame_height - 1 - y));
+			std::swap_ranges(first, first + static_cast<ptrdiff_t>(pitch), last);
+		}
+		return image;
+	}
 	std::vector<unsigned char> CaptureRgba() { return surface->CaptureRgba(); }
 };
 
@@ -175,6 +324,7 @@ std::pair<double, double> CompositedVideoSurface::GetSourceDisplaySize() const {
 void CompositedVideoSurface::Clear() { impl->Clear(); }
 CompositedVideoSurfaceSnapshot CompositedVideoSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }
 uint64_t CompositedVideoSurface::DebugInteropRenderCount() const { return impl->DebugInteropRenderCount(); }
+CompositedVideoFrameImage CompositedVideoSurface::CaptureFrameRgba(bool raw) { return impl->CaptureFrameRgba(raw); }
 std::vector<unsigned char> CompositedVideoSurface::CaptureRgba() { return impl->CaptureRgba(); }
 
 }

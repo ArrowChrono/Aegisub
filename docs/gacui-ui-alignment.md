@@ -2629,3 +2629,108 @@ headers in the separate build-tidy database:
 modernize/performance warning remains. Modified lines were formatted, XML
 compiled and diff checks passed. No unit test, shared Exact arithmetic/schema,
 third-party submodule or real-user clipboard/profile change is included.
+
+
+## Video context menu and natural-frame export (2026-10-05)
+
+XML now owns the wx video_context inventory: Save PNG snapshot, Copy image to
+Clipboard, their no-subtitles variants, Copy coordinates to Clipboard, and Reset
+Video Pan, with the original three separators. A generated CustomControl owns
+its embedded ToolstripMenu through a control-host component; C++ supplies state
+and actions rather than dynamically constructing menu items. Right-click opens
+an owned popup against the actual docked/detached video host. An armed colour pick
+still consumes right-click as cancellation without opening the popup. Source
+close and host reparenting dismiss the popup.
+
+Frame exports are not screenshots of the diagnostic shared FBO: they have natural
+provider-visible dimensions, independent of host fit, selected zoom, scrolling,
+letterbox and SAR display stretching. The source and overlay renderer layers are
+retained separately without duplicating source textures. Subtitled export renders
+the accepted upload into a temporary ordinary FBO with restored GL state, without
+writing or locking the shared presentation output. Raw export obtains the
+requested frame from the provider worker and copies its baked BGRA visible crop
+into top-left RGBA. This follows wx's requested-raw versus retained-subtitled
+frame distinction while adoption is pending. Diagnostic CaptureRgba remains a
+read of the last completed presentation FBO, not an export API.
+
+The existing file-dialog service receives the wx PNG save request and shared
+snapshot naming/collision operations. A local copy of the path resolver supplies
+current video/script directories without mutating global tokens; dummy video
+resolves the screenshot video token to script, and an unavailable directory falls
+back to the native home directory. A missing extension gains .png; an explicit
+suffix is preserved. Cancellation returns before capture or writing. Toolkit
+native images provide PNG encoding and clipboard image submission. Because the
+native encoder can silently fail, encoded output must contain PNG signature/IEND
+and fully decode through WIC with the expected size before opening the output
+file. Open/write/close or clipboard submission failure is reported explicitly.
+
+Coordinates use PlayRes, like wx VisualToolBase, and Vector2D's comma-separated
+format. They come from the actual context-click point transformed through the
+current image viewport; letterbox coordinates may be negative rather than being
+clamped. Reset Video Pan returns the Gac image-scroll offsets to zero without
+changing its base zoom. Separate wx visual-tool content zoom/pan gestures are not
+introduced by this increment.
+
+### Fresh verification and reproducible artifacts
+
+AegisubGac and fifteen GUI targets built in RelWithDebInfo/x64:
+`build-gacui/video-context-integrated-final-build.log`. Fifteen complete suites
+plus video and media-commands compatibility runs passed under unchanged90-second
+private-desktop bounds: `build-gacui/video-context-integrated-suite-results.json`
+and `build-gacui/video-context-integrated-*-e2e.log`. Final test-only static-analysis
+adjustments were rebuilt and the media-commands scene rerun in both modes:
+`build-gacui/video-context-final-media-commands-build.log` and
+`build-gacui/video-context-final-media-commands-{default,compatibility}-e2e.log`.
+The supervisor's CompatibilityPipeline option now also configures media-commands,
+so its recorded forced-pipeline flag matches the actual child environment.
+
+Final default artifact:
+`build-gacui/artifacts/gacui-media-commands-e72e76776a3649319b20fb5a35655c88`.
+Final compatibility artifact:
+`build-gacui/artifacts/gacui-media-commands-d22b055b57774a35a504962386406f57`.
+Both scenes finish successfully after native teardown (about10.7 and9.7seconds).
+
+The scene uses actual owned native right-clicks and popup leaf clicks, checks all
+six labels and nine item positions in both hosts, and independently decodes fake
+clipboard/native PNG pixels through WIC. A640x360 source with1280x720 PlayRes and
+visible ASS glyphs proves subtitled/raw separation at two docked zooms and two
+actual detached fit sizes. A pending requested frame1 versus accepted frame0
+proves byte-for-byte retained subtitled pixels and independent raw frame1 colour
+without changing session adoption authority. A second provider has640x360 storage,
+visible crop16,12,608,336 and SAR1.5: every exported608x336 pixel is checked against
+independent source/corner oracles (48x52 cropped marker extents), while the actual
+display uses the SAR-adjusted aspect ratio. Unicode filenames, implicit extension,
+explicit suffix, chooser cancellation, missing-directory failure, scroll reset,
+Escape and source-close popup dismissal are included. Document/history, source,
+frame and stopped-playback invariants remain checked.
+
+At125% DPI, the native logical/device/logical round trip can deliver a point one
+unit lower than requested. The fixture independently checks that round trip and
+uses the observed delivered point for strict .01 script-coordinate comparisons;
+it does not relax the assertion. video-context-state.tsv records actual fit zoom,
+requested/delivered points, clipboard coordinates and export geometry. Actual
+menu/letterbox/crop window compositions and Unicode PNG files are retained. The
+main agent reviewed the final popup inventory, natural PNG without letterbox, and
+complete SAR/crop window composition.
+
+FakeClipboardService is mandatory before creating any window, and its identity
+is asserted during the scene. Private desktops do not isolate the system
+clipboard; no native clipboard read/write or snapshot/restore is performed by
+this E2E. File chooser acceptance/cancellation is injected at FileDialogService;
+this new scene does not claim fresh native save-picker visual validation. Native
+external clipboard consumers, rotation/vflip variants and each screenshot
+preference-directory combination remain outside this scene's runtime coverage.
+Context-leaf application hotkey registration and remaining disabled Video menu
+capabilities are separate follow-ups, not claimed complete here.
+
+The complete C++ target and fresh private-desktop run passed:2825 cases,
+2789 passed,36 conditional skips,zero failures/errors;
+`build-dir/video-context-final-build.log`,
+`build-dir/video-context-final-desktop.json`, and
+`build-dir/tests-runtime/video-context-final-results.xml`. All five changed CPP
+files completed clang-tidy against the separate build-tidy database with current
+generated headers: `build-tidy/video-context/results-final.json` and `*-final.log`.
+No new local modernize/performance warning remains; nonblocking readability
+warnings are not represented as a warning-free result. Modified lines were
+formatted and diff checks passed. No unit tests, shared Exact arithmetic changes,
+configuration-schema extensions or third-party submodule edits were added.

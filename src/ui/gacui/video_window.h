@@ -20,6 +20,8 @@ class SingleChoiceDialog;
 class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
+class VideoContextMenu;
+struct CompositedVideoFrameImage;
 
 enum class VideoAction { Open,
 						 Previous,
@@ -70,10 +72,14 @@ class VideoWindow {
 	double docked_zoom = 1.0;
 	std::function<void()> on_viewport_size_changed;
 	std::shared_ptr<agi::FileDialogService> files;
+	std::function<agi::fs::path()> script_path;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
+	std::unique_ptr<VideoContextMenu> context_menu;
+	vl::presentation::Point context_point;
+	int script_width = 384, script_height = 288;
 	std::vector<std::function<void()>> disconnect;
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
@@ -121,6 +127,10 @@ class VideoWindow {
 		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
 	}
 	void RunAction(std::function<void()> const& action);
+	void ShowContextMenu(vl::vint x, vl::vint y);
+	void CopyFrame(bool raw);
+	void SaveFrame(bool raw);
+	void CopyCoordinates();
 	void Refresh(VideoSessionSnapshot const& snapshot);
 	// Point the magnifier at a point in the display's own coordinates, hiding it
 	// when that point is not on the image.
@@ -171,6 +181,7 @@ class VideoWindow {
 	void CancelPlaybackFrames();
 	void SeekTime(int milliseconds);
 	void SetSubtitles(AssFile const *file);
+	void SetScriptPathCallback(std::function<agi::fs::path()> callback) { script_path = std::move(callback); }
 	// Arms a one-shot colour sample on the display. The pane owns the pointer
 	// while the pick waits: it takes the focus that answers Escape, shows a
 	// cross, and samples the frame on screen under the next left click. A click
@@ -201,6 +212,9 @@ class VideoWindow {
 	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
 	std::vector<unsigned char> CaptureRgba();
+	CompositedVideoFrameImage CaptureFrameRgba(bool raw = false);
+	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *GetContextMenu() const;
+	[[nodiscard]] vl::presentation::controls::GuiMenuButton *GetContextButton(std::size_t index) const;
 	[[nodiscard]] SingleChoiceDialog *GetChoiceDialog() const { return choice_dialog.get(); }
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(VideoAction action) const {

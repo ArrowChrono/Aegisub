@@ -22,6 +22,12 @@ class GuiBoundsComposition;
 
 namespace aegisub::gacui {
 
+struct CompositedVideoFrameImage {
+	int width = 0;
+	int height = 0;
+	std::vector<unsigned char> rgba;
+};
+
 struct CompositedVideoSurfaceSnapshot {
 	// Dimensions and viewport of the last allocated shared output texture.
 	int width = 0;
@@ -73,6 +79,7 @@ class CompositedVideoSurface final {
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const;
 	// Completed GL render/unlock transactions; reused textures do not increment.
 	[[nodiscard]] uint64_t DebugInteropRenderCount() const;
+	[[nodiscard]] CompositedVideoFrameImage CaptureFrameRgba(bool raw = false);
 	// Diagnostic only: reads the last completed FBO without rendering/presenting.
 	// Pending uploads, Clear, resize or visibility changes do not refresh this
 	// image; it may differ from the uploaded frame reported by DebugSnapshot.

@@ -54,7 +54,7 @@ if (!$Worker) {
     $start.Environment['USERPROFILE'] = Join-Path $RunDirectory 'profile'
     $start.Environment['TEMP'] = Join-Path $RunDirectory 'temp'
     $start.Environment['TMP'] = Join-Path $RunDirectory 'temp'
-    if ($Suite -eq 'video') {
+    if ($Suite -in @('video', 'media-commands')) {
         $start.Environment['AEGISUB_OPENGL_FORCE_COMPATIBILITY_PIPELINE'] = $(if ($CompatibilityPipeline) { '1' } else { '0' })
     }
     $process = [Diagnostics.Process]::new()
@@ -241,6 +241,7 @@ try {
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
         'PASS MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached',
         'PASS MediaDetachedVideoPersistsWxLocationTitleAndWantedPreference',
+        'PASS MediaVideoContextUsesOwnedWxMenuNaturalSnapshotsAndLocalClipboard',
         'PASS EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands',
         'PASS MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus',
         'PASS MediaCommandsRejectModalPendingAndOpeningActions',

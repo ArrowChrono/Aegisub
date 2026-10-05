@@ -9,6 +9,23 @@
     </Folder>
   </Folder>
   <Folder name="Workspace">
+    <Instance name="VideoContextMenuResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoContextMenu">
+        <CustomControl>
+          <ToolstripMenu ref.Name="popup">
+            <MenuItemButton ref.Name="saveFrame" Text="Save PNG snapshot" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="copyFrame" Text="Copy image to Clipboard" Alt="" AutoSelection="false"/>
+            <MenuSplitter/>
+            <MenuItemButton ref.Name="saveRawFrame" Text="Save PNG snapshot (no subtitles)" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="copyRawFrame" Text="Copy image to Clipboard (no subtitles)" Alt="" AutoSelection="false"/>
+            <MenuSplitter/>
+            <MenuItemButton ref.Name="copyCoordinates" Text="Copy coordinates to Clipboard" Alt="" AutoSelection="false"/>
+            <MenuSplitter/>
+            <MenuItemButton ref.Name="resetPan" Text="Reset Video Pan" Alt="P" AutoSelection="false"/>
+          </ToolstripMenu>
+        </CustomControl>
+      </Instance>
+    </Instance>
     <Instance name="DetachedVideoWindowResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::DetachedVideoWindow">
         <Window Text="Video" ClientSize="x:400 y:300" ShowInTaskBar="false" MaximizedBox="true" MinimizedBox="true" SizeBox="true" Border="true" TitleBar="true">

@@ -13,6 +13,7 @@
 #include <libaegisub/util.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <utility>
 #include <stdexcept>
 
@@ -77,6 +78,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	video_content = layout->GetVideoPanelView().content;
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
+	video->SetScriptPathCallback([this] { auto const& path = this->document.Path(); return path.empty() ? path : std::filesystem::absolute(path).parent_path(); });
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true, layout->GetAudioPanelView());
 	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), layout->GetEditorMounts());
 	// A double-clicked colour button samples the frame this pane is showing.

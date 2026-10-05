@@ -19,6 +19,10 @@ constexpr vl::vint VideoMinWidth = 360;
 constexpr vl::vint EditorMinWidth = 620;
 }
 
+std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::GetButtons() const {
+	return {saveFrame, copyFrame, saveRawFrame, copyRawFrame, copyCoordinates, resetPan};
+}
+
 WorkspaceLayout::WorkspaceLayout() {
 	// Native table splitters preserve the Absolute/Percentage contract, but only
 	// clamp panes to one pixel. Keep both editing controls and the grid usable.
