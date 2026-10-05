@@ -59,6 +59,21 @@ using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 using Clock = std::chrono::steady_clock;
 
+[[nodiscard]] Size ExpectedTooltipSize(GuiTooltip& popup, vl::vint content_height) {
+	Size minimum(aegisub::gacui::TooltipContentWidth, content_height);
+	auto add_margin = [&](Margin const& margin) {
+		minimum.x += std::max<vl::vint>(0, margin.left) + std::max<vl::vint>(0, margin.right);
+		minimum.y += std::max<vl::vint>(0, margin.top) + std::max<vl::vint>(0, margin.bottom);
+	};
+	for (auto *node = popup.GetContainerComposition(); node; node = node->GetParent()) {
+		add_margin(node->GetInternalMargin());
+		if (auto *bounds = dynamic_cast<GuiBoundsComposition *>(node))
+			add_margin(bounds->GetAlignmentToParent());
+	}
+	auto *native = popup.GetNativeWindow();
+	return native->Convert(native->Convert(minimum));
+}
+
 void Require(bool condition, std::string_view message) {
 	if (!condition) {
 		throw std::runtime_error(std::string(message));
@@ -813,10 +828,11 @@ class WorkspaceSmoke {
 					"A delayed tooltip from another control replaced the requested edit-box help");
 			auto const client = popup->GetClientSize();
 			auto const text = content->GetBoundsComposition()->GetCachedMinSize();
-			Require(client.x == aegisub::gacui::TooltipContentWidth + 1,
+			auto const expected = ExpectedTooltipSize(*popup, text.y);
+			Require(client.x == expected.x,
 					"An edit-box tooltip popup is not the wrapped width: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
 						" text=" + std::to_string(text.x) + ',' + std::to_string(text.y));
-			Require(client.y == text.y + 1, "An edit-box tooltip popup does not fit its wrapped text height");
+			Require(client.y == expected.y, "An edit-box tooltip popup does not fit its wrapped text height");
 			Require(client.y <= 10 * (owner->GetDisplayFont().size + 4),
 					"An edit-box tooltip wrapped one character per line instead of fitting its known help text");
 			if (index == 1) {
@@ -843,7 +859,7 @@ class WorkspaceSmoke {
 		std::array<vl::vint, 3> main_heights{};
 		std::ofstream tip_layout("main-toolbar-tooltip-layout.tsv");
 		for (std::size_t index = 0; index < 3; ++index) {
-			auto *owner = main_buttons.at(std::array<std::size_t, 3>{0, 8, 1}[index]).second;
+			auto *owner = main_buttons.at(std::array<std::size_t, 3>{0, 18, 1}[index]).second;
 			auto *content = owner->GetTooltipControl();
 			Require(dynamic_cast<GuiLabel *>(content), "Main toolbar help is not a themed XML label");
 			auto const bounds = owner->GetBoundsComposition()->GetGlobalBounds();
@@ -865,7 +881,7 @@ class WorkspaceSmoke {
 			}
 			auto const client = popup->GetClientSize();
 			auto const minimum = content->GetBoundsComposition()->GetCachedMinSize();
-			Require(client.x == aegisub::gacui::TooltipContentWidth + 1 && client.y == minimum.y + 1 &&
+			Require(client == ExpectedTooltipSize(*popup, minimum.y) &&
 						client.y <= 10 * (owner->GetDisplayFont().size + 4),
 					"Main toolbar help lost normal wrapping or popup fitting: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
 						" minimum=" + std::to_string(minimum.x) + ',' + std::to_string(minimum.y));
@@ -1199,7 +1215,7 @@ class WorkspaceSmoke {
 		}
 		auto const tooltip_size = video_tooltip->GetClientSize();
 		auto const tooltip_minimum = view.autoscroll->GetTooltipControl()->GetBoundsComposition()->GetCachedMinSize();
-		Require(tooltip_size.x == aegisub::gacui::TooltipContentWidth + 1 && tooltip_size.y == tooltip_minimum.y + 1 && tooltip_size.y < 80,
+		Require(tooltip_size == ExpectedTooltipSize(*video_tooltip, tooltip_minimum.y) && tooltip_size.y < 80,
 				"Video help did not fit its normally wrapped themed label");
 		aegisub::gacui::smoke::CaptureWindow(*video_tooltip, "video-panel-tooltip.bmp");
 		view.autoscroll->CloseTooltip();
