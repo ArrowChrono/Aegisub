@@ -869,6 +869,28 @@ void MediaSmoke::FocusAndText() {
 		Require(GetKeyboardFocus(*window, Editor().GetGrid()) == KeyboardFocus::Text && Commands().KeyboardContext().empty(), "Actual text focus was classified as a media display");
 		auto text = control->GetText();
 		for (auto const& input : inputs) {
+			if (control != Editor().GetTextEditor() && input.key == VKEY::KEY_C && input.ctrl && !input.alt) {
+				auto *native_clipboard = GetCurrentController()->ClipboardService();
+				Require(dynamic_cast<FakeClipboardService *>(native_clipboard), "Timing clipboard routing requires the installed in-process service");
+				auto copied_time = [&] {
+					auto reader = native_clipboard->ReadClipboard();
+					return reader && reader->ContainsText() && reader->GetText() == text;
+				};
+				Require(Direct(input.key, input.ctrl, input.alt) && copied_time(), "Timing manager did not consume Ctrl-C and copy the complete time value");
+				{
+					auto writer = native_clipboard->WriteClipboard();
+					Require(static_cast<bool>(writer), "In-process clipboard has no writer");
+					writer->SetText(L"timing-copy-sentinel");
+					Require(writer->Submit(), "In-process clipboard rejected the routing fixture");
+				}
+				auto *time_control = dynamic_cast<GuiSinglelineTextBox *>(control);
+				Require(time_control && text.Length() > 2, "Timing copy fixture is not a complete time field");
+				time_control->SetCaret(TextPos(0, 1), TextPos(0, 2));
+				Require(time_control->GetSelectionText().Length() == 1, "Timing native copy did not start with a partial selection");
+				Key(input.command);
+				Require(copied_time() && control->GetText() == text && Audio().Snapshot().loaded && State() == before && clipboard->reads == reads && clipboard->writes == writes, "Native timing Ctrl-C did not copy the complete value without media, row clipboard or document effects");
+				continue;
+			}
 			Require(!Direct(input.key, input.ctrl, input.alt), "Application manager consumed protected text/IME input");
 			int reached = 0;
 			auto *receiver = control->GetBoundsComposition()->GetEventReceiver();
@@ -1571,6 +1593,10 @@ void MediaSmoke::Run() {
 }
 void GuiMain() {
 	try {
+		FakeClipboardService clipboard;
+		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process clipboard substitution was not installed");
 		MediaSmoke smoke;
 		smoke.Run();
 	}
