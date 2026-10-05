@@ -152,6 +152,7 @@ try {
         'PASS DeactivatedUiRejectsQueuedCallbacks',
         'PASS NativeSaveDialogAcceptCancelAndDefaultExtensionPreserveState',
         'PASS NativeEditorSaveAsOverwriteRejectCancelAndConfirmPreserveDocument',
+        'PASS NativeMultiOpenAcceptCancelPreserveCanonicalPathsAndState',
         'PASS InactiveDialogServicesDoNotUseDestroyedOwnerOrMutateState',
         'PASS RuntimeShutdownPersistsAndResets',
         'PASS ShutdownOrderDrainsThenClosesQueue',

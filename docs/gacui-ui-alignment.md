@@ -2019,3 +2019,43 @@ warnings. Modified lines were formatted; supervisor syntax and diff checks pass.
 Next planned scope is native multiple-file open and directory picking. Font/color
 component assessment and replacement decisions require user consultation before
 proceeding; this increment does not evaluate or replace those components.
+
+## Active native multiple-file Open verification
+
+The runtime scene now calls the existing real RequestOpenFiles adapter with
+multiple selection enabled, must_exist=true and an ASS wildcard. It enters three
+quoted filenames through the observed native Open filename control, including
+spaces, Chinese and Greek characters, then requires exactly the complete
+canonical path set. The comparison does not impose a native ordering contract:
+wx likewise forwards GetPaths without a repository-defined sort order. A second
+request cancels in a different directory. Both scenes check the actual default
+directory, suggested filename, displayed filter, owner disablement/restoration,
+focus and CWD. Path/Last/Subtitles updates only on acceptance and every input
+fixture retains its original bytes. No file-service response is injected.
+
+This reuses the existing predefined/native DialogService capability; no custom
+chooser, product adapter change or XML control is introduced. It adds coverage
+for a previously unverified active service method, not an application bug fix.
+It does not accept missing-file rejection, arbitrary result-buffer sizes,
+multiple-document consumer behavior or exact shell-toolbar visual parity.
+
+Fresh RelWithDebInfo/x64 gacui-runtime-smoke build and private-desktop runtime
+E2E passed; logs: `build-gacui/native-multi-open-final-build.log` and
+`build-gacui/native-multi-open-final-e2e.log`. Final artifacts:
+`build-gacui/artifacts/gacui-runtime-91cfd33950a54fee92aea8f404b9b025`.
+The supervisor reports about4.8seconds, a90-second total bound, private desktop
+and no global input. The main agent reviewed both actual chooser captures:
+`native-multi-open-accept-chooser.bmp` shows all three quoted Unicode names and
+the ASS filter; `native-multi-open-cancel-chooser.bmp` shows the separate cancel
+fixture and its selected suggested filename. Directory/control evidence is in
+native-multi-open-*-automation.tsv, and count/path/state/file evidence is in
+native-multi-open-checks.tsv. Existing Open/Save/overwrite and runtime lifetime
+scenes passed too.
+
+Changed CPP passed valid clang-tidy with exit0 and no new local modernize or
+performance warning: `build-tidy/time-input-independent/native-multi-open-final.log`.
+Modified lines were formatted; supervisor syntax and diff checks passed.
+No unit tests were added. The full C++ results from the preceding time-input
+increment are unchanged, not presented as a new run for this test-only addition.
+Directory selection remains the next separate scope; font/color evaluation is
+deferred pending consultation with the user.

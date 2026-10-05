@@ -843,6 +843,7 @@ class RuntimeSmoke {
 		CheckActiveFileDialogService(false);
 		CheckActiveFileDialogService(true);
 		CheckEditorSaveAsOverwrite();
+		CheckActiveMultiOpen();
 		agi::ui::UiActivationScope lifetime;
 		auto owner = std::make_unique<vl::presentation::controls::GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		auto notifications = aegisub::gacui::CreateNotificationSink(*owner, lifetime.GetLifetime());
@@ -1319,6 +1320,165 @@ class RuntimeSmoke {
 		editor->Redo();
 		Require(!document.IsModified() && document.ActiveText() == edited_text && document.Path() == target && ReadNativeFixtureBytes(source) == source_bytes, "Redo did not restore the confirmed overwrite clean checkpoint");
 		Pass("NativeEditorSaveAsOverwriteRejectCancelAndConfirmPreserveDocument");
+	}
+
+	void CheckActiveMultiOpen() {
+		using namespace aegisub::gacui::smoke;
+		VerifyMainThread();
+		RequireIsolatedKeyDesktop();
+		auto const original_directory = std::filesystem::current_path();
+		auto directory = original_directory / "file-dialog-fixtures" / "multi-open";
+		auto cancel_directory = directory / "cancel";
+		std::filesystem::create_directories(cancel_directory);
+		directory = std::filesystem::canonical(directory);
+		cancel_directory = std::filesystem::canonical(cancel_directory);
+		std::vector<std::filesystem::path> fixtures{directory / L"sample one.ass", directory / L"字幕 两个.ass", directory / L"third Ω.ass", cancel_directory / L"cancel 提示.ass"};
+		std::vector<std::string> fixture_bytes;
+		for (std::size_t index = 0; index < fixtures.size(); ++index) {
+			{
+				std::ofstream output(fixtures[index], std::ios::binary);
+				output << "[Script Info]\nTitle: Native multi-open fixture " << index << "\nScriptType: v4.00+\n";
+				Require(static_cast<bool>(output), "Could not write a native multi-open fixture");
+			}
+			fixture_bytes.push_back(ReadNativeFixtureBytes(fixtures[index]));
+		}
+		std::vector<std::filesystem::path> expected;
+		expected.reserve(3);
+		for (std::size_t index = 0; index < 3; ++index)
+			expected.push_back(std::filesystem::canonical(fixtures[index]));
+		std::ranges::sort(expected);
+		agi::ui::UiActivationScope lifetime;
+		auto files = aegisub::gacui::CreateFileDialogService(*window, lifetime.GetLifetime());
+		auto owner = vl::presentation::windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		std::ofstream checks(original_directory / "native-multi-open-checks.tsv");
+		Require(static_cast<bool>(checks), "Could not create native multi-open behavior evidence");
+		checks << "action\tcount\tcanonical-path-set\tdefault-directory\tdefault-filename\twildcard\tmodal-owner\tfocus-return\tcwd\tdirectory-option\tfile-bytes\n";
+		OPT_SET("Path/Last/Subtitles")->SetString("unchanged-before-native-multi-open");
+		for (bool accept : {true, false}) {
+			auto const requested_directory = accept ? directory : cancel_directory;
+			auto const suggested_filename = accept ? L"sample one.ass" : L"cancel 提示.ass";
+			std::wstring const selection_text = L"\"字幕 两个.ass\" \"sample one.ass\" \"third Ω.ass\"";
+			auto const option_before = OPT_GET("Path/Last/Subtitles")->GetString();
+			auto const prefix = std::string("native-multi-open-") + (accept ? "accept" : "cancel");
+			SetFocus(owner);
+			Require(GetFocus() == owner, "Could not focus the private multi-open owner");
+			std::atomic<bool> finished = false;
+			std::exception_ptr helper_error;
+			std::thread helper([&] {
+				HWND dialog = nullptr;
+				auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				std::ofstream diagnostics(original_directory / (prefix + "-automation.tsv"));
+				try {
+					Require(static_cast<bool>(diagnostics), "Could not create native multi-open diagnostics");
+					Require(SetThreadDesktop(GetThreadDesktop(GetWindowThreadProcessId(owner, nullptr))) != 0, "Could not attach the multi-open helper to its private owner desktop");
+					RequireIsolatedKeyDesktop();
+					bool folder_verified = false;
+					while (!finished && std::chrono::steady_clock::now() < deadline) {
+						dialog = FindOwnedFileDialog(owner);
+						if (dialog) {
+							Require(CheckNativeDialogDesktop(dialog, owner, diagnostics), "The native multi-open dialog escaped its private owner desktop");
+							if (IsWindowEnabled(dialog) && NativeFileDialogFolderMatches(dialog, requested_directory, diagnostics)) {
+								folder_verified = true;
+								break;
+							}
+						}
+						std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					}
+					Require(dialog != nullptr, "The owned native multi-open dialog was not discovered within the total deadline");
+					Require(folder_verified && !IsWindowEnabled(owner), "The native multi-open default directory or modal ownership was incorrect");
+					auto edit = FindNativeFilenameEdit(dialog, false);
+					Require(edit && CheckNativeDialogDesktop(edit, owner, diagnostics), "The native multi-open filename control escaped its private dialog");
+					std::array<wchar_t, 512> text{};
+					DialogMessage(dialog, WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()));
+					Require(std::wstring_view(text.data()) == L"Aegisub owned native multi-open smoke", "An unexpected native dialog appeared during multi-open");
+					DialogMessage(edit, WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()));
+					Require(std::wstring_view(text.data()) == suggested_filename, "The native multi-open dialog ignored the suggested filename");
+					diagnostics << "suggested-filename\t" << EscapeDiagnosticText(text.data()) << '\n';
+					auto filter = GetDlgItem(dialog, cmb1);
+					Require(filter && CheckNativeDialogDesktop(filter, owner, diagnostics), "The native multi-open filter control escaped its private dialog");
+					DialogMessage(filter, WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()));
+					Require(std::wstring_view(text.data()) == L"ASS subtitles (*.ass)", "The native multi-open dialog ignored the requested wildcard filter");
+					diagnostics << "wildcard-filter\t" << EscapeDiagnosticText(text.data()) << '\n';
+					if (accept) {
+						Require(DialogMessage(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(selection_text.c_str())) != 0, "The native multi-open edit rejected the quoted fixture names");
+						DialogMessage(edit, WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()));
+						Require(std::wstring_view(text.data()) == selection_text, "The native multi-open edit did not retain all selected fixture names");
+					}
+					DialogMessage(edit, WM_GETTEXT, text.size(), reinterpret_cast<LPARAM>(text.data()));
+					diagnostics << "native-filename-input\t" << EscapeDiagnosticText(text.data()) << '\n'
+								<< std::flush;
+					CaptureNativeFileDialog(dialog, original_directory / (prefix + "-chooser.bmp"));
+					Require(std::chrono::steady_clock::now() < deadline, "Native multi-open capture exceeded the total helper deadline");
+					DialogMessage(dialog, WM_COMMAND, MAKEWPARAM(accept ? IDOK : IDCANCEL, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(dialog, accept ? IDOK : IDCANCEL)));
+					while (!finished && std::chrono::steady_clock::now() < deadline)
+						std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					Require(finished, "Native multi-open did not close within the total helper deadline");
+				}
+				catch (...) {
+					helper_error = std::current_exception();
+					RecordNativeDialogWindows(diagnostics, owner);
+					try {
+						std::rethrow_exception(helper_error);
+					}
+					catch (std::exception const& error) {
+						diagnostics << "failure\t" << EscapeDiagnosticText(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(error.what()), static_cast<vl::vint>(std::char_traits<char>::length(error.what())))).Buffer()) << '\n'
+									<< std::flush;
+					}
+					catch (...) {
+						diagnostics << "failure\tnon-standard native multi-open exception\n"
+									<< std::flush;
+					}
+					try {
+						if (dialog && IsWindow(dialog) && IsWindowEnabled(dialog) && CheckNativeDialogDesktop(dialog, owner, diagnostics))
+							DialogMessage(dialog, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(dialog, IDCANCEL)));
+					}
+					catch (...) {
+						diagnostics << "failure-cleanup\tnative multi-open cancellation could not complete\n"
+									<< std::flush;
+					}
+				}
+			});
+			auto join = agi::make_scope_exit([&] {
+				finished = true;
+				helper.join();
+			});
+			auto selected = files->RequestOpenFiles({.title = "Aegisub owned native multi-open smoke",
+													 .option_name = "Path/Last/Subtitles",
+													 .default_filename = accept ? "sample one.ass" : "cancel 提示.ass",
+													 .default_extension = "ass",
+													 .wildcard = "ASS subtitles (*.ass)|*.ass",
+													 .default_path = agi::fs::PathToString(requested_directory),
+													 .must_exist = true});
+			finished = true;
+			helper.join();
+			join.release();
+			if (helper_error)
+				std::rethrow_exception(helper_error);
+			Require(IsWindowEnabled(owner) && GetFocus() == owner, "Native multi-open did not restore owner enablement and focus");
+			Require(std::filesystem::current_path() == original_directory, "Native multi-open changed the working directory");
+			if (accept) {
+				Require(selected.size() == expected.size(), "Native multi-open returned an incorrect file count");
+				std::vector<std::filesystem::path> actual;
+				actual.reserve(selected.size());
+				for (auto const& path : selected)
+					actual.push_back(std::filesystem::canonical(path));
+				std::ranges::sort(actual);
+				Require(actual == expected, "Native multi-open did not return the complete canonical fixture path set");
+				Require(OPT_GET("Path/Last/Subtitles")->GetString() == agi::fs::PathToString(directory), "Accepted native multi-open did not update its directory option");
+				for (auto const& path : actual)
+					checks << "selected-path\t" << EscapeDiagnosticText(path.lexically_relative(original_directory).native()) << '\n';
+			}
+			else {
+				Require(selected.empty(), "Cancelled native multi-open returned files");
+				Require(OPT_GET("Path/Last/Subtitles")->GetString() == option_before, "Cancelled native multi-open changed its directory option");
+			}
+			for (std::size_t index = 0; index < fixtures.size(); ++index)
+				Require(ReadNativeFixtureBytes(fixtures[index]) == fixture_bytes[index], "Native multi-open changed an input fixture's bytes");
+			checks << (accept ? "accept" : "cancel") << '\t' << selected.size() << "\tverified\tverified\tverified\tverified\tverified\tverified\tunchanged\tverified\tunchanged\n"
+				   << std::flush;
+			Require(static_cast<bool>(checks), "Could not persist native multi-open behavior evidence");
+		}
+		Pass("NativeMultiOpenAcceptCancelPreserveCanonicalPathsAndState");
 	}
 
 	public:
