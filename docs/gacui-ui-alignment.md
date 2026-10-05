@@ -2236,3 +2236,56 @@ build-tidy database; final affected-test logs and results live in
 Modified lines were formatted, XML parsed/compiled, and supervisor syntax/diff
 checks passed. Source/zoom-derived video sizing is the next independent layout
 scope; font/color evaluation still requires user consultation first.
+
+## Custom video zoom selection correction (2026-10-05)
+
+Native editable input exposed a real stale-selection chain introduced with the
+video panel in b33181baf7: arbitrary percentages were truncated into preset
+indices and values above 300 percent retained the previous index. A shared
+validated setter now synchronizes accepted zoom and both visible text fields,
+selecting a preset only for exact membership in the declared list.
+
+The pinned GacUI 1.4.1.2 runtime also rejects SetSelectedIndex(-1). A native73%
+input correctly changed the viewport and text but retained the200% combo index.
+The existing fingerprint-checked build-local runtime adaptation now accepts the
+no-selection sentinel, clears the contained list selection as well, and preserves
+custom text when Enter dismisses a popup without a selected item. Invalid indices
+below-1 or at/above the item count keep their existing no-op behavior. The vendor
+submodule remains untouched; this is GacUI-only, not shared wx or Exact arithmetic.
+
+The independent native scene starts with200% from the real combo popup, types73%
+and350%, reopens each actual popup to check no stale highlight, dismisses with
+Escape and accepts with Enter without changing the custom value, then restores
+200% and100% through native list navigation. It retains source generation,
+displayed frame, subtitle/selection/draft/history and stopped transport assertions.
+Fresh captures and per-input TSV evidence are required for acceptance; no new
+unit test or programmatic text-input substitute is used.
+
+The independent pre-menu source passed the complete media-commands scene afresh:
+`build-gacui/custom-zoom-prerequisite-final-build.log` and
+`build-gacui/custom-zoom-prerequisite-final-e2e.log`. Artifact:
+`build-gacui/artifacts/gacui-media-commands-47a0798db71a4d379279146c1bdfa997`.
+The main agent reviewed actual73/350/restored100 window compositions and the73%
+native preset popup: accepted custom text is visible, the rendered fixture scales,
+and no old preset is highlighted. The TSV records native caret/focus/text and
+index-1 after both accepted custom inputs. The inherited narrow dropdown still
+uses horizontal scrolling for some long preset captions; full zoom-control layout
+and whole-workspace pixel parity are not claimed by this input correction.
+
+The scene runs on a private desktop with mandatory process-local framework text
+clipboard, no global input, under its unchanged90-second bound (about5.5seconds).
+An initial Escape spelling unsupported by framework IO was corrected to Esc;
+that failed diagnostic is not acceptance. The earlier failed73% run diagnosed
+runtime index15, not a native focus problem. Both changed CPP files passed valid
+clang-tidy in `build-tidy/custom-zoom-prerequisite`, with no new local modernize
+or performance warnings. The full C++ target was rebuilt and run afresh:
+2825 cases,2789 passed,36 conditional skips,zero failures/errors,180-second bound;
+`build-dir/custom-zoom-prerequisite-desktop.json` and
+`build-dir/tests-runtime/custom-zoom-prerequisite-results.xml` retain the result.
+
+The rebuilt runtime and thirteen additional GUI suites also passed afresh on the
+independent pre-menu source. Combined with media-commands this covers fourteen
+GUI suites, recorded in build-gacui/custom-zoom-prerequisite-suite-results.json
+and custom-zoom-prerequisite-*-e2e.log; regression build log is
+build-gacui/custom-zoom-prerequisite-regression-build.log. No old executable or
+menu-stage artifact substitutes for this prerequisite verification.

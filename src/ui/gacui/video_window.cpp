@@ -694,27 +694,32 @@ void VideoWindow::RefreshZoom() {
 void VideoWindow::RefreshPresetZoom() {
 	if (updating_zoom)
 		return;
-	if (auto value = ParseZoom(panel.zoom->GetText())) {
-		zoom_value = *value;
-		panel.zoom_editor->SetText(panel.zoom->GetText());
-		RefreshZoom();
-	}
+	if (auto value = ParseZoom(panel.zoom->GetText()))
+		SetZoom(*value);
 }
 
 void VideoWindow::CommitZoomInput() {
-	if (!Snapshot().loaded || Snapshot().opening)
-		return;
-	auto value = ParseZoom(panel.zoom_editor->GetText());
-	if (!value || !surface->TrySetZoom(*value, OPT_GET("Video/Scale with DPI")->GetBool()))
-		return;
-	zoom_value = *value;
-	updating_zoom = true;
-	auto reset = agi::make_scope_exit([this] { updating_zoom = false; });
-	if (*value <= 3.0)
-		panel.zoom->SetSelectedIndex(static_cast<vl::vint>(*value / .125) - 1);
-	auto text = ToGac(std::format("{:g}%", *value * 100.0));
-	panel.zoom->SetText(text);
-	panel.zoom_editor->SetText(text);
+	if (auto value = ParseZoom(panel.zoom_editor->GetText()))
+		SetZoom(*value);
+}
+
+bool VideoWindow::SetZoom(double zoom) {
+	if (!Snapshot().loaded || Snapshot().opening || !std::isfinite(zoom) || zoom <= 0.0 ||
+		!surface->TrySetZoom(zoom, OPT_GET("Video/Scale with DPI")->GetBool()))
+		return false;
+	zoom_value = zoom;
+	if (panel.zoom) {
+		updating_zoom = true;
+		auto reset = agi::make_scope_exit([this] { updating_zoom = false; });
+		auto const preset = zoom / .125;
+		panel.zoom->SetSelectedIndex(zoom <= 3.0 && preset == std::floor(preset) ? static_cast<vl::vint>(preset) - 1 : -1);
+		auto text = ToGac(std::format("{:g}%", zoom * 100.0));
+		panel.zoom->SetText(text);
+		panel.zoom_editor->SetText(text);
+	}
+	if (on_state_changed)
+		on_state_changed();
+	return true;
 }
 
 void VideoWindow::JumpToInputFrame(int step) {

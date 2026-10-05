@@ -247,6 +247,60 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
+    set(before [=[
+			void GuiComboBoxListControl::SetSelectedIndex(vint value)
+			{
+				if (selectedIndex != value)
+				{
+					if (0 <= value && value < containedListControl->GetItemProvider()->Count())
+					{
+						DisplaySelectedContent(value);
+					}
+				}
+				GetSubMenu()->Hide();
+			}
+
+]=])
+    set(after [=[
+			void GuiComboBoxListControl::SetSelectedIndex(vint value)
+			{
+				if (value == -1) containedListControl->ClearSelection();
+				if (selectedIndex != value)
+				{
+					if (value == -1 || (0 <= value && value < containedListControl->GetItemProvider()->Count()))
+					{
+						DisplaySelectedContent(value);
+					}
+				}
+				GetSubMenu()->Hide();
+			}
+
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+				case VKEY::KEY_RETURN:
+					if (!arguments.autoRepeatKeyDown)
+					{
+						DisplaySelectedContent(containedListControl->GetSelectedItemIndex());
+						GetSubMenu()->Hide();
+						arguments.handled = true;
+					}
+					break;
+]=])
+    set(after [=[
+				case VKEY::KEY_RETURN:
+					if (!arguments.autoRepeatKeyDown)
+					{
+						auto index = containedListControl->GetSelectedItemIndex();
+						if (index >= 0) DisplaySelectedContent(index);
+						GetSubMenu()->Hide();
+						arguments.handled = true;
+					}
+					break;
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
     get_filename_component(output_directory "${output}" DIRECTORY)
     file(MAKE_DIRECTORY "${output_directory}")
     # configure_file preserves the C++ output timestamp when content is equal.

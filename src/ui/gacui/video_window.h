@@ -171,6 +171,8 @@ class VideoWindow {
 	[[nodiscard]] bool IsColorPickArmed() const { return static_cast<bool>(color_pick); }
 	void SetActiveLineRangeCallback(std::function<std::optional<std::pair<int, int>>()> callback);
 	void RefreshTimeFields();
+	bool SetZoom(double zoom);
+	[[nodiscard]] double GetZoom() const { return zoom_value; }
 	void SetOpenedCallback(std::function<void()> callback);
 	void SetStateChangedCallback(std::function<void()> callback);
 	void SetSeekCallback(std::function<void(int)> callback);

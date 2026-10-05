@@ -237,6 +237,7 @@ try {
         'PASS MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce',
         'PASS MediaCommandsDefaultDialogueKeysDistinguishDynamicAndFrozenAuditions',
         'PASS MediaMenusOpenNativePopupsAndRecheckLiveState',
+        'PASS MediaCustomVideoZoomClearsNativePresetSelection',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
         'PASS EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands',
         'PASS MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus',

@@ -424,6 +424,7 @@ class MediaSmoke {
 	void RangesAndSteps();
 	void DefaultDialogueKeys();
 	void NativeMenus();
+	void CustomZoomInput();
 	void XmlMediaMenus();
 	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
 	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
@@ -1233,6 +1234,92 @@ void MediaSmoke::NativeMenus() {
 	CheckDraft(before);
 	Pass("MediaMenusOpenNativePopupsAndRecheckLiveState");
 }
+void MediaSmoke::CustomZoomInput() {
+	Reset(true, true, true);
+	auto const before = State();
+	auto const generation = Video().Snapshot().source_generation;
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto unchanged = [&] {
+		Require(State() == before && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().source_generation == generation && Video().Snapshot().displayed_frame == 0 &&
+					!Audio().Snapshot().playing && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+				"Native custom Video zoom changed subtitle state, source identity, frame or transport");
+	};
+	WorkspaceLayout *owner = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !owner; control = control->GetParent())
+		owner = dynamic_cast<WorkspaceLayout *>(control);
+	Require(owner, "Custom zoom acceptance has no generated workspace panel");
+	auto const panel = owner->GetVideoPanelView();
+	auto open_presets = [&] {
+		window->ForceCalculateSizeImmediately();
+		auto const bounds = panel.zoom->GetBoundsComposition()->GetGlobalBounds();
+		Key(vl::WString(L"!LeftClick:") + vl::itow(bounds.x2 - 6) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		Require(panel.zoom->GetSubMenuOpening(), "Native zoom arrow did not open the actual preset popup");
+		panel.zoom->GetSubMenu()->ForceCalculateSizeImmediately();
+	};
+	auto accept_preset = [&](int index, double value) {
+		open_presets();
+		Key(L"!KeyPress:Home");
+		for (int step = 0; step < index; ++step)
+			Key(L"!KeyPress:Down");
+		Key(L"!KeyPress:Enter");
+		DrainClose(*panel.zoom->GetSubMenu());
+		Require(!panel.zoom->GetSubMenuOpening() && panel.zoom->GetSelectedIndex() == index && Video().GetZoom() == value &&
+					panel.zoom->GetText() == panel.zoom_editor->GetText(),
+				"Native preset list did not accept and synchronize Video zoom");
+		Draw(0);
+		unchanged();
+	};
+	accept_preset(15, 2.0);
+	for (auto const& [text, value] : {std::pair{L"73%", .73}, {L"350%", 3.5}}) {
+		auto trace_input = [&](char const *stage) {
+			std::ofstream trace("video-menu-editable-input.tsv", std::ios::app);
+			bool editor_focus = false;
+			for (auto *composition = window->GetGraphicsHost()->GetFocusedComposition(); composition; composition = composition->GetParent())
+				if (composition == panel.zoom_editor->GetBoundsComposition())
+					editor_focus = true;
+			trace << FromGac(text) << '\t' << stage << '\t' << Video().GetZoom() << '\t' << panel.zoom->GetSelectedIndex()
+				  << '\t' << FromGac(panel.zoom->GetText()) << '\t' << FromGac(panel.zoom_editor->GetText()) << '\t' << editor_focus
+				  << '\t' << panel.zoom->GetSubMenuOpening() << '\t' << panel.zoom_editor->GetCaretBegin().column << '\t' << panel.zoom_editor->GetCaretEnd().column << '\n';
+		};
+		trace_input("before-click");
+		Click(panel.zoom_editor);
+		trace_input("after-click");
+		Key(L"!KeyPress:Ctrl+A");
+		trace_input("after-select-all");
+		Key(vl::WString(L"!Type:") + text);
+		trace_input("after-type");
+		Key(L"!KeyPress:Enter");
+		trace_input("after-enter");
+		Require(Video().GetZoom() == value && panel.zoom->GetSelectedIndex() == -1 && panel.zoom->GetText() == text && panel.zoom_editor->GetText() == text,
+				"Native arbitrary Video zoom retained a stale preset index or text");
+		Draw(0);
+		unchanged();
+		smoke::CaptureWindow(*window, value == .73 ? "video-custom-73.bmp" : "video-custom-350.bmp");
+		open_presets();
+		Require(panel.zoom->GetSelectedIndex() == -1 && panel.zoom_items->GetSelectedItemIndex() == -1,
+				"Custom Video zoom opened with a stale selected preset in its actual popup");
+		smoke::CaptureWindow(*panel.zoom->GetSubMenu(), value == .73 ? "video-custom-73-presets.bmp" : "video-custom-350-presets.bmp");
+		Key(L"!KeyPress:Esc");
+		DrainClose(*panel.zoom->GetSubMenu());
+		Require(!panel.zoom->GetSubMenuOpening() && Video().GetZoom() == value && panel.zoom->GetSelectedIndex() == -1,
+				"Dismissing custom Video zoom presets changed the accepted custom value");
+		open_presets();
+		Require(panel.zoom_items->GetSelectedItemIndex() == -1, "Reopened custom zoom popup restored a stale highlighted preset");
+		Key(L"!KeyPress:Enter");
+		DrainClose(*panel.zoom->GetSubMenu());
+		Require(!panel.zoom->GetSubMenuOpening() && Video().GetZoom() == value && panel.zoom->GetSelectedIndex() == -1 &&
+					panel.zoom->GetText() == text && panel.zoom_editor->GetText() == text,
+				"Accepting an unselected zoom popup erased or replaced the accepted custom value");
+		Draw(0);
+		unchanged();
+	}
+	accept_preset(15, 2.0);
+	accept_preset(7, 1.0);
+	smoke::CaptureWindow(*window, "video-custom-restored.bmp");
+	Pass("MediaCustomVideoZoomClearsNativePresetSelection");
+}
+
 void MediaSmoke::XmlMediaMenus() {
 	Reset(true, true, true);
 	auto const before = State();
@@ -1562,6 +1649,8 @@ void MediaSmoke::Run() {
 			DefaultDialogueKeys();
 			phase = "native menus/live state";
 			NativeMenus();
+			phase = "native custom zoom input";
+			CustomZoomInput();
 			phase = "XML media menu leaves";
 			XmlMediaMenus();
 			phase = "XML editor menu leaves";
