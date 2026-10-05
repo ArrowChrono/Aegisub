@@ -292,6 +292,8 @@ class EditorWindow {
 						 std::function<void()> action, bool grid_only = false);
 	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
+	bool OnTimingKey(vl::presentation::NativeWindowKeyInfo const& info);
+	void BindTimingInput(vl::presentation::controls::GuiSinglelineTextBox *control);
 	void BuildMetadataControls(EditorMounts const& mounts);
 	// The read-only original text and the four commands that act on it. wx reveals
 	// both together with its Show Original checkbox.

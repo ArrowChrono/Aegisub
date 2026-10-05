@@ -136,6 +136,29 @@ int ParseEditorTime(vl::WString const& value, bool exact) {
 	return milliseconds;
 }
 
+std::optional<std::int64_t> ParseOverwriteTime(vl::WString const& text, bool exact) {
+	auto const fractional_digits = exact ? 3 : 2;
+	auto const hours = text.Length() - 7 - fractional_digits;
+	if (hours < 1 || hours > 3)
+		return std::nullopt;
+	std::int64_t milliseconds = 0;
+	std::int64_t component = 0;
+	for (vl::vint i = 0; i < text.Length(); ++i) {
+		if (i == hours || i == hours + 3 || i == hours + 6) {
+			if (text[i] != (i == hours + 6 ? L'.' : L':'))
+				return std::nullopt;
+			milliseconds = milliseconds * 60 + component;
+			component = 0;
+		}
+		else {
+			if (text[i] < L'0' || text[i] > L'9')
+				return std::nullopt;
+			component = component * 10 + text[i] - L'0';
+		}
+	}
+	return milliseconds * 1000 + component * (exact ? 1 : 10);
+}
+
 GuiTableComposition *MakeEditorTable(GuiGraphicsComposition *parent, int rows, int columns) {
 	auto *table = new GuiTableComposition;
 	table->SetAlignmentToParent(Margin(6, 6, 6, 6));
@@ -374,6 +397,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		UpdateDraft();
 	};
 	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
+	for (auto *control : {start_editor, end_editor, duration_editor})
+		BindTimingInput(control);
 	Listen(start_editor->TextChanged, changed);
 	Listen(end_editor->TextChanged, changed);
 	for (auto *control : {start_editor, end_editor}) {
@@ -1230,6 +1255,66 @@ void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::i
 	start_editor->LoadTextAndClearUndoRedo(range ? FormatTimingValue(range->first, false) : vl::WString{});
 	end_editor->LoadTextAndClearUndoRedo(range ? FormatTimingValue(range->second, true) : vl::WString{});
 	duration_editor->LoadTextAndClearUndoRedo(range ? FormatDurationValue(range->first, range->second) : vl::WString{});
+}
+
+void EditorWindow::BindTimingInput(GuiSinglelineTextBox *control) {
+	Listen(control->GetFocusableComposition()->GetEventReceiver()->previewCharInput,
+		   [this, control](GuiGraphicsComposition *, GuiCharEventArgs& args) {
+			   if (args.handled || suppress_command_char || args.ctrl || args.alt || args.osSuper || args.code < L' ' ||
+				   time_display_mode == SubtitleTimeDisplayMode::Frame ||
+				   !config::GetBoolOptionOrDefault("Subtitle/Time Edit/Insert Mode", true))
+				   return;
+			   auto const text = control->GetText();
+			   bool const exact = time_display_mode != SubtitleTimeDisplayMode::Ass;
+			   auto const existing = ParseOverwriteTime(text, exact);
+			   if (!existing || *existing > std::numeric_limits<int>::max())
+				   return;
+			   args.handled = true;
+			   bool const digit = args.code >= L'0' && args.code <= L'9';
+			   bool const punctuation = args.code == L':' || args.code == L';' || args.code == L'.' || args.code == L',';
+			   if (!digit && !punctuation)
+				   return;
+			   auto position = std::min(control->GetCaretBegin().column, control->GetCaretEnd().column);
+			   if (position >= text.Length())
+				   return;
+			   if (text[position] == L':' || text[position] == L'.')
+				   ++position;
+			   if (punctuation) {
+				   control->SetCaret(vl::presentation::TextPos(0, position), vl::presentation::TextPos(0, position));
+				   return;
+			   }
+			   if (text[position] != args.code) {
+				   auto edited = std::wstring(text.Buffer(), static_cast<std::size_t>(text.Length()));
+				   edited[static_cast<std::size_t>(position)] = args.code;
+				   auto const milliseconds = ParseOverwriteTime(vl::WString(edited.c_str()), exact);
+				   if (!milliseconds || *milliseconds > std::numeric_limits<int>::max())
+					   return;
+				   control->SetText(ToGac(FormatTimeForDisplay(static_cast<int>(*milliseconds), time_display_mode)));
+			   }
+			   position = std::min(position + 1, control->GetText().Length());
+			   control->SetCaret(vl::presentation::TextPos(0, position), vl::presentation::TextPos(0, position));
+		   });
+}
+
+bool EditorWindow::OnTimingKey(NativeWindowKeyInfo const& info) {
+	if (info.ctrl || info.alt || info.shift || info.osSuper ||
+		time_display_mode == SubtitleTimeDisplayMode::Frame ||
+		!config::GetBoolOptionOrDefault("Subtitle/Time Edit/Insert Mode", true) ||
+		(info.code != VKEY::KEY_BACK && info.code != VKEY::KEY_DELETE))
+		return false;
+	for (auto *control : {start_editor, end_editor, duration_editor}) {
+		if (!IsBodyEditorFocused(window, control))
+			continue;
+		auto const value = ParseOverwriteTime(control->GetText(), time_display_mode != SubtitleTimeDisplayMode::Ass);
+		if (!value || *value > std::numeric_limits<int>::max())
+			return false;
+		if (info.code == VKEY::KEY_BACK) {
+			auto const position = std::max<vl::vint>(0, control->GetCaretEnd().column - 1);
+			control->SetCaret(vl::presentation::TextPos(0, position), vl::presentation::TextPos(0, position));
+		}
+		return true;
+	}
+	return false;
 }
 
 agi::vfr::Framerate const *EditorWindow::TimingFramerate() const {
@@ -2172,6 +2257,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
 	auto command = always ? hotkeys->ScanExact("Always", chord) : std::string{};
 	bool const explicit_always = !command.empty();
+	if (!explicit_always && OnTimingKey(info))
+		return true;
 	auto const focus = GetKeyboardFocus(window, grid);
 	// wx gives the body's Enter to create-and-advance and leaves a line break to a
 	// typed \N, so that one key in that one editor has to reach the table. Every

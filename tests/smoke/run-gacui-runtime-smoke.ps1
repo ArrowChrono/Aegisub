@@ -246,6 +246,7 @@ try {
         'PASS RealWorkflowRowSelectionAndAppliedEditsReachAsyncPixels',
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',
+        'PASS RealWorkflowTimeFieldsOverwriteTimestampDigitsWithNativeInput',
         'PASS RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize',
         'PASS RealWorkflowColorButtonsSampleTheDisplayedFrame',
         'PASS RealWorkflowShutdownRevokesQueuedRealMediaCallbacks',

@@ -499,6 +499,7 @@ class WorkflowSmoke {
 	void RowAndEdit();
 	void NativeRange();
 	void Replacement();
+	void TimeInput();
 	void UiAlignment();
 	void ColorPick();
 	void Shutdown();
@@ -1178,6 +1179,140 @@ void WorkflowSmoke::Replacement() {
 	Require(errors.empty(), "Real workflow reported an unexpected workspace exception");
 	Pass("RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits");
 }
+void WorkflowSmoke::TimeInput() {
+	auto const original_mode = Editor().GetTimeDisplayMode();
+	auto const original_option = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
+	auto restore_option = agi::make_scope_exit([&] { OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(original_option); });
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(true);
+	auto const original = State().rows;
+	auto const selected = document.SelectedRows();
+	std::ofstream trace("time-edit-input.tsv");
+	trace << "scenario	text	caret	start_ms	end_ms\n";
+	auto record = [&](char const *scenario, GuiSinglelineTextBox *control) {
+		auto text = vl::wtou8(control->GetText());
+		trace << scenario << '\t' << std::string(reinterpret_cast<char const *>(text.Buffer()), static_cast<std::size_t>(text.Length()))
+			  << '\t' << control->GetCaretEnd().column << '\t' << document.ActiveLine()->Start.GetMillisecond()
+			  << '\t' << document.ActiveLine()->End.GetMillisecond() << '\n'
+			  << std::flush;
+	};
+	auto position = [&](GuiSinglelineTextBox *control, int column) {
+		Focus(control);
+		io->Run(L"!KeyPress:Home");
+		for (int i = 0; i < column; ++i)
+			io->Run(L"!KeyPress:Right");
+		Require(control->GetCaretEnd().column == column, "Native time caret did not reach the requested digit");
+	};
+	auto undo = [&] {
+		Focus(Editor().GetTextEditor());
+		io->Run(L"!KeyPress:Ctrl+Z");
+	};
+	auto *start = Editor().GetStartEditor();
+	auto *end = Editor().GetEndEditor();
+	auto *duration = Editor().GetDurationEditor();
+	Click(Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Ass));
+	position(start, 8);
+	io->Run(L"!Type:12");
+	Require(start->GetText() == L"0:00:00.12" && start->GetCaretEnd().column == 10 && document.ActiveLine()->Start.GetMillisecond() == 0,
+			"ASS digit typing appended characters or bypassed the existing timing transaction");
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_BACK));
+	Require(start->GetText() == L"0:00:00.12" && start->GetCaretEnd().column == 9, "Time Backspace deleted a timestamp digit");
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_DELETE));
+	Require(start->GetText() == L"0:00:00.12" && start->GetCaretEnd().column == 9, "Time Delete changed the timestamp or caret");
+	io->Run(L"!Type:3");
+	io->Run(L"!Type:999q");
+	Require(start->GetText() == L"0:00:00.13", "Typing at the end grew the fixed-position timestamp");
+	position(start, 1);
+	io->Run(L"!Type:;");
+	Require(start->GetText() == L"0:00:00.13" && start->GetCaretEnd().column == 2, "A time separator was inserted instead of traversed");
+	position(start, 7);
+	io->Run(L"!Type:1");
+	Require(start->GetText() == L"0:00:00.13" && start->GetCaretEnd().column == 9, "A digit did not skip the decimal separator");
+	io->Run(L"!Type:q");
+	Require(start->GetText() == L"0:00:00.13", "An alphabetic character corrupted the timestamp mask");
+	io->Run(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 130 && document.ActiveLine()->End.GetMillisecond() == 400,
+			"The overwritten start did not commit its actual time");
+	record("ASS start overwrite and separator", start);
+	position(end, 8);
+	io->Run(L"!Type:39");
+	Require(end->GetText() == L"0:00:00.39", "End-time digits used insertion rather than overwrite");
+	io->Run(L"!KeyPress:Enter");
+	position(duration, 8);
+	io->Run(L"!Type:20");
+	Require(duration->GetText() == L"0:00:00.20", "Duration digits used insertion rather than overwrite");
+	io->Run(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 130 && document.ActiveLine()->End.GetMillisecond() == 330,
+			"Overwritten duration did not move the end relative to the actual start");
+	record("ASS duration commit", duration);
+	WaitFrame(0);
+	smoke::CaptureWindow(*window, "time-edit-ass.bmp");
+	for (int i = 0; i < 3; ++i)
+		undo();
+	Require(State().rows == original && !document.IsModified(), "ASS time input Undo did not restore the clean original document");
+	Click(Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Exact));
+	Focus(start);
+	io->Run(L"!KeyPress:Ctrl+A");
+	io->Run(L"!Type:0:00:00.125");
+	Require(start->GetText() == L"0:00:00.125" && start->GetCaretEnd().column == 11, "Exact selected-text typing grew or truncated the timestamp");
+	io->Run(L"!KeyPress:Enter");
+	auto const precise_revision = document.Revision();
+	Click(Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Ass));
+	Require(start->GetText() == L"0:00:00.13", "ASS did not display the existing nearest-centisecond projection");
+	position(start, 8);
+	io->Run(L"!Type:13");
+	io->Run(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 125 && document.Revision() == precise_revision,
+			"Overwriting unchanged ASS digits truncated hidden millisecond precision");
+	record("ASS unchanged digits preserve milliseconds", start);
+	Click(Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Exact));
+	Require(start->GetText() == L"0:00:00.125", "Exact display did not retain the entered millisecond digits");
+	record("Exact start committed", start);
+	WaitFrame(0);
+	smoke::CaptureWindow(*window, "time-edit-exact-start.bmp");
+	undo();
+	Require(State().rows == original && !document.IsModified(), "Exact start input Undo did not restore the original document");
+	Focus(duration);
+	io->Run(L"!KeyPress:Ctrl+A");
+	io->Run(L"!Type:0:00:00.251");
+	Require(duration->GetText() == L"0:00:00.251" && duration->GetCaretEnd().column == 11 && State().rows == original,
+			"Exact duration typing grew the field, lost its third fractional digit or bypassed Enter submission");
+	record("Exact duration digits before submission", duration);
+	smoke::CaptureWindow(*window, "time-edit-exact-duration-input.bmp");
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_BACK));
+	io->Run(L"!Type:0");
+	Require(duration->GetText() == L"0:00:00.250", "Exact duration Backspace/overwrite damaged its timestamp mask");
+	io->Run(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 0 && document.ActiveLine()->End.GetMillisecond() == 250,
+			"Native duration submission did not apply the entered range in the supported shared baseline");
+	record("Exact duration submitted from zero start", duration);
+	WaitFrame(0);
+	smoke::CaptureWindow(*window, "time-edit-exact.bmp");
+	undo();
+	Require(State().rows == original && !document.IsModified(), "Exact duration input Undo did not restore the original document");
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(false);
+	Focus(start);
+	io->Run(L"!KeyPress:End");
+	io->Run(L"!Type:1");
+	Require(start->GetText() == L"0:00:00.0001", "The configured freeform mode was still masked");
+	record("Configured freeform insertion", start);
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_BACK));
+	Require(start->GetText() == L"0:00:00.000" && !Editor().HasDraft(), "Freeform Backspace did not restore the original field");
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(true);
+	Click(Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
+	Require(Editor().GetTimeDisplayMode() == SubtitleTimeDisplayMode::Frame && start->GetText() == L"0", "Real timecodes did not enable Frame input");
+	Focus(start);
+	io->Run(L"!KeyPress:End");
+	io->Run(L"!Type:1");
+	Require(start->GetText() == L"01", "Frame-number input incorrectly used a timestamp overwrite mask");
+	io->Run(L"!KeyPress:Enter");
+	record("Frame numeric insertion", start);
+	Require(document.ActiveLine()->Start.GetMillisecond() == 20, "Frame insertion did not resolve to the subtitle START midpoint in the real media timecodes");
+	undo();
+	Click(Editor().GetTimeModeButton(original_mode));
+	Require(State().rows == original && !document.IsModified() && document.SelectedRows() == selected && !Editor().HasDraft() && errors.empty() && static_cast<bool>(trace),
+			"Native time input changed unrelated content, selection or saved state");
+	Pass("RealWorkflowTimeFieldsOverwriteTimestampDigitsWithNativeInput");
+}
 void WorkflowSmoke::UiAlignment() {
 	// Keep the pixel/PCM oracle above unchanged. This second document exercises
 	// a representative dialogue workspace, not font-dependent pixel identities.
@@ -1217,6 +1352,7 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	window->ForceCalculateSizeImmediately();
 	CheckAudioView();
 	CheckProvider(false, "LsmasNative", "replacement.mkv");
+	TimeInput();
 	smoke::CaptureWindow(*window, "ui1-reference.bmp");
 	Focus(Editor().GetGrid());
 	io->Run(L"!KeyPress:Down");

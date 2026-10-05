@@ -1707,3 +1707,91 @@ Related audio log: `build-gacui/multitrack-cancel-audio-e2e.log`, artifacts
 The earlier dependency failure and two failed diagnostic runs remain under their
 original artifacts/logs; they are not counted as passed validation. No user
 desktop switch, global keyboard/mouse input or clipboard input was used.
+
+
+## Fixed-position edit-box time input and shared Exact review
+
+The start/end/duration boxes overwrite timestamp digits rather than append
+ordinary text during native input. This follows the reported input problem;
+it does not redesign the row or change staged Enter submission. Existing XML
+textboxes remain the views. C++ adds control-local character behavior and
+keydown-only plain Backspace/Delete handling, not another visual tree.
+
+ASS and Exact timestamp input skips `:`/`.` before overwriting a digit. Separator
+keys (`:`, `;`, `.`, `,`) traverse punctuation without inserting. Typing at the
+end cannot grow the timestamp; other printable characters cannot corrupt a
+valid mask. Plain Backspace moves the caret only and Delete leaves digits intact.
+Selection starts overwriting from its earlier endpoint, so Ctrl+A followed by a
+full timestamp remains usable. Arrows, Home/End, Tab, Enter and global Always
+hotkey priority remain intact. Frame mode stays ordinary frame-number input.
+The shared `Subtitle/Time Edit/Insert Mode` option follows wx: true selects
+overwrite, false keeps freeform input. Malformed existing freeform drafts remain
+recoverable rather than silently reverting.
+
+Native unchanged ASS digits preserve hidden milliseconds: entering the existing
+`0:00:00.13` digits keeps an underlying 125ms start with no new history entry.
+Edited components normalize with bounded 64-bit arithmetic and cannot wrap a
+32-bit timestamp. Clipboard paste/cut parity, IME and modified deletion chords
+are not claimed. The ordinary-input gap originated with start/end textboxes in
+`8ff627bcf`; `3ddf68c6d` made Duration editable through the same ordinary path.
+
+### Shared precision changes remain withdrawn
+
+The user withdrew both the shared Exact-duration repair and raw grid projection
+change. Neither is part of the native-input increment. The independent review
+and reproducible wx counterexample are retained in the exp checkout's ignored
+`obj/exact-duration-shared-layer-review-2026-10-05.md`; that separate evaluation
+must not be reopened implicitly as part of GacUI UI work.
+
+The native scene tests nonzero millisecond input for Exact start (125ms),
+unchanged ASS displayed digits retaining that raw value, and all three fractional
+duration digits (251ms) before Enter. It then undoes the start and submits a
+250ms duration from zero: this verifies the input/command path without depending
+on the withdrawn arbitrary raw-start + raw-duration repair. Fractional Exact
+arithmetic with non-centisecond operands, wx model/control synchronization and
+Exact grid precision are expressly outside this input scope, not
+redefined as correct legacy arithmetic or hidden by permissive assertions.
+
+The original 125+250=375 arithmetic scene is no longer an acceptance claim for
+this increment. Its issue and candidate evidence remain in the separate review.
+All existing ASS timing/history/save and Frame tests retain their contracts;
+no shared helper, grid projection, unit test or wx source is modified here.
+
+### Independent-input verification
+
+All affected targets rebuilt in the existing RelWithDebInfo/x64 configuration:
+AegisubGac, media-workflow/editor/timing/hotkey smoke. Build log:
+`build-gacui/time-input-independent-build.log`.
+
+Fresh native media-workflow E2E passed after input-desktop readability returned.
+The earlier access-denied attempt stopped before sending input and remains at
+`build-gacui/artifacts/gacui-media-workflow-b917b9233d7a42b5893c17ceb8bc1cd4`;
+no isolation guard or timeout was weakened to pass. Final accepted artifacts:
+`build-gacui/artifacts/gacui-media-workflow-ce603f764c2b43fbbf2ec19bbf807c7a`,
+log `build-gacui/time-input-independent-resumed-e2e.log`.
+
+The main agent inspected four actual composition captures: `time-edit-ass.bmp`,
+`time-edit-exact-start.bmp`, `time-edit-exact-duration-input.bmp` and
+`time-edit-exact.bmp`. Text fits, ASS uses two fractional positions, Exact keeps
+three positions and the unsubmitted duration shows251ms without changing the
+400ms document end. The separate250ms submission starts at0ms and updates the
+end to250ms. `time-edit-input.tsv` records actual text/caret/document outcomes,
+including unchanged ASS digits preserving125ms and Frame1 resolving to the
+subtitle START midpoint20ms. These artifacts prove input behavior, not the
+withdrawn arbitrary Exact arithmetic or Exact grid precision.
+
+Editor, Timing and Hotkey E2E passed afresh too:
+`build-gacui/gac-resumed-independent-{editor,timing,hotkey}-e2e.log`.
+All GUI suites used private desktops with90-second total bounds. Full C++ runner
+passed afresh:2825 cases,2789 passed,36 conditional skips, zero failures/errors;
+`build-dir/time-input-independent-desktop.json` and
+`build-dir/tests-runtime/time-input-independent-results.xml` retain the
+180-second bound and isolation result. No new unit tests were added.
+
+Changed CPP received valid clang-tidy coverage, with no new modernize/performance
+warning in modified code. Smoke log:
+`build-tidy/time-input-independent/media-workflow.log` and
+`build-tidy/time-input-independent/editor-window-final.log`. Supervisor syntax
+and diff checks passed.
+No global keyboard/mouse or clipboard input, desktop switch, shared Exact helper,
+grid projection, wx source or unit-test modification is part of this increment.
