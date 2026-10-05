@@ -16,6 +16,7 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui_services.h"
 
@@ -23,6 +24,7 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
 #include <GacUI.h>
 #include <GacUI.Windows.h>
@@ -380,17 +382,26 @@ class DocumentOpsSmoke {
 		OpenRowsMenu();
 		auto *root = workspace->Editor().GetRowsMenuButton();
 		auto& children = root->GetToolstripSubMenu()->GetToolstripItems();
-		Require(children.Count() == 10, "Rows popup has an unexpected command hierarchy");
+		Require(children.Count() == 16, "Rows popup has an unexpected command hierarchy");
 		for (auto const& [index, action, label] : std::array{
-				 std::tuple{5, EditorAction::CopyLines, L"Copy selected lines"},
-				 std::tuple{6, EditorAction::CutLines, L"Cut selected lines"},
-				 std::tuple{7, EditorAction::PasteLines, L"Paste lines"},
-				 std::tuple{8, EditorAction::PasteOver, L"Paste lines over..."},
-				 std::tuple{9, EditorAction::CheckFonts, L"Check fonts..."}}) {
+				 std::tuple{0, EditorAction::SaveAs, L"Save As..."},
+				 std::tuple{1, EditorAction::Undo, L"Undo"},
+				 std::tuple{2, EditorAction::Redo, L"Redo"},
+				 std::tuple{3, EditorAction::InsertBefore, L"Insert before"},
+				 std::tuple{4, EditorAction::InsertAfter, L"Insert after"},
+				 std::tuple{5, EditorAction::Delete, L"Delete lines"},
+				 std::tuple{6, EditorAction::Duplicate, L"Duplicate selected lines"},
+				 std::tuple{7, EditorAction::MoveUp, L"Move selected lines up"},
+				 std::tuple{8, EditorAction::MoveDown, L"Move selected lines down"},
+				 std::tuple{11, EditorAction::CopyLines, L"Copy selected lines"},
+				 std::tuple{12, EditorAction::CutLines, L"Cut selected lines"},
+				 std::tuple{13, EditorAction::PasteLines, L"Paste lines"},
+				 std::tuple{14, EditorAction::PasteOver, L"Paste lines over..."},
+				 std::tuple{15, EditorAction::CheckFonts, L"Check fonts..."}}) {
 			auto *item = workspace->Editor().GetButton(action);
-			Require(children[index] == item && item->GetText() == label, "Rows popup appended the wrong clipboard command identity or label");
+			Require(children[index] == item && item->GetText() == label, "Rows popup has the wrong command identity or label");
 		}
-		auto *parent = dynamic_cast<GuiToolstripButton *>(children[selected_only ? 4 : 3]);
+		auto *parent = dynamic_cast<GuiToolstripButton *>(children[selected_only ? 10 : 9]);
 		Require(parent && parent->GetEnabled() && parent->GetText() == (selected_only ? L"Sort selected blocks" : L"Sort all lines"), "Sort scope is wired to the wrong actual submenu");
 		parent->SetSubMenuOpening(true);
 		parent->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
@@ -689,21 +700,109 @@ void DocumentOpsSmoke::LiveStructural() {
 	window->SetBounds(window->GetLocation(), Size(820, 840));
 	window->ForceCalculateSizeImmediately();
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-	std::vector<GuiControl *> controls{workspace->Editor().GetStartEditor(), workspace->Editor().GetEndEditor(), workspace->Editor().GetTextEditor(), workspace->Editor().GetGrid()};
-	controls.push_back(workspace->Editor().GetRowsMenuButton());
-	for (auto action : {EditorAction::Open, EditorAction::Save, EditorAction::SaveAs, EditorAction::Undo, EditorAction::Redo, EditorAction::Apply, EditorAction::Discard, EditorAction::CancelLoad, EditorAction::SnapStart, EditorAction::SnapEnd, EditorAction::New, EditorAction::InsertBefore, EditorAction::InsertAfter, EditorAction::Delete})
-		controls.push_back(workspace->Editor().GetButton(action));
+	std::vector<std::pair<std::string, GuiControl *>> controls{
+		{"start", workspace->Editor().GetStartEditor()},
+		{"end", workspace->Editor().GetEndEditor()},
+		{"body", workspace->Editor().GetTextEditor()},
+		{"grid", workspace->Editor().GetGrid()},
+		{"rows-menu", workspace->Editor().GetRowsMenuButton()}};
+	for (auto const& [name, action] : std::array{
+			 std::pair{"open", EditorAction::Open}, std::pair{"save", EditorAction::Save},
+			 std::pair{"save-as", EditorAction::SaveAs}, std::pair{"undo", EditorAction::Undo},
+			 std::pair{"redo", EditorAction::Redo}, std::pair{"apply", EditorAction::Apply},
+			 std::pair{"discard", EditorAction::Discard}, std::pair{"cancel-load", EditorAction::CancelLoad},
+			 std::pair{"snap-start", EditorAction::SnapStart}, std::pair{"snap-end", EditorAction::SnapEnd},
+			 std::pair{"new", EditorAction::New}, std::pair{"insert-before", EditorAction::InsertBefore},
+			 std::pair{"insert-after", EditorAction::InsertAfter}, std::pair{"delete", EditorAction::Delete}})
+		controls.emplace_back(name, workspace->Editor().GetButton(action));
+	auto const minimum_lines = Lines(document);
+	auto const minimum_revision = document.Revision();
+	auto const minimum_active = document.ActiveRow();
+	auto const minimum_selected = document.SelectedRows();
+	auto const minimum_modified = document.IsModified();
+	auto const minimum_undo = document.CanUndo();
+	auto const minimum_redo = document.CanRedo();
+	auto *body = workspace->Editor().GetTextEditor();
+	auto const minimum_caret_begin = body->GetCaretBegin();
+	auto const minimum_caret_end = body->GetCaretEnd();
+	auto *minimum_focus = window->GetGraphicsHost()->GetFocusedComposition();
+	auto *tools = workspace->Editor().GetRowsMenuButton();
+	auto *popup = tools->GetToolstripSubMenu();
+	for (auto const& [name, control] : controls)
+		Require(control->GetRelatedControlHost() == window.get() || control->GetRelatedControlHost() == popup,
+				"Document minimum-layout control belongs to an unexpected host: " + name);
+	OpenRowsMenu();
 	auto client = window->GetContainerComposition()->GetGlobalBounds();
-	std::vector<Rect> seen;
-	for (auto *control : controls) {
+	auto const popup_client = popup->GetContainerComposition()->GetGlobalBounds();
+	auto describe_bounds = [](auto const& bounds) {
+		return "(" + std::to_string(bounds.x1) + "," + std::to_string(bounds.y1) + ")-(" +
+			   std::to_string(bounds.x2) + "," + std::to_string(bounds.y2) + ")";
+	};
+	{
+		std::ofstream geometry("minimum-layout.tsv");
+		geometry << "index\tname\tx1\ty1\tx2\ty2\twidth\theight\tpreferred_min_width\tpreferred_min_height\tvisible\tvisible_actual\thost_name\thost_opening\n";
+		auto write_bounds = [&](int index, std::string_view name, Rect const& bounds, Size minimum, bool visible, bool actual, GuiControlHost *host) {
+			geometry << index << '\t' << name << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2
+					 << '\t' << bounds.Width() << '\t' << bounds.Height() << '\t' << minimum.x << '\t' << minimum.y
+					 << '\t' << visible << '\t' << actual << '\t' << (host == window.get() ? "main" : host == popup ? "tools-popup"
+																													: "unexpected")
+					 << '\t' << (host && host->GetOpening()) << '\n';
+		};
+		auto write_composition = [&](int index, std::string_view name, GuiGraphicsComposition *composition) {
+			auto *host = composition->GetRelatedControlHost();
+			bool actual = host && host->GetOpening();
+			for (auto *parent = composition; parent; parent = parent->GetParent())
+				actual = actual && parent->GetVisible();
+			write_bounds(index, name, composition->GetGlobalBounds(), composition->GetPreferredMinSize(), composition->GetVisible(), actual, host);
+		};
+		auto const outer = window->GetNativeWindow()->GetBounds();
+		write_bounds(-1, "window-outer-native", Rect(outer.x1.value, outer.y1.value, outer.x2.value, outer.y2.value), window->GetBoundsComposition()->GetPreferredMinSize(), window->GetVisible(), window->GetOpening(), window.get());
+		write_composition(-1, "window-client", window->GetContainerComposition());
+		write_composition(-1, "tools-popup-client", popup->GetContainerComposition());
+		auto const size = window->GetClientSize();
+		write_bounds(-1, "window-client-size", Rect(0, 0, size.x, size.y), Size(), true, window->GetOpening(), window.get());
+		for (vl::vint index = 0; index < window->GetChildrenCount(); ++index) {
+			if (auto *layout = dynamic_cast<WorkspaceLayout *>(window->GetChild(index))) {
+				write_composition(-1, "workspace-root", layout->GetBoundsComposition());
+				write_composition(-1, "workspace-table", layout->GetLayoutTable());
+				write_composition(-1, "work-table", layout->GetWorkTable());
+				write_composition(-1, "media-table", layout->GetMediaTable());
+				write_composition(-1, "audio-table", layout->GetAudioTable());
+				write_composition(-1, "status-mount", layout->GetStatusMount()->GetContainerComposition());
+			}
+		}
+		for (std::size_t index = 0; index < controls.size(); ++index)
+			write_composition(static_cast<int>(index), controls[index].first, controls[index].second->GetBoundsComposition());
+	}
+	std::array<std::vector<Rect>, 2> seen;
+	for (std::size_t index = 0; index < controls.size(); ++index) {
+		auto const& [name, control] = controls[index];
+		auto *host = control->GetRelatedControlHost();
+		bool const in_popup = host == popup;
+		Require(!in_popup || control->GetVisible(), "Tools popup hid a required minimum-layout action: " + name);
 		if (!control->GetVisible())
 			continue;
+		auto const host_client = in_popup ? popup_client : client;
+		Require(host->GetOpening(), "Document minimum-layout host is not open: " + name);
 		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
-		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2, "Document control clipped outside minimum-size layout");
-		for (auto const& previous : seen)
-			Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2), "New structural control overlaps an existing editor control");
-		seen.push_back(bounds);
+		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= host_client.x1 && bounds.y1 >= host_client.y1 && bounds.x2 <= host_client.x2 && bounds.y2 <= host_client.y2,
+				"Document control clipped outside minimum-size layout: index=" + std::to_string(index) + " name=" + name +
+					" bounds=" + describe_bounds(bounds) + " host=" + (in_popup ? "tools-popup" : "main") + " client=" + describe_bounds(host_client) + "; inspect minimum-layout.tsv");
+		for (auto const& previous : seen[in_popup ? 1 : 0])
+			Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2),
+					"New structural control overlaps an existing editor control: index=" + std::to_string(index) + " name=" + name +
+						" bounds=" + describe_bounds(bounds) + " previous=" + describe_bounds(previous) + "; inspect minimum-layout.tsv");
+		seen[in_popup ? 1 : 0].push_back(bounds);
 	}
+	tools->SetSubMenuOpening(false);
+	DrainPopupCloses(tools);
+	Require(!tools->GetSubMenuOpening() && !popup->GetOpening(), "Minimum-layout Tools popup did not close");
+	Require(window->GetGraphicsHost()->GetFocusedComposition() == minimum_focus &&
+				Lines(document) == minimum_lines && document.Revision() == minimum_revision && document.ActiveRow() == minimum_active &&
+				document.SelectedRows() == minimum_selected && document.IsModified() == minimum_modified &&
+				document.CanUndo() == minimum_undo && document.CanRedo() == minimum_redo &&
+				body->GetCaretBegin() == minimum_caret_begin && body->GetCaretEnd() == minimum_caret_end,
+			"Opening and closing minimum-layout Tools popup changed owner focus, document, history or caret");
 	window->SetClientSize(Size(1100, 1040));
 	window->ForceCalculateSizeImmediately();
 	Pass("DocumentWorkspaceStructuralEditsRefreshGridAndLiveMedia");
@@ -1247,6 +1346,10 @@ void DocumentOpsSmoke::Run() {
 }
 void GuiMain() {
 	try {
+		FakeClipboardService clipboard;
+		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process clipboard substitution was not installed");
 		DocumentOpsSmoke smoke;
 		smoke.Run();
 	}
