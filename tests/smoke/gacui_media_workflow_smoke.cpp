@@ -27,6 +27,7 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/hotkey.h>
 #include <libaegisub/scope_exit.h>
 #include <algorithm>
 #include <array>
@@ -500,6 +501,7 @@ class WorkflowSmoke {
 	void NativeRange();
 	void Replacement();
 	void TimeInput();
+	void TimeClipboard();
 	void UiAlignment();
 	void ColorPick();
 	void Shutdown();
@@ -1313,6 +1315,205 @@ void WorkflowSmoke::TimeInput() {
 			"Native time input changed unrelated content, selection or saved state");
 	Pass("RealWorkflowTimeFieldsOverwriteTimestampDigitsWithNativeInput");
 }
+void WorkflowSmoke::TimeClipboard() {
+	auto *clipboard = GetCurrentController()->ClipboardService();
+	Require(dynamic_cast<FakeClipboardService *>(clipboard), "Timing clipboard acceptance requires the installed in-process service");
+	auto const original = State().rows;
+	auto const selected = document.SelectedRows();
+	auto const mode = Editor().GetTimeDisplayMode();
+	auto const insert = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
+	auto hotkeys = Editor().GetHotkeys();
+	auto const original_keys = hotkeys->GetHotkeyMap();
+	auto restore = agi::make_scope_exit([&] {
+		hotkeys->SetHotkeyMap(original_keys);
+		OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(insert);
+	});
+	auto overridden = original_keys;
+	for (auto const *key : {"Ctrl-C", "Ctrl-X", "Ctrl-V", "Shift-Insert"})
+		overridden.emplace("edit/line/delete", agi::hotkey::Combo("Always", "edit/line/delete", key));
+	hotkeys->SetHotkeyMap(overridden);
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(true);
+	std::ofstream trace("time-clipboard-input.tsv");
+	trace << "scenario\ttext\tselection_begin\tselection_end\tstart_ms\tend_ms\tdraft\tmodified\tundo\tredo\n";
+	auto record = [&](char const *scenario, GuiSinglelineTextBox *control) {
+		auto text = vl::wtou8(control->GetText());
+		trace << scenario << '\t' << std::string(reinterpret_cast<char const *>(text.Buffer()), static_cast<std::size_t>(text.Length()))
+			  << '\t' << control->GetCaretBegin().column << '\t' << control->GetCaretEnd().column
+			  << '\t' << document.ActiveLine()->Start.GetMillisecond() << '\t' << document.ActiveLine()->End.GetMillisecond()
+			  << '\t' << Editor().HasDraft() << '\t' << document.IsModified() << '\t' << document.CanUndo() << '\t' << document.CanRedo() << '\n'
+			  << std::flush;
+	};
+	auto write = [&](vl::WString const& text) {
+		auto writer = clipboard->WriteClipboard();
+		Require(static_cast<bool>(writer), "In-process clipboard has no writer");
+		writer->SetText(text);
+		Require(writer->Submit(), "In-process clipboard rejected its fixture");
+	};
+	auto partial = [&](GuiSinglelineTextBox *control) {
+		Focus(control);
+		io->Run(L"!KeyPress:Home");
+		io->Run(L"!KeyPress:Right");
+		io->Run(L"!KeyPress:Shift+Right");
+		Require(control->GetCaretBegin() != control->GetCaretEnd(), "Timing copy did not start with a partial selection");
+	};
+	auto paste = [&](GuiSinglelineTextBox *control, vl::WString const& text, wchar_t const *key) {
+		partial(control);
+		write(text);
+		io->Run(vl::WString(L"!KeyPress:") + key);
+		record("Canonical paste actual before assertion", control);
+		bool const matching_text = control->GetText() == text;
+		bool const selected_all = control->GetSelectionText() == text;
+		bool const expected_draft = control != Editor().GetDurationEditor();
+		bool const matching_draft = Editor().HasDraft() == expected_draft;
+		bool const unchanged_rows = State().rows == original;
+		bool const unmodified = !document.IsModified();
+		if (!matching_text || !selected_all || !matching_draft || !unchanged_rows || !unmodified) {
+			smoke::CaptureWindow(*window, "time-clipboard-paste-failure.bmp");
+			trace << "FAIL paste conditions\ttext=" << matching_text << "\tselection=" << selected_all << "\tdraft=" << matching_draft
+				  << "\texpected_draft=" << expected_draft << "\trows=" << unchanged_rows << "\tunmodified=" << unmodified << '\n'
+				  << std::flush;
+		}
+		Require(matching_text && selected_all && matching_draft && unchanged_rows && unmodified,
+				"Canonical timing paste did not replace/select the complete field as an isolated draft");
+	};
+	auto undo = [&] {
+		Focus(Editor().GetTextEditor());
+		io->Run(L"!KeyPress:Ctrl+Z");
+		Require(State().rows == original && !document.IsModified() && !Editor().HasDraft(), "Timing clipboard Undo did not restore the clean document");
+	};
+	auto *start = Editor().GetStartEditor();
+	auto *end = Editor().GetEndEditor();
+	auto *duration = Editor().GetDurationEditor();
+	for (auto display : {SubtitleTimeDisplayMode::Ass, SubtitleTimeDisplayMode::Exact}) {
+		Click(Editor().GetTimeModeButton(display));
+		for (auto *control : {start, end, duration}) {
+			partial(control);
+			auto const text = control->GetText();
+			auto const begin = control->GetCaretBegin(), finish = control->GetCaretEnd();
+			auto const before = State();
+			for (auto const *key : {L"Ctrl+C", L"Ctrl+X"}) {
+				write(L"sentinel");
+				io->Run(vl::WString(L"!KeyPress:") + key);
+				Require(clipboard->ReadClipboard()->GetText() == text && control->GetText() == text && control->GetCaretBegin() == begin && control->GetCaretEnd() == finish && State() == before,
+						"Timing partial-selection copy/cut changed text, selection or shared history, or copied only the selected character");
+			}
+			record("Whole-field partial copy and non-destructive cut", control);
+		}
+		auto const ass = display == SubtitleTimeDisplayMode::Ass;
+		paste(start, ass ? L"0:00:00.10" : L"0:00:00.100", L"Ctrl+V");
+		record("Start paste before Enter", start);
+		smoke::CaptureWindow(*window, ass ? "time-clipboard-ass-draft.bmp" : "time-clipboard-exact-draft.bmp");
+		io->Run(L"!KeyPress:Enter");
+		Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.ActiveLine()->End.GetMillisecond() == 400 && !Editor().HasDraft() && document.IsModified(), "Timing start paste did not commit on Enter");
+		record("Start paste committed", start);
+		undo();
+		io->Run(L"!KeyPress:Ctrl+Shift+Z");
+		Require(document.ActiveLine()->Start.GetMillisecond() == 100 && document.IsModified(), "Timing clipboard Redo lost the committed start");
+		undo();
+		paste(end, ass ? L"0:00:00.70" : L"0:00:00.700", L"Shift+Insert");
+		record("End ShiftInsert draft", end);
+		io->Run(L"!KeyPress:Enter");
+		Require(document.ActiveLine()->Start.GetMillisecond() == 0 && document.ActiveLine()->End.GetMillisecond() == 700 && !Editor().HasDraft(), "ShiftInsert timing end did not commit on Enter");
+		undo();
+		paste(duration, ass ? L"0:00:00.30" : L"0:00:00.300", L"Ctrl+V");
+		record("Duration paste before Enter", duration);
+		io->Run(L"!KeyPress:Enter");
+		Require(document.ActiveLine()->Start.GetMillisecond() == 0 && document.ActiveLine()->End.GetMillisecond() == 300 && !Editor().HasDraft(), "Timing duration paste did not commit its range on Enter");
+		undo();
+		partial(start);
+		for (auto const *invalid : {L"", L"not a time", L"0:00:60.10", L"0:00:00.1000", L"0:00:00.1 trailing"}) {
+			auto const before = State();
+			auto const text = start->GetText();
+			auto const begin = start->GetCaretBegin(), finish = start->GetCaretEnd();
+			write(invalid);
+			io->Run(L"!KeyPress:Ctrl+V");
+			Require(start->GetText() == text && start->GetCaretBegin() == begin && start->GetCaretEnd() == finish && State() == before, "Invalid or empty timing clipboard changed the field, selection or document");
+		}
+		record("Invalid and empty paste rejected", start);
+	}
+	partial(start);
+	io->Run(L"!KeyPress:End");
+	auto const unchanged = start->GetText();
+	io->Run(vl::WString(L"!KeyPress:Shift+") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_BACK));
+	Require(start->GetText() == unchanged && start->GetCaretEnd().column == unchanged.Length() - 1, "ShiftBackspace did not preserve the timestamp and move left");
+	io->Run(vl::WString(L"!KeyPress:Shift+") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_DELETE));
+	Require(start->GetText() == unchanged && start->GetCaretEnd().column == unchanged.Length() - 1, "ShiftDelete did not preserve timestamp and caret");
+	record("Shift modified deletion preserves mask", start);
+	hotkeys->SetHotkeyMap(original_keys);
+	for (auto const& [modifier, scenario] : std::array<std::pair<wchar_t const *, char const *>, 3>{{{L"Ctrl+", "Native Ctrl deletion"}, {L"Ctrl+Alt+", "Native AltGr deletion"}, {L"", "framework-os-super-state deletion"}}}) {
+		for (auto key : {VKEY::KEY_BACK, VKEY::KEY_DELETE}) {
+			Focus(start);
+			io->Run(L"!KeyPress:End");
+			write(L"modified-key sentinel");
+			auto const command = vl::WString(L"!KeyPress:") + modifier + GetCurrentController()->InputService()->GetKeyName(key);
+			if (*modifier) {
+				io->Run(command);
+			}
+			else {
+				auto *receiver = start->GetFocusableComposition()->GetEventReceiver();
+				int reached = 0;
+				bool observed_os_super = true;
+				auto observer = receiver->previewKey.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+					if (args.code == key) {
+						++reached;
+						observed_os_super = observed_os_super && args.osSuper;
+					}
+				});
+				auto detach = agi::make_scope_exit([&] { receiver->previewKey.Detach(observer); });
+				io->RunWithOSSuper(command);
+				trace << "framework-os-super-state receiver\tkey=" << static_cast<int>(key) << "\treached=" << reached << "\tos_super=" << observed_os_super << '\n'
+					  << std::flush;
+				Require(reached > 0 && observed_os_super, "Owned framework OS Super state did not reach the actual timing receiver");
+			}
+			Require(State().rows == original && !document.IsModified() && clipboard->ReadClipboard()->GetText() == L"modified-key sentinel", "Native modified deletion committed timing or issued a clipboard command");
+			record(scenario, start);
+			write(L"0:00:00.000");
+			io->Run(L"!KeyPress:Ctrl+V");
+			Require(start->GetText() == L"0:00:00.000" && !Editor().HasDraft(), "Modified-key probe could not restore its uncommitted timing field");
+		}
+	}
+	hotkeys->SetHotkeyMap(overridden);
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(false);
+	paste(start, L"0:00:00.200", L"Ctrl+V");
+	io->Run(L"!KeyPress:End");
+	io->Run(L"!Type:1");
+	Require(start->GetText() == L"0:00:00.2001", "Freeform timing typing incorrectly retained the overwrite mask after whole-field paste");
+	io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_BACK));
+	io->Run(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 200, "Freeform timing whole-field paste did not commit");
+	record("Freeform paste and ordinary insertion", start);
+	undo();
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(true);
+	Click(Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
+	Focus(start);
+	io->Run(L"!KeyPress:End");
+	write(L"1");
+	io->Run(L"!KeyPress:Ctrl+V");
+	Require(start->GetText() == L"01" && start->GetSelectionText() == L"" && State().rows == original, "Frame paste used timestamp replacement instead of native insertion");
+	partial(start);
+	io->Run(L"!KeyPress:Ctrl+X");
+	Require(clipboard->ReadClipboard()->GetText() == L"01" && start->GetText() == L"01", "Frame cut did not copy the complete field without deletion");
+	io->Run(L"!KeyPress:Enter");
+	Require(document.ActiveLine()->Start.GetMillisecond() == 20, "Frame clipboard insertion did not commit the media START midpoint");
+	record("Frame native paste and whole-field cut", start);
+	undo();
+	Click(Editor().GetTimeModeButton(mode));
+	hotkeys->SetHotkeyMap(original_keys);
+	auto *body = Editor().GetTextEditor();
+	Focus(body);
+	io->Run(L"!KeyPress:Home");
+	io->Run(L"!KeyPress:Shift+Right");
+	io->Run(L"!KeyPress:Ctrl+C");
+	Require(clipboard->ReadClipboard()->GetText() == L"E" && State().rows == original, "Ordinary body copy lost native selected-text semantics");
+	write(L"Z");
+	io->Run(L"!KeyPress:Ctrl+V");
+	Require(document.ActiveText() == "Znglish: opening line — café" && document.IsModified(), "Ordinary body paste did not replace just its native selection");
+	smoke::CaptureWindow(*window, "time-clipboard-body-control.bmp");
+	undo();
+	Require(State().rows == original && document.SelectedRows() == selected && !Editor().HasDraft() && errors.empty() && static_cast<bool>(trace), "Timing clipboard acceptance changed unrelated content or failed to produce its trace");
+	smoke::CaptureWindow(*window, "time-clipboard-restored.bmp");
+	Pass("RealWorkflowTimeClipboardAndModifiedKeysRespectNativeInputContracts");
+}
 void WorkflowSmoke::UiAlignment() {
 	// Keep the pixel/PCM oracle above unchanged. This second document exercises
 	// a representative dialogue workspace, not font-dependent pixel identities.
@@ -1353,6 +1554,7 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	CheckAudioView();
 	CheckProvider(false, "LsmasNative", "replacement.mkv");
 	TimeInput();
+	TimeClipboard();
 	smoke::CaptureWindow(*window, "ui1-reference.bmp");
 	Focus(Editor().GetGrid());
 	io->Run(L"!KeyPress:Down");
@@ -1856,6 +2058,10 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,,0,0,0,,{\an7\pos(20,20)\bord0\shad0\c
 }
 void GuiMain() {
 	try {
+		FakeClipboardService clipboard;
+		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process clipboard substitution was not installed");
 		WorkflowSmoke smoke;
 		smoke.Run();
 	}

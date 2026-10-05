@@ -7,6 +7,8 @@
 #include <GacUI.Windows.h>
 #undef GetMessage
 
+#include <libaegisub/scope_exit.h>
+
 #include <array>
 #include <chrono>
 #include <exception>
@@ -85,6 +87,18 @@ class OwnedKeyIo {
 	explicit OwnedKeyIo(vl::presentation::controls::GuiWindow& owner) : window(owner) {}
 	OwnedKeyIo(OwnedKeyIo const&) = delete;
 	OwnedKeyIo& operator=(OwnedKeyIo const&) = delete;
+	void RunWithOSSuper(vl::WString const& command) {
+		using namespace vl::presentation;
+		RequireIsolatedKeyDesktop();
+		bool const already_pressed = state.pressingKeys.Contains(VKEY::KEY_LWIN);
+		if (!already_pressed)
+			state.pressingKeys.Add(VKEY::KEY_LWIN);
+		auto restore = agi::make_scope_exit([&] {
+			if (!already_pressed)
+				state.pressingKeys.Remove(VKEY::KEY_LWIN);
+		});
+		Run(command);
+	}
 	void Run(vl::WString const& command) {
 		using namespace vl::presentation;
 		RequireIsolatedKeyDesktop();

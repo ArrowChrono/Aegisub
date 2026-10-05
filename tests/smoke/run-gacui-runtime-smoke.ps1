@@ -249,6 +249,7 @@ try {
         'PASS RealWorkflowNativeRangeDraftAuditionsRealPcmBeforeApply',
         'PASS RealWorkflowPlaybackReplacementCancelAndFailurePreserveEdits',
         'PASS RealWorkflowTimeFieldsOverwriteTimestampDigitsWithNativeInput',
+        'PASS RealWorkflowTimeClipboardAndModifiedKeysRespectNativeInputContracts',
         'PASS RealWorkflowMultilingualEditingSaveHistoryAndWorkspaceResize',
         'PASS RealWorkflowColorButtonsSampleTheDisplayedFrame',
         'PASS RealWorkflowShutdownRevokesQueuedRealMediaCallbacks',
@@ -302,7 +303,7 @@ try {
         'PASS HotkeysLoadAuthoritativeConfigAndDispatchKeyDownOnlyOnce',
         'PASS HotkeysRespectSharedContextAlwaysAndLiveRemapping',
         'PASS HotkeysConsumeDisabledCommandsAndRestrictRowEditsToGrid',
-        'PASS HotkeysLeaveNativeTextInputAndClipboardShortcutsUntouched',
+        'PASS HotkeysPreserveNativeInputAndTimingClipboardContract',
         'PASS HotkeysRetainGridNavigationAndSharedRowHistory',
         'PASS HotkeysRejectModalPendingAndDestroyedEditorCommands',
         'STATUS passed'

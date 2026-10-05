@@ -15,6 +15,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/scope_exit.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -423,17 +424,38 @@ void HotkeySmoke::TextInput() {
 	std::array inputs{
 		Input{.key = VKEY::KEY_C, .command = L"!KeyPress:Ctrl+C", .ctrl = true, .shift = false, .alt = false}, Input{.key = VKEY::KEY_X, .command = L"!KeyPress:Ctrl+X", .ctrl = true, .shift = false, .alt = false}, Input{.key = VKEY::KEY_V, .command = L"!KeyPress:Ctrl+V", .ctrl = true, .shift = false, .alt = false},
 		Input{.key = VKEY::KEY_A, .command = L"!KeyPress:Ctrl+A", .ctrl = true, .shift = false, .alt = false}, Input{.key = VKEY::KEY_V, .command = L"!KeyPress:Ctrl+Shift+V", .ctrl = true, .shift = true, .alt = false}, Input{.key = VKEY::KEY_DELETE, .command = L"!KeyPress:Ctrl+Delete", .ctrl = true, .shift = false, .alt = false},
-		Input{.key = VKEY::KEY_LEFT, .command = L"!KeyPress:Shift+Left", .ctrl = false, .shift = true, .alt = false}, Input{.key = VKEY::KEY_A, .command = L"!KeyPress:A", .ctrl = false, .shift = false, .alt = false}, Input{.key = VKEY::KEY_A, .command = L"!KeyPress:Ctrl+Alt+A", .ctrl = true, .shift = false, .alt = true}};
-	for (auto *control : std::array<GuiControl *, 3>{editor->GetTextEditor(), editor->GetStartEditor(), editor->GetEndEditor()}) {
+		Input{.key = VKEY::KEY_LEFT, .command = L"!KeyPress:Shift+Left", .ctrl = false, .shift = true, .alt = false}, Input{.key = VKEY::KEY_A, .command = L"!KeyPress:A", .ctrl = false, .shift = false, .alt = false}, Input{.key = VKEY::KEY_A, .command = L"!KeyPress:Ctrl+Alt+A", .ctrl = true, .shift = false, .alt = true}, Input{.key = VKEY::KEY_INSERT, .command = L"!KeyPress:Shift+Insert", .ctrl = false, .shift = true, .alt = false}};
+	auto *native_clipboard = GetCurrentController()->ClipboardService();
+	Require(dynamic_cast<FakeClipboardService *>(native_clipboard), "Text input acceptance requires the installed in-process clipboard");
+	for (auto *control : std::array<GuiControl *, 4>{editor->GetTextEditor(), editor->GetStartEditor(), editor->GetEndEditor(), editor->GetDurationEditor()}) {
 		Focus(control);
 		Require(GetKeyboardFocus(*window, editor->GetGrid()) == KeyboardFocus::Text, "Actual edit control focus was misclassified");
 		auto text = control->GetText();
 		for (auto const& input : inputs) {
+			bool const timing_clipboard = control != editor->GetTextEditor() &&
+										  ((input.ctrl && (input.key == VKEY::KEY_C || input.key == VKEY::KEY_X || input.key == VKEY::KEY_V)) ||
+										   (!input.ctrl && input.shift && input.key == VKEY::KEY_INSERT));
+			if (timing_clipboard) {
+				auto *time_control = dynamic_cast<GuiSinglelineTextBox *>(control);
+				Require(time_control && text.Length() > 2, "Timing clipboard fixture is not a populated time field");
+				time_control->SetCaret(TextPos(0, 1), TextPos(0, 2));
+				auto begin = time_control->GetCaretBegin(), end = time_control->GetCaretEnd();
+				auto writer = native_clipboard->WriteClipboard();
+				Require(static_cast<bool>(writer), "In-process clipboard has no writer");
+				writer->SetText(L"invalid timing paste");
+				Require(writer->Submit(), "In-process clipboard rejected its fixture");
+				Require(Direct(input.key, input.ctrl, input.shift, input.alt), "Timing clipboard shortcut was not consumed before native text editing");
+				Key(input.command);
+				auto expected = input.key == VKEY::KEY_C || input.key == VKEY::KEY_X ? text : vl::WString(L"invalid timing paste");
+				Require(native_clipboard->ReadClipboard()->GetText() == expected && time_control->GetText() == text && time_control->GetCaretBegin() == begin && time_control->GetCaretEnd() == end,
+						"Timing clipboard did not copy the whole field non-destructively or preserve invalid paste selection");
+				Require(Rows(document) == original && document.Revision() == revision && clipboard->reads == reads && clipboard->writes == writes && !document.CanUndo() && !editor->HasDraft(),
+						"Timing clipboard escaped into row clipboard, document history or a draft");
+				continue;
+			}
 			Require(!Direct(input.key, input.ctrl, input.shift, input.alt), "Application shortcut manager consumed native text editing input");
 			int reached = 0;
 			auto *receiver = control->GetBoundsComposition()->GetEventReceiver();
-			// The real route must reach the focused text control, but stop here before
-			// native clipboard/selection/edit handlers. Never access user's clipboard.
 			auto guard = receiver->previewKey.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& args) {if(args.code==input.key){++reached;args.handled=true;} });
 			try {
 				Key(input.command);
@@ -447,7 +469,7 @@ void HotkeySmoke::TextInput() {
 		}
 	}
 	Require(!document.CanUndo() && !editor->HasDraft(), "Text routing sentinel created document history or draft");
-	Pass("HotkeysLeaveNativeTextInputAndClipboardShortcutsUntouched");
+	Pass("HotkeysPreserveNativeInputAndTimingClipboardContract");
 }
 void HotkeySmoke::Navigation() {
 	Load();
@@ -530,6 +552,10 @@ void HotkeySmoke::Run() {
 }
 void GuiMain() {
 	try {
+		FakeClipboardService clipboard;
+		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process clipboard substitution was not installed");
 		HotkeySmoke smoke;
 		smoke.Run();
 	}

@@ -1923,3 +1923,99 @@ Fresh clang-tidy exited0 with no modernize/performance warning in the changed
 runtime CPP: `build-tidy/time-input-independent/native-save-overwrite-ready.log`.
 Existing dependency and readability warnings remain non-blocking; supervisor
 syntax and diff checks passed.
+
+## Time-field clipboard and modified-key alignment
+
+The wx TimeEdit clipboard contract differs from ordinary text editing. The
+start/end controls introduced in 8ff627bcf and editable duration introduced in
+3ddf68c6d used generic single-line boxes. The digit-overwrite increment
+220dfa48b intercepted character input, not Ctrl clipboard keys, and left those
+keys subject to the Always hotkey map. This kept selection-only copy, destructive
+cut and string insertion instead of the wx whole-time operations.
+
+Focused timing fields now handle Ctrl+C/X as whole-field copy without deletion,
+including Frame mode. Non-Frame Ctrl+V and Shift+Insert accept only the current
+canonical ASS/Exact form, replace the whole field and select it. Empty, non-time,
+non-canonical and unavailable clipboard text does not alter the field. This
+contract remains active when freeform insertion is enabled. Frame paste still
+uses ordinary framework insertion. Timing clipboard operations precede Always
+bindings; body text, AltGr/OS chords and other Always bindings retain their own
+routes. Shift+Backspace/Delete retain the overwrite mask just like the
+unmodified deletion keys. The Enter transaction is unchanged: start/end edits
+are timing drafts, while duration is a relative command input committed on
+Enter, not a start/end draft. XML layout is unchanged; these are input/runtime
+rules rather than new visual controls. Shared Exact arithmetic is untouched.
+
+### Transport isolation and acceptance limits
+
+Media-workflow and hotkey smoke install the framework's existing
+FakeClipboardService as a mandatory substitution before any window is created,
+then require exact service identity. It lasts through window/model destruction.
+Real owned windows, key routing, controls and document/history code still run;
+clipboard content transport is process-local, not Windows clipboard interop.
+No snapshot/restore of the user's clipboard is used.
+
+The initial hotkey regression run exposed an isolation gap in the older test:
+it called the shortcut manager directly before its preview sentinel. Once time
+copy became an application operation, that direct call could write a displayed
+time into the user's WinSta0 clipboard despite the private desktop. This was
+reported to the user and the test was corrected to mandatory process-local
+transport before further runs. The initial failed run at
+`build-gacui/artifacts/gacui-hotkey-6fb1baab2a8144d78275ec73943bb1e4` is not
+claimed to be clipboard-isolated. Final acceptance below uses the substitution.
+
+Windows key names cannot currently be parsed by the vendor's KeyPress API
+because its Windows name table lacks LWIN/RWIN. The OS-modified deletion scene
+therefore uses the existing public IoCommandState.pressingKeys for a scoped
+held LWIN and the unchanged owned IO command/listener path. The actual focused
+receiver must observe osSuper on both key phases. This does not modify vendor
+code, OS keyboard state or global input and does not claim physical Windows-key
+or global-hotkey interoperability. Ctrl and AltGr use the normal command parser.
+
+The new E2E preserves all prior digit-input assertions and adds partial-selection
+whole copy/non-destructive cut for all three ASS/Exact fields; canonical paste,
+selection, Enter, undo/redo; invalid/empty paste; explicit Always-delete
+conflicts; modified deletion; freeform insertion; Frame insertion and cut; and a
+body selected-text copy/paste control. Exact commits use centisecond-aligned
+100/300/700ms operands, not the deferred arbitrary-raw arithmetic repair. A first
+new-scene failure incorrectly expected duration to be a start/end draft; the
+source-confirmed duration command contract now has an exact false-draft assertion,
+without changing the product or other behavior assertions. A later unsupported
+Win+ parser input was replaced with the scoped framework modifier adapter above,
+not removed or treated as a passed OS interoperability scene.
+
+### Fresh verification
+
+Existing RelWithDebInfo/x64 builds passed for AegisubGac, media-workflow, editor,
+timing and hotkey targets. Logs:
+`build-gacui/time-clipboard-product-build.log` and
+`build-gacui/time-clipboard-owned-final-build.log`.
+All four GUI suites passed on private desktops with90-second total bounds:
+`build-gacui/time-clipboard-owned-{media-workflow,hotkey,editor,timing}-e2e.log`.
+Final media artifacts:
+`build-gacui/artifacts/gacui-media-workflow-20d1b9837e2b445b93b95ff67bdf58a5`;
+hotkey artifacts:
+`build-gacui/artifacts/gacui-hotkey-78bc68e6adbc4a86b7ea7e3c4014f10b`.
+The main agent reviewed all four actual composition captures:
+time-clipboard-ass-draft.bmp, time-clipboard-exact-draft.bmp,
+time-clipboard-body-control.bmp and time-clipboard-restored.bmp.
+Whole-time selections fit their fields, ASS and Exact precision is retained,
+the grid stays unchanged before Enter, the body control replaces only its first
+selected character, and Undo restores the original clean document.
+time-clipboard-input.tsv records actual text, selection, timing, history and
+framework OS-modifier receiver observations. Media elapsed about4.8seconds.
+
+The test-aegisub target rebuilt and the full C++ suite passed afresh on a private
+desktop under180seconds:2825 cases,2789 passed,36 conditional skips,0 failures
+or errors. Artifacts: `build-dir/time-clipboard-final-desktop.json` and
+`build-dir/tests-runtime/time-clipboard-final-results.xml`; reproduction runner:
+`build-dir/run-time-clipboard-final-gtest.ps1`. No unit tests were added.
+Changed CPP analysis used the separate build-tidy database and current generated
+XML include paths. Valid clang-tidy logs in build-tidy/time-input-independent:
+time-clipboard-editor.log, time-clipboard-hotkey-final.log and
+ time-clipboard-media-owned-final.log; exit0, no new local modernize/performance
+warnings. Modified lines were formatted; supervisor syntax and diff checks pass.
+
+Next planned scope is native multiple-file open and directory picking. Font/color
+component assessment and replacement decisions require user consultation before
+proceeding; this increment does not evaluate or replace those components.

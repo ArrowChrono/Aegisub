@@ -292,6 +292,7 @@ class EditorWindow {
 						 std::function<void()> action, bool grid_only = false);
 	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
+	std::optional<bool> OnTimingClipboardKey(vl::presentation::NativeWindowKeyInfo const& info);
 	bool OnTimingKey(vl::presentation::NativeWindowKeyInfo const& info);
 	void BindTimingInput(vl::presentation::controls::GuiSinglelineTextBox *control);
 	void BuildMetadataControls(EditorMounts const& mounts);

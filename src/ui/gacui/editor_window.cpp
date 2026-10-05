@@ -1296,8 +1296,43 @@ void EditorWindow::BindTimingInput(GuiSinglelineTextBox *control) {
 		   });
 }
 
+std::optional<bool> EditorWindow::OnTimingClipboardKey(NativeWindowKeyInfo const& info) {
+	if (info.alt || info.osSuper)
+		return std::nullopt;
+	bool const copy = info.ctrl && (info.code == VKEY::KEY_C || info.code == VKEY::KEY_X);
+	bool const paste = (info.ctrl && info.code == VKEY::KEY_V) || (!info.ctrl && info.shift && info.code == VKEY::KEY_INSERT);
+	if (!copy && !paste)
+		return std::nullopt;
+	for (auto *control : {start_editor, end_editor, duration_editor}) {
+		if (!IsBodyEditorFocused(window, control))
+			continue;
+		if (paste && time_display_mode == SubtitleTimeDisplayMode::Frame)
+			return false;
+		auto *clipboard_service = GetCurrentController()->ClipboardService();
+		if (copy) {
+			if (auto writer = clipboard_service->WriteClipboard()) {
+				writer->SetText(control->GetText());
+				writer->Submit();
+			}
+		}
+		else if (auto reader = clipboard_service->ReadClipboard(); reader && reader->ContainsText()) {
+			auto const text = reader->GetText();
+			try {
+				ParseEditorTime(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
+			}
+			catch (agi::InvalidInputException const&) {
+				return true;
+			}
+			control->SetText(text);
+			control->SetCaret(TextPos(0, 0), TextPos(0, text.Length()));
+		}
+		return true;
+	}
+	return std::nullopt;
+}
+
 bool EditorWindow::OnTimingKey(NativeWindowKeyInfo const& info) {
-	if (info.ctrl || info.alt || info.shift || info.osSuper ||
+	if (info.ctrl || info.alt || info.osSuper ||
 		time_display_mode == SubtitleTimeDisplayMode::Frame ||
 		!config::GetBoolOptionOrDefault("Subtitle/Time Edit/Insert Mode", true) ||
 		(info.code != VKEY::KEY_BACK && info.code != VKEY::KEY_DELETE))
@@ -2251,6 +2286,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	// process/packet keys have no chord; AltGr and OS chords always stay native.
 	if (info.osSuper || (info.ctrl && info.alt))
 		return false;
+	if (auto handled = OnTimingClipboardKey(info))
+		return *handled;
 	auto chord = KeyChord(info);
 	if (chord.empty())
 		return false;
