@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -564,7 +565,7 @@ void MediaSmoke::CheckMenuSelectionMark(std::string const& command, bool layout)
 		owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(owner, "Menu selection marks have no generated workspace view");
 	auto const marks = owner->GetMenuSelectionMarks();
-	Require(marks.size() == 13, "XML checked menu leaves lost their visible selection mark inventory");
+	Require(marks.size() == 17, "XML checked menu leaves lost their visible selection mark inventory");
 	auto const found = marks.find(command);
 	if (found == marks.end())
 		return;
@@ -1163,7 +1164,7 @@ void MediaSmoke::NativeMenus() {
 	queue.Until([&] { return Audio().Snapshot().loaded && !Audio().Snapshot().opening; });
 	Require(dialogs->opens == opens + 1, "Native Open leaf did not execute once through its closing-popup boundary");
 	OpenMenu(false);
-	Require(Commands().GetMenuItem("video/open")->GetEnabled() && !Commands().GetMenuItem("video/play")->GetEnabled() && !Commands().GetMenuItem("video/frame/next")->GetEnabled(), "Empty-source video menu enabled playback or stepping");
+	Require(Commands().GetMenuItem("video/open")->GetEnabled() && !Commands().GetMenuItem("video/detach")->GetEnabled() && !Commands().GetMenuItem("video/zoom/50")->GetEnabled() && !Commands().GetMenuItem("video/play") && !Commands().GetMenuItem("video/frame/next"), "Empty-source video menu enabled playback or stepping");
 	dialogs->path = "controlled.video";
 	opens = dialogs->opens;
 	Leaf(false, "video/open");
@@ -1185,8 +1186,8 @@ void MediaSmoke::NativeMenus() {
 	WaitStart(1, {80, 160});
 	StopAudio();
 	CheckDraft(before);
-	OpenMenu(false);
-	Leaf(false, "video/frame/next");
+	VideoFocus();
+	Key(L"!KeyPress:F6");
 	WaitFrame(1);
 	Draw(1);
 	OpenMenu(true);
@@ -1223,14 +1224,17 @@ void MediaSmoke::NativeMenus() {
 	Require(!stale->GetEnabled(), "Reopened menu did not refresh closed audio state");
 	CloseMenu(true);
 	OpenMenu(false);
-	auto *next = Commands().GetMenuItem("video/frame/next");
-	Require(next->GetEnabled(), "Video stale-state fixture did not begin enabled");
+	auto *zoom = Commands().GetMenuItem("video/zoom/50");
+	Require(zoom->GetEnabled(), "Video stale-state fixture did not begin enabled");
 	Video().Close();
-	Require(!next->GetEnabled(), "Closed video did not immediately disable its XML menu command");
-	next->SetEnabled(true);
+	Require(!zoom->GetEnabled(), "Closed video did not immediately disable its XML zoom command");
+	zoom->SetEnabled(true);
 	auto calls = decode->Calls();
-	Leaf(false, "video/frame/next");
-	Require(!Video().Snapshot().loaded && decode->Calls() == calls, "Stale enabled Video leaf decoded after source close");
+	auto const old_zoom = Video().GetZoom();
+	Leaf(false, "video/zoom/50");
+	Require(!Video().Snapshot().loaded && Video().GetZoom() == old_zoom && decode->Calls() == calls, "Stale enabled Video zoom leaf acted after source close");
+	Require(Commands().Execute("video/frame/next") && decode->Calls() == calls && !Video().Snapshot().loaded,
+			"Registered non-menu frame command decoded after source close");
 	CheckDraft(before);
 	Pass("MediaMenusOpenNativePopupsAndRecheckLiveState");
 }
@@ -1322,6 +1326,12 @@ void MediaSmoke::CustomZoomInput() {
 
 void MediaSmoke::XmlMediaMenus() {
 	Reset(true, true, true);
+	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+	WorkspaceLayout *view_owner = nullptr;
+	for (GuiControl *control = bar; control && !view_owner; control = control->GetParent())
+		view_owner = dynamic_cast<WorkspaceLayout *>(control);
+	Require(view_owner, "XML media menu inventory has no generated workspace view");
+	auto const view = view_owner->GetMenuView();
 	auto const before = State();
 	auto const video_generation = Video().Snapshot().source_generation;
 	auto const audio_generation = Audio().Snapshot().source_generation;
@@ -1376,6 +1386,49 @@ void MediaSmoke::XmlMediaMenus() {
 		unchanged();
 		record_state(mode.command);
 	}
+	std::ofstream zoom_state("video-menu-zoom-state.tsv");
+	zoom_state << "action\tdetached\tzoom\tdpi_option\tnative_dpi\tviewport_width\tviewport_height\tframe\tgeneration\n";
+	auto record_zoom = [&](char const *action) {
+		auto const surface = Video().DebugSurfaceSnapshot();
+		zoom_state << action << '\t' << workspace->IsVideoDetached() << '\t' << Video().GetZoom() << '\t'
+				   << OPT_GET("Video/Scale with DPI")->GetBool() << '\t' << GetDpiForWindow(windows::GetWindowsForm(Video().GetWindow().GetNativeWindow())->GetWindowHandle()) << '\t' << surface.viewport.width << '\t' << surface.viewport.height
+				   << '\t' << Video().Snapshot().displayed_frame << '\t' << Video().Snapshot().source_generation << '\n';
+	};
+	auto const panel = view_owner->GetVideoPanelView();
+	for (auto const& [command, value] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.0}, {"video/zoom/200", 2.0}}) {
+		EditorLeaf(command, "video-menu-zoom-root", "video-menu-zoom-presets");
+		Require(Video().GetZoom() == value && panel.zoom->GetText() == panel.zoom_editor->GetText(), "Native Video zoom preset did not synchronize editable combo");
+		for (auto const& [candidate, candidate_value] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.0}, {"video/zoom/200", 2.0}})
+			Require(Commands().GetMenuItem(candidate)->GetSelected() == (value == candidate_value), "Video zoom radio selection disagrees with actual zoom");
+		Draw(0);
+		unchanged();
+		record_zoom(command);
+	}
+
+	EditorLeaf("video/zoom/100");
+	auto toggle_dpi = [&](char const *host) {
+		auto check_viewport = [&] {
+			Draw(Video().Snapshot().displayed_frame);
+			auto const viewport = Video().DebugSurfaceSnapshot().viewport;
+			auto const native_dpi = GetDpiForWindow(windows::GetWindowsForm(Video().GetWindow().GetNativeWindow())->GetWindowHandle());
+			auto const scale = OPT_GET("Video/Scale with DPI")->GetBool() ? native_dpi / 96.0 : 1.0;
+			Require(viewport.width == std::lround(64 * Video().GetZoom() * scale) && viewport.height == std::lround(32 * Video().GetZoom() * scale),
+					"Actual Video viewport does not follow source dimensions, zoom and host DPI");
+		};
+		check_viewport();
+		bool const original = OPT_GET("Video/Scale with DPI")->GetBool();
+		EditorLeaf("video/opt/scale_with_dpi");
+		Require(OPT_GET("Video/Scale with DPI")->GetBool() == !original && Commands().GetMenuItem("video/opt/scale_with_dpi")->GetSelected() == !original,
+				"Native Video DPI menu failed to toggle its option and selection mark");
+		check_viewport();
+		unchanged();
+		record_zoom(host);
+		EditorLeaf("video/opt/scale_with_dpi");
+		Require(OPT_GET("Video/Scale with DPI")->GetBool() == original, "Native Video DPI toggle did not restore option");
+		check_viewport();
+	};
+	toggle_dpi("docked-dpi");
+
 	Video().Seek(3);
 	WaitFrame(3);
 	Draw(3);
@@ -1383,27 +1436,65 @@ void MediaSmoke::XmlMediaMenus() {
 	auto *detached = workspace->GetDetachedVideoWindow();
 	Require(workspace->IsVideoDetached() && detached && detached->GetOpening() && &Video().GetWindow() == detached &&
 				detached->GetNativeWindow()->GetParent() == window->GetNativeWindow() && Commands().GetMenuItem("video/detach")->GetSelected(),
-			"Native XML View Detach did not transfer the existing video control into its owned window");
+			"Native XML Video Detach did not transfer the existing video control into its owned window");
 	smoke::CaptureWindow(*detached, "media-menu-detached-video.bmp");
 	Draw(3);
 	unchanged();
 	record_state("video/detach");
+	for (auto const *command : {"video/zoom/50", "video/zoom/100", "video/zoom/200"})
+		Require(!Commands().GetMenuItem(command)->GetEnabled(), "Detached Video enabled a docked-only zoom preset");
+	auto const detached_zoom = Video().GetZoom();
+	auto *video_popup = OpenMenu(false);
+	auto *stale_zoom = Commands().GetMenuItem("video/zoom/50");
+	auto *zoom_popup = dynamic_cast<GuiToolstripMenu *>(stale_zoom->GetRelatedControlHost());
+	GuiToolstripButton *zoom_group = nullptr;
+	for (auto *control : video_popup->GetToolstripItems())
+		if (auto *item = dynamic_cast<GuiToolstripButton *>(control); item && item->GetToolstripSubMenu() == zoom_popup)
+			zoom_group = item;
+	Require(zoom_group, "Detached stale zoom acceptance has no actual nested popup");
+	smoke::OwnedKeyIo video_popup_io(*video_popup);
+	Click(video_popup_io, zoom_group->GetBoundsComposition());
+	zoom_popup->ForceCalculateSizeImmediately();
+	stale_zoom->SetEnabled(true);
+	smoke::OwnedKeyIo zoom_popup_io(*zoom_popup);
+	Click(zoom_popup_io, stale_zoom->GetBoundsComposition());
+	DrainClose(*zoom_popup);
+	DrainClose(*video_popup);
+	Require(Video().GetZoom() == detached_zoom, "Stale force-enabled zoom menu changed detached viewport zoom");
+	toggle_dpi("detached-dpi");
+	smoke::CaptureWindow(*detached, "video-menu-detached-after-dpi.bmp");
+	SendMessageW(windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle(), WM_CLOSE, 0, 0);
+	Require(!workspace->IsVideoDetached() && &Video().GetWindow() == window.get() && !Commands().GetMenuItem("video/detach")->GetSelected(),
+			"Owned detached titlebar close did not return existing video to the workspace");
+	Draw(3);
+	unchanged();
+	record_zoom("titlebar-redock");
+	EditorLeaf("video/detach");
+
 	EditorLeaf("video/detach");
 	Require(!workspace->IsVideoDetached() && &Video().GetWindow() == window.get() && !Commands().GetMenuItem("video/detach")->GetSelected() &&
 				workspace->IsVideoVisible() && workspace->IsAudioVisible(),
-			"Native XML View Dock did not return the video control and checkmark");
+			"Native XML Video Dock did not return the video control and checkmark");
 	smoke::CaptureWindow(*window, "media-menu-docked-workspace.bmp");
 	Draw(3);
 	unchanged();
 	record_state("video/dock");
-	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
-	WorkspaceLayout *view_owner = nullptr;
-	for (GuiControl *control = bar; control && !view_owner; control = control->GetParent())
-		view_owner = dynamic_cast<WorkspaceLayout *>(control);
-	Require(view_owner, "XML media menu inventory has no generated workspace view");
-	auto const view = view_owner->GetMenuView();
+
 	for (auto const& [command, item] : view.media_items)
 		Require(Commands().GetMenuItem(command) == item, "An XML media command is bound to the wrong generated leaf");
+	std::vector<vl::WString> video_order;
+	for (auto *control : Commands().GetMenuButton(false)->GetToolstripSubMenu()->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		video_order.push_back(item ? item->GetText() : L"|");
+	}
+	Require(video_order == std::vector<vl::WString>{L"Open Video...", L"Close Video", L"Recent", L"Use Dummy Video...", L"Show Video Details", L"|",
+													L"Open Timecodes File...", L"Save Timecodes File...", L"Close Timecodes File", L"Recent", L"|", L"Generate Scene Change Keyframes...",
+													L"Open Keyframes...", L"Save Keyframes...", L"Close Keyframes", L"Recent", L"|", L"Detach Video", L"Set Zoom", L"Scale video with monitor DPI",
+													L"Override AR", L"Show Overscan Mask", L"Reset Video Pan", L"|", L"Jump to...", L"Jump Video to Start", L"Jump Video to End"},
+			"Actual Video menu differs from wx ordering, grouping or operation inventory");
+	for (auto *control : Commands().GetViewMenuButton()->GetToolstripSubMenu()->GetToolstripItems())
+		Require(control != Commands().GetMenuItem("video/detach"), "View menu duplicates Video Detach");
+
 	std::ofstream layout("media-menu-layout.tsv");
 	layout << "menu\tcommand\ttext\talt\tenabled\tchecked\tx1\ty1\tx2\ty2\tmark_visible\tmark_x1\tmark_y1\tmark_x2\tmark_y2\n";
 	std::vector<GuiToolstripButton *> recorded;
@@ -1414,7 +1505,10 @@ void MediaSmoke::XmlMediaMenus() {
 		smoke::OwnedKeyIo popup_io(*popup);
 		for (auto *control : popup->GetToolstripItems()) {
 			auto *item = dynamic_cast<GuiToolstripButton *>(control);
-			Require(item, "XML media menu contains an unexpected non-command control");
+			if (!item) {
+				layout << path << "\tseparator\n";
+				continue;
+			}
 			auto bound = std::ranges::find_if(view.media_items, [item](auto const& entry) { return entry.second == item; });
 			auto bounds = item->GetBoundsComposition()->GetGlobalBounds();
 			layout << path << '\t' << (bound == view.media_items.end() ? "group" : bound->first) << '\t'
@@ -1437,9 +1531,13 @@ void MediaSmoke::XmlMediaMenus() {
 				Require(root->GetSubMenuOpening(), "Closing a native XML media group also closed its root");
 			}
 			else {
-				Require(bound != view.media_items.end() && std::ranges::find(recorded, item) == recorded.end(), "XML media inventory contains an unbound or duplicate leaf");
-				CheckMenuSelectionMark(bound->first, true);
-				recorded.push_back(item);
+				if (bound == view.media_items.end())
+					Require(!item->GetEnabled(), "Unimplemented wx Video operation is enabled");
+				else {
+					Require(std::ranges::find(recorded, item) == recorded.end(), "XML media inventory contains a duplicate leaf");
+					CheckMenuSelectionMark(bound->first, true);
+					recorded.push_back(item);
+				}
 			}
 		}
 	};
@@ -1463,16 +1561,32 @@ void MediaSmoke::PopupKeyboard() {
 	before = State();
 	VideoFocus();
 	auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+	auto trace_focus = [&](char const *stage) {
+		auto *actual = window->GetGraphicsHost()->GetFocusedComposition();
+		std::ofstream trace("video-menu-keyboard-hosts.tsv", std::ios::app);
+		trace << stage << '\t' << (actual == focused) << '\t' << (actual == Video().GetDisplayComposition()) << '\t' << Commands().KeyboardContext()
+			  << '\t' << Commands().GetMenuButton(false)->GetSubMenuOpening() << '\t' << Commands().GetMenuButton(false)->GetToolstripSubMenu()->GetOpening();
+		for (auto *item_control : Commands().GetMenuButton(false)->GetToolstripSubMenu()->GetToolstripItems())
+			if (auto *item = dynamic_cast<GuiToolstripButton *>(item_control); item && item->GetToolstripSubMenu())
+				trace << '\t' << FromGac(item->GetText()) << ':' << item->GetSubMenuOpening() << ':' << item->GetToolstripSubMenu()->GetOpening();
+		trace << '\n';
+	};
 	Trace("before first owner Alt+V");
 	Key(L"!KeyPress:Alt+V");
 	auto *video_root = Commands().GetMenuButton(false);
 	Require(video_root->GetSubMenuOpening() && video_root->GetToolstripSubMenu()->GetNativeWindow() != window->GetNativeWindow(), "Owner Alt+V did not open the native Video popup");
-	Trace("before owner N");
-	Key(L"!KeyPress:N");
+	Trace("before owner zoom access key");
+	Key(L"!KeyPress:Z");
+	Key(L"!KeyPress:5");
+	auto *zoom_popup = dynamic_cast<GuiToolstripMenu *>(Commands().GetMenuItem("video/zoom/50")->GetRelatedControlHost());
+	Require(zoom_popup, "Keyboard zoom selection has no actual nested popup");
+	DrainClose(*zoom_popup);
 	DrainClose(*video_root->GetToolstripSubMenu());
-	Trace("after owner N and native popup close");
-	WaitFrame(1);
-	Draw(1);
+	Require(!zoom_popup->GetOpening() && !video_root->GetSubMenuOpening(), "Nested keyboard zoom selection retained a closing child or root popup");
+	Trace("after owner zoom access key and native popup close");
+	Require(Video().GetZoom() == 0.5, "Nested Video access key did not select 50% zoom");
+	WaitFrame(0);
+	Draw(0);
 	Require(!video_root->GetSubMenuOpening() && window->GetGraphicsHost()->GetFocusedComposition() == focused, "Owner submenu access key did not close and restore original display focus");
 	AudioFocus();
 	focused = window->GetGraphicsHost()->GetFocusedComposition();
@@ -1488,13 +1602,26 @@ void MediaSmoke::PopupKeyboard() {
 	Require(!audio_root->GetSubMenuOpening() && window->GetGraphicsHost()->GetFocusedComposition() == focused, "Audio access key did not restore original waveform focus");
 	VideoFocus();
 	focused = window->GetGraphicsHost()->GetFocusedComposition();
+	trace_focus("before-outside-F6");
+	Key(L"!KeyPress:F6");
+	trace_focus("after-outside-F6");
+	WaitFrame(1);
+	trace_focus("after-WaitFrame1");
+	Draw(1);
+	trace_focus("after-Draw1");
+	Require(window->GetGraphicsHost()->GetFocusedComposition() == focused, "Native frame stepping changed display focus before the mouse-open menu");
+	trace_focus("before-mouse-menu");
 	OpenMenu(false);
+	trace_focus("after-mouse-menu");
 	auto calls = decode->Calls();
 	Key(L"!KeyPress:F6");
 	Key(L"!KeyPress:F1");
 	Require(video_root->GetSubMenuOpening() && Video().Snapshot().requested_frame == 1 && decode->Calls() == calls && previous->calls == 0, "Owner application/previous-manager shortcut leaked through mouse-open popup");
+	trace_focus("before-Escape");
 	Escape();
+	trace_focus("after-Escape");
 	DrainClose(*video_root->GetToolstripSubMenu());
+	trace_focus("after-Escape-DrainClose");
 	Require(!video_root->GetSubMenuOpening() && window->GetGraphicsHost()->GetFocusedComposition() == focused, "Owner Escape did not close the popup while retaining display focus");
 	Key(L"!KeyPress:F6");
 	WaitFrame(2);
@@ -1649,7 +1776,7 @@ void MediaSmoke::Run() {
 			DefaultDialogueKeys();
 			phase = "native menus/live state";
 			NativeMenus();
-			phase = "native custom zoom input";
+			phase = "custom Video zoom input";
 			CustomZoomInput();
 			phase = "XML media menu leaves";
 			XmlMediaMenus();

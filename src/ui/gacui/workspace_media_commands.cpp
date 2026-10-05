@@ -45,6 +45,7 @@ class WorkspaceMediaCommands::Impl final {
 	GuiToolstripButton *view_menu;
 	struct Command {
 		GuiToolstripButton *item;
+		vl::WString caption;
 		std::function<void()> execute;
 		std::function<bool()> enabled;
 		std::function<bool()> checked;
@@ -100,15 +101,18 @@ class WorkspaceMediaCommands::Impl final {
 	void RefreshMenus() {
 		bool const blocked = editor.CommandsBlocked();
 		for (auto const& [name, command] : commands) {
-			command.item->SetEnabled(!blocked && command.enabled());
-			command.item->SetSelected(command.checked && command.checked());
+			if (command.item) {
+				command.item->SetEnabled(!blocked && command.enabled());
+				command.item->SetSelected(command.checked && command.checked());
+			}
 		}
 	}
 
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
-				  std::function<bool()> enabled, bool repeat = false, std::function<bool()> checked = {}) {
-		commands.emplace(name, Command{.item = item, .execute = std::move(execute), .enabled = std::move(enabled), .checked = std::move(checked), .repeat = repeat});
-		Listen(item->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
+				  std::function<bool()> enabled, bool repeat = false, std::function<bool()> checked = {}, vl::WString const& caption = {}) {
+		commands.emplace(name, Command{.item = item, .caption = item ? item->GetText() : caption, .execute = std::move(execute), .enabled = std::move(enabled), .checked = std::move(checked), .repeat = repeat});
+		if (item)
+			Listen(item->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
 	}
 
 	public:
@@ -116,7 +120,7 @@ class WorkspaceMediaCommands::Impl final {
 		 AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 		 std::function<void(std::exception_ptr)> report_error,
 		 std::function<void(bool, bool)> set_display, std::function<std::pair<bool, bool>()> display_state,
-		 std::function<void()> toggle_detached, std::function<bool()> is_detached)
+		 std::function<void()> toggle_detached, std::function<bool()> const& is_detached)
 		: window(window), editor(editor), audio(audio), video(video), playback(playback), report_error(std::move(report_error)),
 		  set_display(std::move(set_display)), display_state(std::move(display_state)), bar(menu_view.bar) {
 		for (auto const& [name, menu] : menu_view.top_level)
@@ -151,7 +155,7 @@ class WorkspaceMediaCommands::Impl final {
 		}
 
 		bool const can_detach = static_cast<bool>(toggle_detached);
-		BindItem(menu_view.media_items.at("video/detach"), "video/detach", std::move(toggle_detached), [can_detach] { return can_detach; }, false, std::move(is_detached));
+		BindItem(menu_view.media_items.at("video/detach"), "video/detach", std::move(toggle_detached), [this, can_detach] { return can_detach && this->video.Snapshot().loaded; }, false, is_detached);
 
 		BindItem(menu_view.media_items.at("audio/open"), "audio/open", [this] { this->audio.Open(); }, [] { return true; });
 		BindItem(menu_view.media_items.at("audio/close"), "audio/close", [this] { this->audio.Close(); }, [this] { auto const& state = this->audio.Snapshot(); return state.loaded || state.opening; });
@@ -201,18 +205,23 @@ class WorkspaceMediaCommands::Impl final {
 
 		BindItem(menu_view.media_items.at("video/open"), "video/open", [this] { this->video.Open(); }, [] { return true; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
-		BindItem(menu_view.media_items.at("gacui/video/cancel-open"), "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; });
-		BindItem(menu_view.media_items.at("video/play"), "video/play", [this] {
+		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, L"Cancel Open");
+		BindItem(nullptr, "video/play", [this] {
 			if (PlayingVideo()) this->playback.Stop();
-			else { this->set_display(true, this->display_state().second); this->playback.Play(); } }, [this] { return PlayingVideo() || (VideoReady() && !this->audio.Snapshot().opening); });
-		BindItem(menu_view.media_items.at("video/play/line"), "video/play/line", [this] {
-			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); });
-		BindItem(menu_view.media_items.at("video/stop"), "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); });
-		BindItem(menu_view.media_items.at("video/frame/prev"), "video/frame/prev", [this] { this->video.Seek(this->video.Snapshot().requested_frame - 1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true);
-		BindItem(menu_view.media_items.at("video/frame/next"), "video/frame/next", [this] { this->video.Seek(this->video.Snapshot().requested_frame + 1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true);
+			else { this->set_display(true, this->display_state().second); this->playback.Play(); } }, [this] { return PlayingVideo() || (VideoReady() && !this->audio.Snapshot().opening); }, false, {}, L"Play or Stop");
+		BindItem(nullptr, "video/play/line", [this] {
+			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, L"Play Applied Line");
+		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, L"Stop");
+		BindItem(nullptr, "video/frame/prev", [this] { this->video.Seek(this->video.Snapshot().requested_frame - 1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, L"Previous Frame");
+		BindItem(nullptr, "video/frame/next", [this] { this->video.Seek(this->video.Snapshot().requested_frame + 1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, L"Next Frame");
+		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {
+			BindItem(menu_view.media_items.at(name), name, [this, zoom] { this->playback.Stop(); this->video.SetZoom(zoom); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, [this, zoom] { return this->video.GetZoom() == zoom; });
+		}
+		BindItem(menu_view.media_items.at("video/opt/scale_with_dpi"), "video/opt/scale_with_dpi", [] { OPT_SET("Video/Scale with DPI")->SetBool(!OPT_GET("Video/Scale with DPI")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Scale with DPI")->GetBool(); });
+
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
-		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum"})
+		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Scale with DPI"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
 		RefreshMenus();
 	}
@@ -253,7 +262,7 @@ class WorkspaceMediaCommands::Impl final {
 		if (editor.CommandsBlocked() || (repeat && !command.repeat) || !command.enabled())
 			return true;
 		if (!editor.QueryCommand(name).exists)
-			editor.SetLastCommand(command.item->GetText());
+			editor.SetLastCommand(command.caption);
 		auto action = command.execute;
 		auto on_error = report_error;
 		try {
@@ -288,8 +297,8 @@ WorkspaceMediaCommands::WorkspaceMediaCommands(GuiWindow& window, WorkspaceMenuV
 											   std::function<void(std::exception_ptr)> report_error,
 											   std::function<void(bool, bool)> set_display,
 											   std::function<std::pair<bool, bool>()> display_state,
-											   std::function<void()> toggle_detached, std::function<bool()> is_detached)
-	: impl(std::make_unique<Impl>(window, menu_view, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), std::move(is_detached))) {}
+											   std::function<void()> toggle_detached, std::function<bool()> const& is_detached)
+	: impl(std::make_unique<Impl>(window, menu_view, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), is_detached)) {}
 WorkspaceMediaCommands::~WorkspaceMediaCommands() = default;
 void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
@@ -297,5 +306,4 @@ std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->Keybo
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuButton(bool audio) const { return impl->GetMenuButton(audio); }
 GuiToolstripButton *WorkspaceMediaCommands::GetViewMenuButton() const { return impl->GetViewMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuItem(std::string const& name) const { return impl->GetMenuItem(name); }
-
 }

@@ -401,7 +401,20 @@ class WorkflowSmoke {
 		for (auto const& [action, name] : std::array<std::pair<aegisub::gacui::AudioAction, char const *>, 3>{{{aegisub::gacui::AudioAction::Open, "audio/open"}, {aegisub::gacui::AudioAction::Close, "audio/close"}, {aegisub::gacui::AudioAction::CancelOpen, "gacui/audio/cancel-open"}}})
 			if (button == Audio().GetButton(action))
 				command = name;
-		for (auto const& [action, name] : std::array<std::pair<VideoAction, char const *>, 5>{{{VideoAction::Open, "video/open"}, {VideoAction::Close, "video/close"}, {VideoAction::CancelOpen, "gacui/video/cancel-open"}, {VideoAction::Previous, "video/frame/prev"}, {VideoAction::Next, "video/frame/next"}}})
+		if (button == Video().GetButton(VideoAction::CancelOpen)) {
+			Require(workspace->MediaCommands().Execute("gacui/video/cancel-open"), "Video cancellation command is not registered");
+			return true;
+		}
+		if (button == Video().GetButton(VideoAction::Previous) || button == Video().GetButton(VideoAction::Next)) {
+			aegisub::gacui::smoke::OwnedKeyIo video_io(Video().GetWindow());
+			auto const bounds = Video().GetDisplayComposition()->GetGlobalBounds();
+			Require(Video().Snapshot().loaded && bounds.Width() > 0 && bounds.Height() > 0, "Native video stepping requires a loaded visible display");
+			video_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+			Require(workspace->MediaCommands().KeyboardContext() == "Video", "Native video stepping did not acquire Video context");
+			video_io.Run(button == Video().GetButton(VideoAction::Next) ? L"!KeyPress:Right" : L"!KeyPress:Left");
+			return true;
+		}
+		for (auto const& [action, name] : std::array<std::pair<VideoAction, char const *>, 2>{{{VideoAction::Open, "video/open"}, {VideoAction::Close, "video/close"}}})
 			if (button == Video().GetButton(action)) {
 				command = name;
 				audio_menu = false;

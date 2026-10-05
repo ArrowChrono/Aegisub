@@ -40,7 +40,7 @@ class WorkspaceMediaCommands final {
 						   std::function<void(std::exception_ptr)> report_error,
 						   std::function<void(bool, bool)> set_display,
 						   std::function<std::pair<bool, bool>()> display_state,
-						   std::function<void()> toggle_detached = {}, std::function<bool()> is_detached = {});
+						   std::function<void()> toggle_detached = {}, std::function<bool()> const& is_detached = {});
 	~WorkspaceMediaCommands();
 	WorkspaceMediaCommands(WorkspaceMediaCommands const&) = delete;
 	WorkspaceMediaCommands& operator=(WorkspaceMediaCommands const&) = delete;

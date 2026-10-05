@@ -116,14 +116,89 @@
                   </MenuBarButton>
                   <MenuBarButton ref.Name="videoMenu" Text="Video" Alt="V">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="mediaVideoOpen" Text="Open video..." Alt="O" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoClose" Text="Close video" Alt="C" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiVideoCancelOpen" Text="Cancel video open" Alt="X" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoPlay" Text="Play or stop video" Alt="P" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoPlayLine" Text="Play applied line" Alt="L" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoStop" Text="Stop video" Alt="S" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoFramePrev" Text="Previous frame" Alt="R" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoFrameNext" Text="Next frame" Alt="N" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoOpen" Text="Open Video..." Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoClose" Text="Close Video" Alt="C" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoRecent" Text="Recent" Alt="R">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaVideoRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoDummy" Text="Use Dummy Video..." Alt="U" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoDetails" Text="Show Video Details" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="mediaTimecodeOpen" Text="Open Timecodes File..." Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaTimecodeSave" Text="Save Timecodes File..." Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaTimecodeClose" Text="Close Timecodes File" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaTimecodeRecent" Text="Recent" Alt="R">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaTimecodeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="mediaVideoKeyframesGenerate" Text="Generate Scene Change Keyframes..." Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeOpen" Text="Open Keyframes..." Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeSave" Text="Save Keyframes..." Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeClose" Text="Close Keyframes" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeRecent" Text="Recent" Alt="R">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaKeyframeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="mediaVideoDetach" Text="Detach Video" Alt="D" AutoSelection="false" Enabled="false">
+                        <Bounds ref.Name="mediaVideoDetachMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoDetach.Selected">
+                          <SolidLabel Text="✓" Font-bind="mediaVideoDetach.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaVideoDetach.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoZoomMenu" Text="Set Zoom" Alt="Z">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaVideoZoom50" Text="50%" Alt="5" AutoSelection="false" Enabled="false">
+                            <Bounds ref.Name="mediaVideoZoom50Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom50.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoZoom50.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoZoom50.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoZoom100" Text="100%" Alt="1" AutoSelection="false" Enabled="false">
+                            <Bounds ref.Name="mediaVideoZoom100Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom100.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoZoom100.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoZoom100.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoZoom200" Text="200%" Alt="2" AutoSelection="false" Enabled="false">
+                            <Bounds ref.Name="mediaVideoZoom200Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom200.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoZoom200.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoZoom200.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoScaleWithDpi" Text="Scale video with monitor DPI" Alt="" AutoSelection="false" Enabled="false">
+                        <Bounds ref.Name="mediaVideoScaleWithDpiMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoScaleWithDpi.Selected">
+                          <SolidLabel Text="✓" Font-bind="mediaVideoScaleWithDpi.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaVideoScaleWithDpi.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoAspectMenu" Text="Override AR" Alt="A">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaVideoAspectDefault" Text="Default" Alt="D" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoAspectFull" Text="Fullscreen (4:3)" Alt="F" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoAspectWide" Text="Widescreen (16:9)" Alt="W" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoAspectCinematic" Text="Cinematic (2.35)" Alt="C" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoAspectCustom" Text="Custom..." Alt="U" AutoSelection="false" Enabled="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoOverscan" Text="Show Overscan Mask" Alt="O" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoPanReset" Text="Reset Video Pan" Alt="P" AutoSelection="false" Enabled="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="mediaVideoJump" Text="Jump to..." Alt="J" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoJumpStart" Text="Jump Video to Start" Alt="S" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoJumpEnd" Text="Jump Video to End" Alt="E" AutoSelection="false" Enabled="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
                   <MenuBarButton ref.Name="audioMenu" Text="Audio" Alt="A">
@@ -265,13 +340,6 @@
                         <Bounds ref.Name="mediaAppDisplayFullMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayFull.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAppDisplayFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
-                          </SolidLabel>
-                        </Bounds>
-                      </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoDetach" Text="Detach video" Alt="D" AutoSelection="false" Enabled="false">
-                        <Bounds ref.Name="mediaVideoDetachMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoDetach.Selected">
-                          <SolidLabel Text="✓" Font-bind="mediaVideoDetach.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaVideoDetach.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>

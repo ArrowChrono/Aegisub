@@ -883,22 +883,22 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 		io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 	};
 	smoke::OwnedKeyIo main_io(*window);
-	auto *view = workspace->MediaCommands().GetViewMenuButton();
-	native_click(main_io, view);
-	Require(view->GetSubMenuOpening(), "Native View menu did not open for detach");
-	auto *popup = view->GetToolstripSubMenu();
+	auto *video_menu = workspace->MediaCommands().GetMenuButton(false);
+	native_click(main_io, video_menu);
+	Require(video_menu->GetSubMenuOpening(), "Native Video menu did not open for detach");
+	auto *popup = video_menu->GetToolstripSubMenu();
 	popup->ForceCalculateSizeImmediately();
 	smoke::OwnedKeyIo popup_io(*popup);
 	auto *detach = workspace->MediaCommands().GetMenuItem("video/detach");
 	Require(detach && !detach->GetSelected(), "Docked video command was missing or already checked");
 	native_click(popup_io, detach);
 	auto close_popup = [&] {
-		view->SetSubMenuOpening(false);
+		video_menu->SetSubMenuOpening(false);
 		auto handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
 		MSG message{};
 		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
 			DispatchMessageW(&message);
-		Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Detached View popup close exceeded its finite bound");
+		Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Detached Video popup close exceeded its finite bound");
 	};
 	close_popup();
 	auto *secondary = workspace->GetDetachedVideoWindow();
@@ -921,8 +921,8 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 	Require(!secondary->GetEnabled(), "Detached toolbar remained enabled behind an owner modal operation");
 	window->SetEnabled(true);
 	Require(secondary->GetEnabled(), "Detached toolbar did not recover after its owner was enabled");
-	native_click(main_io, view);
-	Require(view->GetSubMenuOpening() && detach->GetSelected(), "Detached video View command was not checked");
+	native_click(main_io, video_menu);
+	Require(video_menu->GetSubMenuOpening() && detach->GetSelected(), "Detached Video menu command was not checked");
 	close_popup();
 	secondary->SetClientSize(Size(940, 680));
 	secondary->ForceCalculateSizeImmediately();

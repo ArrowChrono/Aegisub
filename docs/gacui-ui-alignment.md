@@ -2289,3 +2289,94 @@ GUI suites, recorded in build-gacui/custom-zoom-prerequisite-suite-results.json
 and custom-zoom-prerequisite-*-e2e.log; regression build log is
 build-gacui/custom-zoom-prerequisite-regression-build.log. No old executable or
 menu-stage artifact substitutes for this prerequisite verification.
+
+## wx Video menu and host-specific eligibility (2026-10-05)
+
+This increment restores the XML Video hierarchy from default_menu.json main/video:
+27 immediate entries including four separators, with recent-video/timecode/keyframe,
+zoom and aspect-ratio submenus. Detach belongs to Video, not View. Transport and
+Cancel Open are registered commands without visible Video menu leaves; their
+existing toolbar/keyboard execution and runtime guards remain. Unsupported wx
+operations remain explicitly disabled, and each unimplemented recent submenu has
+a disabled Empty placeholder. These placeholders do not claim implemented MRU,
+timecode/keyframe editing, dummy video, details, AR, overscan, pan or jump dialogs.
+
+Docked and detached eligibility follows the wx command validators: Detach needs
+a loaded source, including a retained loaded source during replacement; preset
+50/100/200 zoom requires a ready attached video and stops playback first. The DPI
+toggle has no wx loaded/attached validator and remains available in both modes.
+The XML owns captions, order, grouping and selected glyphs; C++ supplies state
+and routes commands to the existing video surface/option subscription.
+
+A single validated zoom setter synchronizes the surface, editable combo and radio
+marks. Arbitrary custom percentages have no selected preset. The prior input
+path introduced in b33181baf7 truncated arbitrary percentages to a preset index
+and retained the old index above 300 percent. Detach's missing loaded predicate
+and View placement originated in 6395d7cdf and survived the XML conversion in
+070e221cad. The registration now separates visible menu leaves from commands
+rather than retaining hidden dummy controls to satisfy the dispatcher.
+
+This menu increment does not change the existing video size policy. Detached
+video still uses its fixed initial host size and fixed zoom viewport, not wx's
+freeSize fit-on-manual-resize behavior. Source/zoom-derived docked allocation,
+detached fit and resize-derived zoom, title/location persistence and source-close
+host lifetime remain a subsequent independent sizing increment. No shared Exact
+arithmetic or font/color component evaluation is included.
+
+### Fresh menu verification and separate host review
+
+RelWithDebInfo/x64 AegisubGac and thirteen GUI smoke targets were rebuilt from
+the restored menu source. XML compilation and actual changed-source compilation
+are recorded in `build-gacui/video-menu-final-build.log`; final media-commands
+rebuild is `build-gacui/video-menu-final-media-commands-build.log`. All thirteen
+GUI suites passed afresh on private desktops under unchanged90-second bounds:
+`build-gacui/video-menu-final-suite-results.json` and
+`build-gacui/video-menu-final-*-e2e.log`. These include real decoder/media-workflow
+and media-seek regressions, not only the controlled-source menu scene.
+
+Final menu scene artifact:
+`build-gacui/artifacts/gacui-media-commands-3429a9fa636345e1863246f774a2a320`.
+The main agent reviewed the actual Video root, nested presets, View, detached
+window and redocked workspace compositions. All27 root entries are present in
+wx order without transport/cancel extras; disabled operations are visibly gray,
+zoom radio selection has its own icon slot, and View no longer duplicates Detach.
+This proves hierarchy and state under the current theme, not whole-menu pixel
+identity with the wx theme. Unsupported recent/AR child leaves remain disabled.
+
+At native120DPI, the controlled64x32 source yields32x16/64x32/128x64 viewports for
+50/100/200 percent. DPI-enabled100 percent yields80x40 in BOTH docked and detached
+hosts. Native zoom menu, both-host DPI, stale force-enabled detached/unloaded
+clicks, source generation/frame/document/history preservation and titlebar-close
+redocking are checked. `video-menu-zoom-state.tsv` records observed dimensions
+and source identity; `media-menu-layout.tsv` records actual native menu hosts and
+selected-mark geometry. Fixed zoom in a large detached client is still the old
+policy; the tiny centered fixture is not wx freeSize sizing acceptance.
+
+Native owner Alt+V/Z/5, popup-only key rejection, Escape and display-focus recovery
+also pass. The fixture now drains the actual nested child's posted close before
+the root, and awaits the initial upload before its pixel assertion. Without that
+owned finite message drain, a closing child from the earlier operation consumed
+the later Escape. The original shortcut-leak, frame1/frame2 pixel and focus
+assertions remain; `video-menu-keyboard-hosts.tsv` confirms both hosts closed
+and unchanged display focus. Video cancellation probes explicitly dispatch the
+registered non-menu command and preserve provider/source/PCM assertions; they
+are no longer represented as clicks on a removed native menu leaf.
+
+A restore initially preserved old source timestamps, so the incremental build
+reused pre-menu executables and generated headers. Those apparent passes are
+explicitly invalid menu acceptance (`video-menu-restored-stale-*` logs and
+media-commands artifact1a61083b16e549baaa2c6fa6e2760c7b). Source timestamps were
+refreshed, XML and affected sources genuinely recompiled, and final acceptance
+requires the new menu/viewport TSV and fresh compositions. The failed popup
+fixture diagnostics remain available and do not substitute for the final run.
+
+The full C++ target was rebuilt and run afresh under180seconds:2825 cases,
+2789 passed,36 conditional skips,zero failures/errors; artifacts are
+`build-dir/video-menu-final-desktop.json` and
+`build-dir/tests-runtime/video-menu-final-results.xml`. Seven changed CPP files
+received valid clang-tidy with current generated-resource includes in the
+separate build-tidy database (`build-tidy/video-menu/*-final.log`), with no new
+local modernize/performance warnings. Modified lines were formatted; XML and
+diff checks passed. No unit tests, global input or native clipboard-content
+operation was added. Docked/source-derived sizing and detached manual-resize
+fit remain the next distinct increment.
