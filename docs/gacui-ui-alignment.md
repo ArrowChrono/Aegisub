@@ -1844,3 +1844,82 @@ new unit tests, global keyboard/mouse/clipboard input or desktop switch were use
 This accepts new-path Save and cancellation/default-extension behavior, not
 native overwrite confirmation, multiple-open, directory-picker or every dialog
 layout. Overwrite confirmation is the next reachable Save As verification scope.
+
+## Native Save As overwrite workflow and predefined-component policy
+
+Prefer the framework's predefined components or their native DialogService
+capabilities when they satisfy the wx contract. GuiMessageDialog,
+GuiOpenFileDialog and GuiSaveFileDialog delegate to native services rather than
+providing separate themed XML dialogs. The current file adapter already uses
+that same service. Its overwrite flag reaches the Windows overwrite prompt,
+matching wxFD_OVERWRITE_PROMPT; no custom confirmation UI is needed here.
+Font and color components remain candidates for evaluation against actual
+consumers, including preview, ASS color input and alpha requirements. This
+increment does not conclude that either can replace every existing picker.
+Other components follow the same contract-first evaluation rule.
+
+The runtime E2E now exercises the real EditorWindow::Save(true), real file
+service and real ASS writer. Its source has two rows, one edited with Unicode
+and an ASS line break; its existing destination starts with sentinel bytes.
+Rejecting overwrite must resume the still-modal Save chooser. Cancelling then
+preserves source and target bytes, document path, dirty state, revision,
+selection and undo/redo history. Confirming overwrite publishes the new path
+and clean history checkpoint. Reloading the written ASS proves the changed
+first row and unchanged second row; undo/redo crosses the saved checkpoint
+without changing the original source file. Both commands restore the owner,
+focus and CWD. The editor request has no option_name, so it must not mutate
+Path/Last/Subtitles; the adjacent service scene independently covers
+accepted-only option updates.
+
+The actual native confirmation exposes ID0 button HWNDs, not standard IDYES
+and IDNO controls. Read-only observation established UIA CommandButton_6 and
+CommandButton_7. The final automation requires unique enabled-visible semantic
+buttons and the actual destination basename in the prompt body, together with
+process, direct ownership, private desktop and observed native ancestry checks.
+Modal actions are posted to verified controls. UIA requests have 500ms bounds,
+a 128-node tree bound and the existing ten-second total helper deadline.
+PrintWindow captures reject all-black content; no input-desktop or stale-image
+fallback is used. Earlier incomplete observation runs are diagnostic only,
+not accepted behavior results.
+
+Fresh RelWithDebInfo/x64 gacui-runtime-smoke build and private-desktop runtime
+E2E passed. The supervisor retains its 90-second total timeout and reports no
+global input. Accepted artifacts:
+`build-gacui/artifacts/gacui-runtime-aa5a851c8e9740d89529c3094796936a`.
+The main agent reviewed all seven overwrite captures: the two actual chooser
+images, both confirmation prompts, the resumed chooser and both editor states.
+The native prompt identifies overwrite-existing.ass and offers Yes/No, with No
+initially focused. The resumed chooser retains that filename and ASS type.
+The editor images show the dirty original source after Cancel and the clean
+new destination after confirmation, with the Unicode edit and text selection
+preserved. Native ownership/folder/UIA observations and model/file outcomes are
+in native-editor-save-overwrite-*-automation.tsv and
+native-editor-save-overwrite-checks.tsv. Build/E2E logs:
+`build-gacui/native-save-overwrite-ready-build.log` and
+`build-gacui/native-save-overwrite-ready-e2e.log`.
+
+This is test-only coverage of existing product behavior, not a product bug
+repair or a new dialog implementation. No new unit tests, wx/shared arithmetic
+changes or general layout acceptance are included. Full C++ results recorded
+in the independent time-input verification are not presented as a new run.
+Next scopes remain time-field clipboard/modified keys, then multiple-open and
+directory picking, followed by further layout alignment.
+
+A subsequent run after the PID signedness correction exposed a capture-readiness
+race: UIA content was ready while PrintWindow still returned black pixels for
+the second native prompt. Failed artifacts are retained at
+`build-gacui/artifacts/gacui-runtime-5875156121ef4eaab76f03ca92bc33bd`.
+The harness now waits only for actual non-black prompt pixels within the same
+ten-second helper deadline; all other capture errors still fail immediately.
+No whole-scene retry, timeout extension, assertion relaxation or fallback image
+is used. This is a readiness correction to the newly introduced test, not a
+product change or an accepted black capture.
+
+The final ready-capture revision was rebuilt and passed the fresh runtime suite
+in about4.4seconds. Its confirm trace records an actual pending-all-black capture
+followed by a rendered capture and the semantic Yes action, so the readiness
+path itself was exercised. All seven final captures above were reviewed again.
+Fresh clang-tidy exited0 with no modernize/performance warning in the changed
+runtime CPP: `build-tidy/time-input-independent/native-save-overwrite-ready.log`.
+Existing dependency and readability warnings remain non-blocking; supervisor
+syntax and diff checks passed.

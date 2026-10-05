@@ -151,6 +151,7 @@ try {
         'PASS UiTimerStopRestartAndDestructionRejectExpiredCallbacks',
         'PASS DeactivatedUiRejectsQueuedCallbacks',
         'PASS NativeSaveDialogAcceptCancelAndDefaultExtensionPreserveState',
+        'PASS NativeEditorSaveAsOverwriteRejectCancelAndConfirmPreserveDocument',
         'PASS InactiveDialogServicesDoNotUseDestroyedOwnerOrMutateState',
         'PASS RuntimeShutdownPersistsAndResets',
         'PASS ShutdownOrderDrainsThenClosesQueue',

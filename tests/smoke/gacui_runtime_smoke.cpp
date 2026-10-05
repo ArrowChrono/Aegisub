@@ -1,7 +1,10 @@
 #include "app_runtime.h"
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "options.h"
 #include "ui/gacui/runtime_host.h"
+#include "ui/gacui/editor_window.h"
+#include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/ui_services.h"
 #include "ui_dispatch.h"
 #include "ui_timer.h"
@@ -14,12 +17,17 @@
 
 #include <commdlg.h>
 #include <dlgs.h>
+#include <UIAutomation.h>
+#include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -217,7 +225,7 @@ void RecordNativeDialogWindows(std::ofstream& output, HWND owner) {
 	output << std::flush;
 }
 
-void CaptureNativeFileDialog(HWND dialog, std::filesystem::path const& path) {
+bool TryCaptureNativeFileDialog(HWND dialog, std::filesystem::path const& path) {
 	aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
 	DWORD process = 0;
 	GetWindowThreadProcessId(dialog, &process);
@@ -247,6 +255,9 @@ void CaptureNativeFileDialog(HWND dialog, std::filesystem::path const& path) {
 	Require(PrintWindow(dialog, target, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0,
 			"PrintWindow could not capture the owned native file dialog client");
 	GdiFlush();
+	auto const *colors = static_cast<std::uint32_t const *>(pixels);
+	if (!std::any_of(colors, colors + static_cast<std::size_t>(width) * height, [](auto color) { return (color & 0x00ffffff) != 0; }))
+		return false;
 	auto size = static_cast<DWORD>(width * height * 4);
 	BITMAPFILEHEADER header{.bfType = 0x4d42, .bfSize = static_cast<DWORD>(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)) + size, .bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
 	std::ofstream output(path, std::ios::binary);
@@ -254,6 +265,157 @@ void CaptureNativeFileDialog(HWND dialog, std::filesystem::path const& path) {
 	output.write(reinterpret_cast<char const *>(&info.bmiHeader), sizeof(info.bmiHeader));
 	output.write(static_cast<char const *>(pixels), size);
 	Require(static_cast<bool>(output), "Could not write the native file dialog capture");
+	return true;
+}
+
+void CaptureNativeFileDialog(HWND dialog, std::filesystem::path const& path) {
+	Require(TryCaptureNativeFileDialog(dialog, path), "PrintWindow returned a black native dialog capture before its content was ready");
+}
+
+std::string EscapeDiagnosticText(std::wstring const& value) {
+	auto converted = vl::wtou8(vl::WString(value.c_str()));
+	std::string result;
+	for (auto character : std::string_view(reinterpret_cast<char const *>(converted.Buffer()), static_cast<std::size_t>(converted.Length()))) {
+		switch (character) {
+			case '\\': result += "\\\\"; break;
+			case '\t': result += "\\t"; break;
+			case '\r': result += "\\r"; break;
+			case '\n': result += "\\n"; break;
+			default: result += character; break;
+		}
+	}
+	return result;
+}
+
+struct NativeOverwriteButtons {
+	HWND yes = nullptr;
+	HWND no = nullptr;
+};
+
+HWND FindOwnedOverwritePrompt(HWND save_dialog) {
+	struct Search {
+		HWND dialog;
+		HWND prompt = nullptr;
+	} search{.dialog = save_dialog};
+	EnumDesktopWindows(GetThreadDesktop(GetCurrentThreadId()), [](HWND candidate, LPARAM data) -> BOOL {
+		auto& search = *reinterpret_cast<Search *>(data);
+		DWORD process = 0;
+		GetWindowThreadProcessId(candidate, &process);
+		std::array<wchar_t, 32> name{};
+		GetClassNameW(candidate, name.data(), static_cast<int>(name.size()));
+		if (process == GetCurrentProcessId() && GetWindow(candidate, GW_OWNER) == search.dialog &&
+			std::wstring_view(name.data()) == L"#32770" && IsWindowVisible(candidate)) {
+			search.prompt = candidate;
+			return FALSE;
+		}
+		return TRUE; }, reinterpret_cast<LPARAM>(&search));
+	return search.prompt;
+}
+
+std::string ReadNativeFixtureBytes(std::filesystem::path const& path) {
+	std::ifstream input(path, std::ios::binary);
+	Require(static_cast<bool>(input), "Could not read the native overwrite fixture");
+	return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+void VerifyNativeOverwriteButton(HWND button, HWND prompt, HWND owner, std::ofstream& diagnostics) {
+	DWORD process = 0;
+	GetWindowThreadProcessId(button, &process);
+	std::array<wchar_t, 64> name{};
+	GetClassNameW(button, name.data(), static_cast<int>(name.size()));
+	Require(process == GetCurrentProcessId() && GetAncestor(button, GA_ROOT) == prompt && GetDlgCtrlID(button) == 0 &&
+				std::wstring_view(name.data()) == L"Button" && IsWindowEnabled(button) && IsWindowVisible(button) && CheckNativeDialogDesktop(button, owner, diagnostics),
+			"The semantic native overwrite button is not an enabled owned private control");
+	auto sink = GetParent(button);
+	GetClassNameW(sink, name.data(), static_cast<int>(name.size()));
+	Require(std::wstring_view(name.data()) == L"CtrlNotifySink", "The native overwrite button lost its observed sink ancestry");
+	auto direct_ui = GetParent(sink);
+	GetClassNameW(direct_ui, name.data(), static_cast<int>(name.size()));
+	Require(std::wstring_view(name.data()) == L"DirectUIHWND" && GetParent(direct_ui) == prompt, "The native overwrite button lost its observed prompt ancestry");
+}
+
+NativeOverwriteButtons ObserveNativePromptAutomation(HWND prompt, HWND save_dialog, HWND owner, std::wstring_view filename,
+													 std::ofstream& diagnostics, std::chrono::steady_clock::time_point deadline) {
+	using Microsoft::WRL::ComPtr;
+	Require(CheckNativeDialogDesktop(prompt, owner, diagnostics), "Refusing UI Automation outside the owned private prompt");
+	DWORD prompt_process = 0;
+	GetWindowThreadProcessId(prompt, &prompt_process);
+	Require(prompt_process == GetCurrentProcessId() && GetWindow(prompt, GW_OWNER) == save_dialog,
+			"Refusing UI Automation outside the directly owned Save confirmation");
+	auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+	Require(SUCCEEDED(initialized), "Could not initialize COM for bounded native prompt observation");
+	auto uninitialize = agi::make_scope_exit([] { CoUninitialize(); });
+	ComPtr<IUIAutomation2> automation;
+	Require(SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation2), reinterpret_cast<void **>(automation.GetAddressOf()))),
+			"UI Automation 2 is unavailable for native prompt observation");
+	Require(SUCCEEDED(automation->put_ConnectionTimeout(500)) && SUCCEEDED(automation->put_TransactionTimeout(500)),
+			"Could not bound native prompt UI Automation requests");
+	ComPtr<IUIAutomationCacheRequest> cache;
+	Require(SUCCEEDED(automation->CreateCacheRequest(&cache)) && SUCCEEDED(cache->put_TreeScope(TreeScope_Subtree)), "Could not create the native prompt metadata cache");
+	for (auto property : {UIA_NamePropertyId, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_ProcessIdPropertyId,
+						  UIA_NativeWindowHandlePropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId})
+		Require(SUCCEEDED(cache->AddProperty(property)), "Could not request native prompt metadata");
+	while (std::chrono::steady_clock::now() < deadline) {
+		ComPtr<IUIAutomationElement> root;
+		Require(SUCCEEDED(automation->ElementFromHandleBuildCache(prompt, cache.Get(), &root)), "Could not read the owned native prompt UI Automation tree");
+		std::vector<ComPtr<IUIAutomationElement>> pending{root};
+		int visited = 0;
+		NativeOverwriteButtons buttons;
+		bool body_ready = false;
+		while (!pending.empty()) {
+			Require(++visited <= 128 && std::chrono::steady_clock::now() < deadline, "Native prompt metadata exceeded its bounded tree or total deadline");
+			auto element = std::move(pending.back());
+			pending.pop_back();
+			int process = 0;
+			CONTROLTYPEID type = 0;
+			UIA_HWND window = nullptr;
+			BOOL enabled = FALSE;
+			BOOL offscreen = TRUE;
+			Require(SUCCEEDED(element->get_CachedProcessId(&process)) && std::cmp_equal(process, GetCurrentProcessId()), "Native prompt metadata belongs to a different process");
+			Require(SUCCEEDED(element->get_CachedControlType(&type)) && SUCCEEDED(element->get_CachedNativeWindowHandle(&window)) &&
+						SUCCEEDED(element->get_CachedIsEnabled(&enabled)) && SUCCEEDED(element->get_CachedIsOffscreen(&offscreen)),
+					"Could not read cached native prompt state");
+			auto read = [&](auto getter) {
+				BSTR value = nullptr;
+				Require(SUCCEEDED((element.Get()->*getter)(&value)), "Could not read cached native prompt text");
+				auto release = agi::make_scope_exit([&] { SysFreeString(value); });
+				return std::wstring(value ? value : L"");
+			};
+			auto const name = read(&IUIAutomationElement::get_CachedName);
+			auto const id = read(&IUIAutomationElement::get_CachedAutomationId);
+			auto const class_name = read(&IUIAutomationElement::get_CachedClassName);
+			diagnostics << "overwrite-uia\ttype\t" << type << "\thwnd\t" << window << "\tautomation-id\t" << EscapeDiagnosticText(id)
+						<< "\tclass\t" << EscapeDiagnosticText(class_name) << "\tenabled\t" << enabled << "\toffscreen\t" << offscreen << "\tname\t" << EscapeDiagnosticText(name) << '\n'
+						<< std::flush;
+			if (type == UIA_ButtonControlTypeId && class_name == L"CCPushButton" && enabled && !offscreen &&
+				(id == L"CommandButton_6" || id == L"CommandButton_7")) {
+				auto& selected = id == L"CommandButton_6" ? buttons.yes : buttons.no;
+				Require(!selected && window, "The native overwrite prompt has ambiguous semantic button metadata");
+				selected = static_cast<HWND>(window);
+				VerifyNativeOverwriteButton(selected, prompt, owner, diagnostics);
+			}
+			if (type == UIA_TextControlTypeId && !offscreen && name.find(filename) != std::wstring::npos)
+				body_ready = true;
+			ComPtr<IUIAutomationElementArray> children;
+			Require(SUCCEEDED(element->GetCachedChildren(&children)), "Could not read cached native prompt descendants");
+			if (children) {
+				int length = 0;
+				Require(SUCCEEDED(children->get_Length(&length)) && length <= 128, "Native prompt child metadata exceeded its bound");
+				for (int index = length - 1; index >= 0; --index) {
+					ComPtr<IUIAutomationElement> child;
+					Require(SUCCEEDED(children->GetElement(index, &child)), "Could not read a cached native prompt child");
+					pending.push_back(std::move(child));
+				}
+			}
+		}
+		if (body_ready && buttons.yes && buttons.no) {
+			diagnostics << "overwrite-uia-ready\tactual-filename-body-and-enabled-visible-buttons\n"
+						<< std::flush;
+			return buttons;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	}
+	throw std::runtime_error("Native overwrite prompt body and buttons were not ready within the total helper deadline");
 }
 
 class RuntimeSmoke {
@@ -680,6 +842,7 @@ class RuntimeSmoke {
 	void CheckInactiveDialogServices() {
 		CheckActiveFileDialogService(false);
 		CheckActiveFileDialogService(true);
+		CheckEditorSaveAsOverwrite();
 		agi::ui::UiActivationScope lifetime;
 		auto owner = std::make_unique<vl::presentation::controls::GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		auto notifications = aegisub::gacui::CreateNotificationSink(*owner, lifetime.GetLifetime());
@@ -925,6 +1088,237 @@ class RuntimeSmoke {
 		}
 		if (save)
 			Pass("NativeSaveDialogAcceptCancelAndDefaultExtensionPreserveState");
+	}
+
+	void CheckEditorSaveAsOverwrite() {
+		using namespace aegisub::gacui;
+		using namespace aegisub::gacui::smoke;
+		VerifyMainThread();
+		RequireIsolatedKeyDesktop();
+		auto const original_directory = std::filesystem::current_path();
+		auto const isolated_profile = std::filesystem::canonical(profile);
+		Require(isolated_profile.parent_path() == std::filesystem::canonical(original_directory), "The overwrite editor fixture profile escaped the artifact root");
+		auto directory = isolated_profile / "save-overwrite-workflow";
+		std::filesystem::create_directories(directory);
+		directory = std::filesystem::canonical(directory);
+		auto const source = directory / "source.ass";
+		auto const target = directory / "overwrite-existing.ass";
+		auto const source_filename = source.filename().native();
+		auto const target_filename = target.filename().native();
+		{
+			std::ofstream output(source, std::ios::binary);
+			output << "[Script Info]\nTitle: Native editor overwrite source\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n"
+				   << "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+				   << "Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n"
+				   << "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+				   << "Dialogue: 0,0:00:01.00,0:00:03.00,Default,Narrator,0000,0000,0000,,Original first line\n"
+				   << "Dialogue: 0,0:00:04.00,0:00:06.00,Default,Reviewer,0000,0000,0000,,Original second line\n";
+			Require(static_cast<bool>(output), "Could not write the editor overwrite source fixture");
+		}
+		{
+			std::ofstream output(target, std::ios::binary);
+			output << "Existing destination bytes must survive rejection and cancellation\n";
+			Require(static_cast<bool>(output), "Could not write the editor overwrite destination fixture");
+		}
+		auto const source_bytes = ReadNativeFixtureBytes(source);
+		auto const target_bytes = ReadNativeFixtureBytes(target);
+		SubtitleDocument document;
+		document.Load(source);
+		SubtitleLoader loader;
+		auto editor_window = std::make_unique<vl::presentation::controls::GuiWindow>(vl::presentation::theme::ThemeName::Window);
+		editor_window->SetText(L"Aegisub native Save As overwrite workflow");
+		editor_window->SetClientSize(vl::presentation::Size(1000, 680));
+		agi::ui::UiActivationScope lifetime;
+		auto files = CreateFileDialogService(*editor_window, lifetime.GetLifetime());
+		auto interactions = CreateInteractionSink(*editor_window, lifetime.GetLifetime());
+		std::vector<std::exception_ptr> errors;
+		auto editor = std::make_unique<EditorWindow>(*editor_window, document, loader, files, interactions, [&](std::exception_ptr const& error) {
+			VerifyMainThread();
+			errors.push_back(error);
+		});
+		auto cleanup = agi::make_scope_exit([&] {
+			loader.CancelAndWait();
+			editor.reset();
+			lifetime.Deactivate();
+			editor_window.reset();
+		});
+		editor_window->ShowDeactivated();
+		document.SelectMouse(0);
+		auto *body = editor->GetTextEditor();
+		std::string const edited_text = "Edited 字幕 Ω — native overwrite proof\\NSecond line";
+		body->SetText(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(edited_text.data()), static_cast<vl::vint>(edited_text.size()))));
+		body->SetCaret(vl::presentation::TextPos(0, 3), vl::presentation::TextPos(0, 12));
+		Require(document.IsModified() && document.CanUndo() && document.ActiveText() == edited_text, "The real editor body did not create a dirty history entry");
+		auto const before_active = document.ActiveRow();
+		auto const before_selected = document.SelectedRows();
+		auto const before_selection = document.TextSelection();
+		Require(before_selection.selection_start != before_selection.selection_end, "The overwrite scene did not establish a real editor text selection");
+		auto const before_undo = document.CanUndo();
+		auto const before_redo = document.CanRedo();
+		auto const option_before = OPT_GET("Path/Last/Subtitles")->GetString();
+		std::ofstream checks(original_directory / "native-editor-save-overwrite-checks.tsv");
+		Require(static_cast<bool>(checks), "Could not create native editor overwrite evidence");
+		checks << "scenario\tdocument-path\tdirty\trevision\thistory\tselection\tdestination\tsource\toption\tcwd\n";
+		auto owner = vl::presentation::windows::GetWindowsForm(editor_window->GetNativeWindow())->GetWindowHandle();
+		for (bool confirm : {false, true}) {
+			auto const command_revision = document.Revision();
+			SetFocus(owner);
+			Require(GetFocus() == owner, "Could not focus the private overwrite editor owner");
+			auto const prefix = std::string("native-editor-save-overwrite-") + (confirm ? "confirm" : "reject-cancel");
+			std::atomic<bool> finished = false;
+			std::exception_ptr helper_error;
+			std::thread helper([&] {
+				HWND dialog = nullptr;
+				HWND prompt = nullptr;
+				NativeOverwriteButtons choices;
+				auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				std::ofstream diagnostics(original_directory / (prefix + "-automation.tsv"));
+				try {
+					Require(static_cast<bool>(diagnostics), "Could not create native editor overwrite diagnostics");
+					Require(SetThreadDesktop(GetThreadDesktop(GetWindowThreadProcessId(owner, nullptr))) != 0, "Could not attach the overwrite helper to the private editor desktop");
+					RequireIsolatedKeyDesktop();
+					bool folder_verified = false;
+					while (!finished && std::chrono::steady_clock::now() < deadline) {
+						dialog = FindOwnedFileDialog(owner, true, true);
+						if (dialog) {
+							Require(CheckNativeDialogDesktop(dialog, owner, diagnostics), "The editor Save dialog escaped its private desktop");
+							if (IsWindowEnabled(dialog) && NativeFileDialogFolderMatches(dialog, directory, diagnostics)) {
+								folder_verified = true;
+								break;
+							}
+						}
+						std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					}
+					Require(dialog && folder_verified, "The editor Save dialog did not prove its source directory within the total deadline");
+					Require(!IsWindowEnabled(owner), "The editor owner remained enabled under its modal Save dialog");
+					std::array<wchar_t, 256> caption{};
+					DialogMessage(dialog, WM_GETTEXT, caption.size(), reinterpret_cast<LPARAM>(caption.data()));
+					Require(std::wstring_view(caption.data()) == L"Save ASS subtitles", "The editor opened an unexpected native Save dialog");
+					auto edit = FindNativeFilenameEdit(dialog, true);
+					Require(edit && CheckNativeDialogDesktop(edit, owner, diagnostics), "The editor Save filename control escaped its private dialog");
+					std::array<wchar_t, 256> filename{};
+					DialogMessage(edit, WM_GETTEXT, filename.size(), reinterpret_cast<LPARAM>(filename.data()));
+					Require(std::wstring_view(filename.data()) == source_filename, "The editor Save dialog did not suggest its source basename");
+					Require(DialogMessage(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(target_filename.c_str())) != 0, "The editor Save dialog rejected the existing destination basename");
+					DialogMessage(edit, WM_GETTEXT, filename.size(), reinterpret_cast<LPARAM>(filename.data()));
+					Require(std::wstring_view(filename.data()) == target_filename, "The editor Save dialog did not retain the selected destination");
+					CaptureNativeFileDialog(dialog, original_directory / (prefix + "-chooser.bmp"));
+					Require(PostMessageW(dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(dialog, IDOK))) != 0, "Could not request the editor's native Save action");
+					while (!finished && std::chrono::steady_clock::now() < deadline && !prompt) {
+						prompt = FindOwnedOverwritePrompt(dialog);
+						if (!prompt)
+							std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					}
+					Require(prompt != nullptr, "The editor Save action did not expose an owned overwrite confirmation");
+					choices = ObserveNativePromptAutomation(prompt, dialog, owner, target_filename, diagnostics, deadline);
+					bool captured = false;
+					while (!captured && std::chrono::steady_clock::now() < deadline) {
+						DialogMessage(prompt, WM_PAINT);
+						captured = TryCaptureNativeFileDialog(prompt, original_directory / (prefix + "-prompt.bmp"));
+						if (!captured) {
+							diagnostics << "prompt-capture\tpending-all-black-native-content\n"
+										<< std::flush;
+							std::this_thread::sleep_for(std::chrono::milliseconds(20));
+						}
+					}
+					Require(captured && std::chrono::steady_clock::now() < deadline, "The native overwrite prompt did not render within the total helper deadline");
+					auto button = confirm ? choices.yes : choices.no;
+					VerifyNativeOverwriteButton(button, prompt, owner, diagnostics);
+					Require(PostMessageW(button, BM_CLICK, 0, 0) != 0, "Could not invoke the observed semantic overwrite choice");
+					if (!confirm) {
+						while ((IsWindow(prompt) || !IsWindowEnabled(dialog)) && std::chrono::steady_clock::now() < deadline)
+							std::this_thread::sleep_for(std::chrono::milliseconds(20));
+						Require(!IsWindow(prompt) && IsWindow(dialog) && IsWindowEnabled(dialog) && !IsWindowEnabled(owner), "Rejecting overwrite did not resume the still-modal Save chooser");
+						Require(ReadNativeFixtureBytes(target) == target_bytes && ReadNativeFixtureBytes(source) == source_bytes, "Rejecting overwrite changed destination or source bytes");
+						CaptureNativeFileDialog(dialog, original_directory / (prefix + "-resumed-chooser.bmp"));
+						DialogMessage(dialog, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(dialog, IDCANCEL)));
+					}
+					while (!finished && std::chrono::steady_clock::now() < deadline)
+						std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					Require(finished, "The editor overwrite command exceeded its total helper deadline");
+					diagnostics << "semantic-choice\t" << (confirm ? "CommandButton_6-confirm" : "CommandButton_7-reject-then-cancel") << "\tcompleted\n"
+								<< std::flush;
+				}
+				catch (...) {
+					helper_error = std::current_exception();
+					try {
+						std::rethrow_exception(helper_error);
+					}
+					catch (std::exception const& error) {
+						diagnostics << "failure\t" << EscapeDiagnosticText(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(error.what()), static_cast<vl::vint>(std::char_traits<char>::length(error.what())))).Buffer()) << '\n'
+									<< std::flush;
+					}
+					catch (...) {
+						diagnostics << "failure\tnon-standard overwrite helper exception\n"
+									<< std::flush;
+					}
+					try {
+						if (prompt && IsWindow(prompt) && choices.no) {
+							VerifyNativeOverwriteButton(choices.no, prompt, owner, diagnostics);
+							PostMessageW(choices.no, BM_CLICK, 0, 0);
+						}
+						while (dialog && IsWindow(dialog) && !IsWindowEnabled(dialog) && std::chrono::steady_clock::now() < deadline)
+							std::this_thread::sleep_for(std::chrono::milliseconds(20));
+						if (dialog && IsWindow(dialog) && IsWindowEnabled(dialog) && CheckNativeDialogDesktop(dialog, owner, diagnostics))
+							DialogMessage(dialog, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(dialog, IDCANCEL)));
+					}
+					catch (...) {
+						diagnostics << "failure-cleanup\tverified native cleanup could not complete\n"
+									<< std::flush;
+					}
+				}
+			});
+			auto join = agi::make_scope_exit([&] {
+				finished = true;
+				helper.join();
+			});
+			VerifyMainThread();
+			bool saved = editor->Save(true);
+			finished = true;
+			helper.join();
+			join.release();
+			if (helper_error)
+				std::rethrow_exception(helper_error);
+			if (!errors.empty())
+				std::rethrow_exception(errors.front());
+			Require(saved == confirm && IsWindowEnabled(owner) && GetFocus() == owner, "The editor overwrite result or owner focus restoration was incorrect");
+			Require(std::filesystem::current_path() == original_directory && OPT_GET("Path/Last/Subtitles")->GetString() == option_before, "The optionless editor Save request changed caller directory state");
+			Require(ReadNativeFixtureBytes(source) == source_bytes, "Editor Save As changed the original source bytes");
+			auto const selection = document.TextSelection();
+			Require(document.ActiveRow() == before_active && document.SelectedRows() == before_selected && selection.insertion_point == before_selection.insertion_point &&
+						selection.selection_start == before_selection.selection_start && selection.selection_end == before_selection.selection_end,
+					"Editor Save As changed the active or text selection");
+			if (!confirm) {
+				Require(document.Path() == source && document.IsModified() && document.Revision() == command_revision && document.CanUndo() == before_undo && document.CanRedo() == before_redo &&
+							document.ActiveText() == edited_text && ReadNativeFixtureBytes(target) == target_bytes,
+						"Overwrite rejection and Save cancellation changed the real document, history, or destination");
+			}
+			else {
+				Require(document.Path() == target && !document.IsModified() && document.Revision() > command_revision && document.CanUndo() && !document.CanRedo(), "Confirmed overwrite did not publish the actual document path and clean history checkpoint");
+				SubtitleDocument reopened;
+				reopened.Load(target);
+				Require(reopened.RowCount() == 2 && reopened.ActiveText() == edited_text && ReadNativeFixtureBytes(target) != target_bytes, "The real editor writer did not replace the destination with the edited ASS content");
+				reopened.SelectMouse(1);
+				Require(reopened.ActiveText() == "Original second line", "The real overwrite writer changed an unedited subtitle row");
+			}
+			CaptureWindow(*editor_window, original_directory / (prefix + "-editor.bmp"));
+			checks << (confirm ? "confirm-overwrite" : "reject-then-cancel") << '\t' << (confirm ? "overwrite-existing.ass" : "source.ass")
+				   << '\t' << document.IsModified() << '\t' << document.Revision() << "\tverified\tverified\tverified\tunchanged\tunchanged-optionless-request\tunchanged\n"
+				   << std::flush;
+			Require(static_cast<bool>(checks), "Could not persist editor overwrite behavior evidence");
+			if (!confirm) {
+				editor->Undo();
+				Require(document.Path() == source && !document.IsModified() && document.ActiveText() == "Original first line", "Overwrite cancellation damaged the pre-edit undo checkpoint");
+				editor->Redo();
+				Require(document.Path() == source && document.IsModified() && document.ActiveText() == edited_text && ReadNativeFixtureBytes(target) == target_bytes,
+						"Overwrite cancellation damaged redo history or changed the existing destination");
+			}
+		}
+		editor->Undo();
+		Require(document.IsModified() && document.ActiveText() == "Original first line" && document.Path() == target, "The overwritten document lost undo history across its saved checkpoint");
+		editor->Redo();
+		Require(!document.IsModified() && document.ActiveText() == edited_text && document.Path() == target && ReadNativeFixtureBytes(source) == source_bytes, "Redo did not restore the confirmed overwrite clean checkpoint");
+		Pass("NativeEditorSaveAsOverwriteRejectCancelAndConfirmPreserveDocument");
 	}
 
 	public:
