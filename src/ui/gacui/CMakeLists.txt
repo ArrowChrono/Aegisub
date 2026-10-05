@@ -81,6 +81,7 @@ add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
     video_color_zoom.cpp
     video_window.cpp
+    video_details_dialog.cpp
     workspace_window.cpp
     workspace_layout.cpp
     workspace_media_commands.cpp
@@ -94,6 +95,17 @@ target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_video_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host aegisub_gacui_gl_surface)
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout)
+
+add_library(aegisub_gacui_details_layout OBJECT)
+target_link_libraries(aegisub_gacui_details_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_details_layout
+    resources/video_details.xml AegisubVideoDetails)
+target_compile_options(aegisub_gacui_details_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_details_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_details_layout)
+target_sources(aegisub_gacui_video_surface INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_details_layout>)
 # The resource TU contains plugin registration only. Forward both generated
 # objects to final executables so static-library dead stripping cannot omit it.
 target_sources(aegisub_gacui_video_surface INTERFACE

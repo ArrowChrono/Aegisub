@@ -2865,3 +2865,36 @@ claim those components have passed integrated acceptance. A fresh complete C++
 run passed 2825 cases, with 2789 passes, 36 conditional skips and no failures:
 `build-dir/gac-generated-includes-final-desktop.json` and
 `build-dir/tests-runtime/gac-generated-includes-final-results.xml`.
+
+## Video Details XML port
+
+The existing Video Details menu command now opens an XML-owned selectable-field
+modal matching wx's eleven metadata fields, optional matrix/warning rows and OK
+keyboard behavior. Provider metadata is copied into a dialog snapshot; availability
+requires a loaded non-opening source rather than a successful displayed GPU frame.
+The main workspace owns the modal even when video is detached. Source replacement,
+close/cancel, reparent and workspace teardown retire the modal and restore owner
+availability; no new visible menu leaf or default key binding is added.
+
+Integrated Visual Studio RelWithDebInfo builds of AegisubGac,
+gacui-video-details-smoke and gacui-media-commands-smoke passed:
+`build-gacui/video-details-integrated-build.log`. Fresh private-desktop E2E covered
+Unicode paths, rational FPS, metadata defaults/optional fields, selectable read-only
+text, OK/Enter/Escape, native menu/custom shortcut routing, detached hosts, source
+and owner lifetimes. The two dedicated scenarios and all fifteen existing
+media-command scenarios passed (`build-gacui/video-details-integrated-e2e.log`
+and `build-gacui/video-details-integrated-media-e2e.log`). The fresh full dialog
+composition was reviewed: all eleven rows and OK are visible and Unicode metadata
+is intact. Artifact directory:
+`build-gacui/artifacts/gacui-video-details-ef82e7c3c7114d7db8884ffa487abb91`.
+
+The complete C++ target built and passed; a second fresh finite private-desktop
+run retained independent XML/metadata records with 2825 cases, 2789 passes,
+36 conditional skips and no failures/errors:
+`build-dir/video-details-integrated-final-desktop.json` and
+`build-dir/tests-runtime/video-details-integrated-final-results.xml`.
+All six changed CPP files are byte-identical to the independently formatted and
+clang-tidy-checked lane sources. Their successful separate-database analysis logs
+are preserved under `build-gacui/artifacts/parallel-ports/video-details/logs/`,
+without new local modernize/performance diagnostics. This acceptance does not
+extend to the not-yet-integrated Jump To, subtitle properties or style components.

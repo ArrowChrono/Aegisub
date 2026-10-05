@@ -205,6 +205,7 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("audio/opt/spectrum"), "audio/opt/spectrum", [this] { this->audio.SetSpectrum(!this->audio.IsSpectrum()); }, [this] { return AudioReady() && this->audio.UsesSkiaAudio(); }, false, [this] { return this->audio.IsSpectrum(); });
 
 		BindItem(menu_view.media_items.at("video/open"), "video/open", [this] { this->video.Open(); }, [] { return true; });
+		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
 		for (std::size_t index = 0; index < VideoWindow::ContextCommandNames.size(); ++index) {
 			std::string name = VideoWindow::ContextCommandNames[index];

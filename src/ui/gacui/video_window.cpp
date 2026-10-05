@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <limits>
 #include "single_choice_dialog.h"
+#include "video_details_dialog.h"
 
 #include "composited_video_surface.h"
 #include "options.h"
@@ -413,6 +414,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	details_dialog.reset();
 	context_menu->GetMenu()->Hide();
 	dpi_listener.reset();
 	DismissChoice();
@@ -422,6 +424,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
+	details_dialog.reset();
 	context_menu->GetMenu()->Hide();
 	if (window == &owner)
 		return;
@@ -718,6 +721,7 @@ void VideoWindow::Open() {
 	auto path = files->RequestOpenFile(request);
 	if (path.empty())
 		return;
+	details_dialog.reset();
 	// A second source replaces the image a waiting pick was aimed at.
 	CancelColorPick();
 	if (before_source_change)
@@ -733,6 +737,7 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Close() {
+	details_dialog.reset();
 	context_menu->GetMenu()->Hide();
 	// A pick waits for a frame that is about to stop existing.
 	CancelColorPick();
@@ -746,8 +751,19 @@ void VideoWindow::Close() {
 }
 
 void VideoWindow::CancelOpen() {
+	details_dialog.reset();
 	DismissChoice();
 	session->CancelOpen();
+}
+
+void VideoWindow::ShowDetails(GuiWindow& owner) {
+	if (details_dialog && details_dialog->IsOpen())
+		return;
+	auto details = session->Details();
+	if (!details)
+		return;
+	details_dialog = std::make_unique<VideoDetailsDialog>(Snapshot(), *details);
+	details_dialog->Show(owner);
 }
 
 void VideoWindow::Seek(int frame) {

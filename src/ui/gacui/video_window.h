@@ -22,6 +22,7 @@ class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
 class VideoContextMenu;
+class VideoDetailsDialog;
 struct CompositedVideoFrameImage;
 
 enum class VideoAction { Open,
@@ -79,6 +80,7 @@ class VideoWindow {
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
 	std::unique_ptr<VideoContextMenu> context_menu;
+	std::unique_ptr<VideoDetailsDialog> details_dialog;
 	std::optional<vl::presentation::Point> mouse_position;
 	std::function<bool(std::string const&)> execute_context_command;
 	std::function<bool(std::string_view)> query_context_command;
@@ -183,6 +185,8 @@ class VideoWindow {
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
+	void ShowDetails(vl::presentation::controls::GuiWindow& owner);
+	[[nodiscard]] VideoDetailsDialog *GetDetailsDialog() const { return details_dialog.get(); }
 	void Close();
 	void CancelOpen();
 	void Seek(int frame);
