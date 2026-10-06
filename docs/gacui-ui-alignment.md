@@ -3180,3 +3180,33 @@ The 180-second complete C++ gate passed 2825 cases, 2789 passes, 36 existing ski
 zero failures (`build-dir/artifacts/style-central-cpp-cbf7c7a8d9c549ed8b784ed7eec997fd`).
 Five CPP files completed separate-database tidy, with no own modernize/performance
 warning on changed lines. Manager central integration remains the next increment.
+
+## Central modeless Styles Manager integration
+
+The XML Catalog/Storage/Current script form is integrated with fitted nonresizable
+geometry, bitmap movement rails/tooltips and wx physical-position persistence.
+The existing Subtitle menu and main toolbar slot 14 now route `tool/style/manager`
+through the existing font-model factory. Reopening raises the same modeless instance;
+only child modals block the main owner. Styles replacement/Clean retire transient
+Font preview state before staging and publish exact guarded history transactions.
+
+The real native routing scene caught the old lane completion's `RefreshRows(false)`
+call: that function reloads the body and timing regardless of its flag, losing a
+staged timing draft and caret. Closing Manager now releases only its own guarded
+old instance and refreshes commands/focus; model signals update styles. Main selection
+remains usable while Manager is open, and actor/effect/style projections and drafts
+retain their existing owners. No extra visible menu/toolbar controls were added.
+
+RelWithDebInfo App/Manager/Style/Font/Workspace/Editor targets built and all five
+registered private-desktop native suites passed. Root reviewed the actual Manager
+opened through the existing UI and its retained owner draft/body selection. Exact
+positions, old-instance lifetime, nested RGB-only ASS/separate alpha and Style
+Apply/Undo/Redo remain covered. Fresh primary evidence:
+`build-gacui/artifacts/gacui-style-manager-e716203e3c5040a1b0947653e3362be7` and
+`build-gacui/artifacts/gacui-workspace-b31ddb6d48634848b47862648c4d5f71`.
+A rebuilt complete C++ target and fresh 180-second process gate passed 2825 cases,
+2789 passes, 36 skips, zero failures/errors (`build-dir/manager-central-final-desktop.json`).
+Six CPP files completed separate-database tidy with no own modernize/performance
+warning. TXT options remain a distinct unported dialog and are explicitly deferred,
+not imported silently. The parallel port batch is integrated; released GacUI upgrade,
+easy-layout and the new Windows automation experiment follow this checkpoint.

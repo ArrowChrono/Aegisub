@@ -722,7 +722,7 @@ void MediaSmoke::EditorMenus() {
 		view_owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(view_owner, "XML editor menu inventory has no generated workspace view");
 	auto const view = view_owner->GetMenuView();
-	Require(view.editor_items.size() == 32 && view.editor_items.contains("subtitle/properties"), "XML editor menu view lost its bound command inventory");
+	Require(view.editor_items.size() == 33 && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager"), "XML editor menu view lost its bound command inventory");
 	for (auto const& [command, item] : view.editor_items)
 		Require(Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
 	std::ofstream layout("editor-menu-layout.tsv");
@@ -768,7 +768,7 @@ void MediaSmoke::EditorMenus() {
 		root->SetSubMenuOpening(false);
 		DrainClose(*popup);
 	}
-	Require(disabled == 21 && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
+	Require(disabled == 20 && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
 	auto const active_id = document.ActiveLine()->Id;
 	EditorLeaf("grid/sort/start", "editor-menu-subtitle");
 	auto sorted = document.QueryRows(0, 3).rows;

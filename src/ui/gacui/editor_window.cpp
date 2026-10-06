@@ -3,6 +3,7 @@
 #include "color_picker_dialog.h"
 #include "font_picker_dialog.h"
 #include "style_editor_dialog.h"
+#include "style_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
 #include "native_bitmaps.h"
@@ -379,6 +380,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
+	if (auto *manager_button = mounts.toolbar_buttons[14])
+		BindCommand("tool/style/manager", manager_button, [this] { OpenStyleManager(BuildGacFontFamilySelectionModel()); });
+	else
+		RegisterCommand("tool/style/manager", nullptr, [this] { OpenStyleManager(BuildGacFontFamilySelectionModel()); });
 	BindCommand("subtitle/new", GetButton(EditorAction::New), [this] { New(); });
 	BindCommand("subtitle/insert/before", GetButton(EditorAction::InsertBefore), [this] { InsertLine(true); }, true);
 	BindCommand("subtitle/insert/after", GetButton(EditorAction::InsertAfter), [this] { InsertLine(false); }, true);
@@ -1202,6 +1207,9 @@ void EditorWindow::RefreshState() {
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
+	commands.at("tool/style/manager").enabled = flag(loaded && !loading);
+	if (auto *manager_button = commands.at("tool/style/manager").button)
+		manager_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	commands.at("subtitle/new").enabled = flag(!loading);
 	commands.at("subtitle/open").enabled = flag(!loading);
 	commands.at("subtitle/save").enabled = flag(loaded && !loading);
@@ -2161,6 +2169,32 @@ bool EditorWindow::CheckFonts() {
 	return true;
 }
 
+bool EditorWindow::OpenStyleManager(FontFamilySelectionModel model) {
+	if (CommandsBlocked() || loader.IsLoading() || !document.HasDocument())
+		return false;
+	if (style_manager_dialog && style_manager_dialog->IsOpen()) {
+		style_manager_dialog->Show(window);
+		return true;
+	}
+	style_manager_dialog = std::make_unique<StyleManagerDialog>(document, std::move(model), nullptr, nullptr, nullptr,
+																[this, weak = activation.GetLifetime()] {
+																	if (weak.expired() || !style_manager_dialog)
+																		return;
+																	auto *old_instance = style_manager_dialog.get();
+																	auto old_lifetime = old_instance->GetLifetime();
+																	agi::ui::MainAsyncIfAlive(weak, [this, old_instance, old_lifetime] {
+																		if (old_lifetime.expired() || style_manager_dialog.get() != old_instance)
+																			return;
+																		style_manager_dialog.reset();
+
+																		RefreshState();
+																		FocusBody();
+																	});
+																});
+	style_manager_dialog->Show(window);
+	return true;
+}
+
 void EditorWindow::Open() {
 	if (loader.IsLoading())
 		return;
@@ -2404,7 +2438,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,

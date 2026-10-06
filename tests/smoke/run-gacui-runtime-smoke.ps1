@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -177,6 +177,13 @@ try {
         'PASS StyleEditorManagedNewCopyAndExactDuplicateTransactions',
         'PASS StyleEditorPrimaryXmlEntryAndPhysicalLocationPersistence',
         'STATUS passed'
+    ) } elseif ($Suite -eq 'style-manager') { @(
+        'PASS StyleManagerCatalogTransferDuplicatesAndHistory',
+        'PASS StyleManagerStorageNewEditCopyDeleteReorderAndSort',
+        'PASS StyleManagerCurrentCleanReorderNewCopyDeleteAndRename',
+        'PASS StyleManagerImportAndClipboardUseOwnedChoicesAndOneTransaction',
+        'PASS StyleManagerCatalogDeleteAndClosePreserveLastStorage',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'grid') { @(
         'PASS LoadsUnicodeAssFields',
         'PASS FailedLoadPreservesDocument',
@@ -237,6 +244,7 @@ try {
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceWxMainToolbarInventoryAndDisabledNativeInput',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',

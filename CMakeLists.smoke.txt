@@ -992,6 +992,13 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     aegisub_stage_xaudio2_runtime(gacui-style-editor-smoke)
     set_target_properties(gacui-style-editor-smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_executable(gacui-style-manager-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_style_manager_smoke.cpp)
+    target_compile_features(gacui-style-manager-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-style-manager-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-style-manager-smoke PRIVATE aegisub_gacui_host d2d1 d3d11)
+    aegisub_stage_libass_runtime(gacui-style-manager-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-style-manager-smoke)
     add_executable(gacui-font-picker-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_font_picker_smoke.cpp)
     target_compile_features(gacui-font-picker-smoke PRIVATE cxx_std_20)
@@ -1457,4 +1464,15 @@ if(WIN32 AND WITH_WXSTC AND AEGISUB_BUILD_WX_HOST)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
             LABELS "smoke;subtitle;gui" RUN_SERIAL TRUE TIMEOUT 30)
     endif()
+endif()
+
+if(TARGET gacui-style-manager-smoke)
+    add_test(NAME gacui_style_manager_smoke
+        COMMAND ${AEGISUB_PWSH_EXECUTABLE} -NoLogo -NoProfile -NonInteractive
+            -File ${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1
+            -Executable $<TARGET_FILE:gacui-style-manager-smoke>
+            -ArtifactsRoot ${PROJECT_BINARY_DIR}/artifacts
+            -Suite style-manager -TimeoutSeconds 90)
+    set_tests_properties(gacui_style_manager_smoke PROPERTIES
+        TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;style-manager;process;windows" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()

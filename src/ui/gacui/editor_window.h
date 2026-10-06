@@ -44,6 +44,7 @@ class PasteOverDialog;
 class ColorPickerDialog;
 class FontPickerDialog;
 class StyleEditorDialog;
+class StyleManagerDialog;
 class SubtitlePropertiesDialog;
 class KeyboardShortcuts;
 
@@ -181,6 +182,7 @@ class EditorWindow {
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
 	std::unique_ptr<FontPickerDialog> font_picker_dialog;
 	std::unique_ptr<StyleEditorDialog> style_editor_dialog;
+	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::function<std::optional<VideoResolution>()> video_resolution;
 	void ShowSubtitleProperties();
@@ -399,6 +401,8 @@ class EditorWindow {
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	// Inspect a detached snapshot; no subtitle mutation or font collection.
 	bool CheckFonts();
+	bool OpenStyleManager(FontFamilySelectionModel model);
+	[[nodiscard]] StyleManagerDialog *GetStyleManagerDialog() const { return style_manager_dialog.get(); }
 	bool OpenStyleEditor(FontFamilySelectionModel const& model, std::shared_ptr<agi::NotificationSink> const& notifications = {});
 	[[nodiscard]] StyleEditorDialog *GetStyleEditorDialog() const { return style_editor_dialog.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetStyleEditButton() const { return style_edit; }

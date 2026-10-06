@@ -224,6 +224,12 @@ class SubtitleDocument {
 	// Write the chosen face and size at the caret of every selected row, tagging
 	// only the part that actually differs so a selection that keeps the style's own
 	// font gains no redundant override.
+	std::vector<AssStyle> StyleManagerStyles() const;
+	bool ApplyStyleManagerStyles(std::vector<AssStyle> styles, std::string const& description);
+	[[nodiscard]] std::string StyleManagerCleanPreview() const;
+	bool CleanStyleManagerStyles(presentation::Revision expected_revision);
+	[[nodiscard]] std::string StyleManagerCatalog() const;
+	void SetStyleManagerCatalog(std::string catalog);
 	bool ApplyFontOverride(std::string const& face, int point_size);
 	[[nodiscard]] std::unique_ptr<AssStyle> ActiveStyle() const;
 	[[nodiscard]] bool HasStyleReferences(std::string const& name) const;
