@@ -1,4 +1,4 @@
-#include "gacui_owned_io.h"
+#include "gacui_automation_fixture.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ui/gacui/color_picker_dialog.h"
@@ -15,58 +15,6 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace aegisub::gacui;
 using namespace aegisub::gacui::smoke;
-
-class AutomationFixturePlugin : public Object, public IGuiPlugin {
-	public:
-	inline static AutomationFixturePlugin *instance = nullptr;
-	FakeClipboardService clipboard;
-	windows::WindowsAutomationService automation;
-	GUI_PLUGIN_NAME(Custom_AutomationFixturePlugin) {
-		GUI_PLUGIN_DEPEND(Custom_DefaultSkinPlugin);
-	}
-	void Load(bool, bool) override {
-		instance = this;
-		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
-		GetNativeServiceSubstitution()->Substitute(&automation, false);
-	}
-	void Unload(bool, bool) override {
-		GetNativeServiceSubstitution()->Unsubstitute(&automation);
-		GetNativeServiceSubstitution()->Unsubstitute(&clipboard);
-	}
-};
-GUI_REGISTER_PLUGIN(AutomationFixturePlugin)
-
-void Require(bool condition, char const *message) {
-	if (!condition)
-		throw std::runtime_error(message);
-}
-void WriteText(std::filesystem::path const& path, WString const& text) {
-	auto utf8 = wtou8(text);
-	std::ofstream output(path, std::ios::binary);
-	output.write(reinterpret_cast<char const *>(utf8.Buffer()), utf8.Length());
-	Require(static_cast<bool>(output), "Could not write automation response");
-}
-WString Wide(std::string const& text) {
-	return u8tow(U8String(reinterpret_cast<char8_t const *>(text.c_str())));
-}
-std::string FailureText(std::exception_ptr const& failure) {
-	try {
-		std::rethrow_exception(failure);
-	}
-	catch (std::exception const& e) {
-		return e.what();
-	}
-	catch (Error const& e) {
-		auto text = wtou8(WString(e.Description()));
-		return {reinterpret_cast<char const *>(text.Buffer()), static_cast<std::size_t>(text.Length())};
-	}
-	catch (...) {
-		return "Unknown automation fixture exception";
-	}
-}
-void Color(std::ostream& output, agi::Color value) {
-	output << '[' << static_cast<int>(value.r) << ',' << static_cast<int>(value.g) << ',' << static_cast<int>(value.b) << ',' << static_cast<int>(value.a) << ']';
-}
 
 class Fixture {
 	std::string error;
@@ -95,9 +43,9 @@ class Fixture {
 		std::ostringstream output;
 		output << "{\"open\":" << (opened ? "true" : "false") << ",\"generation\":" << generation
 			   << ",\"callbacks\":" << callbacks << ",\"accepts\":" << accepts << ",\"cancels\":" << cancels << ",\"committed\":";
-		Color(output, committed);
+		WriteColor(output, committed);
 		output << ",\"current\":";
-		Color(output, opened ? dialog->GetColor() : committed);
+		WriteColor(output, opened ? dialog->GetColor() : committed);
 		output << ",\"targets\":{";
 		if (opened) {
 			Target(output, "red", dialog->GetChannelEditor(ColorPickerSpace::RGB, 0));
@@ -121,10 +69,9 @@ class Fixture {
 		if (snapshot != last_snapshot) {
 			CaptureWindow(window, "stage-" + std::to_string(sequence) + ".bmp");
 			std::ofstream("stage-" + std::to_string(sequence) + "-state.json") << snapshot;
+			PublishObservation(sequence, snapshot);
 			last_snapshot = snapshot;
 		}
-		std::ofstream("state.tmp", std::ios::binary) << snapshot;
-		Require(MoveFileExW(L"state.tmp", L"state.json", MOVEFILE_REPLACE_EXISTING) != FALSE, "Could not publish observed fixture state");
 		++sequence;
 	}
 	void DirectRequest() {
@@ -228,6 +175,7 @@ class Fixture {
 		dialog.reset();
 		queue.Flush();
 		runtime.Shutdown();
+		std::ofstream("state.json", std::ios::binary) << last_snapshot;
 		std::ofstream("fixture-result.txt") << "STATUS passed\ncompleted_callbacks=2\ncommitted_color_updates=1\nnormal_exit=true\n";
 	}
 };

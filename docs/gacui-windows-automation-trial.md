@@ -81,6 +81,21 @@ run. Imported-library experiment builds must additionally record the actual
 source/resource revision and immutable library hashes; a fixture checkout's
 revision alone does not identify externally built production objects.
 
+Live observation uses immutable, fixed-width numbered `state-*.json` snapshots.
+The single writer closes each temporary file before publishing it under a new,
+previously unused name. The reader selects only the latest completed `.json`,
+never `.tmp`. Observations are published when their values change; no existing
+published file is replaced. `state.json` is written only after the scenario as a
+compatible last-observed summary, without rereading destroyed native windows.
+
+The original mutable `state.tmp` replacement could fail while a normal reader
+held the destination, even with FileShare.Delete. A bounded Windows NTFS probe
+reproduced MoveFileEx replacement error 5 with the temporary file already closed
+and a reader explicitly sharing read/write/delete. The original observed trial
+failure did not record its numeric Win32 code; it must not be relabeled as a
+captured error 5. Immutable publication removes that replacement/reader failure
+window rather than adding retry or weakening the five-second observation limit.
+
 The representative scenario passed through both HTTP and direct service on the
 1.5.0.0 baseline, first with a frozen-library experiment build and then with the
 normally configured test target. Each run issued 26 real control-tree reads and

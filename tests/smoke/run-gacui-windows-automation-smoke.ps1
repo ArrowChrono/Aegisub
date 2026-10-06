@@ -105,9 +105,10 @@ function Wait-State([scriptblock] $Predicate) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         Check-Process
-        $path = Join-Path $outputPath 'state.json'
-        if (Test-Path -LiteralPath $path) {
-            $state = (Read-SharedText $path) | ConvertFrom-Json
+        $published = Get-ChildItem -LiteralPath $outputPath -Filter 'state-*.json' -File |
+            Sort-Object Name -Descending | Select-Object -First 1
+        if ($published) {
+            $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
             if (& $Predicate $state) { return $state }
         }
         Start-Sleep -Milliseconds 25
