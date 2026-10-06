@@ -136,41 +136,27 @@
                         </Label>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Absolute absolute:16</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <SinglelineTextBox ref.Name="r" AcceptTabInput="false" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                            </SinglelineTextBox>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <Button ref.Name="rUp" Text="▲" Font="size:6">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                <Button ref.Name="rDown" Text="▼" Font="size:6">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </Button>
-                              </Cell>
-                            </Table>
-                          </Cell>
-                        </Table>
+                        <ez:Layout Padding="0" Border="false">
+                          <ez:Column CellOption="composeType:Percentage percentage:1">
+                            <ez:Row CellSpan="2">
+                              <SinglelineTextBox ref.Name="r" AcceptTabInput="false" Font="size:12">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </SinglelineTextBox>
+                            </ez:Row>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Absolute absolute:16">
+                            <ez:Row CellOption="composeType:Percentage percentage:1">
+                              <Button ref.Name="rUp" Text="▲" Font="size:6">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </Button>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:Percentage percentage:1">
+                              <Button ref.Name="rDown" Text="▼" Font="size:6">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </Button>
+                            </ez:Row>
+                          </ez:Column>
+                        </ez:Layout>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
                         <Label Text="ASS:" Font="size:12">
@@ -188,41 +174,27 @@
                         </Label>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:1">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Absolute absolute:16</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <SinglelineTextBox ref.Name="g" AcceptTabInput="false" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                            </SinglelineTextBox>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <Button ref.Name="gUp" Text="▲" Font="size:6">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                <Button ref.Name="gDown" Text="▼" Font="size:6">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </Button>
-                              </Cell>
-                            </Table>
-                          </Cell>
-                        </Table>
+                        <ez:Layout Padding="0" Border="false">
+                          <ez:Column CellOption="composeType:Percentage percentage:1">
+                            <ez:Row CellSpan="2">
+                              <SinglelineTextBox ref.Name="g" AcceptTabInput="false" Font="size:12">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </SinglelineTextBox>
+                            </ez:Row>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Absolute absolute:16">
+                            <ez:Row CellOption="composeType:Percentage percentage:1">
+                              <Button ref.Name="gUp" Text="▲" Font="size:6">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </Button>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:Percentage percentage:1">
+                              <Button ref.Name="gDown" Text="▼" Font="size:6">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </Button>
+                            </ez:Row>
+                          </ez:Column>
+                        </ez:Layout>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:2">
                         <Label Text="HTML:" Font="size:12">
@@ -240,41 +212,27 @@
                         </Label>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:1">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Absolute absolute:16</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <SinglelineTextBox ref.Name="b" AcceptTabInput="false" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                            </SinglelineTextBox>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <Button ref.Name="bUp" Text="▲" Font="size:6">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                <Button ref.Name="bDown" Text="▼" Font="size:6">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </Button>
-                              </Cell>
-                            </Table>
-                          </Cell>
-                        </Table>
+                        <ez:Layout Padding="0" Border="false">
+                          <ez:Column CellOption="composeType:Percentage percentage:1">
+                            <ez:Row CellSpan="2">
+                              <SinglelineTextBox ref.Name="b" AcceptTabInput="false" Font="size:12">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </SinglelineTextBox>
+                            </ez:Row>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Absolute absolute:16">
+                            <ez:Row CellOption="composeType:Percentage percentage:1">
+                              <Button ref.Name="bUp" Text="▲" Font="size:6">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </Button>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:Percentage percentage:1">
+                              <Button ref.Name="bDown" Text="▼" Font="size:6">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              </Button>
+                            </ez:Row>
+                          </ez:Column>
+                        </ez:Layout>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:2">
                         <Label Text="Alpha:" ref.Name="alphaLabel" Font="size:12">
@@ -301,41 +259,27 @@
                             </SinglelineTextBox>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="alpha" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="alphaUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="alphaDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="alpha" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="alphaUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="alphaDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                         </Table>
                       </Cell>
@@ -370,41 +314,27 @@
                             </Label>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="hslH" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="hslHUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="hslHDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="hslH" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hslHUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hslHDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
                             <Label Text="Sat.:" Font="size:12">
@@ -412,41 +342,27 @@
                             </Label>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="hslS" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="hslSUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="hslSDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="hslS" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hslSUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hslSDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
                             <Label Text="Lum.:" Font="size:12">
@@ -454,41 +370,27 @@
                             </Label>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="hslL" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="hslLUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="hslLDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="hslL" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hslLUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hslLDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                         </Table>
                       </GroupBox>
@@ -512,41 +414,27 @@
                             </Label>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="hsvH" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="hsvHUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="hsvHDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="hsvH" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hsvHUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hsvHDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
                             <Label Text="Sat.:" Font="size:12">
@@ -554,41 +442,27 @@
                             </Label>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="hsvS" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="hsvSUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="hsvSDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="hsvS" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hsvSUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hsvSDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
                             <Label Text="Value:" Font="size:12">
@@ -596,41 +470,27 @@
                             </Label>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:Absolute absolute:16</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                <SinglelineTextBox ref.Name="hsvV" AcceptTabInput="false" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </SinglelineTextBox>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                  <att.Rows>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Rows>
-                                  <att.Columns>
-                                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                                  </att.Columns>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                                    <Button ref.Name="hsvVUp" Text="▲" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                    <Button ref.Name="hsvVDown" Text="▼" Font="size:6">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </Button>
-                                  </Cell>
-                                </Table>
-                              </Cell>
-                            </Table>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="hsvV" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:16">
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hsvVUp" Text="▲" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1">
+                                  <Button ref.Name="hsvVDown" Text="▼" Font="size:6">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
                           </Cell>
                         </Table>
                       </GroupBox>
