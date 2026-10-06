@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -84,6 +84,15 @@ if ($definitions.Count -ne 1) { throw 'Existing private-desktop helper could not
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
 if ($Scenario -eq 'style') {
     Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Destination (Join-Path $outputPath 'style-input.ass')
+}
+if ($Scenario -eq 'font') {
+    $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
+    $seed = $seed.Substring(0, $seed.IndexOf('Dialogue:')) + @'
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,HTTP Actor,0000,0000,0000,HTTP Effect,甲🌏乙 first
+Dialogue: 0,0:00:05.00,0:00:08.00,Default,Second,0000,0000,0000,,丁🌙戊 second
+Dialogue: 0,0:00:09.00,0:00:12.00,Default,Untouched,0000,0000,0000,,己🌞庚 third
+'@
+    [IO.File]::WriteAllText((Join-Path $outputPath 'font-input.ass'), $seed, [Text.UTF8Encoding]::new($false))
 }
 if ($Scenario -eq 'manager') {
     $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
@@ -180,6 +189,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
     if ($Scenario -eq 'manager') { $title = $tree.MainWindow.title }
+    if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
     $matches = @($windows | Where-Object { $_.title -ceq $title })
@@ -218,6 +228,179 @@ function Assert-Color($State, [int[]] $Current, [int[]] $Committed) {
     if (($State.current -join ',') -ne ($Current -join ',') -or ($State.committed -join ',') -ne ($Committed -join ',')) {
         throw 'Actual dialog / committed-color observation did not match required RGB and independent alpha.'
     }
+}
+function Font-Events([string] $Tags = '') {
+    $block = $(if ($Tags) { '{' + $Tags + '}' } else { '' })
+    return @(
+        "Dialogue: 0,0:00:01.00,0:00:04.00,Default,HTTP Actor,0,0,0,HTTP Effect,甲🌏${block}乙 first",
+        "Dialogue: 0,0:00:05.00,0:00:08.00,Default,Second,0,0,0,,丁🌙${block}戊 second",
+        'Dialogue: 0,0:00:09.00,0:00:12.00,Default,Untouched,0,0,0,,己🌞庚 third')
+}
+function Font-Assert($State, [string[]] $Events, [bool] $Draft, [bool] $Undo, [bool] $Redo, [bool] $Modified) {
+    if (@($State.events).Count -ne 3 -or ($State.events -join "`n") -cne ($Events -join "`n") -or
+        $State.draft -ne $Draft -or $State.can_undo -ne $Undo -or $State.can_redo -ne $Redo -or $State.modified -ne $Modified -or
+        $State.start -cne $(if ($Draft) { '0:00:01.75' } else { '0:00:01.00' }) -or $State.end -cne '0:00:04.00' -or
+        $State.actor -cne 'HTTP Actor' -or $State.effect -cne 'HTTP Effect') {
+        throw 'Complete independently expected font events, history or owner timing/metadata state differ.'
+    }
+}
+function Font-WaitEvents([string[]] $Expected) {
+    return Wait-State { param($s) ($s.events -join "`n") -ceq ($Expected -join "`n") }
+}
+function Font-Key([string] $Key) {
+    $id = Window-Id $true
+    $null = Request 'IO' $id "!KeyPress:$Key"
+}
+function Font-Capture {
+    $before = Wait-State { param($s) $s.open }
+    Font-Key 'F10'
+    $null = Wait-State { param($s) $s.captureDone -eq ($before.captureDone + 1) }
+}
+function Font-Family([string] $Name) {
+    Type-Target 'face' $Name
+    $typed = Wait-State { param($s) $s.face -ceq $Name }
+    if (!$typed.family_popup) {
+        $target = $typed.targets.family
+        $id = Window-Id $true $target.bounds $target.window_title
+        $null = Request 'IO' $id '!MouseMove:1,1'
+        $tooltipDeadline = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $tree = (Request 'Controls') | ConvertFrom-Json
+            $tooltips = @($tree.Popups | Where-Object { $_.composition.control -ceq 'Tooltip' })
+            if (!$tooltips.Count) { break }
+        } while ($tooltipDeadline.Elapsed.TotalSeconds -lt 5)
+        if ($tooltips.Count) { throw 'Actual native tooltip did not close after moving out of the family control.' }
+        $null = Request 'IO' $id "!LeftClick:$($target.bounds.x2 - 5),$($target.center[1])"
+    }
+    $null = Wait-State { param($s) $s.face -ceq $Name -and $s.family_popup -and $s.family_choice -ceq $Name }
+    Font-Key 'Enter'
+    return Wait-State { param($s) $s.face -ceq $Name -and !$s.family_popup -and $s.family_selected -ge 0 }
+}
+function Font-Scenario {
+    $events = Font-Events
+    $baseState = Wait-State { param($s) !$s.open }
+    Font-Assert $baseState $events $false $false $false $false
+    if (($baseState.selection -join ',') -cne '3,3,3' -or $baseState.body -cne '甲🌏乙 first') {
+        throw 'Independent font Unicode caret/history seed is missing.'
+    }
+    Type-Target 'start' '0:00:01.75' $false
+    $draft = Wait-State { param($s) $s.draft -and $s.start -ceq '0:00:01.75' }
+    Font-Assert $draft $events $true $false $false $false
+    Click-Target 'open' $false
+    $initial = Wait-State { param($s) $s.open -and $s.info_height -ge 130 -and $s.nativefit }
+    if ($initial.info_preferred[1] -ne 130 -or $initial.info_minimum[1] -lt 130 -or $initial.captureDone -ne 0) {
+        throw 'First-show information minimum failed before capture.'
+    }
+    Type-Target 'face' 'Courier New'
+    $preview = Wait-State { param($s) $s.open -and $s.face -ceq 'Courier New' -and $s.body -cne '甲🌏乙 first' }
+    if (!$preview.draft -or $preview.start -cne $draft.start -or $preview.actor -cne $draft.actor -or $preview.effect -cne $draft.effect) {
+        throw 'Production font live preview discarded independently staged owner timing/metadata draft.'
+    }
+    Font-Assert $preview (Font-Events '\fnCourier New') $true $false $false $false
+    if (!$DecisionProbe) {
+        Font-Capture
+        $selected = Font-Family 'Courier New'
+        Font-Assert $selected (Font-Events '\fnCourier New') $true $false $false $false
+        Type-Target 'size' '31'
+        $null = Wait-State { param($s) $s.size -ceq '31' }
+        Click-Target 'up' $true
+        $null = Wait-State { param($s) $s.size -ceq '32' }
+        Click-Target 'size' $true
+        Font-Key 'Down'
+        $stepped = Wait-State { param($s) $s.size -ceq '31' }
+        $stepped = Font-WaitEvents (Font-Events '\fnCourier New\fs31')
+        Font-Assert $stepped (Font-Events '\fnCourier New\fs31') $true $false $false $false
+        Click-Target 'bold' $true
+        $null = Wait-State { param($s) $s.bold }
+        Click-Target 'italic' $true
+        $null = Wait-State { param($s) $s.italic }
+        Click-Target 'underline' $true
+        $null = Wait-State { param($s) $s.underline }
+        Click-Target 'replace' $true
+        $toggled = Wait-State { param($s) $s.replace }
+        $toggled = Font-WaitEvents (Font-Events '\fnCourier New\fs31\b1\i1\u1')
+        Font-Assert $toggled (Font-Events '\fnCourier New\fs31\b1\i1\u1') $true $false $false $false
+        $longFace = 'HTTP未知字体_' + ('漢字🌏LongFace_' * 18) + '独立終端_END'
+        $unknownInfo = "Selected ASS name: $longFace`nCatalog match: Not found`n"
+        Type-Target 'face' $longFace
+        $long = Wait-State { param($s) $s.face -ceq $longFace -and $s.horizontal_enabled -and $s.information.Replace("`r", '') -ceq $unknownInfo }
+        if ($long.document_width -le $long.viewport_width) {
+            throw 'Independent long Unicode information does not occupy the overflowing document viewport.'
+        }
+        Click-Target 'information' $true
+        Font-Key 'Ctrl+Home'
+        Font-Key 'End'
+        $scrolled = Wait-State { param($s) $s.horizontal_position -gt 0 }
+        Font-Capture
+        Font-Key 'Home'
+        Font-Key 'Shift+End'
+        Font-Key 'Ctrl+C'
+        $null = Wait-State { param($s) $s.clipboard -ceq "Selected ASS name: $longFace" }
+        Click-Target 'copy' $true
+        $null = Wait-State { param($s) $s.clipboard.Replace("`r", '') -ceq $unknownInfo }
+        Type-Target 'face' 'HTTP Missing'
+        $short = Wait-State { param($s) !$s.horizontal_enabled -and $s.face -ceq 'HTTP Missing' }
+        if ($short.information.Replace("`r", '') -cne "Selected ASS name: HTTP Missing`nCatalog match: Not found`n") { throw 'Short unknown information text differs.' }
+        Type-Target 'face' $longFace
+        $null = Wait-State { param($s) $s.horizontal_enabled -and $s.information.Replace("`r", '') -ceq $unknownInfo }
+        Type-Target 'face' 'HTTP Missing'
+        $shortAgain = Wait-State { param($s) !$s.horizontal_enabled -and $s.face -ceq 'HTTP Missing' }
+        Font-Capture
+        $result.assertions += 'Real family popup commitment, typed/native size stepping, boolean state and independent Unicode short/long/short suffix, scrolling and private selection/Copy All clipboard'
+    }
+    Click-Target 'cancel' $true
+    $cancelled = Wait-State { param($s) !$s.open }
+    Font-Assert $cancelled $events $true $false $false $false
+    if (($cancelled.selection -join ',') -cne '3,3,3' -or $cancelled.body -cne '甲🌏乙 first') { throw 'Cancel did not restore complete UTF-16 bookmark/body.' }
+    $result.assertions += 'Production PickFont preview and Cancel preserve staged timing and full metadata, complete selected/nonselected events and clean history/bookmark'
+    if ($DecisionProbe) {
+        $ownerId = Window-Id $false
+        $null = Request 'IO' $ownerId '!KeyPress:Ctrl+Shift+D'
+        $clean = Wait-State { param($s) !$s.draft }
+        Font-Assert $clean $events $false $false $false $false
+        if (($clean.selection -join ',') -cne '3,3,3' -or $clean.revision -ne $cancelled.revision) { throw 'Pilot cleanup Discard changed font/caret/history.' }
+        return
+    }
+    Click-Target 'open' $false
+    $null = Wait-State { param($s) $s.open -and $s.generation -eq 2 -and $s.info_height -ge 130 -and $s.nativefit }
+    $null = Font-Family 'Courier New'
+    Type-Target 'size' '36'
+    $null = Wait-State { param($s) $s.size -ceq '36' }
+    Click-Target 'bold' $true
+    $null = Wait-State { param($s) $s.bold }
+    Click-Target 'italic' $true
+    $null = Wait-State { param($s) $s.italic }
+    Click-Target 'underline' $true
+    $null = Wait-State { param($s) $s.underline }
+    Click-Target 'replace' $true
+    $commitPreview = Wait-State { param($s) $s.replace }
+    $tags = '\fnCourier New\fs36\b1\i1\u1'
+    $expected = Font-Events $tags
+    $commitPreview = Font-WaitEvents $expected
+    Font-Assert $commitPreview $expected $true $false $false $false
+    Font-Capture
+    Click-Target 'accept' $true
+    $accepted = Wait-State { param($s) !$s.open -and $s.can_undo -and $s.modified }
+    Font-Assert $accepted $expected $true $true $false $true
+    $bookmark = 3 + $tags.Length + 2
+    if (($accepted.selection -join ',') -cne "$bookmark,$bookmark,$bookmark") { throw 'Accepted font transaction lost its independently expected UTF-16 bookmark.' }
+    $ownerId = Window-Id $false
+        $null = Request 'IO' $ownerId '!KeyPress:Ctrl+Shift+D'
+    $discarded = Wait-State { param($s) !$s.draft }
+    Font-Assert $discarded $expected $false $true $false $true
+    if ($discarded.revision -ne $accepted.revision -or ($discarded.selection -join ',') -cne ($accepted.selection -join ',')) { throw 'Owner timing Discard changed font history or bookmark.' }
+    Click-Target 'undo' $false
+    $undone = Wait-State { param($s) !$s.can_undo -and $s.can_redo }
+    Font-Assert $undone $events $false $false $true $false
+    if (($undone.selection -join ',') -cne '3,3,3') { throw 'Single Undo did not restore pristine UTF-16 bookmark.' }
+    Click-Target 'redo' $false
+    $redone = Wait-State { param($s) $s.can_undo -and !$s.can_redo }
+    Font-Assert $redone $expected $false $true $false $true
+    if (($redone.selection -join ',') -cne "$bookmark,$bookmark,$bookmark") { throw 'Redo did not restore committed UTF-16 bookmark.' }
+    $result.assertions += 'Accept preserves draft and writes one complete real font transaction; owner timing Discard only clears draft, then actual owner Undo/Redo restores complete events and UTF-16 bookmarks'
+    Click-Target 'undo' $false
+    $exitState = Wait-State { param($s) !$s.can_undo -and $s.can_redo }
+    Font-Assert $exitState $events $false $false $true $false
 }
 function Style-Scenario {
     $baseline = Wait-State { param($s) !$s.style_open -and !$s.open }
@@ -491,7 +674,8 @@ function Manager-Scenario {
 
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
-    if ($Scenario -eq 'manager') {
+    if ($Scenario -eq 'font') { Font-Scenario }
+    elseif ($Scenario -eq 'manager') {
         if ($DecisionProbe) { Manager-DecisionProbe } else { Manager-Scenario }
     }
     elseif ($Scenario -eq 'style') { Style-Scenario }

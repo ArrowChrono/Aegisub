@@ -844,6 +844,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
         target_compile_options(gacui-manager-windows-automation-smoke PRIVATE /W4 /utf-8)
         target_link_libraries(gacui-manager-windows-automation-smoke PRIVATE aegisub_gacui_host)
         aegisub_stage_libass_runtime(gacui-manager-windows-automation-smoke)
+        add_executable(gacui-font-windows-automation-smoke WIN32 EXCLUDE_FROM_ALL
+            tests/smoke/gacui_font_windows_automation_smoke.cpp)
+        target_compile_features(gacui-font-windows-automation-smoke PRIVATE cxx_std_20)
+        target_compile_options(gacui-font-windows-automation-smoke PRIVATE /W4 /utf-8)
+        target_link_libraries(gacui-font-windows-automation-smoke PRIVATE aegisub_gacui_host)
+        aegisub_stage_libass_runtime(gacui-font-windows-automation-smoke)
         if(BUILD_TESTING)
             find_program(AEGISUB_AUTOMATION_PWSH NAMES pwsh REQUIRED)
             foreach(_transport IN ITEMS http direct)
@@ -868,6 +874,17 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             set_tests_properties(gacui_style_windows_automation_http_smoke PROPERTIES
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
                 LABELS "smoke;gacui;automation;style;opt-in;process;windows"
+                RUN_SERIAL TRUE
+                TIMEOUT 95)
+            add_test(NAME gacui_font_windows_http_automation
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-windows-automation-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-font-windows-automation-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Scenario font -Transport http)
+            set_tests_properties(gacui_font_windows_http_automation PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                LABELS "smoke;gacui;automation;font;opt-in;process;windows"
                 RUN_SERIAL TRUE
                 TIMEOUT 95)
             add_test(NAME gacui_manager_messagebox_http_probe
