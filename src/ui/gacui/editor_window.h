@@ -27,6 +27,7 @@
 namespace agi {
 class FileDialogService;
 class InteractionSink;
+class NotificationSink;
 class BackgroundRunnerFactory;
 namespace hotkey {
 class Hotkey;
@@ -42,6 +43,9 @@ class PasteOverDialog;
 
 class ColorPickerDialog;
 class FontPickerDialog;
+class StyleEditorDialog;
+class StyleManagerDialog;
+class SubtitlePropertiesDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -88,6 +92,13 @@ struct DisplayedVideoFrame {
 	agi::vfr::Framerate const *timecodes;
 };
 
+struct VideoResolution {
+	std::uint64_t source_generation = 0;
+	int width = 0;
+	int height = 0;
+	bool operator==(VideoResolution const&) const = default;
+};
+
 struct EditorCommandState {
 	bool exists = false;
 	bool enabled = false;
@@ -102,6 +113,7 @@ struct EditorPanelView {
 	vl::presentation::controls::GuiSelectableButton *comment = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *style = nullptr;
 	vl::presentation::controls::GuiTextList *style_items = nullptr;
+	vl::presentation::controls::GuiButton *style_edit = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *actor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer = nullptr;
@@ -169,6 +181,11 @@ class EditorWindow {
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
 	std::unique_ptr<FontPickerDialog> font_picker_dialog;
+	std::unique_ptr<StyleEditorDialog> style_editor_dialog;
+	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
+	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
+	std::function<std::optional<VideoResolution>()> video_resolution;
+	void ShowSubtitleProperties();
 	// The video pane samples the colour and the edit box owns the rows it lands on,
 	// so neither learns the other's types: the workspace wires the two together.
 	// Arming answers false when the pane has no frame to sample; cancelling gives up
@@ -210,6 +227,7 @@ class EditorWindow {
 	vl::presentation::controls::GuiSelectableButton *comment_check = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *style_combo = nullptr;
 	vl::presentation::controls::GuiTextList *style_items = nullptr;
+	vl::presentation::controls::GuiButton *style_edit = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *actor_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
@@ -263,7 +281,7 @@ class EditorWindow {
 	}
 
 	void RunAction(std::function<void()> const& action);
-	void RefreshState();
+	void RefreshState(bool refresh_metadata = true);
 	void SetActivity(vl::WString text);
 	// The edit-box font options are a point size and an optional face; an empty
 	// face means the platform's own GUI font.
@@ -316,6 +334,7 @@ class EditorWindow {
 	void RefreshMetadata();
 	void CommitMetadataField(SubtitleMetadataEdit const& edit);
 	void RefreshStyleChoices();
+	void RefreshStyleMetadata();
 
 	// The style toggles rewrite the body through the shared tag editor, so the
 	// control is reloaded afterwards: the document, not the control, produced the
@@ -382,6 +401,11 @@ class EditorWindow {
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	// Inspect a detached snapshot; no subtitle mutation or font collection.
 	bool CheckFonts();
+	bool OpenStyleManager(FontFamilySelectionModel model);
+	[[nodiscard]] StyleManagerDialog *GetStyleManagerDialog() const { return style_manager_dialog.get(); }
+	bool OpenStyleEditor(FontFamilySelectionModel const& model, std::shared_ptr<agi::NotificationSink> const& notifications = {});
+	[[nodiscard]] StyleEditorDialog *GetStyleEditorDialog() const { return style_editor_dialog.get(); }
+	[[nodiscard]] vl::presentation::controls::GuiButton *GetStyleEditButton() const { return style_edit; }
 	bool Save(bool save_as = false);
 	// Compatibility command for committing only the audio timing draft.
 	bool ApplyText();
@@ -398,6 +422,8 @@ class EditorWindow {
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange() const;
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
+	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
+	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
 	// Mounts the video pane's pick operations for a double-clicked colour button.
 	// The standalone edit box has none, and its buttons say so instead of going

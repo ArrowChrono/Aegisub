@@ -1,6 +1,8 @@
 #pragma once
 
 #include "paste_over_policy.h"
+#include "font_face_dialog_types.h"
+#include "font_family_selection_model.h"
 #include "presentation/presentation_contract.h"
 #include "subtitle_clipboard.h"
 #include "subtitle_grid_selection_policy.h"
@@ -23,6 +25,7 @@
 
 class AssDialogue;
 class AssFile;
+class AssStyle;
 namespace agi::vfr {
 class Framerate;
 }
@@ -76,6 +79,8 @@ enum class ColorSlot { Primary,
 					   Outline,
 					   Shadow };
 
+using SubtitleScriptProperties = std::vector<std::pair<std::string, std::string>>;
+
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
 class SubtitleDocument {
@@ -102,6 +107,22 @@ class SubtitleDocument {
 	agi::signal::Signal<> content_changed;
 	agi::signal::Signal<> active_line_changed;
 
+	struct FontPreviewLine {
+		AssDialogue *line;
+		int line_id;
+		std::string pristine;
+		std::string rendered;
+	};
+	std::vector<FontPreviewLine> font_preview_lines;
+	SubtitleTextSelection font_preview_selection;
+	SubtitleTextSelection font_preview_rendered_selection;
+	std::vector<int> font_preview_rows;
+	int font_preview_active = -1;
+	presentation::Revision font_preview_revision = 0;
+	bool ValidateFontPreview();
+	void RetireFontPreview();
+	[[nodiscard]] SubtitleTextSelection RetireFontPreview(SubtitleTextSelection const& before);
+	bool ApplyFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model, bool permanent);
 	static FileFingerprint Fingerprint(agi::fs::path const& path, std::stop_token const& stop = {});
 	void ApplySelection(subtitle_grid_selection_policy::SelectionPlan const& plan);
 	[[nodiscard]] SubtitleHistoryBookmark CaptureBookmark() const;
@@ -112,6 +133,7 @@ class SubtitleDocument {
 	bool RestoreHistory(bool redo);
 	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id = nullptr);
 	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
+	bool ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references);
 
 	public:
 	static constexpr int MaxWindowRows = 512;
@@ -202,7 +224,22 @@ class SubtitleDocument {
 	// Write the chosen face and size at the caret of every selected row, tagging
 	// only the part that actually differs so a selection that keeps the style's own
 	// font gains no redundant override.
+	std::vector<AssStyle> StyleManagerStyles() const;
+	bool ApplyStyleManagerStyles(std::vector<AssStyle> styles, std::string const& description);
+	[[nodiscard]] std::string StyleManagerCleanPreview() const;
+	bool CleanStyleManagerStyles(presentation::Revision expected_revision);
+	[[nodiscard]] std::string StyleManagerCatalog() const;
+	void SetStyleManagerCatalog(std::string catalog);
 	bool ApplyFontOverride(std::string const& face, int point_size);
+	[[nodiscard]] std::unique_ptr<AssStyle> ActiveStyle() const;
+	[[nodiscard]] bool HasStyleReferences(std::string const& name) const;
+	bool ApplyStyle(std::string const& original_name, AssStyle const& edited, bool rename_references);
+	bool ApplyManagedStyle(int index, AssStyle const& edited, bool rename_references);
+	[[nodiscard]] std::optional<FontFaceDialogSelection> EffectiveFontSelectionAtCaret(FontFamilySelectionModel const& model) const;
+	bool BeginFontPreview();
+	bool PreviewFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model);
+	bool CommitFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model);
+	void CancelFontPreview();
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert
@@ -226,6 +263,7 @@ class SubtitleDocument {
 	// No-op reorders leave history, dirty state and revision unchanged.
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
+	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

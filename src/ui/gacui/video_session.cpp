@@ -676,6 +676,22 @@ VideoSessionSnapshot const& VideoSession::Snapshot() const {
 	return impl->snapshot;
 }
 
+std::optional<VideoSessionDetails> VideoSession::Details() const {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	if (!owner->provider || owner->shut_down || owner->snapshot.opening)
+		return std::nullopt;
+	auto const& provider = *owner->provider;
+	return VideoSessionDetails{.fps = provider.GetFPS(),
+							   .output_mode = provider.GetSelectedSourceMode(),
+							   .native_format = provider.GetNativeFormatDescription(),
+							   .render_color = provider.GetColorMetadata(),
+							   .source_color = provider.GetRealColorMetadata(),
+							   .render_matrix = provider.GetColorSpace(),
+							   .source_matrix = provider.GetRealColorSpace(),
+							   .warning = provider.GetWarning()};
+}
+
 std::optional<SourceFrameGeometry> VideoSession::FrameGeometry() const {
 	agi::ui::VerifyAccess();
 	auto owner = impl;

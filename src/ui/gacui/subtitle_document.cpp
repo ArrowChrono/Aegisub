@@ -4,6 +4,9 @@
 #include "ass_file.h"
 #include "ass_file_app.h"
 #include "ass_font_state.h"
+#include "font_face_selection.h"
+#include "font_variant_policy.h"
+#include "font_variant_resolver.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
@@ -127,7 +130,7 @@ StyleOverrideInfo StyleOverrideDetails(StyleOverride style_override) {
 // The face and point size in effect at one raw caret position of one parsed line.
 // The shared font-state evaluator owns the reset and face/size tag resolution, so
 // the seed the dialog shows is the value the renderer would use.
-std::pair<std::string, int> EffectiveFontAt(AssFile const& file, subtitle_edit_ops::ParsedLine const& parsed, int raw_pos, AssStyle const& event_style) {
+ass::AssFontRequest EffectiveFontRequestAt(AssFile const& file, subtitle_edit_ops::ParsedLine const& parsed, int raw_pos, AssStyle const& event_style) {
 	ass::AssFontStateEvaluator evaluator(ass::MakeAssFontStyleBaseline(event_style));
 	ass::AssFontResetStyleResolver const resolve_reset = [&file](std::string_view name) -> std::optional<ass::AssFontStyleBaseline> {
 		auto const *reset = ass_style_resolution::ResolveResetStyle(file, std::string(name));
@@ -139,7 +142,11 @@ std::pair<std::string, int> EffectiveFontAt(AssFile const& file, subtitle_edit_o
 	for (int index = 0; index <= blockn && index < static_cast<int>(parsed.blocks.size()); ++index)
 		if (auto const *override_block = dynamic_cast<AssDialogueBlockOverride const *>(parsed.blocks[index].get()))
 			evaluator.ApplyBlock(*override_block, resolve_reset);
-	auto const& request = evaluator.Request();
+	return evaluator.Request();
+}
+
+std::pair<std::string, int> EffectiveFontAt(AssFile const& file, subtitle_edit_ops::ParsedLine const& parsed, int raw_pos, AssStyle const& event_style) {
+	auto request = EffectiveFontRequestAt(file, parsed, raw_pos, event_style);
 	return {request.family, static_cast<int>(std::lround(request.height))};
 }
 
@@ -252,6 +259,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
 
+	font_preview_lines.clear();
 	file = std::move(loaded);
 	history.reset();
 	EndTextEdit();
@@ -274,6 +282,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	if (!loaded.rows.empty())
 		initial_selection.push_back(0);
 
+	font_preview_lines.clear();
 	file.swap(loaded.file);
 	history.swap(loaded.history);
 	rows.swap(loaded.rows);
@@ -325,6 +334,7 @@ SubtitleHistoryBookmark SubtitleDocument::CaptureBookmark() const {
 }
 
 void SubtitleDocument::UpdateHistoryBookmark() {
+	RetireFontPreview();
 	if (!history)
 		return;
 	auto bookmark = CaptureBookmark();
@@ -334,6 +344,8 @@ void SubtitleDocument::UpdateHistoryBookmark() {
 }
 
 void SubtitleDocument::SetTextSelection(SubtitleTextSelection const& selection) {
+	if (selection.insertion_point != text_selection.insertion_point || selection.selection_start != text_selection.selection_start || selection.selection_end != text_selection.selection_end)
+		RetireFontPreview();
 	text_selection = selection;
 	if (history)
 		history->UpdateTextSelection(selection.insertion_point, selection.selection_start, selection.selection_end);
@@ -358,6 +370,7 @@ bool SubtitleDocument::ReplaceSelectionWithText(std::string const& replacement) 
 	auto const *active = ActiveLine();
 	if (!active)
 		return false;
+	RetireFontPreview();
 	auto const text = active->Text.get();
 	auto const first = std::min(text_selection.selection_start, text_selection.selection_end);
 	auto const last = std::max(text_selection.selection_start, text_selection.selection_end);
@@ -377,6 +390,7 @@ bool SubtitleDocument::UpdateText(std::string const& text, SubtitleTextSelection
 	if (!ActiveLine())
 		return false;
 	auto normalized = NormalizeDialogueText(text);
+	auto const bookmark_before = RetireFontPreview(before);
 	std::vector<AssDialogue const *> changed;
 	for (int row : selected_rows) {
 		auto const *line = rows[static_cast<std::size_t>(row)];
@@ -396,7 +410,7 @@ bool SubtitleDocument::UpdateText(std::string const& text, SubtitleTextSelection
 		EndTextEdit();
 	EndTimingEdit();
 	EndMetadataEdit();
-	text_selection = before;
+	text_selection = bookmark_before;
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	for (auto const *line : changed)
@@ -416,6 +430,7 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 	if (active_row < 0)
 		return false;
 	auto normalized = NormalizeDialogueText(text);
+	auto const bookmark_before = RetireFontPreview(before);
 	bool const text_changed = normalized != ActiveText();
 	std::set<AssDialogue *> selection;
 	std::vector<AssDialogue const *> changed;
@@ -436,7 +451,7 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 		return false;
 	}
 
-	text_selection = before;
+	text_selection = bookmark_before;
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	if (text_changed)
@@ -450,6 +465,7 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 }
 
 void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id) {
+	RetireFontPreview();
 	// Keep only the amended edit kind open; a different edit kind or a one-shot
 	// change breaks coalescing for the rest.
 	if (amend_id != &text_commit_id)
@@ -598,10 +614,198 @@ std::optional<std::pair<std::string, int>> SubtitleDocument::EffectiveFontAtCare
 	return EffectiveFontAt(*file, parsed, raw_start, style ? *style : fallback_style);
 }
 
+std::optional<FontFaceDialogSelection> SubtitleDocument::EffectiveFontSelectionAtCaret(FontFamilySelectionModel const& model) const {
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	if (!active || selected_rows.empty())
+		return std::nullopt;
+	AssStyle const fallback;
+	auto const *style = ass_style_resolution::ResolveEventStyle(*file, active->Style);
+	subtitle_edit_ops::ParsedLine parsed(active);
+	int const raw = ByteOffsetOf(active->Text.get(), text_selection.selection_start);
+	auto request = EffectiveFontRequestAt(*file, parsed, raw, style ? *style : fallback);
+	FontFaceDialogSelection result;
+	result.face_name = model.PreferredName(request.family);
+	result.point_size = static_cast<int>(std::lround(request.height));
+	result.charset = request.charset;
+	result.effective_weight = request.effective_weight;
+	result.bold = request.effective_weight == 700;
+	result.italic = request.italic;
+	result.has_explicit_weight = request.has_explicit_bold;
+	result.has_explicit_italic = request.has_explicit_italic;
+	auto reset = [this](std::string_view name) { return ass_style_resolution::ResolveResetStyle(*file, std::string(name)); };
+	result.underline = parsed.get_value_with_reset(parsed.block_for_read(raw), &AssStyle::underline, "\\u", style ? *style : fallback, reset);
+	return result;
+}
+
+bool SubtitleDocument::BeginFontPreview() {
+	if (!font_preview_lines.empty() || !ActiveLine() || selected_rows.empty())
+		return false;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	font_preview_selection = text_selection;
+	font_preview_rendered_selection = text_selection;
+	font_preview_rows = selected_rows;
+	font_preview_active = active_row;
+	font_preview_revision = revision;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[row]);
+		font_preview_lines.push_back({.line = line, .line_id = line->Id, .pristine = line->Text.get(), .rendered = line->Text.get()});
+	}
+	return true;
+}
+
+bool SubtitleDocument::ValidateFontPreview() {
+	bool valid = !font_preview_lines.empty() && revision == font_preview_revision && active_row == font_preview_active && selected_rows == font_preview_rows && text_selection.insertion_point == font_preview_rendered_selection.insertion_point && text_selection.selection_start == font_preview_rendered_selection.selection_start && text_selection.selection_end == font_preview_rendered_selection.selection_end;
+	if (valid)
+		for (auto const& snapshot : font_preview_lines) {
+			if (std::ranges::find(rows, snapshot.line) == rows.end() || snapshot.line->Id != snapshot.line_id || snapshot.line->Text.get() != snapshot.rendered) {
+				valid = false;
+				break;
+			}
+		}
+	if (!valid)
+		RetireFontPreview();
+	return valid;
+}
+
+void SubtitleDocument::CancelFontPreview() {
+	RetireFontPreview();
+}
+
+void SubtitleDocument::RetireFontPreview() {
+	if (font_preview_lines.empty())
+		return;
+	std::vector<AssDialogue const *> changed;
+	bool restore_selection = false;
+	for (auto const& snapshot : font_preview_lines) {
+		if (std::ranges::find(rows, snapshot.line) == rows.end() || snapshot.line->Id != snapshot.line_id || snapshot.line->Text.get() != snapshot.rendered)
+			continue;
+		if (snapshot.line == ActiveLine())
+			restore_selection = true;
+		if (snapshot.line->Text.get() != snapshot.pristine)
+			changed.push_back(snapshot.line);
+		snapshot.line->Text = snapshot.pristine;
+	}
+	if (restore_selection && text_selection.insertion_point == font_preview_rendered_selection.insertion_point && text_selection.selection_start == font_preview_rendered_selection.selection_start && text_selection.selection_end == font_preview_rendered_selection.selection_end)
+		text_selection = font_preview_selection;
+	font_preview_lines.clear();
+	if (!changed.empty()) {
+		file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr, changed);
+		++revision;
+		content_changed();
+	}
+}
+
+SubtitleTextSelection SubtitleDocument::RetireFontPreview(SubtitleTextSelection const& before) {
+	auto bookmark = before;
+	if (!font_preview_lines.empty() && before.insertion_point == font_preview_rendered_selection.insertion_point && before.selection_start == font_preview_rendered_selection.selection_start && before.selection_end == font_preview_rendered_selection.selection_end)
+		bookmark = font_preview_selection;
+	RetireFontPreview();
+	return bookmark;
+}
+
+bool SubtitleDocument::PreviewFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model) {
+	return ApplyFontSelection(selection, model, false);
+}
+bool SubtitleDocument::CommitFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model) {
+	return ApplyFontSelection(selection, model, true);
+}
+
+bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model, bool permanent) {
+	if (selection.face_name.empty() || selection.point_size < 0 || selection.point_size > 10000 || !ValidateFontPreview())
+		return false;
+	for (auto const& snapshot : font_preview_lines)
+		snapshot.line->Text = snapshot.pristine;
+	text_selection = font_preview_selection;
+	auto *active = const_cast<AssDialogue *>(ActiveLine());
+	int const raw_start = ByteOffsetOf(active->Text.get(), font_preview_selection.selection_start);
+	int const raw_end = ByteOffsetOf(active->Text.get(), font_preview_selection.selection_end);
+	auto const chars_start = subtitle_edit_ops::CharacterPos(active->Text.get(), raw_start);
+	std::vector<AssDialogue const *> changed, refresh;
+	int active_shift = 0;
+	AssStyle const fallback;
+	std::unique_ptr<FontVariantResolver> resolver;
+	auto const *record = selection.selected_family_id ? model.ResolveChoice(*selection.selected_family_id) : model.ResolveRecord(selection.face_name);
+	if (selection.implicit_variant_pinned && !selection.variant_modified && record)
+		resolver = CreatePlatformFontVariantResolver();
+	for (auto& snapshot : font_preview_lines) {
+		auto *line = snapshot.line;
+		auto position = line == active ? subtitle_edit_ops::SelectionPos{.raw = raw_start, .plain = subtitle_edit_ops::NormalizePos(snapshot.pristine, raw_start)} : subtitle_edit_ops::RemapPosForLine(line, chars_start);
+		auto const *style = ass_style_resolution::ResolveEventStyle(*file, line->Style);
+		auto const& baseline = style ? *style : fallback;
+		subtitle_edit_ops::ParsedLine parsed(line);
+		auto request = EffectiveFontRequestAt(*file, parsed, position.raw, baseline);
+		auto reset = [this](std::string_view name) { return ass_style_resolution::ResolveResetStyle(*file, std::string(name)); };
+		bool const current_underline = parsed.get_value_with_reset(parsed.block_for_read(position.raw), &AssStyle::underline, "\\u", baseline, reset);
+		int weight = selection.effective_weight;
+		bool italic = selection.italic;
+		bool reliable = true;
+		if (selection.implicit_variant_pinned && !selection.variant_modified) {
+			auto profile = request.valid && record && resolver ? BuildFontVariantProfileForFamily(*resolver, *record, request.charset, selection.point_size) : std::nullopt;
+			reliable = profile && profile->automatic_pinning_reliable;
+			if (reliable) {
+				auto adjusted = AdjustFamilySelection({.weight = request.effective_weight, .italic = request.italic, .has_explicit_bold = request.has_explicit_bold, .has_explicit_italic = request.has_explicit_italic}, *profile, {.family_changed = true, .allow_replace_explicit = selection.allow_replace_explicit});
+				if (adjusted.applied_implicit_selection) {
+					weight = adjusted.selection.weight;
+					italic = adjusted.selection.italic;
+				}
+				else {
+					weight = request.effective_weight;
+					italic = request.italic;
+				}
+			}
+		}
+		int shift = 0;
+		auto tag = [&](char const *name, std::string const& value) { shift += parsed.set_tag(name, value, position.plain, position.raw + shift); };
+		if (ShouldWriteFontFace(request.family, model.PreferredName(request.family), request.has_explicit_family, selection.face_name))
+			tag("\\fn", selection.face_name);
+		if (static_cast<int>(std::lround(request.height)) != selection.point_size)
+			tag("\\fs", std::to_string(selection.point_size));
+		if (reliable && (!request.has_explicit_bold || selection.allow_replace_explicit) && weight != request.effective_weight)
+			tag("\\b", weight == 400 ? "0" : weight == 700 ? "1"
+														   : std::to_string(weight));
+		if (reliable && (!request.has_explicit_italic || selection.allow_replace_explicit) && italic != request.italic)
+			tag("\\i", std::to_string(italic));
+		if (current_underline != selection.underline)
+			tag("\\u", std::to_string(selection.underline));
+		if (line == active)
+			active_shift = shift;
+		if (line->Text.get() != snapshot.pristine)
+			changed.push_back(line);
+		if (line->Text.get() != snapshot.rendered)
+			refresh.push_back(line);
+		snapshot.rendered = line->Text.get();
+	}
+	int const new_start = TextOffsetOf(active->Text.get(), raw_start + active_shift);
+	int const new_end = TextOffsetOf(active->Text.get(), raw_end + active_shift);
+	text_selection = {.insertion_point = new_end, .selection_start = new_start, .selection_end = new_end};
+	font_preview_rendered_selection = text_selection;
+	if (permanent) {
+		font_preview_lines.clear();
+		if (!changed.empty()) {
+			RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "set subtitle font");
+			UpdateHistoryBookmark();
+		}
+		else if (!refresh.empty()) {
+			file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, refresh.size() == 1 ? const_cast<AssDialogue *>(refresh.front()) : nullptr, refresh);
+			++revision;
+			content_changed();
+		}
+		return !changed.empty();
+	}
+	if (!refresh.empty()) {
+		file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, refresh.size() == 1 ? const_cast<AssDialogue *>(refresh.front()) : nullptr, refresh);
+		++revision;
+		font_preview_revision = revision;
+		content_changed();
+	}
+	return !refresh.empty();
+}
 bool SubtitleDocument::ApplyFontOverride(std::string const& face, int point_size) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active || selected_rows.empty() || face.empty() || point_size <= 0)
 		return false;
+	RetireFontPreview();
 	AssStyle const fallback_style;
 
 	std::string const source = active->Text.get();
@@ -654,6 +858,7 @@ bool SubtitleDocument::ToggleStyleOverride(StyleOverride style_override) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active || selected_rows.empty())
 		return false;
+	RetireFontPreview();
 
 	auto const details = StyleOverrideDetails(style_override);
 	std::string const tag(details.tag);
@@ -734,6 +939,7 @@ bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active || selected_rows.empty())
 		return false;
+	RetireFontPreview();
 	auto const details = ColorSlotInfo(slot);
 	AssStyle const fallback_style;
 	subtitle_edit_ops::ResetStyleResolver const resolve_reset = [this](std::string_view name) -> AssStyle const * {
@@ -941,6 +1147,7 @@ bool SubtitleDocument::PasteOverLines(subtitle_clipboard::Data const& data, std:
 	auto enabled = paste_over_policy::NormalizeFields(fields);
 	if (std::ranges::none_of(enabled, [](bool value) { return value; }))
 		return false;
+	RetireFontPreview();
 	auto source = subtitle_clipboard::PreparePaste(*file, data, false);
 	auto plan = PreviewPasteOver(source.lines.size());
 	std::vector<std::pair<AssDialogue *, AssDialogueBase>> prepared;
@@ -1081,6 +1288,7 @@ bool SubtitleDocument::RestoreHistory(bool redo) {
 	EndMetadataEdit();
 	if (redo ? !CanRedo() : !CanUndo())
 		return false;
+	RetireFontPreview();
 	UpdateHistoryBookmark();
 	auto const previous = CaptureBookmark();
 	// No borrowed row pointers remain while AssFile emits its reset notification.
@@ -1103,6 +1311,21 @@ bool SubtitleDocument::RestoreHistory(bool redo) {
 	content_changed();
 	if (previous.active_line_id != (ActiveLine() ? ActiveLine()->Id : -1))
 		active_line_changed();
+	return true;
+}
+
+bool SubtitleDocument::ApplyScriptProperties(SubtitleScriptProperties const& properties) {
+	if (!file)
+		return false;
+	bool changed = std::ranges::any_of(properties, [this](auto const& property) {
+		return file->GetScriptInfo(property.first) != property.second;
+	});
+	if (!changed)
+		return false;
+	EnsureHistory();
+	for (auto const& [key, value] : properties)
+		file->SetScriptInfo(key, value);
+	RecordChange({}, AssFile::COMMIT_SCRIPTINFO, "property changes");
 	return true;
 }
 
@@ -1130,6 +1353,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 			throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
 	};
 	verify_current_file();
+	RetireFontPreview();
 	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / ".aegisub-gac-save-%%%%%%%%.ass")};
 	AssWriteOptions options;
 	options.write_project_garbage = true;
@@ -1182,6 +1406,8 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 
 	bool const active_changed = plan.set_active && active_row != plan.active_row;
 	bool const changed = active_changed || (plan.set_selection && selected_rows != plan.selected_rows) || anchor_row != plan.anchor_row;
+	if (changed)
+		RetireFontPreview();
 	if (plan.set_selection)
 		selected_rows = plan.selected_rows;
 	if (plan.set_active)
@@ -1234,4 +1460,114 @@ subtitle_grid_selection_policy::SelectionPlan SubtitleDocument::SelectKeyboard(
 	return plan;
 }
 
+}
+
+namespace aegisub::gacui {
+namespace {
+struct StyleReferenceEdit {
+	std::string const& source;
+	std::string const& replacement;
+	bool replace;
+	bool found = false;
+	static void Visit(std::string const& tag, AssOverrideParameter *parameter, void *context) {
+		auto& edit = *static_cast<StyleReferenceEdit *>(context);
+		if (tag != "\\r" || parameter->GetType() != VariableDataType::TEXT || parameter->Get<std::string>() != edit.source)
+			return;
+		edit.found = true;
+		if (edit.replace)
+			parameter->Set(edit.replacement);
+	}
+};
+bool EditStyleReferences(AssDialogue& line, std::string const& source, std::string const& replacement, bool replace) {
+	StyleReferenceEdit edit{.source = source, .replacement = replacement, .replace = replace};
+	if (line.Style == source) {
+		edit.found = true;
+		if (replace)
+			line.Style = replacement;
+	}
+	auto blocks = line.ParseTags();
+	for (auto const& block : blocks)
+		if (auto *overrides = dynamic_cast<AssDialogueBlockOverride *>(block.get()))
+			overrides->ProcessParameters(&StyleReferenceEdit::Visit, &edit);
+	if (replace && edit.found)
+		line.UpdateText(blocks);
+	return edit.found;
+}
+}
+
+std::unique_ptr<AssStyle> SubtitleDocument::ActiveStyle() const {
+	if (!file)
+		return {};
+	auto const *active = ActiveLine();
+	auto *style = active ? file->GetStyle(active->Style) : nullptr;
+	if (!style)
+		style = file->GetStyle("Default");
+	if (!style && !file->Styles.empty())
+		style = &file->Styles.front();
+	return style ? std::make_unique<AssStyle>(*style) : nullptr;
+}
+
+bool SubtitleDocument::HasStyleReferences(std::string const& name) const {
+	if (!file)
+		return false;
+	for (auto const& line : file->Events) {
+		AssDialogue staged(static_cast<AssDialogueBase const&>(line));
+		if (EditStyleReferences(staged, name, name, false))
+			return true;
+	}
+	return false;
+}
+
+bool SubtitleDocument::ApplyStyle(std::string const& original_name, AssStyle const& edited, bool rename_references) {
+	if (!file)
+		return false;
+	auto *original = file->GetStyle(original_name);
+	if (!original)
+		throw std::runtime_error("The style being edited no longer exists.");
+	return ApplyStyleEntry(original, edited, rename_references);
+}
+
+bool SubtitleDocument::ApplyManagedStyle(int index, AssStyle const& edited, bool rename_references) {
+	if (!file)
+		return false;
+	if (index == -1)
+		return ApplyStyleEntry(nullptr, edited, false);
+	if (index < 0 || std::cmp_greater_equal(index, file->Styles.size()))
+		throw std::runtime_error("The style being edited no longer exists.");
+	auto position = file->Styles.begin();
+	std::advance(position, index);
+	return ApplyStyleEntry(&*position, edited, rename_references);
+}
+
+bool SubtitleDocument::ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references) {
+	RetireFontPreview();
+	AssStyle staged(edited);
+	std::ranges::replace(staged.name, ',', ';');
+	auto *conflict = file->GetStyle(staged.name);
+	if (conflict && conflict != original)
+		throw std::runtime_error("There is already a style with this name. Please choose another name.");
+	staged.UpdateData();
+	if (original && staged.GetEntryData() == original->GetEntryData())
+		return false;
+	auto original_name = original ? original->name : std::string();
+	auto insertion = original ? std::unique_ptr<AssStyle>() : std::make_unique<AssStyle>(staged);
+	std::vector<std::pair<AssDialogue *, AssDialogueBase>> references;
+	if (original && rename_references && staged.name != original_name) {
+		for (auto& line : file->Events) {
+			AssDialogue changed(static_cast<AssDialogueBase const&>(line));
+			if (EditStyleReferences(changed, original_name, staged.name, true))
+				references.emplace_back(&line, static_cast<AssDialogueBase const&>(changed));
+		}
+	}
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	if (original)
+		*original = staged;
+	else
+		file->Styles.push_back(*insertion.release());
+	for (auto& [line, changed] : references)
+		static_cast<AssDialogueBase&>(*line) = changed;
+	RecordChange({}, AssFile::COMMIT_STYLES | (references.empty() ? 0 : AssFile::COMMIT_DIAG_FULL), "style change");
+	return true;
+}
 }

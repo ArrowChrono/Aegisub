@@ -1,139 +1,584 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include "font_picker_dialog.h"
-
+#include "AegisubFontPicker.h"
+#include "../../font_family_catalog_cache.h"
+#include "../../font_variant_policy.h"
+#include "../../gdi_font_resolver.h"
+#include "../../options.h"
 #include <GacUI.Windows.h>
 #undef GetMessage
-
-#include <cctype>
-#include <utility>
+#include <algorithm>
+#include <charconv>
+#include <set>
+#include <stdexcept>
 
 namespace aegisub::gacui {
 namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+class PickerWindow final : public generated::FontPickerWindow {
+	public:
+	void FitClientSize(Size client_size) {
+		auto *native = GetNativeWindow();
+		if (!native)
+			return;
+		auto target = native->Convert(client_size);
+		auto const rounded = native->Convert(target);
+		if (rounded.x < client_size.x)
+			++target.x.value;
+		if (rounded.y < client_size.y)
+			++target.y.value;
+		if (native->GetClientSize() != target)
+			native->SetClientSize(target);
+	}
+	void UpdateClientSizeAfterRendering(Size, Size client_size) override { FitClientSize(client_size); }
+	void Moved() override {
+		GuiWindow::Moved();
+		auto const minimum = GetGraphicsHost()->GetMainComposition()->GetCachedMinSize();
+		auto const current = GetClientSize();
+		if (current.x < minimum.x || current.y < minimum.y)
+			FitClientSize(Size(std::max(current.x, minimum.x), std::max(current.y, minimum.y)));
+	}
 
+	using generated::FontPickerWindow::accept;
+	using generated::FontPickerWindow::bold;
+	using generated::FontPickerWindow::cancel;
+	using generated::FontPickerWindow::copyInformation;
+	using generated::FontPickerWindow::face;
+	using generated::FontPickerWindow::families;
+	using generated::FontPickerWindow::familyCombo;
+	using generated::FontPickerWindow::fontGroup;
+	using generated::FontPickerWindow::information;
+	using generated::FontPickerWindow::informationGroup;
+	using generated::FontPickerWindow::italic;
+	using generated::FontPickerWindow::replaceExplicit;
+	using generated::FontPickerWindow::size;
+	using generated::FontPickerWindow::sizeDown;
+	using generated::FontPickerWindow::sizeUp;
+	using generated::FontPickerWindow::status;
+	using generated::FontPickerWindow::underline;
+	using generated::FontPickerWindow::variantCombo;
+	using generated::FontPickerWindow::variants;
+	using generated::FontPickerWindow::vertical;
+};
 vl::WString ToWide(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
-
 std::string ToNarrow(vl::WString const& text) {
 	auto bytes = vl::wtou8(text);
-	return { reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length()) };
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
+wchar_t const *VariantLabel(FontVariantRole role) {
+	switch (role) {
+		case FontVariantRole::Regular: return L"Regular";
+		case FontVariantRole::Bold: return L"Bold";
+		case FontVariantRole::Italic: return L"Italic";
+		case FontVariantRole::BoldItalic: return L"Bold Italic";
+		default: return L"Unknown";
+	}
+}
+wchar_t const *MatchLabel(FontFamilyMatchKind match) {
+	switch (match) {
+		case FontFamilyMatchKind::Exact: return L"Exact";
+		case FontFamilyMatchKind::CaseInsensitiveExact: return L"Case-insensitive exact";
+		case FontFamilyMatchKind::Ambiguous: return L"Ambiguous";
+		default: return L"Not found";
+	}
+}
+wchar_t const *StatusLabel(FontVariantStatus status) {
+	switch (status) {
+		case FontVariantStatus::Canonical: return L"Canonical";
+		case FontVariantStatus::NonCanonical: return L"Noncanonical";
+		case FontVariantStatus::Synthetic: return L"Synthetic";
+		default: return L"Unknown";
+	}
+}
+char const *NameKind(FontFamilyNameKind kind) {
+	switch (kind) {
+		case FontFamilyNameKind::Win32Family: return "Win32 family";
+		case FontFamilyNameKind::TypographicFamily: return "Typographic family";
+		case FontFamilyNameKind::FullName: return "Full name";
+		case FontFamilyNameKind::PostScript: return "PostScript name";
+		default: return "Platform alias";
+	}
+}
+FontFaceDialogSelection Seed(std::string face, int size) {
+	FontFaceDialogSelection value;
+	value.face_name = std::move(face);
+	value.point_size = size;
+	return value;
+}
+}
+
+FontFamilySelectionModel BuildGacFontFamilySelectionModel() {
+	bool const localized = config::GetBoolOptionOrDefault("Subtitle/Font/Prefer Localized Family Names", true);
+	bool const compact = config::GetBoolOptionOrDefault("Subtitle/Font/Compact Vertical Font List", false);
+	auto catalog = localized ? font_family_catalog_cache::GetReadySnapshot() : font_family_catalog_cache::TryGetSnapshot();
+	if (!catalog)
+		font_family_catalog_cache::WarmAsync();
+	GdiFontResolver native;
+	auto faces = native.EnumerateAllFamilies();
+	auto fallback = faces.horizontal;
+	if (!compact)
+		fallback.insert(fallback.end(), faces.vertical.begin(), faces.vertical.end());
+	std::ranges::sort(fallback);
+	fallback.erase(std::ranges::unique(fallback).begin(), fallback.end());
+	auto model = BuildFontFamilySelectionModel(std::move(catalog), localized, std::move(fallback));
+	model.vertical_ui_mode = compact ? VerticalFontUiMode::CompactToggle : VerticalFontUiMode::SystemList;
+	FillVerticalCapability(model, faces.vertical);
+	if (!compact && model.catalog)
+		AppendVerticalFacenameChoices(model, faces.vertical);
+	return model;
 }
 
 FontPickerDialog::FontPickerDialog(std::string face, int point_size, std::function<void(std::optional<std::pair<std::string, int>>)> completed)
-	: window(std::make_unique<GuiWindow>(theme::ThemeName::Window)), completed(std::move(completed)) {
-	window->SetText(L"Select Font Face and Size");
-	window->SetClientSize(Size(380, 168));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(380, 168));
-	window->SetSizeBox(false);
-	window->SetMaximizedBox(false);
-	window->SetMinimizedBox(false);
+	: FontPickerDialog(Seed(std::move(face), point_size), BuildGacFontFamilySelectionModel(), {},
+					   [completed = std::move(completed)](std::optional<FontFaceDialogSelection> result) {
+						   if (completed)
+							   completed(result ? std::make_optional(std::pair{result->face_name, result->point_size}) : std::nullopt);
+					   }) {}
 
-	auto make_entry = [this](wchar_t const *caption, int y, vl::WString const& initial, int field_width) {
-		auto *label = new GuiLabel(theme::ThemeName::Label);
-		label->SetText(caption);
-		label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, y), Size(52, 24)));
-		window->AddChild(label);
-		auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
-		control->SetAcceptTabInput(false);
-		control->LoadTextAndClearUndoRedo(initial);
-		control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(68, y), Size(field_width, 24)));
-		window->AddChild(control);
-		return control;
-	};
-	this->face = make_entry(L"Face:", 12, ToWide(face), 300);
-	this->size = make_entry(L"Size:", 40, vl::itow(point_size), 80);
-
-	struct ButtonSpec {
-		FontPickerAction action;
-		wchar_t const *text;
-		int x;
-	};
-	for (auto const& spec : std::array{ ButtonSpec{ FontPickerAction::Accept, L"OK", 200 }, ButtonSpec{ FontPickerAction::Cancel, L"Cancel", 282 } }) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(spec.text);
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 114), Size(70, 28)));
-		window->AddChild(button);
-		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-	}
-
-	Listen(GetButton(FontPickerAction::Accept)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
-	Listen(GetButton(FontPickerAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
-	for (auto *control : { this->face, this->size })
-		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-			if (args.code == VKEY::KEY_RETURN && !args.ctrl && !args.shift && !args.alt) {
-				args.handled = true;
-				Accept();
+FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontFaceDialogHooks hooks,
+								   std::function<void(std::optional<FontFaceDialogSelection>)> completed)
+	: model(std::move(model)), selection(std::move(initial)), hooks(std::move(hooks)), resolver(CreatePlatformFontVariantResolver()), completed(std::move(completed)) {
+	auto layout = std::make_unique<PickerWindow>();
+	font_group = layout->fontGroup;
+	information_group = layout->informationGroup;
+	face = layout->face;
+	family_combo = layout->familyCombo;
+	variant_combo = layout->variantCombo;
+	size_up = layout->sizeUp;
+	size_down = layout->sizeDown;
+	size = layout->size;
+	families = layout->families;
+	variants = layout->variants;
+	bold = layout->bold;
+	italic = layout->italic;
+	underline = layout->underline;
+	vertical = layout->vertical;
+	replace_explicit = layout->replaceExplicit;
+	status = layout->status;
+	information = layout->information;
+	buttons = {layout->accept, layout->cancel, layout->copyInformation};
+	window = std::move(layout);
+	auto *information_viewport = information->GetContainerComposition()->GetParent();
+	Listen(information_viewport->CachedBoundsChanged, [this, information_viewport](GuiGraphicsComposition *, GuiEventArgs&) {
+		auto *content = information->GetContainerComposition();
+		auto minimum = content->GetPreferredMinSize();
+		minimum.x = information_viewport->GetCachedBounds().Width();
+		content->SetPreferredMinSize(minimum);
+	});
+	if (selection.effective_weight == 400 && selection.bold)
+		selection.effective_weight = 700;
+	implicit_base_weight = selection.effective_weight;
+	implicit_base_italic = selection.italic;
+	committed_family = selection.face_name;
+	face->LoadTextAndClearUndoRedo(ToWide(selection.face_name));
+	size->LoadTextAndClearUndoRedo(vl::itow(std::clamp(selection.point_size, 0, 10000)));
+	bold->SetSelected(selection.bold);
+	italic->SetSelected(selection.italic);
+	underline->SetSelected(selection.underline);
+	vertical->SetVisible(this->model.UsesCompactVerticalToggle());
+	vertical->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(this->model.UsesCompactVerticalToggle() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
+	replace_explicit->SetSelected(selection.allow_replace_explicit);
+	for (auto const& choice : this->model.choices)
+		families->GetItems().Add(vl::Ptr(new list::TextItem(ToWide(choice.label))));
+	SyncControls(false);
+	Listen(face->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (syncing)
+			return;
+		selection.face_name = ToNarrow(face->GetText());
+		selection.selected_family_id.reset();
+		family_combo->SetSelectedIndex(-1);
+		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { MatchFamilies(); });
+		SyncControls(false);
+		QueuePreview();
+	});
+	Listen(face->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (syncing)
+			return;
+		bool changed = selection.face_name != committed_family;
+		committed_family = selection.face_name;
+		if (changed) {
+			family_changed = true;
+			selection.variant_modified = false;
+		}
+		SyncControls(changed);
+		QueuePreview();
+	});
+	Listen(family_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (!syncing)
+			CommitFamilyChoice(family_combo->GetSelectedIndex());
+	});
+	Listen(family_combo->AfterSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { MatchFamilies(true); });
+	Listen(families->ItemLeftButtonDown, [this](GuiGraphicsComposition *, GuiItemMouseEventArgs& args) { CommitFamilyChoice(args.itemIndex); });
+	Listen(variant_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (syncing)
+			return;
+		auto index = variant_combo->GetSelectedIndex();
+		if (index < 0 || std::cmp_greater_equal(index, variant_choices.size()))
+			return;
+		auto const& choice = variant_choices[index];
+		selection.effective_weight = choice.weight;
+		selection.bold = choice.weight == 700;
+		selection.italic = choice.italic;
+		selection.variant_modified = true;
+		selection.implicit_variant_pinned = false;
+		SyncControls(false);
+		QueuePreview();
+	});
+	for (auto *control : {bold, italic, underline, replace_explicit}) {
+		Listen(control->SelectedChanged, [this, control](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (syncing)
+				return;
+			if (control == bold || control == italic) {
+				selection.variant_modified = true;
+				selection.implicit_variant_pinned = false;
+				if (control == bold)
+					selection.effective_weight = bold->GetSelected() ? 700 : 400;
 			}
+			selection.bold = bold->GetSelected();
+			selection.italic = italic->GetSelected();
+			selection.underline = underline->GetSelected();
+			selection.allow_replace_explicit = replace_explicit->GetSelected();
+			SyncControls(control == replace_explicit);
+			QueuePreview();
 		});
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.shift && !args.alt) {
+	}
+	Listen(vertical->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (syncing)
+			return;
+		selection.face_name = FontFamilyCatalog::JoinVerticalPrefix(vertical->GetSelected(), FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).second);
+		syncing = true;
+		face->SetText(ToWide(selection.face_name));
+		syncing = false;
+		committed_family = selection.face_name;
+		SyncControls(false);
+		QueuePreview();
+	});
+	Listen(size_up->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepSize(1); });
+	Listen(size_down->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepSize(-1); });
+	Listen(size->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		if (!args.ctrl && !args.alt && !args.shift && (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)) {
 			args.handled = true;
-			Cancel();
+			StepSize(args.code == VKEY::KEY_UP ? 1 : -1);
 		}
 	});
+	Listen(size->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!syncing) { SyncControls(false); QueuePreview(); } });
+	Listen(GetButton(FontPickerAction::Accept)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
+	Listen(GetButton(FontPickerAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
+	Listen(GetButton(FontPickerAction::CopyInformation)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
+		if (!writer)
+			throw std::runtime_error("Clipboard writer unavailable");
+		writer->SetText(information->GetText());
+		if (!writer->Submit())
+			throw std::runtime_error("Clipboard write failed");
+	});
+	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		if (args.ctrl || args.shift || args.alt || args.osSuper)
+			return;
+		if (args.code == VKEY::KEY_ESCAPE) {
+			args.handled = true;
+			if (family_combo->GetSubMenuOpening())
+				family_combo->SetSubMenuOpening(false);
+			else
+				Cancel();
+		}
+		else if (args.code == VKEY::KEY_RETURN) {
+			args.handled = true;
+			if (family_combo->GetSubMenuOpening()) {
+				CommitFamilyChoice(families->GetSelectedItemIndex());
+				family_combo->SetSubMenuOpening(false);
+			}
+			else
+				Accept();
+		}
+	});
+	window->GetBoundsComposition()->ForceCalculateSizeImmediately();
+	static_cast<PickerWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
 }
 
+void FontPickerDialog::MatchFamilies(bool opening) {
+	if (!open || closing || syncing)
+		return;
+	auto query = vl::wlower(face->GetText());
+	if (query.Length() == 0)
+		return;
+	bool const contains = config::GetBoolOptionOrDefault("Subtitle/Font/Use Contains Matching", true);
+	std::wstring needle(query.Buffer(), static_cast<std::size_t>(query.Length()));
+	vl::vint match = -1;
+	for (std::size_t index = 0; index < model.choices.size(); ++index) {
+		auto folded = vl::wlower(ToWide(model.choices[index].label));
+		std::wstring label(folded.Buffer(), static_cast<std::size_t>(folded.Length()));
+		if (match < 0 && (contains ? label.find(needle) != std::wstring::npos : label.starts_with(needle)))
+			match = static_cast<vl::vint>(index);
+	}
+	if (match < 0)
+		return;
+	if (!opening && config::GetBoolOptionOrDefault("Subtitle/Font/Auto Expand List On Input", true) && !family_combo->GetSubMenuOpening())
+		family_combo->SetSubMenuOpening(true);
+	if (!family_combo->GetSubMenuOpening())
+		return;
+	families->SetSelected(match, true);
+	families->EnsureItemVisible(match);
+}
+
+void FontPickerDialog::CommitFamilyChoice(vl::vint index) {
+	if (syncing || index < 0 || std::cmp_greater_equal(index, model.choices.size()))
+		return;
+	auto const& item = model.choices[static_cast<std::size_t>(index)];
+	bool const want_vertical = vertical->GetSelected() && model.SupportsVerticalWriting(item.family_id, item.label);
+	selection.face_name = model.UsesCompactVerticalToggle() ? FontFamilyCatalog::JoinVerticalPrefix(want_vertical, item.label) : item.label;
+	selection.selected_family_id = item.family_id ? std::make_optional(item.family_id) : std::nullopt;
+	syncing = true;
+	face->SetText(ToWide(selection.face_name));
+	syncing = false;
+	committed_family = selection.face_name;
+	family_changed = true;
+	selection.variant_modified = false;
+	SyncControls(true);
+	QueuePreview();
+}
+
+void FontPickerDialog::StepSize(int direction) {
+	int value = selection.point_size;
+	auto text = ToNarrow(size->GetText());
+	auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+	if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
+		value = selection.point_size;
+	value = std::clamp(value, 0, 10000);
+	size->SetText(vl::itow(std::clamp(value + direction, 0, 10000)));
+}
+
+void FontPickerDialog::SyncControls(bool changed_family) {
+	syncing = true;
+	auto const *record = selection.selected_family_id ? model.ResolveChoice(*selection.selected_family_id) : model.ResolveRecord(selection.face_name);
+	if (!record && model.catalog) {
+		auto named = model.catalog->ResolveInformationalName(selection.face_name);
+		if (named.family)
+			record = model.catalog->Find(*named.family);
+	}
+	if (changed_family && !selection.variant_modified) {
+		if (!selection.implicit_variant_pinned) {
+			implicit_base_weight = selection.effective_weight;
+			implicit_base_italic = selection.italic;
+		}
+		selection.effective_weight = implicit_base_weight;
+		selection.bold = implicit_base_weight == 700;
+		selection.italic = implicit_base_italic;
+		selection.implicit_variant_pinned = false;
+		if (record) {
+			auto adjusted = AdjustFamilySelection({.weight = implicit_base_weight, .italic = implicit_base_italic, .has_explicit_bold = selection.has_explicit_weight, .has_explicit_italic = selection.has_explicit_italic},
+												  record->variant_profile, {.family_changed = true, .allow_replace_explicit = selection.allow_replace_explicit});
+			if (adjusted.applied_implicit_selection) {
+				selection.effective_weight = adjusted.selection.weight;
+				selection.bold = adjusted.selection.weight == 700;
+				selection.italic = adjusted.selection.italic;
+				selection.implicit_variant_pinned = true;
+			}
+		}
+	}
+	bold->SetSelected(selection.bold);
+	italic->SetSelected(selection.italic);
+	underline->SetSelected(selection.underline);
+	auto choices = record ? BuildVariantChoices(record->variant_profile) : std::vector<FontVariantChoice>{};
+	bool const changed_choices = !std::ranges::equal(choices, variant_choices, [](auto const& a, auto const& b) {
+		return a.role == b.role && a.weight == b.weight && a.italic == b.italic && a.status == b.status && a.entity_token == b.entity_token;
+	});
+	if (changed_choices) {
+		variant_choices = std::move(choices);
+		variants->GetItems().Clear();
+		for (auto const& choice : variant_choices)
+			variants->GetItems().Add(vl::Ptr(new list::TextItem(VariantLabel(choice.role))));
+	}
+	vl::vint selected_variant = -1;
+	for (std::size_t index = 0; index < variant_choices.size(); ++index) {
+		auto const& choice = variant_choices[index];
+		if (choice.weight == selection.effective_weight && choice.italic == selection.italic)
+			selected_variant = static_cast<vl::vint>(index);
+	}
+	variant_combo->SetSelectedIndex(selected_variant);
+	variant_combo->SetVisible(variant_choices.size() > 1);
+	variant_combo->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(variant_choices.size() > 1 ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
+	bool const capable = model.SupportsVerticalWriting(record ? record->id : 0, selection.face_name);
+	vertical->SetEnabled(capable);
+	vertical->SetSelected(!FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).first.empty());
+	bool uncertain = record && std::ranges::any_of(record->variant_profile.outcomes, [](auto const& outcome) { return outcome.status != FontVariantStatus::Canonical; });
+	status->SetText(FontFamilyCatalog::ExceedsGdiFaceNameLimit(selection.face_name) ? L"Exceeds GDI face limit (31)" : !record                                           ? L"The selected name is not a confirmed font family alias."
+																												   : !record->variant_profile.automatic_pinning_reliable ? L"This variant profile is report-only; automatic pinning is disabled."
+																												   : uncertain                                           ? L"Some requested variants are unknown, noncanonical, or synthetic."
+																																										 : L"");
+	status->SetVisible(status->GetText().Length() > 0);
+	status->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(status->GetVisible() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
+	std::string text = "Selected ASS name: " + selection.face_name + "\n";
+	if (model.catalog) {
+		auto match = selection.selected_family_id && model.ResolveChoice(*selection.selected_family_id) ? FontFamilyMatchKind::Exact : model.catalog->Resolve(selection.face_name).match;
+		text += "Catalog match: " + ToNarrow(MatchLabel(match)) + "\n";
+	}
+	else
+		text += "Catalog match: Font catalog unavailable\n";
+	auto display = [this](std::string const& name) { return FontFamilyCatalog::JoinVerticalPrefix(!FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).first.empty(), FontFamilyCatalog::SplitVerticalPrefix(name).second); };
+	if (record) {
+		text += "Localized family name: " + display(record->localized_family_name) + "\nEnglish Win32 family name: " + (record->english_win32_family_name.empty() ? "Not available" : display(record->english_win32_family_name)) + "\n";
+		if (selection.effective_weight == 400 || selection.effective_weight == 700) {
+			auto const& outcome = record->variant_profile.For(selection.effective_weight == 700, selection.italic);
+			text += "Variant status: " + ToNarrow(StatusLabel(outcome.status)) + "\n";
+			if (outcome.realized_weight > 0)
+				text += "Realized weight: " + std::to_string(outcome.realized_weight) + "\n";
+			if (outcome.role != FontVariantRole::Unknown)
+				text += "Physical style: " + ToNarrow(VariantLabel(outcome.role)) + "\n";
+		}
+		else
+			text += "Variant status: Numeric weight preserved; automatic pinning disabled\nRequested weight: " + std::to_string(selection.effective_weight) + "\n";
+		text += "Known font names:\n";
+		std::set<std::pair<std::string, std::string>> seen;
+		for (auto const& name : record->names)
+			if (seen.emplace(name.value, name.locale).second) {
+				text += "  " + display(name.value) + " — " + NameKind(name.kind);
+				if (!name.locale.empty())
+					text += " [" + name.locale + "]";
+				text += "\n";
+			}
+	}
+	information->LoadTextAndClearUndoRedo(ToWide(text));
+	GetButton(FontPickerAction::Accept)->SetEnabled(ReadSelection().has_value());
+	syncing = false;
+}
+
+std::optional<FontFaceDialogSelection> FontPickerDialog::ReadSelection() {
+	auto value = selection;
+	auto text = ToNarrow(size->GetText());
+	auto parsed = std::from_chars(text.data(), text.data() + text.size(), value.point_size);
+	if (value.face_name.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value.point_size < 0 || value.point_size > 10000)
+		return std::nullopt;
+	if (model.catalog && !value.selected_family_id && !model.ResolveRecord(value.face_name)) {
+		auto named = model.catalog->ResolveInformationalName(value.face_name);
+		if (named.family && named.variant_role != FontVariantRole::Unknown) {
+			auto const *record = model.catalog->Find(*named.family);
+			if (record) {
+				value.selected_family_id = record->id;
+				value.face_name = FontFamilyCatalog::JoinVerticalPrefix(!FontFamilyCatalog::SplitVerticalPrefix(value.face_name).first.empty(), model.catalog->PreferredWriteName(*record, model.prefer_localized));
+				value.effective_weight = named.variant_role == FontVariantRole::Bold || named.variant_role == FontVariantRole::BoldItalic ? 700 : 400;
+				value.bold = value.effective_weight == 700;
+				value.italic = named.variant_role == FontVariantRole::Italic || named.variant_role == FontVariantRole::BoldItalic;
+				value.variant_modified = true;
+			}
+		}
+	}
+	if ((family_changed || value.implicit_variant_pinned) && !value.variant_modified) {
+		auto const *record = value.selected_family_id ? model.ResolveChoice(*value.selected_family_id) : model.ResolveRecord(value.face_name);
+		auto profile = record && resolver ? BuildFontVariantProfileForFamily(*resolver, *record, value.charset, value.point_size) : std::nullopt;
+		auto adjusted = profile ? AdjustFamilySelection({.weight = implicit_base_weight, .italic = implicit_base_italic, .has_explicit_bold = value.has_explicit_weight, .has_explicit_italic = value.has_explicit_italic}, *profile, {.family_changed = true, .allow_replace_explicit = value.allow_replace_explicit}) : FontVariantAdjustment{};
+		value.effective_weight = adjusted.applied_implicit_selection ? adjusted.selection.weight : implicit_base_weight;
+		value.italic = adjusted.applied_implicit_selection ? adjusted.selection.italic : implicit_base_italic;
+		value.bold = value.effective_weight == 700;
+		value.implicit_variant_pinned = adjusted.applied_implicit_selection;
+	}
+	return value;
+}
+void FontPickerDialog::QueuePreview() {
+	if (!open || closing || preview_pending || !hooks.on_preview)
+		return;
+	preview_pending = true;
+	GetApplication()->DelayExecuteInMainThread([this, weak = activation.GetLifetime()] {
+		if (weak.expired())
+			return;
+		preview_pending = false;
+		if (!open || closing)
+			return;
+		if (auto value = ReadSelection()) {
+			auto preview = hooks.on_preview;
+			preview_dirty = true;
+			preview(*value);
+		}
+	},
+											   16);
+}
+void FontPickerDialog::RevertPreview() {
+	auto revert = preview_dirty ? hooks.on_revert : std::function<void()>{};
+	preview_dirty = false;
+	if (revert)
+		revert();
+}
 FontPickerDialog::~FontPickerDialog() {
 	activation.Deactivate();
 	completed = {};
+	RevertPreview();
 	if (open) {
 		result.reset();
-		// GacUI Close() posts WM_CLOSE. Complete only this owned window's close
-		// synchronously while its owner is still alive; never pump global input.
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
 	for (auto& detach : disconnect)
 		detach();
 }
-
 void FontPickerDialog::Show(GuiWindow& owner) {
 	open = true;
 	window->MoveToScreenCenter();
 	window->ShowModal(&owner, [this] {
+		auto const weak = activation.GetLifetime();
 		open = false;
+		if (!result)
+			RevertPreview();
+		if (weak.expired())
+			return;
 		if (!activation.IsActive())
 			return;
 		pending = true;
-		// Finish only after GacUI has restored the owner's modal state, so the
-		// document edit cannot delete a window inside its own close.
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
 			auto finish = std::move(completed);
-			auto selection = std::move(result);
+			auto chosen = std::move(result);
 			pending = false;
 			if (finish)
-				finish(std::move(selection));
+				finish(std::move(chosen));
 		});
 	});
+	face->SetFocused();
 }
-
 void FontPickerDialog::Accept() {
-	if (!open || closing)
+	if (!open || closing || accepting)
 		return;
-	auto const face_name = ToNarrow(face->GetText());
-	if (face_name.empty())
-		return;
-	auto const text = ToNarrow(size->GetText());
-	std::size_t consumed = 0;
-	int point_size = 0;
-	try {
-		point_size = std::stoi(text, &consumed);
+	auto const weak = activation.GetLifetime();
+	accepting = true;
+	bool const changed = selection.face_name != committed_family;
+	if (changed) {
+		family_changed = true;
+		selection.variant_modified = false;
+		committed_family = selection.face_name;
+		SyncControls(true);
 	}
-	catch (std::exception const&) {
+	auto value = ReadSelection();
+	if (!value) {
+		accepting = false;
 		return;
 	}
-	// Trailing text is refused rather than ignored, so a half-typed size cannot
-	// silently rewrite the row.
-	if (consumed != text.size() || point_size <= 0)
-		return;
-	result = std::pair{ face_name, point_size };
+	auto preview = hooks.on_preview;
+	auto commit = hooks.on_commit;
+	if (preview) {
+		preview_dirty = true;
+		preview(*value);
+		if (weak.expired())
+			return;
+		if (!open || closing)
+			return;
+	}
+	result = *value;
+	preview_dirty = false;
 	closing = true;
+	accepting = false;
+	if (commit) {
+		commit(*value);
+		if (weak.expired())
+			return;
+		if (!open)
+			return;
+	}
 	window->Close();
 }
-
 void FontPickerDialog::Cancel() {
 	if (!open || closing)
 		return;
@@ -141,5 +586,4 @@ void FontPickerDialog::Cancel() {
 	closing = true;
 	window->Close();
 }
-
 }

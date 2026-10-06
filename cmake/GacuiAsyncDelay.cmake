@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Release 1.4.1.2 snapshots and removes due delays before invoking ordinary
+# Release 1.5.0.0 snapshots and removes due delays before invoking ordinary
 # callbacks. A callback entering the framework's own ShowModal/RunOneCycle loop
 # then strands those delays on its outer stack. Claim each delay immediately
 # before dispatch instead, just as the pinned runtime already does for tasks.
@@ -31,7 +31,7 @@ function(aegisub_prepare_gacui_async_delay source output)
     # Git checkout line-ending policy must not change the pinned fingerprint.
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "24e30c5e36aa3292288398cbf20bdac83b8cccb8c7eb591f6d02008bc8e72726")
+    if(NOT source_sha256 STREQUAL "0361dd8ca7967b7755d24ceabcf3ae1bc8f0a042ce87626b3403a287a1adc666")
         message(FATAL_ERROR
             "The pinned GacUI source fingerprint changed; review GacuiAsyncDelay.cmake before updating the runtime")
     endif()

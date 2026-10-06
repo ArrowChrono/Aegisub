@@ -824,6 +824,31 @@ if(TARGET aegisub_audio_xaudio2)
 endif()
 
 if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
+    option(AEGISUB_GACUI_AUTOMATION_TRIAL "Build the opt-in WindowsAutomationService color-dialog trial" OFF)
+    if(AEGISUB_GACUI_AUTOMATION_TRIAL)
+        add_executable(gacui-windows-automation-smoke WIN32 EXCLUDE_FROM_ALL
+            tests/smoke/gacui_windows_automation_smoke.cpp)
+        target_compile_features(gacui-windows-automation-smoke PRIVATE cxx_std_20)
+        target_compile_options(gacui-windows-automation-smoke PRIVATE /W4 /utf-8)
+        target_link_libraries(gacui-windows-automation-smoke PRIVATE aegisub_gacui_host)
+        aegisub_stage_libass_runtime(gacui-windows-automation-smoke)
+        if(BUILD_TESTING)
+            find_program(AEGISUB_AUTOMATION_PWSH NAMES pwsh REQUIRED)
+            foreach(_transport IN ITEMS http direct)
+                add_test(NAME gacui_windows_automation_${_transport}_smoke
+                    COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                        -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-windows-automation-smoke.ps1"
+                        -Executable "$<TARGET_FILE:gacui-windows-automation-smoke>"
+                        -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                        -Transport "${_transport}")
+                set_tests_properties(gacui_windows_automation_${_transport}_smoke PROPERTIES
+                    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                    LABELS "smoke;gacui;automation;opt-in;process;windows"
+                    RUN_SERIAL TRUE
+                    TIMEOUT 95)
+            endforeach()
+        endif()
+    endif()
     add_executable(gacui-audio-content-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_audio_content_smoke.cpp
     )
@@ -913,6 +938,21 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_link_libraries(gacui-media-commands-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-media-commands-smoke)
     aegisub_stage_xaudio2_runtime(gacui-media-commands-smoke)
+    add_executable(gacui-video-details-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_video_details_smoke.cpp)
+    target_compile_features(gacui-video-details-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-video-details-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-video-details-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-video-details-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-video-details-smoke)
+    add_executable(gacui-video-jump-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_video_jump_smoke.cpp
+    )
+    target_compile_features(gacui-video-jump-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-video-jump-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-video-jump-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-video-jump-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-video-jump-smoke)
     add_executable(gacui-timing-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_timing_smoke.cpp
     )
@@ -955,6 +995,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-clipboard-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-clipboard-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-clipboard-smoke)
+    add_executable(gacui-subtitle-properties-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_subtitle_properties_smoke.cpp)
+    target_compile_features(gacui-subtitle-properties-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-subtitle-properties-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-subtitle-properties-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-subtitle-properties-smoke)
     add_executable(gacui-paste-over-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_paste_over_smoke.cpp
     )
@@ -962,6 +1008,36 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-paste-over-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-paste-over-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-paste-over-smoke)
+    add_executable(gacui-style-editor-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_style_editor_smoke.cpp)
+    target_compile_features(gacui-style-editor-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-style-editor-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-style-editor-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-style-editor-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-style-editor-smoke)
+    set_target_properties(gacui-style-editor-smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_executable(gacui-style-manager-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_style_manager_smoke.cpp)
+    target_compile_features(gacui-style-manager-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-style-manager-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-style-manager-smoke PRIVATE aegisub_gacui_host d2d1 d3d11)
+    aegisub_stage_libass_runtime(gacui-style-manager-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-style-manager-smoke)
+    add_executable(gacui-font-picker-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_font_picker_smoke.cpp)
+    target_compile_features(gacui-font-picker-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-font-picker-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-font-picker-smoke PRIVATE aegisub_gacui_host d2d1 d3d11)
+    aegisub_stage_libass_runtime(gacui-font-picker-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-font-picker-smoke)
+    add_executable(gacui-color-picker-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_color_picker_smoke.cpp
+    )
+    target_compile_features(gacui-color-picker-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-color-picker-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-color-picker-smoke PRIVATE aegisub_gacui_host)
+    aegisub_stage_libass_runtime(gacui-color-picker-smoke)
     add_executable(gacui-hotkey-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_hotkey_smoke.cpp
     )
@@ -1095,6 +1171,55 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 135
         )
+        add_test(NAME gacui_subtitle_properties_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-subtitle-properties-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-subtitle-properties-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -TimeoutSeconds 90)
+        set_tests_properties(gacui_subtitle_properties_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;dialog;workspace;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 105)
+
+        add_test(NAME gacui_style_editor_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-style-editor-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite style-editor -TimeoutSeconds 90)
+        set_tests_properties(gacui_style_editor_smoke PROPERTIES
+            TIMEOUT 100 RUN_SERIAL TRUE LABELS "smoke;gacui;style-editor;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        add_test(NAME gacui_font_picker_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-font-picker-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite font-picker
+                -TimeoutSeconds 90
+        )
+        set_tests_properties(gacui_font_picker_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;font;dialog;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 105
+        )
+        add_test(NAME gacui_color_picker_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-color-picker-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite color-picker
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 90
+        )
+        set_tests_properties(gacui_color_picker_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;color;dialog;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 105
+        )
         add_test(NAME gacui_paste_over_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
@@ -1220,6 +1345,30 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 135
         )
+        add_test(NAME gacui_video_details_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-video-details-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite video-details -TimeoutSeconds 90)
+        set_tests_properties(gacui_video_details_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;video;workspace;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 100)
+        add_test(NAME gacui_video_jump_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-video-jump-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite video-jump
+                -TimeoutSeconds 90
+        )
+        set_tests_properties(gacui_video_jump_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;video;workspace;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 105
+        )
         add_test(NAME gacui_workspace_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
@@ -1340,4 +1489,15 @@ if(WIN32 AND WITH_WXSTC AND AEGISUB_BUILD_WX_HOST)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
             LABELS "smoke;subtitle;gui" RUN_SERIAL TRUE TIMEOUT 30)
     endif()
+endif()
+
+if(TARGET gacui-style-manager-smoke)
+    add_test(NAME gacui_style_manager_smoke
+        COMMAND ${AEGISUB_PWSH_EXECUTABLE} -NoLogo -NoProfile -NonInteractive
+            -File ${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1
+            -Executable $<TARGET_FILE:gacui-style-manager-smoke>
+            -ArtifactsRoot ${PROJECT_BINARY_DIR}/artifacts
+            -Suite style-manager -TimeoutSeconds 90)
+    set_tests_properties(gacui_style_manager_smoke PROPERTIES
+        TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;style-manager;process;windows" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()

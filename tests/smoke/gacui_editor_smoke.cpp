@@ -1,8 +1,10 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
+#include "font_family_catalog_cache.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
@@ -636,6 +638,20 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Click(EditorAction::Redo);
 		Require(ui_document.ActiveText() == pair_body && text_box->GetCaretBegin() == TextPos(0, 3) && text_box->GetCaretEnd() == TextPos(0, 3), "Unicode input Redo lost the complete surrogate-pair caret");
 		Click(EditorAction::Undo);
+		Require(window->GetGraphicsHost()->SetFocus(text_box->GetFocusableComposition()), "Cannot focus the body for pending-input cancellation");
+		auto const cancel_revision = ui_document.Revision();
+		auto const cancel_bytes = ReadBytes(ui_document.Path());
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		Require(!editor->GetGrid()->GetEnabled() && ui_document.ActiveText() == saved_body && ui_document.Revision() == cancel_revision, "Buffered high-surrogate input did not close the navigation gate");
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot leave the body to cancel pending native input");
+		std::ofstream("editor-pending-focus.tsv") << "grid-enabled\t" << editor->GetGrid()->GetEnabled() << "\nrevision\t" << ui_document.Revision() << "\nexpected-revision\t" << cancel_revision << "\nbody-unchanged\t" << (ui_document.ActiveText() == saved_body) << '\n';
+		Require(editor->GetGrid()->GetEnabled(), "Focus loss left the body navigation gate closed");
+		Require(editor->Save(), "Saving after native focus-loss cancellation was rejected");
+		Require(ui_document.ActiveText() == saved_body && ui_document.Revision() == cancel_revision + 1, "Focus-loss cancellation changed the body or ordinary save publication");
+		Require(ReadBytes(ui_document.Path()) == cancel_bytes, "Saving after focus-loss cancellation changed persisted bytes");
+		Require(window->GetGraphicsHost()->SetFocus(text_box->GetFocusableComposition()), "Cannot refocus the body after pending-input cancellation");
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xDE00)));
+		Require(ui_document.ActiveText() == saved_body && ui_document.Revision() == cancel_revision + 1 && !ui_document.IsModified(), "An orphan low surrogate committed after focus-loss cancellation");
 		Pass("EditorMultilineShortcutsRestoreReverseUtf16Bookmark");
 	}
 
@@ -1084,10 +1100,16 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		try {
 			auto *picker = editor->GetColorPickerDialog();
 			if (picker && picker->IsOpen()) {
-				picker->GetValueEditor()->LoadTextAndClearUndoRedo(ToGac("&H40332211"));
-				auto *accept = picker->GetButton(ColorPickerAction::Accept);
-				GuiEventArgs event(accept->GetBoundsComposition());
-				accept->Clicked.Execute(event);
+				picker->GetValueEditor()->SetFocused();
+				Require(picker->GetWindow()->GetGraphicsHost()->GetFocusedComposition() == picker->GetValueEditor()->GetFocusableComposition(), "Could not focus the colour entry for native high-alpha input");
+				aegisub::gacui::smoke::OwnedKeyIo picker_io(*picker->GetWindow());
+				picker_io.Run(L"!KeyPress:Ctrl+A");
+				picker_io.Run(L"!Type:&H332211&");
+				picker->GetAlphaEditor(true)->SetFocused();
+				picker_io.Run(L"!KeyPress:Ctrl+A");
+				picker_io.Run(L"!Type:&HFF&");
+				aegisub::gacui::smoke::CaptureWindow(*picker->GetWindow(), "color-ass-high-alpha.bmp");
+				picker_io.Run(L"!KeyPress:Enter");
 				GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 10);
 				return;
 			}
@@ -1123,7 +1145,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			auto *picker = editor->GetColorPickerDialog();
 			Require(picker && !picker->IsOpen(), "The colour picker stayed open after it was accepted");
 			auto *body = editor->GetTextEditor();
-			Require(ui_document.ActiveText() == R"({\u1\c&H332211&\1a&H40&}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
+			Require(ui_document.ActiveText() == R"({\u1\c&H332211&\1a&HFF&}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
 					"The accepted colour did not reach both the shared document and the body control");
 			Click(EditorAction::Undo);
 			Require(ui_document.ActiveText() == R"({\u1}你好 🌏\N日本語, café)", "Undo did not restore the row after the picker edit");
@@ -1380,8 +1402,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		// The colour entry is the only place these forms are read, so the accepted
 		// spellings and the refusals are checked here rather than through a modal.
 		auto const round_trip = ParseColorText(FormatColorText(agi::Color(0x11, 0x22, 0x33, 0x40)));
-		Require(round_trip && round_trip->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33, 0x40).GetAssStyleFormatted(),
-				"The colour entry did not round-trip its own form");
+		Require(round_trip && round_trip->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33).GetAssStyleFormatted(),
+				"The RGB-only colour entry did not preserve BGR order while separating alpha");
 		auto const no_alpha = ParseColorText("&H332211&");
 		Require(no_alpha && no_alpha->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33).GetAssStyleFormatted(),
 				"The six-digit colour form did not read as opaque");
@@ -1521,6 +1543,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 void GuiMain() {
 	try {
+		auto shutdown = agi::make_scope_exit([] { font_family_catalog_cache::Shutdown(); });
 		EditorSmoke smoke;
 		smoke.Run();
 	}

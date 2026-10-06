@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubFontPicker</Text><Text name="CppResource">AegisubFontPickerResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="FontPickerResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontPickerWindow">
+      <Window Font="size:12" Text="Select Font" ClientSize="x:640 y:390" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
+        <att.BoundsComposition-set PreferredMinSize="x:640 y:390" MinSizeLimitation="LimitToElementAndChildren"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <Table BorderVisible="false" CellPadding="10" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:10 top:10 right:10 bottom:10">
+          <att.Rows><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:MinSize</CellOption></att.Rows>
+          <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+          <Cell Site="row:0 column:0" MinSizeLimitation="LimitToElementAndChildren">
+            <GroupBox Font="size:12" Text="Font" ref.Name="fontGroup"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+              <Table BorderVisible="false" CellPadding="5" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:8 top:8 right:8 bottom:8">
+                <att.Rows><CellOption>composeType:MinSize</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:MinSize</CellOption></att.Rows>
+                <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                <Cell Site="row:0 column:0" MinSizeLimitation="LimitToElementAndChildren">
+                  <Table BorderVisible="false" CellPadding="5" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                    <att.Rows><CellOption>composeType:Absolute absolute:28</CellOption></att.Rows>
+                    <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Absolute absolute:80</CellOption></att.Columns>
+                    <Cell Site="row:0 column:0" MinSizeLimitation="LimitToElementAndChildren"><ComboBox Font="size:12" ref.Name="familyCombo" IgnoreChildControlMouseEvents="true"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      <SinglelineTextBox Font="size:12" ref.Name="face" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/></SinglelineTextBox>
+                      <att.ListControl><TextList Font="size:12" ref.Name="families" View="Text" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"/></att.ListControl>
+                      <att.TooltipControl><Label Font="size:12" Text="Font face; this exact name will be written to ASS"/></att.TooltipControl>
+                    </ComboBox></Cell>
+                    <Cell Site="row:0 column:1" MinSizeLimitation="LimitToElementAndChildren"><ComboBox Font="size:12" ref.Name="variantCombo"><att.BoundsComposition-set PreferredMinSize="x:110 y:0" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      <att.ListControl><TextList Font="size:12" ref.Name="variants" View="Text" MultiSelect="false"/></att.ListControl><att.TooltipControl><Label Font="size:12" Text="Font style"/></att.TooltipControl>
+                    </ComboBox></Cell>
+                    <Cell Site="row:0 column:2" MinSizeLimitation="LimitToElementAndChildren"><Table BorderVisible="false" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                      <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows><att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:20</CellOption></att.Columns>
+                      <Cell Site="row:0 column:0" MinSizeLimitation="LimitToElementAndChildren"><SinglelineTextBox Font="size:12" ref.Name="size" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.TooltipControl><Label Font="size:12" Text="Font size"/></att.TooltipControl></SinglelineTextBox></Cell>
+                      <Cell Site="row:0 column:1" MinSizeLimitation="LimitToElementAndChildren"><Table BorderVisible="false" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                        <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows><att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                        <Cell Site="row:0 column:0" MinSizeLimitation="LimitToElementAndChildren"><Button Font="size:6" ref.Name="sizeUp" Text="▲"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+                        <Cell Site="row:1 column:0" MinSizeLimitation="LimitToElementAndChildren"><Button Font="size:6" ref.Name="sizeDown" Text="▼"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+                      </Table></Cell>
+                    </Table></Cell>
+                  </Table>
+                </Cell>
+                <Cell Site="row:1 column:0" MinSizeLimitation="LimitToElementAndChildren"><Table BorderVisible="false" CellPadding="5" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                  <att.Rows><CellOption>composeType:MinSize</CellOption></att.Rows><att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                  <Cell Site="row:0 column:1" MinSizeLimitation="LimitToElementAndChildren"><CheckBox Font="size:12" ref.Name="bold" Text="Bold"/></Cell><Cell Site="row:0 column:2" MinSizeLimitation="LimitToElementAndChildren"><CheckBox Font="size:12" ref.Name="italic" Text="Italic"/></Cell><Cell Site="row:0 column:3" MinSizeLimitation="LimitToElementAndChildren"><CheckBox Font="size:12" ref.Name="underline" Text="Underline"/></Cell><Cell Site="row:0 column:4" MinSizeLimitation="LimitToElementAndChildren"><CheckBox Font="size:12" ref.Name="vertical" Text="Vertical"/></Cell>
+                </Table></Cell>
+                <Cell Site="row:2 column:0" MinSizeLimitation="LimitToElementAndChildren"><CheckBox Font="size:12" ref.Name="replaceExplicit" Text="Allow replacing explicit weight/italic"/></Cell>
+                <Cell Site="row:3 column:0" MinSizeLimitation="LimitToElementAndChildren"><Label Font="size:12" ref.Name="status"/></Cell>
+              </Table>
+            </GroupBox>
+          </Cell>
+          <Cell Site="row:1 column:0" MinSizeLimitation="LimitToElementAndChildren"><GroupBox Font="size:12" ref.Name="informationGroup" Text="Selected Font Information"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+            <Table BorderVisible="false" CellPadding="5" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:8 top:8 right:8 bottom:8">
+              <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:MinSize</CellOption></att.Rows><att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+              <Cell Site="row:0 column:0" MinSizeLimitation="LimitToElementAndChildren"><MultilineTextBox Font="size:12" ref.Name="information" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:0 y:130" AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.TooltipControl><Label Font="size:12" Text="Select text and copy it, or use Copy All"/></att.TooltipControl></MultilineTextBox></Cell>
+              <Cell Site="row:1 column:0" MinSizeLimitation="LimitToElementAndChildren"><Button Font="size:12" ref.Name="copyInformation" Text="Copy All"><att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:-1 top:0 right:0 bottom:-1"/></Button></Cell>
+            </Table>
+          </GroupBox></Cell>
+          <Cell Site="row:2 column:0" MinSizeLimitation="LimitToElementAndChildren"><Table BorderVisible="false" CellPadding="5" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+            <att.Rows><CellOption>composeType:Absolute absolute:28</CellOption></att.Rows><att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:90</CellOption><CellOption>composeType:Absolute absolute:90</CellOption></att.Columns>
+            <Cell Site="row:0 column:1" MinSizeLimitation="LimitToElementAndChildren"><Button Font="size:12" ref.Name="accept" Text="OK"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell><Cell Site="row:0 column:2" MinSizeLimitation="LimitToElementAndChildren"><Button Font="size:12" ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+          </Table></Cell>
+        </Table>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

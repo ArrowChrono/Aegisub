@@ -4,7 +4,7 @@ if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "The experimental GacUI host currently requires Windows and an MSVC-compatible toolchain")
 endif()
 
-# The submodule pins Release 1.4.1.2. Wrap only its Lite runtime, rather than
+# The submodule pins Release 1.5.0.0. Wrap only its Lite runtime, rather than
 # importing the upstream INTERFACE source targets and unit-test components.
 set(_gacui_source "${PROJECT_SOURCE_DIR}/vendor/gacui")
 if(NOT EXISTS "${_gacui_source}/Import/GacUI.cpp")
@@ -13,9 +13,13 @@ if(NOT EXISTS "${_gacui_source}/Import/GacUI.cpp")
 endif()
 
 # Windows/DarkSkin subset of Tutorial/Lib/GacUILite/GacUILite.vcxproj.
-# The upstream WinMain registers the default theme and owns the Direct2D
-# renderer's initialization and shutdown. No generated upstream file is edited.
+# A project-owned entry keeps Debug builds from starting the upstream launcher's
+# unauthenticated HTTP service: https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0
 set(_gacui_import "${_gacui_source}/Import")
+# The released UIA provider relies on SDK min/max macros despite our global
+# NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0
+set_source_files_properties("${_gacui_import}/GacUI.Windows.cpp" PROPERTIES
+    COMPILE_OPTIONS /UNOMINMAX)
 include("${CMAKE_CURRENT_LIST_DIR}/GacuiAsyncDelay.cmake")
 set(_gacui_runtime_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.cpp")
 aegisub_prepare_gacui_async_delay("${_gacui_import}/GacUI.cpp" "${_gacui_runtime_source}")
@@ -31,7 +35,7 @@ add_library(aegisub_gacui_runtime STATIC
     "${_gacui_runtime_source}"
     "${_gacui_import}/GacUI.Windows.cpp"
     "${_gacui_import}/Skins/DarkSkin/DarkSkin.cpp"
-    "${_gacui_source}/Tutorial/Lib/GacUILite/WinMain.cpp"
+    "${PROJECT_SOURCE_DIR}/src/ui/gacui/native_entry.cpp"
 )
 target_compile_features(aegisub_gacui_runtime PUBLIC cxx_std_20)
 target_include_directories(aegisub_gacui_runtime SYSTEM PUBLIC "${_gacui_import}")

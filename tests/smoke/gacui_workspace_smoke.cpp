@@ -5,6 +5,8 @@
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/editor_window.h"
+#include "ui/gacui/style_manager_dialog.h"
+#include "ui/gacui/style_editor_dialog.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -58,6 +60,21 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 using Clock = std::chrono::steady_clock;
+
+[[nodiscard]] Size ExpectedTooltipSize(GuiTooltip& popup, vl::vint content_height) {
+	Size minimum(aegisub::gacui::TooltipContentWidth, content_height);
+	auto add_margin = [&](Margin const& margin) {
+		minimum.x += std::max<vl::vint>(0, margin.left) + std::max<vl::vint>(0, margin.right);
+		minimum.y += std::max<vl::vint>(0, margin.top) + std::max<vl::vint>(0, margin.bottom);
+	};
+	for (auto *node = popup.GetContainerComposition(); node; node = node->GetParent()) {
+		add_margin(node->GetInternalMargin());
+		if (auto *bounds = dynamic_cast<GuiBoundsComposition *>(node))
+			add_margin(bounds->GetAlignmentToParent());
+	}
+	auto *native = popup.GetNativeWindow();
+	return native->Convert(native->Convert(minimum));
+}
 
 void Require(bool condition, std::string_view message) {
 	if (!condition) {
@@ -813,10 +830,11 @@ class WorkspaceSmoke {
 					"A delayed tooltip from another control replaced the requested edit-box help");
 			auto const client = popup->GetClientSize();
 			auto const text = content->GetBoundsComposition()->GetCachedMinSize();
-			Require(client.x == aegisub::gacui::TooltipContentWidth + 1,
+			auto const expected = ExpectedTooltipSize(*popup, text.y);
+			Require(client.x == expected.x,
 					"An edit-box tooltip popup is not the wrapped width: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
 						" text=" + std::to_string(text.x) + ',' + std::to_string(text.y));
-			Require(client.y == text.y + 1, "An edit-box tooltip popup does not fit its wrapped text height");
+			Require(client.y == expected.y, "An edit-box tooltip popup does not fit its wrapped text height");
 			Require(client.y <= 10 * (owner->GetDisplayFont().size + 4),
 					"An edit-box tooltip wrapped one character per line instead of fitting its known help text");
 			if (index == 1) {
@@ -843,7 +861,7 @@ class WorkspaceSmoke {
 		std::array<vl::vint, 3> main_heights{};
 		std::ofstream tip_layout("main-toolbar-tooltip-layout.tsv");
 		for (std::size_t index = 0; index < 3; ++index) {
-			auto *owner = main_buttons.at(std::array<std::size_t, 3>{0, 8, 1}[index]).second;
+			auto *owner = main_buttons.at(std::array<std::size_t, 3>{0, 18, 1}[index]).second;
 			auto *content = owner->GetTooltipControl();
 			Require(dynamic_cast<GuiLabel *>(content), "Main toolbar help is not a themed XML label");
 			auto const bounds = owner->GetBoundsComposition()->GetGlobalBounds();
@@ -865,7 +883,7 @@ class WorkspaceSmoke {
 			}
 			auto const client = popup->GetClientSize();
 			auto const minimum = content->GetBoundsComposition()->GetCachedMinSize();
-			Require(client.x == aegisub::gacui::TooltipContentWidth + 1 && client.y == minimum.y + 1 &&
+			Require(client == ExpectedTooltipSize(*popup, minimum.y) &&
 						client.y <= 10 * (owner->GetDisplayFont().size + 4),
 					"Main toolbar help lost normal wrapping or popup fitting: client=" + std::to_string(client.x) + ',' + std::to_string(client.y) +
 						" minimum=" + std::to_string(minimum.x) + ',' + std::to_string(minimum.y));
@@ -937,7 +955,9 @@ class WorkspaceSmoke {
 			Require(command == expected[index] && button->GetVisible() && button->GetText().Length() == 0 &&
 						button->GetTooltipControl() != nullptr,
 					"The main toolbar lost wx ordering, icon-only shape or hover help");
-			bool const implemented = index == 0 || index == 1 || index == 2 || index == 8 || index == 9;
+			bool const implemented = index == 0 || index == 1 || index == 2 || index == 8 || index == 9 || index == 14;
+			if (index == 14)
+				Require(workspace->Editor().QueryCommand(command).exists && !workspace->Editor().QueryCommand(command).enabled && !button->GetEnabled(), "Styles Manager must be registered but unavailable before a document is loaded");
 			if (!implemented) {
 				Require(!button->GetEnabled(), "An unimplemented wx toolbar command was presented as operational");
 				NativeToolbarClick(button);
@@ -945,7 +965,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 24 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 23 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -956,6 +976,77 @@ class WorkspaceSmoke {
 					!workspace->Editor().GetButton(EditorAction::SnapEnd)->GetEnabled(),
 				"The native New toolbar command did not publish document and video guard states");
 		Pass("WorkspaceWxMainToolbarInventoryAndDisabledNativeInput");
+	}
+
+	void StyleManagerEntryRoutes() {
+		auto& editor = workspace->Editor();
+		Require(editor.QueryCommand("tool/style/manager").exists && editor.QueryCommand("tool/style/manager").enabled, "Loaded workspace did not enable the registered Styles Manager command");
+		Require(editor.SetTimingDraft(0, 1500), "Could not stage the Manager draft-preservation scenario");
+		auto *body = editor.GetTextEditor();
+		auto text = body->GetText();
+		auto start = editor.GetStartEditor()->GetText(), end = editor.GetEndEditor()->GetText();
+		auto revision = document.Revision();
+		auto selected = document.SelectedRows();
+		auto modified = document.IsModified(), can_undo = document.CanUndo(), can_redo = document.CanRedo();
+		auto click_in = [this](GuiWindow& target, GuiControl *control) {
+			target.ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(target);
+			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			auto client = target.GetClientSize();
+			Require(control->GetEnabled() && bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y, "Styles Manager native entry control was disabled or outside its owned client");
+			for (auto *parent = control->GetBoundsComposition()->GetParent(); parent; parent = parent->GetParent()) {
+				auto area = parent->GetGlobalBounds();
+				Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2, "Styles Manager entry control was clipped by an ancestor");
+			}
+			aegisub::gacui::smoke::OwnedKeyIo target_io(target);
+			target_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto drain = [](HWND handle) {
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Styles Manager owned close exceeded its finite bound");
+		};
+		auto *subtitle_menu = layout->GetMenuView().top_level.at("Subtitle");
+		click_in(*window, subtitle_menu);
+		auto *popup = subtitle_menu->GetToolstripSubMenu();
+		auto popup_handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+		auto *menu_item = workspace->MediaCommands().GetMenuItem("tool/style/manager");
+		Require(menu_item != nullptr, "Existing Subtitle menu was not mapped to Styles Manager");
+		click_in(*popup, menu_item);
+		drain(popup_handle);
+		queue.Flush();
+		auto *manager = editor.GetStyleManagerDialog();
+		Require(manager && manager->IsOpen() && window->GetEnabled() && !editor.CommandsBlocked(), "Native Styles Manager menu did not open a modeless owned singleton");
+		auto manager_lifetime = manager->GetLifetime();
+		auto const& toolbar = editor.GetMainToolbarButtons().at(14);
+		Require(toolbar.first == "tool/style/manager" && toolbar.second->GetEnabled(), "Existing Styles Manager toolbar slot was not enabled");
+		NativeToolbarClick(toolbar.second);
+		Require(editor.GetStyleManagerDialog() == manager && !manager_lifetime.expired(), "Native Styles Manager toolbar reopened instead of raising its singleton");
+		click_in(*window, body);
+		io->Run(L"!KeyPress:Ctrl+A");
+		Require(body->GetCaretBegin() != body->GetCaretEnd() && window->GetEnabled(), "Modeless Styles Manager prevented native main-editor selection");
+		auto caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
+		aegisub::gacui::smoke::CaptureWindow(*manager->GetWindow(), "workspace-style-manager-modeless.bmp");
+		aegisub::gacui::smoke::CaptureWindow(*window, "workspace-style-manager-owner-draft.bmp");
+		click_in(*manager->GetWindow(), manager->GetButton("currentNew"));
+		auto *child = manager->GetStyleEditor();
+		Require(child && child->IsOpen() && !window->GetEnabled() && editor.CommandsBlocked() && !editor.QueryCommand("tool/style/manager").enabled && !editor.OpenStyleManager(BuildFontFamilySelectionModel({}, true, {"Arial"})), "Manager Style child did not block the main owner and command reentry");
+		auto child_handle = windows::GetWindowsForm(child->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		click_in(*child->GetWindow(), child->GetControl("cancel"));
+		drain(child_handle);
+		queue.Flush();
+		Require(!child->IsOpen() && window->GetEnabled() && !editor.CommandsBlocked(), "Manager child Cancel did not restore modeless main-editor authority");
+		auto manager_handle = windows::GetWindowsForm(manager->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		click_in(*manager->GetWindow(), manager->GetButton("close"));
+		drain(manager_handle);
+		for (int phase = 0; phase < 4; ++phase)
+			queue.Flush();
+		Require(!editor.GetStyleManagerDialog() && manager_lifetime.expired() && window->GetEnabled() && !editor.CommandsBlocked(), "Deferred Styles Manager close did not release its exact instance and main owner");
+		Require(editor.HasDraft() && body->GetText() == text && editor.GetStartEditor()->GetText() == start && editor.GetEndEditor()->GetText() == end && body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end && document.Revision() == revision && document.SelectedRows() == selected && document.IsModified() == modified && document.CanUndo() == can_undo && document.CanRedo() == can_redo, "Manager menu/toolbar/child lifecycle changed the existing draft, document or history");
+		editor.DiscardDraft();
+		Require(!editor.HasDraft() && document.ActiveText() == InitialText, "Manager entry scenario did not restore its temporary timing draft");
+		Pass("WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership");
 	}
 
 	void MainToolbarSnapActions() {
@@ -1199,7 +1290,7 @@ class WorkspaceSmoke {
 		}
 		auto const tooltip_size = video_tooltip->GetClientSize();
 		auto const tooltip_minimum = view.autoscroll->GetTooltipControl()->GetBoundsComposition()->GetCachedMinSize();
-		Require(tooltip_size.x == aegisub::gacui::TooltipContentWidth + 1 && tooltip_size.y == tooltip_minimum.y + 1 && tooltip_size.y < 80,
+		Require(tooltip_size == ExpectedTooltipSize(*video_tooltip, tooltip_minimum.y) && tooltip_size.y < 80,
 				"Video help did not fit its normally wrapped themed label");
 		aegisub::gacui::smoke::CaptureWindow(*video_tooltip, "video-panel-tooltip.bmp");
 		view.autoscroll->CloseTooltip();
@@ -1899,6 +1990,7 @@ class WorkspaceSmoke {
 		dialogs->decisions.push_back(agi::InteractionResult::No);
 		Click(EditorAction::Open);
 		queue.WaitForPost();
+		Require(loader.IsLoading() && !workspace->Editor().QueryCommand("tool/style/manager").enabled && !workspace->Editor().GetMainToolbarButtons().at(14).second->GetEnabled(), "Styles Manager remained actionable while subtitle replacement was loading");
 		Click(EditorAction::CancelLoad);
 		loader.CancelAndWait();
 		queue.Until([&] { return !loader.IsLoading(); });
@@ -1994,6 +2086,7 @@ class WorkspaceSmoke {
 				MinimumWindowStatus();
 				MainToolbarInventory();
 				OpenCombinedDocuments();
+				StyleManagerEntryRoutes();
 				VideoPanelControls();
 				VideoInputInteraction();
 				NativeTrackChoiceInteraction();

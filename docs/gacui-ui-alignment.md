@@ -2831,3 +2831,382 @@ and diff checks passed. No new unit test, shared Exact arithmetic change,
 third-party edit, font/color component evaluation or additional default binding
 was introduced. Remaining disabled Video menu capabilities, shortcut-caption
 presentation and earlier rotation/vflip export coverage are not claimed complete.
+
+Follow-up acceptance of the same context-shortcut port found that a newly opened
+native popup needs its queued layout and render work to settle before owned mouse
+input. A layout-only barrier could leave stale hit testing; diagnostic capture
+incidentally rendered the popup and hid the race. The acceptance scene now uses
+two fixed owned layout/task/render phases, without diagnostic capture, retries or
+weaker action assertions. Default and compatibility pipeline runs both passed
+all 15 media-command scenarios with fresh artifacts, recorded in
+`build-gacui/popup-render-barrier-e2e.log` and
+`build-gacui/popup-render-barrier-compat-e2e.log`. The fresh actual context popup
+was reviewed and retains exactly the six wx actions. The modified smoke CPP was
+formatted and clang-tidy completed against the separate database with current
+generated include precedence; `build-tidy/popup-render-barrier-final.log`
+contains no new modernize/performance warning on the changed lines.
+
+## Multi-config generated include propagation
+
+Ninja Multi-Config exposed a code-generation integration defect introduced by
+`0fd334207a`: the legacy `CMAKE_CFG_INTDIR` spelling remained literal in propagated
+compiler include paths even though the XML generator produced the expected
+configuration-specific source directory. Multi-config compiler includes now use
+`$<CONFIG>` while existing staging/output paths and single-config behavior remain
+unchanged, preserving the project's CMake compatibility floor.
+
+The existing Visual Studio RelWithDebInfo application and media-command target
+built successfully (`build-gacui/gac-generated-includes-vs-build.log` and
+`build-gacui/popup-render-barrier-build.log`). The three independent Ninja
+Multi-Config lanes built the application and their video-details, video-jump and
+subtitle-properties smoke targets using the same fix; their retained build and
+analysis records are under `build-gacui/artifacts/parallel-ports/`. This does not
+claim those components have passed integrated acceptance. A fresh complete C++
+run passed 2825 cases, with 2789 passes, 36 conditional skips and no failures:
+`build-dir/gac-generated-includes-final-desktop.json` and
+`build-dir/tests-runtime/gac-generated-includes-final-results.xml`.
+
+## Video Details XML port
+
+The existing Video Details menu command now opens an XML-owned selectable-field
+modal matching wx's eleven metadata fields, optional matrix/warning rows and OK
+keyboard behavior. Provider metadata is copied into a dialog snapshot; availability
+requires a loaded non-opening source rather than a successful displayed GPU frame.
+The main workspace owns the modal even when video is detached. Source replacement,
+close/cancel, reparent and workspace teardown retire the modal and restore owner
+availability; no new visible menu leaf or default key binding is added.
+
+Integrated Visual Studio RelWithDebInfo builds of AegisubGac,
+gacui-video-details-smoke and gacui-media-commands-smoke passed:
+`build-gacui/video-details-integrated-build.log`. Fresh private-desktop E2E covered
+Unicode paths, rational FPS, metadata defaults/optional fields, selectable read-only
+text, OK/Enter/Escape, native menu/custom shortcut routing, detached hosts, source
+and owner lifetimes. The two dedicated scenarios and all fifteen existing
+media-command scenarios passed (`build-gacui/video-details-integrated-e2e.log`
+and `build-gacui/video-details-integrated-media-e2e.log`). The fresh full dialog
+composition was reviewed: all eleven rows and OK are visible and Unicode metadata
+is intact. Artifact directory:
+`build-gacui/artifacts/gacui-video-details-ef82e7c3c7114d7db8884ffa487abb91`.
+
+The complete C++ target built and passed; a second fresh finite private-desktop
+run retained independent XML/metadata records with 2825 cases, 2789 passes,
+36 conditional skips and no failures/errors:
+`build-dir/video-details-integrated-final-desktop.json` and
+`build-dir/tests-runtime/video-details-integrated-final-results.xml`.
+All six changed CPP files are byte-identical to the independently formatted and
+clang-tidy-checked lane sources. Their successful separate-database analysis logs
+are preserved under `build-gacui/artifacts/parallel-ports/video-details/logs/`,
+without new local modernize/performance diagnostics. This acceptance does not
+extend to the not-yet-integrated Jump To, subtitle properties or style components.
+
+## Jump To XML port
+
+The existing Video Jump command now opens a two-field XML modal using wx's
+frame/time coupling and existing time/frame conversion semantics. Native input
+supports digit-overwrite time editing, insert-mode configuration and whole-time
+clipboard operations. Out-of-range frame input remains permitted and the existing
+seek path performs final clamping; malformed edits retain the last valid target.
+No shared Exact arithmetic change or invented default binding is included.
+
+Playback stops before opening; the main workspace owns the modal for docked and
+detached video. Source generation and pending-completion guards prevent stale
+acceptance, retain command authority until the queued completion retires and
+restore video seek focus. Source replacement/close, reparent and destruction
+cancel source-owned work rather than seeking a replacement source.
+
+Integrated RelWithDebInfo AegisubGac, video-jump, video-details and media-command
+target builds passed (`build-gacui/video-jump-integrated-build.log`). Fresh bounded
+private-desktop acceptance passed four Jump scenarios plus the two Details and
+fifteen media-command scenarios; records are
+`build-gacui/video-jump-integrated-video-jump-e2e.log`,
+`build-gacui/video-jump-integrated-video-details-e2e.log` and
+`build-gacui/video-jump-integrated-media-commands-e2e.log`.
+The main agent reviewed the fresh VFR frame dialog: frame 7 couples to 0:00:00.44,
+with both fields and OK/Cancel completely visible. Native mask, clipboard,
+out-of-range clamp, detached routing, stale acceptance and shutdown cases are
+covered by the retained artifact directory
+`build-gacui/artifacts/gacui-video-jump-6370765385e449008ef430dc09ff3acd`.
+
+The current complete C++ binary passed another finite private-desktop run:
+2825 cases, 2789 passes, 36 conditional skips and zero failures/errors,
+`build-dir/video-jump-integrated-final-desktop.json`. The integrated shared
+video/window/menu CPP files completed separate-database clang-tidy, with no local
+modernize/performance diagnostics (`build-tidy/video-jump-integrated-*.log`).
+Unchanged new dialog and smoke sources retain their independent lane formatting
+and successful tidy logs under `build-gacui/artifacts/parallel-ports/video-jump/`.
+
+## Subtitle Properties XML port and first-batch integration
+
+The existing File Properties leaf now opens an XML dialog matching wx's script
+attribution, PlayRes/LayoutRes, effective resolution, video-fill actions, matrix,
+wrap and scaled-border settings. The menu-only registry entry does not invent a
+hidden button. Acceptance applies one script-info history transaction without
+resampling dialogue contents; Cancel and unchanged OK preserve history. Deferred
+acceptance rejects changed document revision, loading state or video identity.
+No additional success/advice status text is added.
+
+RelWithDebInfo AegisubGac plus the properties, jump, details and media-command
+targets built successfully (`build-gacui/subtitle-properties-integrated-build.log`
+and `build-gacui/subtitle-properties-integrated-media-final-build.log`). Three
+fresh private-desktop properties scenarios passed, including real Y4M video
+resolution, invalid input, native controls, atomic Undo/Redo/save, no-op acceptance,
+stale intent and teardown. The actual 570x638 dialog was reviewed: every field,
+complete wrap choice and OK/Cancel/Help are visible. Artifact:
+`build-gacui/artifacts/gacui-subtitle-properties-8a633966743c4d3e8aaae151952e69ab`;
+`build-gacui/subtitle-properties-integrated-e2e.log` records the fresh result.
+Jump and Details dedicated scenarios also passed on the combined product.
+
+All fifteen existing GUI targets were rebuilt. The seventeen process gate
+(including real media workflow/seek and video/media-command compatibility modes)
+initially exposed one existing workspace test-oracle failure at 96 DPI; its other
+sixteen processes passed. The tooltip test fix in `7f9bf2bb7` derives exact themed
+border geometry and native DPI rounding and uses an existing genuinely multiline
+help string, retaining growth/shrink and no-mutation assertions. The corrected
+workspace process passed freshly (`build-gacui/parallel-tooltip-accepted-e2e.log`).
+Original failure logs remain; final per-process log references and all seventeen
+accepted results are in `build-gacui/parallel-first-batch-final-suite-results.json`.
+The menu inventory now explicitly includes subtitle/properties and accounts for
+one fewer unimplemented leaf; native command guard assertions are unchanged.
+
+The complete C++ target built earlier in this unchanged-core batch and the fresh
+finite private-desktop full run passed 2825 cases: 2789 passes, 36 conditional
+skips, no failures/errors (`build-dir/parallel-first-batch-final-desktop.json`).
+Changed integrated editor/menu/smoke CPP files completed separate-database tidy
+with no new local modernize/performance diagnostics; records use
+`build-tidy/subtitle-properties-integrated-*.log`. The unchanged document, dialog,
+workspace ownership callback and dedicated smoke sources retain their lane tidy
+and formatting evidence under
+`build-gacui/artifacts/parallel-ports/subtitle-properties/logs/`.
+This batch claims menu/dialog integration, not activation of all remaining wx
+main-toolbar entries or the still-independent font/color/style components.
+
+## Unsigned ASS colour parsing checkpoint
+
+The Gac colour entry parser introduced in `131fc807b4` accumulated eight hex digits
+in signed int. Alpha bytes at or above 0x80 make that multiplication/addition
+overflow signed range, so the otherwise valid ASS word relies on undefined C++
+behavior before channel extraction. The minimal fix uses uint32_t arithmetic;
+accepted syntax, byte order, alpha meaning and invalid-input rejection are
+unchanged. This bug fix is separate from the larger XML colour-picker port.
+
+RelWithDebInfo AegisubGac and gacui-editor-smoke built successfully. The existing
+representative multilingual editor E2E now types &HFF332211 through the owned
+native colour entry and accepts with Enter, checking the exact colour/alpha tags,
+body synchronization and Undo before continuing the font/dialog flow. Fresh
+private-desktop execution passed with a 90-second bound:
+`build-gacui/color-ass-unsigned-e2e.log`; actual entry composition is retained in
+`build-gacui/artifacts/gacui-editor-9c8ff7b8d3d64bb2bd24e67eb0e2eb69`.
+This validates high-bit input behavior, not a deterministic symptom of undefined
+behavior on the old compiler. The complete C++ target built and a fresh finite
+private-desktop run passed 2825 cases, 2789 passes, 36 conditional skips, zero
+failures/errors (`build-dir/color-ass-unsigned-final-desktop.json`). Both changed
+CPP files completed separate-database clang-tidy with no new warnings in the
+added lines; inherited constructor/readability warnings remain, recorded in
+`build-tidy/color-ass-unsigned-*.log`. Modified ranges were formatted.
+
+## XML colour picker and nested-consumer acceptance
+
+The ASS-only placeholder is replaced by an XML-owned colour picker with RGB,
+HSL/HSV, ASS/HTML, optional alpha, the five wx spectrum modes, spectrum/component
+sliders, recents, owned dropper/magnifier and OK/Cancel/Help. Shared conversions
+and 0-255 scales are unchanged. Recents preserve current alpha; Escape cancels the
+whole picker. Sampling retains its source and rejects cancelled/replaced/expired
+replies, with captured state retired before external cancellation. Native DCs are
+scope-owned. Inline editing remains completion-only and creates one history item.
+
+Main-agent source/visual review removed the extra status/advice row and retained
+wx alpha guidance only as its tooltip. The picker/magnifier/recents are arranged
+in the right input region; preview is intrinsically 40x40 and numeric fields do
+not stretch their last row. Invalid drafts retain their content and block OK
+without adding status controls. Sampler failures stop capture and are logged.
+Native-detached destruction is exercised before picker cleanup.
+
+Fresh exact-coordinate evidence caught lossy native-to-logical-to-native sampling
+at 120 DPI. Native move/up events now sample their original device coordinates.
+Strong ancestor bounds also found logical minimum501 converted to native626 and
+back to500, cropping the footer by one pixel. The chooser's own view rounds the
+native fit upward and enforces its declared minimum at the native move boundary,
+including callers that force layout before a click; no vendor/shared arithmetic
+was modified, assertion weakened or arbitrary extra padding introduced.
+
+RelWithDebInfo AegisubGac, dedicated colour and existing editor targets built.
+All four representative native colour scenarios passed, covering five actual
+popup choices, independent gradient pixels, high alpha, invalid drafts, recents,
+owned D2D source/reentrancy, Unicode inline acceptance and Undo/Redo/save. Final
+all-ancestor run retains the original force-layout-before-click contract without
+a render workaround:
+`build-gacui/color-editor-consumer-boundary-e2e.log`, artifact
+`build-gacui/artifacts/gacui-color-picker-85c4c1804aa3407bbb8884295e8baaf8`.
+The main agent reviewed the fresh spectrum/fields/buttons composition. Existing
+editor and media-command scenarios passed on the integrated component as recorded
+in `build-gacui/color-editor-rounding-boundary-editor-e2e.log` and earlier unchanged
+menu-dispatch `color-editor-integrated-media-commands-final-e2e.log`.
+
+Independent Style and Manager consumers were then rebuilt against the exact
+frozen root component and passed their registered finite private-desktop tests,
+with original ancestor checks preserved. Manager exercises nested colour
+Cancel/Accept, draft-only preview, Style Apply and exact Undo/Redo/bookmarks.
+Their retained source-specific artifacts are collected under
+`build-gacui/artifacts/parallel-ports/`; these lane results do not replace the
+later central integration gates for those components.
+
+The complete C++ target was built in this batch and a fresh finite private-desktop
+run passed2825 cases,2789 passes,36 conditional skips,no failures/errors:
+`build-dir/color-editor-final-boundary-desktop.json`. Both changed CPP files
+completed final separate-database tidy with no own modernize/performance warning:
+`build-tidy/color-editor-final-boundary-*.log`. The new smoke source was fully
+formatted; existing CPP modified ranges only. No new unit test was added.
+Default real-screen capture and external Help browser launch were deliberately
+not exercised; injected owned pixels validate the boundary without reading the
+user's desktop. Earlier clipping/coordinate failures remain in their artifacts.
+
+## Colour form hierarchy correction
+
+The previous colour-picker acceptance covered behavior, visibility and ancestor
+containment, but did not establish the wx form hierarchy. Reviewing the wx native
+reference and `dialog_colorpicker.cpp` exposed flattened group captions, stacked
+RGB/ASS/HTML/Alpha fields and oversized controls. XML now retains the Color spectrum,
+RGB color, HSL color and HSV color GroupBoxes. The RGB group has three paired rows:
+Red/ASS, Green/HTML and Blue/Alpha. HSL and HSV remain side by side, with the owned
+dropper, magnifier and recents below. Spectrum-mode label and dropdown are vertically
+centred; numeric editors use compact stacked arrow buttons including decimal alpha.
+Control typography is 12 DIP, with 6-DIP spin arrows. The spectrum is 256 DIP inside
+its border; component/alpha strips retain 10-DIP colour content plus border/marker.
+Rendering and native click coordinates use the same inset. No shared colour/time
+arithmetic or vendor sizing implementation was changed.
+
+Visual review uses fresh 120-DPI white-seed HSV/H/alpha-zero captures comparable to
+the reference, plus chosen-colour and alpha-disabled states. A new native structure
+scenario checks real group ancestry, paired geometry and pointer-based RGB/alpha
+spin input in addition to the four existing channel/spectrum/sampling/document
+scenarios. The exact report ordering remains enforced by the supervisor. ASS entry uses the wx `GetAssOverrideFormatted()` RGB-only form `&HBBGGRR&`.
+Alpha stays in its independent decimal/hex fields and is preserved when ASS RGB
+is edited, including legacy eight-digit input accepted by the existing parser.
+No shared formatting/parser rewrite is involved. Fixture recent palettes are independent of the
+user's saved palette.
+
+The corrected main-worktree RelWithDebInfo build of `AegisubGac`,
+`gacui-color-picker-smoke` and `gacui-editor-smoke` succeeded. Fresh native runs
+passed all five colour scenarios and the existing editor suite with finite
+90-second supervisors, no global input and normal process exit. Evidence:
+`build-gacui/colour-form-integrated-{color,editor}-e2e.log` and source-specific
+artifacts `build-gacui/artifacts/gacui-color-picker-0d38779c590b4cb282d7ae4de596181f`
+and `build-gacui/artifacts/gacui-editor-31f78705464a4c0899ba012451540cf3`.
+The complete C++ target built; a fresh private-desktop run bounded at 180 seconds
+passed 2825 cases (2789 passed, 36 skipped, zero failures/errors), recorded in
+`build-dir/colour-form-final-desktop.json`. Both changed CPP files completed
+separate-database analysis with no own modernize/performance warnings; the copied
+four-file source identity matches the reviewed lane snapshot. Style, Font and
+Manager structural revisions remain separate pending central integration; their
+lane results do not certify that future combined source snapshot.
+
+ASS RGB and alpha separation was then checked against the wx update path:
+`UpdateFromAss` updates RGB/HSL/HSV but does not publish parsed alpha. The Gac
+picker now displays `GetAssOverrideFormatted()` and always preserves the separate
+alpha during ASS input. A native `&H0000FF&` edit with alpha 128 visibly produces
+red while retaining `&H80&`/128; changing alpha is exercised independently before
+one-step inline acceptance, Undo/Redo and save. Legacy eight-digit parser input
+still cannot overwrite the alpha. Shared `agi::Color` storage formatting is unchanged.
+
+Fresh integrated colour and editor runs passed with normal exit under their
+90-second bounds: `build-gacui/colour-ass-proof-e2e.log` and
+`build-gacui/colour-ass-rgb-editor-e2e.log`. The exact red/alpha capture is retained
+in `build-gacui/artifacts/gacui-color-picker-14790dda7a274ac4b9c850845f265851`;
+editor evidence is in `build-gacui/artifacts/gacui-editor-57825540d643417a9084313800716eac`.
+The complete C++ private-desktop gate was rerun, with the same 2825 cases,
+2789 passes, 36 skips and no failures/errors under its 180-second limit.
+Three changed CPP files completed separate-database clang-tidy without new own
+modernize/performance warnings. Fresh Style and Manager lane consumers also
+passed their five native scenarios after replacing combined colour input with
+independent RGB and alpha actions; exact expected document colours/history were
+retained. These consumer artifacts remain separate from later central port gates.
+
+## Central custom-font integration
+
+The wx custom Font chooser is now XML-owned: editable family popup, conditional
+variant combo, numeric size spin, centred style toggles, explicit replacement
+permission, and a separate information group containing Copy All. No system font
+chooser is ported. Family matching uses the existing shared catalog/policies;
+preview callbacks publish only through the document's bounded temporary-preview
+boundary. Preview retirement precedes persistent editing/history/save/selection
+boundaries and preserves newer text, line identities and UTF-16 bookmarks.
+
+First-show review found both a lazy nonwrapping information-width clip and delayed
+native intrinsic sizing. The owned information content now has the actual viewport
+width as its minimum while retaining natural long-line horizontal scrolling. The
+owned native view fits its initialized intrinsic minimum before Show and rounds
+native minimums outward. Six immediate post-Show openings assert the declared
+130 information height before any test capture/render, including catalog-unavailable
+owners. Repeated expand/shrink, long-line End scrolling, stale preview authority,
+reentrant close and owner teardown remain covered.
+
+Central RelWithDebInfo `AegisubGac`, Font and existing Editor targets built; the
+original wx-enabled build also built `Aegisub` and `gtest-run` to check the neutral
+DTO extraction. Registered Font/Editor native tests passed with 90-second private-
+desktop supervisors; CTest's outer deadline allows supervisor cleanup. Fresh root
+Font evidence is `build-gacui/artifacts/gacui-font-picker-e1ecaf79f45e489396ed64f7e73a1ed1`,
+with the exact first-frame minimum and full catalog-unavailable text. The finite
+180-second complete C++ run passed 2825 cases, 2789 passes, 36 capability skips,
+zero failures (`build-dir/artifacts/font-central-cpp-5380f34cfe9c4899861516e8ba75a959`).
+Separate-database tidy covered all four modified/new CPP files with no new own
+modernize/performance warning on changed lines. Style/Manager integration and the
+released dependency upgrade remain subsequent increments.
+
+## Central Style Editor and wx entry integration
+
+The grouped XML Style Editor and real libass preview are integrated behind the
+wx metadata Edit button beside the style combo. The entry is enabled only for
+the actual assigned style; the existing direct API's fallback seed remains intact.
+Styles-only model updates refresh the combo/entry without discarding staged actor,
+effect or numeric drafts. Apply/OK publish one transaction, preserve IDs/bookmarks
+and use last-compatible script winners; rename Yes/No/Cancel and earlier duplicate
+editing retain the wx conflict semantics. Font previews are retired before staging
+style-reference edits so temporary tags cannot enter persistent history.
+
+The owned view fits before the first Show, preserves valid saved physical dimensions
+rather than re-canonicalizing them through logical DPI coordinates, and persists
+wx Style Editor position/size policy with owner-monitor/inclusive-edge clamping.
+Deferred Editor cleanup is restricted to the old instance's pointer and lifetime;
+ordinary close/reopen is exercised, not a forced two-queue rapid-reopen race claim.
+
+Fresh central RelWithDebInfo App/Style/Font/Workspace/Editor builds and four registered
+native tests passed. The six Style scenarios include actual XML-entry clicks,
+first-layout sizing, exact physical reopen/offscreen geometry, staged multilingual
+drafts across external styles updates/Undo, nested independent RGB/alpha edits,
+font-preview retirement, managed New/Copy and duplicate/reference history cases.
+Root visually reviewed the fresh form and primary metadata entry; source evidence:
+`build-gacui/artifacts/gacui-style-editor-d901551b00dd45e4a3723d7f918316e0`.
+The 180-second complete C++ gate passed 2825 cases, 2789 passes, 36 existing skips,
+zero failures (`build-dir/artifacts/style-central-cpp-cbf7c7a8d9c549ed8b784ed7eec997fd`).
+Five CPP files completed separate-database tidy, with no own modernize/performance
+warning on changed lines. Manager central integration remains the next increment.
+
+## Central modeless Styles Manager integration
+
+The XML Catalog/Storage/Current script form is integrated with fitted nonresizable
+geometry, bitmap movement rails/tooltips and wx physical-position persistence.
+The existing Subtitle menu and main toolbar slot 14 now route `tool/style/manager`
+through the existing font-model factory. Reopening raises the same modeless instance;
+only child modals block the main owner. Styles replacement/Clean retire transient
+Font preview state before staging and publish exact guarded history transactions.
+
+The real native routing scene caught the old lane completion's `RefreshRows(false)`
+call: that function reloads the body and timing regardless of its flag, losing a
+staged timing draft and caret. Closing Manager now releases only its own guarded
+old instance and refreshes commands/focus; model signals update styles. Main selection
+remains usable while Manager is open, and actor/effect/style projections and drafts
+retain their existing owners. No extra visible menu/toolbar controls were added.
+
+RelWithDebInfo App/Manager/Style/Font/Workspace/Editor targets built and all five
+registered private-desktop native suites passed. Root reviewed the actual Manager
+opened through the existing UI and its retained owner draft/body selection. Exact
+positions, old-instance lifetime, nested RGB-only ASS/separate alpha and Style
+Apply/Undo/Redo remain covered. Fresh primary evidence:
+`build-gacui/artifacts/gacui-style-manager-e716203e3c5040a1b0947653e3362be7` and
+`build-gacui/artifacts/gacui-workspace-b31ddb6d48634848b47862648c4d5f71`.
+A rebuilt complete C++ target and fresh 180-second process gate passed 2825 cases,
+2789 passes, 36 skips, zero failures/errors (`build-dir/manager-central-final-desktop.json`).
+Six CPP files completed separate-database tidy with no own modernize/performance
+warning. TXT options remain a distinct unported dialog and are explicitly deferred,
+not imported silently. The parallel port batch is integrated; released GacUI upgrade,
+easy-layout and the new Windows automation experiment follow this checkpoint.

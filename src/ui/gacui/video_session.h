@@ -63,6 +63,17 @@ struct VideoSessionCallbacks {
 		on_choice;
 };
 
+struct VideoSessionDetails {
+	agi::vfr::Framerate fps;
+	SourceFrameOutputMode output_mode;
+	std::string native_format;
+	SourceFrameColorMetadata render_color;
+	SourceFrameColorMetadata source_color;
+	std::string render_matrix;
+	std::string source_matrix;
+	std::string warning;
+};
+
 // A source-creation seam permits deterministic slow-open/decode tests while
 // exercising the real AsyncVideoProvider and shared session operations.
 using VideoSessionSourceFactory = std::function<std::unique_ptr<VideoProvider>(
@@ -101,6 +112,7 @@ class VideoSession {
 	// a decoder that cannot interrupt an in-flight native call may delay the join.
 	void Shutdown();
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
+	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
 	// Sampling a colour out of the video needs the geometry that maps a displayed
 	// point onto storage pixels, and the unsubtitled frame the provider decoded so
 	// a pick never reads a baked-in subtitle. Both block on the provider's worker

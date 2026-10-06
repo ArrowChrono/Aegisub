@@ -118,6 +118,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	});
 	connections.emplace_back(document.AddContentChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); RefreshAudioMarkers(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { audio->RefreshRangeState(); playback->RefreshRangeState(); RefreshAudioMarkers(); }));
+	editor->SetVideoResolutionCallback([this]() -> std::optional<VideoResolution> {
+		auto const& state = video->Snapshot();
+		return state.loaded ? std::optional(VideoResolution{.source_generation = state.source_generation, .width = state.width, .height = state.height}) : std::nullopt;
+	});
 	editor->SetDisplayedVideoCallback([this]() -> std::optional<DisplayedVideoFrame> {
 		auto const& state = video->Snapshot();
 		if (!state.loaded || state.displayed_frame < 0)

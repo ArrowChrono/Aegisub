@@ -9,7 +9,12 @@ add_library(aegisub_gacui_host STATIC
     editor_window.cpp
     color_picker_dialog.cpp
     font_picker_dialog.cpp
+    style_editor_dialog.cpp
+    style_manager_dialog.cpp
+    subtitle_document_style_manager.cpp
+    ../../charset_detect.cpp
     single_choice_dialog.cpp
+    subtitle_properties_dialog.cpp
     keyboard_shortcuts.cpp
     native_bitmaps.cpp
     progress_dialog.cpp
@@ -45,6 +50,26 @@ target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_choice_layout)
 target_sources(aegisub_gacui_host INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_choice_layout>)
 
+add_library(aegisub_gacui_properties_layout OBJECT)
+target_link_libraries(aegisub_gacui_properties_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_properties_layout
+    resources/subtitle_properties.xml AegisubSubtitleProperties)
+target_compile_options(aegisub_gacui_properties_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_properties_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_properties_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_properties_layout>)
+
+add_library(aegisub_gacui_color_layout OBJECT)
+target_link_libraries(aegisub_gacui_color_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_color_layout
+    resources/color_picker.xml AegisubColorPicker)
+target_compile_options(aegisub_gacui_color_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_color_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_color_layout)
+target_sources(aegisub_gacui_host INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_color_layout>)
+
 add_executable(AegisubGac WIN32 main.cpp)
 target_compile_features(AegisubGac PRIVATE cxx_std_20)
 target_compile_options(AegisubGac PRIVATE /W4 /utf-8)
@@ -66,6 +91,26 @@ target_compile_options(aegisub_gacui_gl_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_gl_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_core aegisub_gacui_runtime OpenGL::GL d3d11 dxgi d2d1)
 
+add_library(aegisub_gacui_style_layout OBJECT)
+target_link_libraries(aegisub_gacui_style_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_style_layout
+    resources/style_editor.xml AegisubStyleEditor)
+target_compile_options(aegisub_gacui_style_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_style_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_style_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_style_layout>)
+
+
+add_library(aegisub_gacui_font_layout OBJECT)
+target_link_libraries(aegisub_gacui_font_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_font_layout resources/font_picker.xml AegisubFontPicker)
+target_compile_options(aegisub_gacui_font_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_font_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_layout>)
+
+
 add_library(aegisub_gacui_workspace_layout OBJECT)
 target_link_libraries(aegisub_gacui_workspace_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_workspace_layout
@@ -77,10 +122,23 @@ set_target_properties(aegisub_gacui_workspace_layout PROPERTIES
     UNITY_BUILD OFF
 )
 
+add_library(aegisub_gacui_jump_layout OBJECT)
+target_link_libraries(aegisub_gacui_jump_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_jump_layout
+    resources/video_jump.xml AegisubVideoJump)
+target_compile_options(aegisub_gacui_jump_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_jump_layout PROPERTIES
+    CXX_CLANG_TIDY ""
+    CXX_EXTENSIONS OFF
+    UNITY_BUILD OFF
+)
+
 add_library(aegisub_gacui_video_surface STATIC
+    video_jump_dialog.cpp
     composited_video_surface.cpp
     video_color_zoom.cpp
     video_window.cpp
+    video_details_dialog.cpp
     workspace_window.cpp
     workspace_layout.cpp
     workspace_media_commands.cpp
@@ -94,10 +152,23 @@ target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_video_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host aegisub_gacui_gl_surface)
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout)
+
+add_library(aegisub_gacui_details_layout OBJECT)
+target_link_libraries(aegisub_gacui_details_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_details_layout
+    resources/video_details.xml AegisubVideoDetails)
+target_compile_options(aegisub_gacui_details_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_details_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_details_layout)
+target_sources(aegisub_gacui_video_surface INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_details_layout>)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_jump_layout)
 # The resource TU contains plugin registration only. Forward both generated
 # objects to final executables so static-library dead stripping cannot omit it.
 target_sources(aegisub_gacui_video_surface INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_workspace_layout>)
+    $<TARGET_OBJECTS:aegisub_gacui_workspace_layout>
+    $<TARGET_OBJECTS:aegisub_gacui_jump_layout>)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
 
 # Only the opt-in host uses the Skia view; OFF retains the mono waveform view.
@@ -124,3 +195,11 @@ set_target_properties(AegisubGacVideoProbe PROPERTIES
     CXX_EXTENSIONS OFF
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
 )
+
+add_library(aegisub_gacui_manager_layout OBJECT)
+target_link_libraries(aegisub_gacui_manager_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_manager_layout resources/style_manager.xml AegisubStyleManager)
+target_compile_options(aegisub_gacui_manager_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_manager_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_manager_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_manager_layout>)

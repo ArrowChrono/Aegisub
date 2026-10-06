@@ -87,7 +87,11 @@ function(aegisub_add_gacui_resource target xml name)
     add_custom_target(${target}_${name}_codegen
         DEPENDS "${stage}/codegen.stamp" ${outputs})
     add_dependencies(${target} ${target}_${name}_codegen)
-    target_include_directories(${target} PUBLIC "$<BUILD_INTERFACE:${generated}>")
+    set(generated_include "${generated}")
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(generated_include "${PROJECT_BINARY_DIR}/gacui-generated/${name}/$<CONFIG>/Source")
+    endif()
+    target_include_directories(${target} PUBLIC "$<BUILD_INTERFACE:${generated_include}>")
     # Use an executable or OBJECT target so the registration-only resource TU
     # is not discarded by static-library dead stripping.
     target_sources(${target} PRIVATE
