@@ -16,6 +16,27 @@ using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 class PropertiesWindow final : public generated::SubtitlePropertiesWindow {
 	public:
+	void FitClientSize(Size client_size) {
+		auto *native = GetNativeWindow();
+		if (!native)
+			return;
+		auto target = native->Convert(client_size);
+		auto const rounded = native->Convert(target);
+		if (rounded.x < client_size.x)
+			++target.x.value;
+		if (rounded.y < client_size.y)
+			++target.y.value;
+		if (native->GetClientSize() != target)
+			native->SetClientSize(target);
+	}
+	void UpdateClientSizeAfterRendering(Size, Size client_size) override { FitClientSize(client_size); }
+	void Moved() override {
+		generated::SubtitlePropertiesWindow::Moved();
+		auto const minimum = GetBoundsComposition()->GetCachedMinSize();
+		auto const current = GetClientSize();
+		if (current.x < minimum.x || current.y < minimum.y)
+			FitClientSize(Size(std::max(current.x, minimum.x), std::max(current.y, minimum.y)));
+	}
 	using generated::SubtitlePropertiesWindow::accept;
 	using generated::SubtitlePropertiesWindow::cancel;
 	using generated::SubtitlePropertiesWindow::editing;
@@ -59,6 +80,7 @@ SubtitlePropertiesDialog::SubtitlePropertiesDialog(AssFile const& file, std::opt
 												   std::function<void(std::optional<SubtitleScriptProperties>)> completed)
 	: video_resolution(video_resolution), completed(std::move(completed)) {
 	auto layout = std::make_unique<PropertiesWindow>();
+	auto *native_layout = layout.get();
 	fields = {layout->title, layout->originalScript, layout->translation, layout->editing, layout->timing, layout->synchPoint, layout->updatedBy, layout->updateDetails, layout->playX, layout->playY, layout->layoutX, layout->layoutY};
 	for (std::size_t i = 0; i < fields.size(); ++i)
 		fields[i]->SetText(ToWide(i < 8 ? file.GetScriptInfo(keys[i]) : std::to_string(file.GetScriptInfoAsInt(keys[i]))));
@@ -116,7 +138,7 @@ SubtitlePropertiesDialog::SubtitlePropertiesDialog(AssFile const& file, std::opt
 	});
 	ValidateResolution();
 	window->ForceCalculateSizeImmediately();
-	window->SetClientSize(window->GetBoundsComposition()->GetCachedMinSize());
+	native_layout->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
 }
 SubtitlePropertiesDialog::~SubtitlePropertiesDialog() {
 	activation.Deactivate();

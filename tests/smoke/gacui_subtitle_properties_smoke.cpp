@@ -236,6 +236,8 @@ void Run() {
 				for (std::size_t index = 0; index < 12; ++index)
 					RequireReachable(*d->GetWindow(), *d->GetField(index));
 				RequireReachable(*d->GetWindow(), *d->GetWrap());
+				std::ofstream("subtitle-properties-initial-bounds.tsv") << "client\t" << d->GetWindow()->GetClientSize().x << ',' << d->GetWindow()->GetClientSize().y << "\nwrap\t" << d->GetWrap()->GetBoundsComposition()->GetGlobalBounds().Width() << "\nresolution\t" << d->GetField(8)->GetBoundsComposition()->GetGlobalBounds().Width() << '\n';
+				aegisub::gacui::smoke::CaptureWindow(*d->GetWindow(), "subtitle-properties-initial.bmp");
 				Require(d->GetWindow()->GetClientSize().x >= 570 && d->GetWrap()->GetBoundsComposition()->GetGlobalBounds().Width() >= 390 && d->GetField(8)->GetBoundsComposition()->GetGlobalBounds().Width() >= 100,
 						"Properties layout clips the full wrap choices or largest resolution field");
 				RequireReachable(*d->GetWindow(), *d->GetMatrix());
