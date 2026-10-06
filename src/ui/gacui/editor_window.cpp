@@ -1050,8 +1050,10 @@ void EditorWindow::PickFont() {
 		return;
 	auto update = [this] {
 		ReloadBodyText();
-		RefreshRows(false);
-		RefreshState();
+		refreshing_rows = true;
+		auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+		grid->RefreshRows(false);
+		RefreshState(false);
 	};
 	FontFaceDialogHooks hooks;
 	hooks.on_preview = [this, weak = activation.GetLifetime(), model, update](FontFaceDialogSelection const& selected) {
@@ -1076,14 +1078,12 @@ void EditorWindow::PickFont() {
 	};
 	hooks.on_revert = [this, weak = activation.GetLifetime(), update] { document.CancelFontPreview(); if(!weak.expired()) update(); };
 	font_picker_dialog = std::make_unique<FontPickerDialog>(*seed, std::move(model), std::move(hooks),
-															[this, weak = activation.GetLifetime()](std::optional<FontFaceDialogSelection> const&) {
+															[this, weak = activation.GetLifetime(), update](std::optional<FontFaceDialogSelection> const&) {
 																if (weak.expired())
 																	return;
 																document.CancelFontPreview();
-																ReloadBodyText();
+																update();
 																FocusBody();
-																RefreshRows(false);
-																RefreshState();
 															});
 	font_picker_dialog->Show(window);
 }
