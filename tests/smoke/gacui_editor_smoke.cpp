@@ -4,6 +4,7 @@
 #include "ass_file.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
+#include "font_family_catalog_cache.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
@@ -1528,6 +1529,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 void GuiMain() {
 	try {
+		auto shutdown = agi::make_scope_exit([] { font_family_catalog_cache::Shutdown(); });
 		EditorSmoke smoke;
 		smoke.Run();
 	}
