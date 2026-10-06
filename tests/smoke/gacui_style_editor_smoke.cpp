@@ -24,6 +24,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -54,6 +55,25 @@ std::string Describe(std::exception_ptr const& error) {
 std::string Narrow(vl::WString const& text) {
 	auto bytes = vl::wtou8(text);
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+void WriteAllocation(std::ostream& output, vl::presentation::compositions::GuiGraphicsComposition *node, int depth) {
+	auto const bounds = node->GetGlobalBounds();
+	auto const minimum = node->GetCachedMinSize();
+	output << "node\t" << depth << '\t' << node->GetEventuallyVisible() << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\t' << minimum.x << ',' << minimum.y << '\n';
+	if (auto *control = node->GetAssociatedControl())
+		output << "control\t" << std::quoted(Narrow(control->GetText())) << '\t' << control->GetEnabled() << '\t' << node->GetEventuallyVisible() << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n';
+	for (vl::vint i = 0; i < node->Children().Count(); ++i)
+		WriteAllocation(output, node->Children().Get(i), depth + 1);
+}
+void CaptureAllocation(GuiWindow& window, std::filesystem::path const& path) {
+	smoke::CaptureWindow(window, path);
+	auto const native = window.GetNativeWindow();
+	auto const client = window.GetClientSize();
+	auto const physical = native->GetClientSize();
+	std::ofstream output(path.parent_path() / (path.stem().string() + "-bounds.tsv"));
+	output << "dpi\t" << GetDpiForWindow(windows::GetWindowsForm(native)->GetWindowHandle()) << "\nclient\t" << client.x << ',' << client.y << "\nnative-client\t" << physical.x.value << ',' << physical.y.value << '\n';
+	WriteAllocation(output, window.GetBoundsComposition(), 0);
+	Require(static_cast<bool>(output), "Could not retain style window allocation evidence");
 }
 class Dialogs final : public agi::FileDialogService, public agi::InteractionSink, public agi::NotificationSink {
 	public:
@@ -113,7 +133,7 @@ class StyleSmoke {
 	std::unique_ptr<GuiWindow> owner;
 	std::unique_ptr<EditorWindow> editor;
 	std::unique_ptr<StyleEditorDialog> managed_editor;
-	FontFamilySelectionModel Model() {
+	FontFamilySelectionModel Model(bool localized = true) {
 		auto resolver = CreatePlatformFontVariantResolver();
 		std::vector<FontFamilyRecord> records;
 		for (auto const *face : {"Arial", "Times New Roman"}) {
@@ -123,7 +143,7 @@ class StyleSmoke {
 			record.variant_profile = resolver->BuildProfile(face, 1, 48);
 			records.push_back(std::move(record));
 		}
-		return BuildFontFamilySelectionModel(std::make_shared<FontFamilyCatalog>(std::move(records)), true);
+		return BuildFontFamilySelectionModel(std::make_shared<FontFamilyCatalog>(std::move(records)), localized);
 	}
 	void Pass(char const *name) { report << "PASS " << name << '\n'
 										 << std::flush; }
@@ -283,7 +303,7 @@ class StyleSmoke {
 			auto size = Dialog().GetWindow()->GetClientSize();
 			Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= size.x && bounds.y2 <= size.y, std::string("Cropped style control ") + name);
 		}
-		smoke::CaptureWindow(*Dialog().GetWindow(), "style-editor-initial.bmp");
+		CaptureAllocation(*Dialog().GetWindow(), "style-editor-initial.bmp");
 		auto before_size = Dialog().GetWindow()->GetClientSize();
 		Dialog().GetWindow()->SetClientSize(Size(before_size.x + 180, before_size.y));
 		Dialog().GetWindow()->ForceCalculateSizeImmediately();
@@ -293,7 +313,7 @@ class StyleSmoke {
 		auto preview = Dialog().GetPreviewComposition()->GetCachedBounds();
 		Require(image && image->GetFrame(0)->GetSize() == Size(preview.Width(), preview.Height()), "Resizing stretched a stale preview bitmap instead of re-rendering its ASS viewport");
 		Require(Lines(document) == baseline && !document.CanUndo(), "Preview resize mutated the document or history");
-		smoke::CaptureWindow(*Dialog().GetWindow(), "style-editor-resized.bmp");
+		CaptureAllocation(*Dialog().GetWindow(), "style-editor-resized.bmp");
 		Dialog().GetWindow()->SetClientSize(before_size);
 		Dialog().GetWindow()->ForceCalculateSizeImmediately();
 		smoke::FlushOwnedWindowTasks(*Dialog().GetWindow());
@@ -356,7 +376,7 @@ class StyleSmoke {
 		Type("previewText", L"Style preview 字幕\\Nsecond line");
 		auto revision = document.Revision();
 		Require(Lines(document) == baseline && document.Revision() == revision && !document.CanUndo(), "Style preview mutated committed document/history");
-		smoke::CaptureWindow(*Dialog().GetWindow(), "style-editor-edited.bmp");
+		CaptureAllocation(*Dialog().GetWindow(), "style-editor-edited.bmp");
 		Click("color0");
 		auto *color = Dialog().GetColorDialog();
 		Require(color && color->IsOpen(), "Primary swatch did not launch color picker");
@@ -566,8 +586,8 @@ class StyleSmoke {
 			Require(!workspace.Editor().GetStyleEditorDialog() && primary.GetEnabled() && Lines(primary_document) == baseline && !primary_document.CanUndo(), "Primary Style Cancel changed the document or failed to restore its owner");
 		};
 		auto& first = open();
-		smoke::CaptureWindow(primary, "style-primary-metadata-entry.bmp");
-		smoke::CaptureWindow(*first.GetWindow(), "style-primary-initial.bmp");
+		CaptureAllocation(primary, "style-primary-metadata-entry.bmp");
+		CaptureAllocation(*first.GetWindow(), "style-primary-initial.bmp");
 		auto *native = first.GetWindow()->GetNativeWindow();
 		auto bounds = native->GetBounds();
 		native->SetBounds(NativeRect(NativePoint(bounds.x1 + 20, bounds.y1 + 15), NativeSize(bounds.Width() + 60, bounds.Height() + 40)));
@@ -582,7 +602,7 @@ class StyleSmoke {
 		trace << "primary saved=" << saved.x1.value << "," << saved.y1.value << "," << saved.Width().value << "," << saved.Height().value << " restored=" << restored.x1.value << "," << restored.y1.value << "," << restored.Width().value << "," << restored.Height().value << " minimum=" << reopened.GetWindow()->GetBoundsComposition()->GetCachedMinSize().x << "," << reopened.GetWindow()->GetBoundsComposition()->GetCachedMinSize().y << '\n'
 			  << std::flush;
 		Require(reopened.GetWindow()->GetNativeWindow()->GetBounds() == saved, "Style did not restore the saved physical location and size");
-		smoke::CaptureWindow(*reopened.GetWindow(), "style-primary-restored.bmp");
+		CaptureAllocation(*reopened.GetWindow(), "style-primary-restored.bmp");
 		cancel(reopened);
 		OPT_SET("Tool/Style Editor/Last/X")->SetInt(1000000);
 		OPT_SET("Tool/Style Editor/Last/Y")->SetInt(1000000);
@@ -600,7 +620,7 @@ class StyleSmoke {
 		Require(clamped_bounds.x1.value == std::max(work_area.x1.value, work_area.x2.value - 1 - clamped_bounds.Width().value) && clamped_bounds.y1.value == std::max(work_area.y1.value, work_area.y2.value - 1 - clamped_bounds.Height().value), "Offscreen Style did not clamp original saved coordinates to the wx inclusive work-area edges");
 		trace << "primary offscreen exact=" << clamped_bounds.x1.value << "," << clamped_bounds.y1.value << " work=" << work_area.x1.value << "," << work_area.y1.value << "," << work_area.x2.value << "," << work_area.y2.value << '\n'
 			  << std::flush;
-		smoke::CaptureWindow(*clamped.GetWindow(), "style-primary-offscreen-clamped.bmp");
+		CaptureAllocation(*clamped.GetWindow(), "style-primary-offscreen-clamped.bmp");
 		cancel(clamped);
 		auto type_metadata = [&](GuiSinglelineTextBox *field, wchar_t const *text) {
 			Click(primary, field);
@@ -643,7 +663,7 @@ class StyleSmoke {
 		queue.Flush();
 		drafts_preserved();
 		Require(combo->GetContainedListControl()->GetItemProvider()->Count() == count, "Style Undo retained a removed primary choice");
-		smoke::CaptureWindow(primary, "style-primary-drafts-preserved.bmp");
+		CaptureAllocation(primary, "style-primary-drafts-preserved.bmp");
 		Require(primary_document.ApplyMetadata({.style = "Missing assigned style"}), "Cannot exercise unknown assigned-style metadata");
 		queue.Flush();
 		Require(!entry->GetEnabled(), "Missing assigned style incorrectly enabled Edit via a fallback style");
@@ -652,7 +672,7 @@ class StyleSmoke {
 		Click(primary, entry, false);
 		queue.Flush();
 		Require(!workspace.Editor().GetStyleEditorDialog() && Lines(primary_document) == unknown_lines && primary_document.Revision() == unknown_revision, "Disabled primary Edit accepted native input or mutated the unknown-style line");
-		smoke::CaptureWindow(primary, "style-primary-unknown-assigned.bmp");
+		CaptureAllocation(primary, "style-primary-unknown-assigned.bmp");
 		primary_document.Undo();
 		queue.Flush();
 		Require(entry->GetEnabled(), "Restored assigned style did not re-enable the primary Edit entry");
@@ -669,6 +689,40 @@ class StyleSmoke {
 		owner.reset();
 		runtime.Shutdown();
 		queue.Close();
+	}
+	void VisibilityLayouts() {
+		auto const baseline = Lines(document);
+		auto const revision = document.Revision();
+		auto const modified = document.IsModified();
+		AssStyle initial;
+		initial.font = "Arial";
+		managed_editor = std::make_unique<StyleEditorDialog>(initial, Model(false), document.ReadOnlyFile()->GetTransientFonts(), [](AssStyle const&) -> bool { throw std::runtime_error("Visibility-only style dialog applied a document edit"); }, [] {});
+		managed_editor->Show(*owner);
+		queue.Flush();
+		smoke::FlushOwnedWindowTasks(*Dialog().GetWindow());
+		Require(!Dialog().GetControl("vertical")->GetBoundsComposition()->GetEventuallyVisible(), "Nonlocalized font model exposed the compact vertical toggle");
+		Require(!Dialog().GetControl("fontInfo")->GetBoundsComposition()->GetEventuallyVisible(), "Known font unexpectedly showed a warning row");
+		CaptureAllocation(*Dialog().GetWindow(), "style-font-hidden-vertical.bmp");
+		Type("family", L"UninstalledFamilyWithMoreThanThirtyOneCharacters");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Tab");
+		queue.Flush();
+		smoke::FlushOwnedWindowTasks(*Dialog().GetWindow());
+		Require(!Dialog().GetControl("variant")->GetBoundsComposition()->GetEventuallyVisible(), "Unknown family retained a multi-variant row");
+		Require(Dialog().GetControl("fontInfo")->GetBoundsComposition()->GetEventuallyVisible(), "Overlong GDI family did not expose its warning row");
+		CaptureAllocation(*Dialog().GetWindow(), "style-font-hidden-variant-warning.bmp");
+		auto const handle = windows::GetWindowsForm(managed_editor->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		Click("cancel");
+		MSG close{};
+		for (int count = 0; count < 32 && PeekMessageW(&close, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&close);
+		Require(!PeekMessageW(&close, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Visibility dialog close exceeded its finite message bound");
+		queue.Flush();
+		smoke::FlushOwnedWindowTasks(*owner);
+		queue.Flush();
+		Require(!managed_editor->IsOpen() && Lines(document) == baseline && document.Revision() == revision && document.IsModified() == modified,
+				"Visibility-only style cancellation changed the document or history");
+		managed_editor.reset();
+		queue.Flush();
 	}
 	void Run() {
 		smoke::RequireIsolatedKeyDesktop();
@@ -700,6 +754,7 @@ class StyleSmoke {
 		GetApplication()->DelayExecuteInMainThread([&] {
 			try {
 				Scenario();
+				VisibilityLayouts();
 				ManagedScenario();
 				PrimaryEntryAndLocation();
 				Require(errors.empty(), "Unexpected style editor runtime error");
