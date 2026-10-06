@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager')] [string] $Scenario = 'color',
+    [switch] $DecisionProbe,
+    [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
     [switch] $Worker,
     [string] $RunDirectory
@@ -15,7 +17,7 @@ if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath = [IO.Path]::GetFullPath($ArtifactsRoot, $repo)
 if (!$Worker) {
-    $prefix = $(if ($Scenario -eq 'color') { 'gacui-automation-' } else { 'gacui-automation-style-' })
+    $prefix = $(if ($Scenario -eq 'color') { 'gacui-automation-' } else { 'gacui-automation-' + $Scenario + '-' })
     $RunDirectory = Join-Path $artifactsPath ($prefix + $Transport + '-' + [Guid]::NewGuid().ToString('N'))
     foreach ($name in @('', 'profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
         New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
@@ -32,6 +34,8 @@ if (!$Worker) {
             '-Transport', $Transport, '-Scenario', $Scenario, '-Port', [string]$Port, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
+    if ($DecisionProbe) { $start.ArgumentList.Add('-DecisionProbe') }
+    if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -81,6 +85,15 @@ Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
 if ($Scenario -eq 'style') {
     Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Destination (Join-Path $outputPath 'style-input.ass')
 }
+if ($Scenario -eq 'manager') {
+    $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
+    if (!$DecisionProbe) {
+        $spare = 'Style: HTTP Spare,Arial,28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1'
+        $seed = $seed.Replace('[Events]', "$spare`r`n`r`n[Events]")
+    }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'manager-input.ass'), $seed, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $outputPath 'scenario.txt'), $(if ($DecisionProbe) { 'pilot' } else { 'full' }))
+}
 [IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "$Transport $Port")
 $session = $null
 $handler = [Net.Http.HttpClientHandler]::new()
@@ -116,7 +129,7 @@ function Wait-State([scriptblock] $Predicate) {
             $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
             if (& $Predicate $state) { return $state }
         }
-        Start-Sleep -Milliseconds 25
+        if ($Scenario -ne 'manager') { Start-Sleep -Milliseconds 25 }
     } while ($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Observed fixture state did not reach the required condition within five seconds.'
 }
@@ -158,7 +171,7 @@ function Request([string] $Operation, [string] $WindowId = '', [string] $Command
     if ($Operation -eq 'IO' -and $body -cne 'Queued') { throw "Native automation IO rejected the command: $body" }
     return $body
 }
-function Window-Id([bool] $Picker, $ExpectedBounds = $null) {
+function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null, [bool] $CompositionOnly = $false) {
     $tree = (Request 'Controls') | ConvertFrom-Json
     if ($tree.WindowManagement -ne 'MultiWindow') { throw 'Expected the actual native multi-window control tree.' }
     $title = $(if ($Picker) { 'Automation colour picker' } else { 'Automation colour owner' })
@@ -166,7 +179,9 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null) {
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    $windows = @($tree.MainWindow) + @($tree.SubWindows)
+    if ($Scenario -eq 'manager') { $title = $tree.MainWindow.title }
+    if ($null -ne $WindowTitle) { $title = $WindowTitle }
+    $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
     $matches = @($windows | Where-Object { $_.title -ceq $title })
     if ($matches.Count -ne 1 -or !$matches[0].windowId -or !$matches[0].composition) { throw 'Actual tree did not uniquely expose the requested native window.' }
     if ($ExpectedBounds) {
@@ -176,7 +191,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null) {
         while ($pending.Count) {
             $node = $pending.Pop()
             $b = $node.bounds
-            if ($node.control -and $b.x1 -eq $ExpectedBounds.x1 -and $b.y1 -eq $ExpectedBounds.y1 -and
+            if (($node.control -or $CompositionOnly) -and $b.x1 -eq $ExpectedBounds.x1 -and $b.y1 -eq $ExpectedBounds.y1 -and
                 $b.x2 -eq $ExpectedBounds.x2 -and $b.y2 -eq $ExpectedBounds.y2) { $found = $true; break }
             foreach ($child in $node.children) { $pending.Push($child) }
         }
@@ -189,7 +204,7 @@ function Click-Target([string] $Name, [bool] $Picker) {
     $target = $state.targets.$Name
     $point = $target.center
     if ($point.Count -ne 2) { throw "Observed fixture geometry missing for $Name." }
-    $id = Window-Id $Picker $target.bounds
+    $id = Window-Id $Picker $target.bounds $target.window_title ($target.kind -eq 'composition')
     $null = Request 'IO' $id "!LeftClick:$($point[0]),$($point[1])"
 }
 function Type-Target([string] $Name, [string] $Text, [bool] $Picker = $true) {
@@ -282,9 +297,204 @@ function Style-Scenario {
     $final = Wait-State { param($s) !$s.style_open -and $s.completions -eq 2 }
     if ($final.document.entry -cne $expectedEntry -or $final.revision -ne ($revision + 3)) { throw 'Reopened Cancel changed committed style or history.' }
 }
+function Manager-DecisionProbe {
+    if ($Transport -ne 'http') { throw 'The Manager MessageBox boundary probe requires HTTP, not a direct substitute.' }
+    $baseline = Wait-State { param($s) !$s.manager_open }
+    $expectedCanRedo = $false
+    if ($baseline.baseline_current_fontsize -ne 24 -or $baseline.baseline_storage_fontsize -ne 36) {
+        throw 'The actual pilot baseline is not independently fixed at current Default 24 points and storage Default 36 points.'
+    }
+    if ($baseline.can_redo -ne $expectedCanRedo) { throw 'Freshly loaded Manager pilot document unexpectedly has redo history.' }
+    Click-Target 'open' $false
+    $opened = Wait-State { param($s) $s.manager_open -and $s.geometry_ready }
+    if (!$opened.owner_enabled -or $opened.revision -ne $baseline.revision -or $opened.can_undo -or
+        $opened.can_redo -ne $expectedCanRedo -or $opened.modified) {
+        throw 'Production Manager opening did not remain modeless with clean document history.'
+    }
+    Click-Target 'current0' $false
+    Click-Target 'currentTransfer' $false
+    $question = Wait-State { param($s) $s.message_open -and $s.request_active -and $s.message_created -eq 1 -and $s.geometry_ready }
+    if ($question.message_title -cne 'Style name collision' -or $question.message_text -notmatch '"Default"' -or
+        $question.revision -ne $baseline.revision -or $question.can_redo -ne $expectedCanRedo -or !$question.events_unchanged) {
+        throw 'The actual synchronous SDK MessageBox did not expose the expected Manager collision request.'
+    }
+    Manager-Capture $question 1
+    Click-Target 'message_no' $false
+    $returned = Wait-State { param($s) !$s.message_open -and !$s.request_active -and $s.message_returned -eq 1 }
+    if (($returned.styles -join "`n") -cne ($baseline.styles -join "`n") -or
+        ($returned.storage -join "`n") -cne ($opened.storage -join "`n") -or $returned.can_undo -or
+        $returned.can_redo -ne $expectedCanRedo -or $returned.modified -or
+        $returned.revision -ne $baseline.revision -or !$returned.events_unchanged) {
+        throw 'The real HTTP MessageBox No decision changed document, storage or history.'
+    }
+    $result.assertions += 'HTTP Controls and native No IO remain serviced inside the synchronous SDK MessageBox modal loop'
+    $result.assertions += 'Production Manager collision rejection preserves complete current/storage styles, event IDs and history'
+    Click-Target 'close' $false
+    $null = Wait-State { param($s) !$s.manager_open }
+}
+
+function Manager-Capture($State, [int] $Number) {
+    if (!$CaptureDialogs) { return }
+    $t = $State.targets.message_no
+    $id = Window-Id $false $t.bounds $t.window_title
+    $null = Request 'IO' $id '!KeyPress:F10'
+    $captured = Wait-State { param($s) $s.capture_error -or $s.captures -ccontains "message-$Number.bmp" }
+    if ($captured.capture_error) { throw "Explicit HTTP F10 capture failed: $($captured.capture_error)" }
+    $file = Join-Path $outputPath "message-$Number.bmp"
+    if (!(Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).Length -le 54) { throw 'F10 callback did not write its real owned-window BMP.' }
+    $result.assertions += "Dedicated HTTP F10 captured actual SDK message $Number before the next mutation"
+}
+function Manager-Key([string] $Target, [string] $Command) {
+    $state = Wait-State { param($s) $s.targets.$Target }
+    $t = $state.targets.$Target
+    $id = Window-Id $false $t.bounds $t.window_title ($t.kind -eq 'composition')
+    $null = Request 'IO' $id $Command
+}
+function Manager-Type([string] $Target, [string] $Text) {
+    Click-Target $Target $false
+    Manager-Key $Target '!KeyPress:Ctrl+A'
+    Manager-Key $Target "!Type:$Text"
+}
+function Manager-Assert($State, [string[]] $Styles, [string[]] $Default, [string[]] $Review,
+        [long] $Revision, [bool] $Undo, [bool] $Redo, [bool] $Modified, [string[]] $Events) {
+    if (($State.styles -join "`n") -cne ($Styles -join "`n") -or
+        ($State.default_storage -join "`n") -cne ($Default -join "`n") -or
+        ($State.review_storage -join "`n") -cne ($Review -join "`n") -or
+        ($State.events -join "`n") -cne ($Events -join "`n") -or !$State.events_unchanged -or
+        $State.revision -ne $Revision -or $State.can_undo -ne $Undo -or $State.can_redo -ne $Redo -or $State.modified -ne $Modified) {
+        throw 'Complete independent Manager document/catalog/event/history oracle mismatch.'
+    }
+    if ($State.manager_open -and !$State.prompt_open -and !$State.style_open -and !$State.message_open) {
+        $names = @($Styles | ForEach-Object { $_.Substring(7).Split(',')[0] })
+        if (($State.current_items -join "`n") -cne ($names -join "`n") -or !$State.owner_enabled -or $State.blocking) {
+            throw 'Modeless Manager list did not refresh to the complete expected style order.'
+        }
+    }
+}
+function Manager-Catalog([string] $Name) {
+    Click-Target 'catalog' $false
+    Manager-Key 'catalog' '!KeyPress:Home'
+    if ($Name -ceq 'HTTP Review') { Manager-Key 'catalog' '!KeyPress:Down' }
+    Manager-Key 'catalog' '!KeyPress:Enter'
+    return Wait-State { param($s) $s.catalog -ceq $Name -and $s.geometry_ready }
+}
+function Manager-Scenario {
+    if ($Transport -ne 'http') { throw 'Representative Manager acceptance requires real HTTP.' }
+    $suffix = ',&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1'
+    $d24 = 'Style: Default,Arial,24' + $suffix
+    $d36 = 'Style: Default,Arial,36' + $suffix
+    $note = 'Style: 注釈,Arial,20' + $suffix
+    $s28 = 'Style: HTTP Spare,Arial,28' + $suffix
+    $s42 = 'Style: HTTP Spare,Arial,42' + $suffix
+    $initial = @($d24,$note,$s28); $stored = @($d36,$s42); $review = @($d24,$s28)
+    $transferred = @($d24,$note,$s42); $top = @($s42,$d24,$note)
+    $baseline = Wait-State { param($s) !$s.manager_open -and $s.geometry_ready }
+    $rev = $baseline.revision; $events = @($baseline.events)
+    if ($events.Count -ne 6 -or ($baseline.catalogs -join ',') -cne 'Default') { throw 'Independent Unicode fixture/catalog prerequisites failed.' }
+    Manager-Assert $baseline $initial $stored @() $rev $false $false $false $events
+    Click-Target 'open' $false
+    $opened = Wait-State { param($s) $s.manager_open -and $s.generations -eq 1 -and $s.geometry_ready }
+    Manager-Assert $opened $initial $stored @() $rev $false $false $false $events
+    Click-Target 'open' $false
+    $same = Wait-State { param($s) $s.opens -eq 2 -and $s.singleton }
+    Manager-Assert $same $initial $stored @() $rev $false $false $false $events
+    Click-Target 'catalogNew' $false
+    $prompt = Wait-State { param($s) $s.prompt_open -and $s.geometry_ready }
+    if (!$prompt.blocking -or $prompt.owner_enabled -or $prompt.manager_enabled) { throw 'New catalog prompt did not block Manager and owner.' }
+    Manager-Type 'prompt_entry' 'HTTP Cancelled'
+    $null = Wait-State { param($s) $s.prompt_text -ceq 'HTTP Cancelled' }
+    Click-Target 'prompt_cancel' $false
+    $cancelled = Wait-State { param($s) !$s.prompt_open -and $s.manager_enabled }
+    Manager-Assert $cancelled $initial $stored @() $rev $false $false $false $events
+    if (($cancelled.catalogs -join ',') -cne 'Default') { throw 'Cancelled catalog was persisted.' }
+    Click-Target 'catalogNew' $false
+    $null = Wait-State { param($s) $s.prompt_open -and $s.geometry_ready }
+    Manager-Type 'prompt_entry' 'HTTP Review'
+    $null = Wait-State { param($s) $s.prompt_text -ceq 'HTTP Review' }
+    Click-Target 'prompt_accept' $false
+    $new = Wait-State { param($s) !$s.prompt_open -and $s.catalog -ceq 'HTTP Review' -and $s.manager_enabled }
+    Manager-Assert $new $initial $stored @() $rev $false $false $false $events
+    if (($new.catalogs -join ',') -cne 'Default,HTTP Review') { throw 'Accepted catalog names mismatch.' }
+    $null = Manager-Catalog 'Default'; $null = Manager-Catalog 'HTTP Review'
+    Click-Target 'current0' $false
+    $null = Wait-State { param($s) ($s.current_selected -join ',') -eq '0' }
+    Manager-Key 'current0' '!KeyDown:Ctrl'
+    Click-Target 'current2' $false
+    Manager-Key 'current2' '!KeyUp:Ctrl'
+    $null = Wait-State { param($s) ($s.current_selected -join ',') -eq '0,2' }
+    Click-Target 'currentTransfer' $false
+    $copied = Wait-State { param($s) $s.review_storage.Count -eq 2 }
+    Manager-Assert $copied $initial $stored $review $rev $false $false $false $events
+    $result.assertions += 'Catalog Cancel/create/switch and noncontiguous current transfer preserve complete document/events/clean history'
+    $null = Manager-Catalog 'Default'
+    Click-Target 'storage0' $false
+    Manager-Key 'storage0' '!KeyDown:Ctrl'
+    Click-Target 'storage1' $false
+    Manager-Key 'storage1' '!KeyUp:Ctrl'
+    $null = Wait-State { param($s) ($s.storage_selected -join ',') -eq '0,1' }
+    Click-Target 'storageTransfer' $false
+    $q1 = Wait-State { param($s) $s.message_open -and $s.message_created -eq 1 -and $s.geometry_ready }
+    if (!$q1.request_active -or $q1.message_title -cne 'Style name collision' -or $q1.message_text -notmatch '"Default"') { throw 'Default collision was not the real SDK question.' }
+    Manager-Assert $q1 $initial $stored $review $rev $false $false $false $events
+    Manager-Capture $q1 1
+    Click-Target 'message_no' $false
+    $q2 = Wait-State { param($s) $s.message_open -and $s.message_created -eq 2 -and $s.message_returned -eq 1 -and $s.geometry_ready }
+    if (!$q2.request_active -or $q2.message_text -notmatch '"HTTP Spare"') { throw 'Spare collision was not the second actual SDK question.' }
+    Manager-Assert $q2 $initial $stored $review $rev $false $false $false $events
+    Manager-Capture $q2 2
+    Click-Target 'message_yes' $false
+    $done = Wait-State { param($s) !$s.message_open -and !$s.request_active -and $s.message_returned -eq 2 -and $s.revision -eq ($rev+1) }
+    Manager-Assert $done $transferred $stored $review ($rev+1) $true $false $true $events
+    Click-Target 'undo' $false
+    $undone = Wait-State { param($s) $s.revision -eq ($rev+2) -and ($s.current_items -join ',') -ceq 'Default,注釈,HTTP Spare' }
+    Manager-Assert $undone $initial $stored $review ($rev+2) $false $true $false $events
+    Click-Target 'redo' $false
+    $redone = Wait-State { param($s) $s.revision -eq ($rev+3) }
+    Manager-Assert $redone $transferred $stored $review ($rev+3) $true $false $true $events
+    $result.assertions += 'Two real SDK collisions No/Yes yield one document transaction proved by owner HTTP Undo to baseline and Redo'
+    Click-Target 'current2' $false
+    $null = Wait-State { param($s) ($s.current_selected -join ',') -eq '2' }
+    Click-Target 'currentTop' $false
+    $moved = Wait-State { param($s) $s.revision -eq ($rev+4) -and ($s.current_items -join ',') -ceq 'HTTP Spare,Default,注釈' }
+    Manager-Assert $moved $top $stored $review ($rev+4) $true $false $true $events
+    Click-Target 'undo' $false
+    $back = Wait-State { param($s) $s.revision -eq ($rev+5) -and ($s.current_items -join ',') -ceq 'Default,注釈,HTTP Spare' }
+    Manager-Assert $back $transferred $stored $review ($rev+5) $true $true $true $events
+    Click-Target 'redo' $false
+    $again = Wait-State { param($s) $s.revision -eq ($rev+6) -and ($s.current_items -join ',') -ceq 'HTTP Spare,Default,注釈' }
+    Manager-Assert $again $top $stored $review ($rev+6) $true $false $true $events
+    Click-Target 'current0' $false
+    $null = Wait-State { param($s) ($s.current_selected -join ',') -eq '0' }
+    Click-Target 'currentEdit' $false
+    $edit = Wait-State { param($s) $s.style_open -and $s.geometry_ready }
+    if (!$edit.blocking -or $edit.owner_enabled -or $edit.manager_enabled -or $edit.draft_fontsize -ne 42) { throw 'Nested current editor is not blocking with independent Spare42 seed.' }
+    Manager-Type 'fontsize' '99'
+    $draft = Wait-State { param($s) $s.draft_fontsize -eq 99 }
+    Manager-Assert $draft $top $stored $review ($rev+6) $true $false $true $events
+    Click-Target 'style_cancel' $false
+    $restored = Wait-State { param($s) !$s.style_open -and $s.manager_enabled }
+    Manager-Assert $restored $top $stored $review ($rev+6) $true $false $true $events
+    $result.assertions += 'Top and owner Undo/Redo refresh modeless Manager; blocking nested Edit99 Cancel preserves complete data/history'
+    $null = Manager-Catalog 'HTTP Review'
+    Click-Target 'close' $false
+    $closed = Wait-State { param($s) !$s.manager_open -and $s.manager_absent }
+    Manager-Assert $closed $top $stored $review ($rev+6) $true $false $true $events
+    Click-Target 'open' $false
+    $reopened = Wait-State { param($s) $s.manager_open -and $s.generations -eq 2 -and $s.opens -eq 3 -and $s.geometry_ready }
+    Manager-Assert $reopened $top $stored $review ($rev+6) $true $false $true $events
+    if ($reopened.catalog -cne 'HTTP Review' -or ($reopened.catalogs -join ',') -cne 'Default,HTTP Review') { throw 'Production reopen lost selected catalog or persisted catalogs.' }
+    Click-Target 'close' $false
+    $null = Wait-State { param($s) !$s.manager_open -and $s.manager_absent }
+    $script:managerExitState = Wait-State { param($s) !$s.manager_open -and $s.manager_absent }
+    $result.assertions += 'Production OpenStyleManager singleton and genuine close/reopen preserve catalogs/current/storage'
+}
+
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
-    if ($Scenario -eq 'style') { Style-Scenario }
+    if ($Scenario -eq 'manager') {
+        if ($DecisionProbe) { Manager-DecisionProbe } else { Manager-Scenario }
+    }
+    elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }
     Click-Target 'open' $false
@@ -323,9 +533,24 @@ try {
     }
     $id = Window-Id $false
     $null = Request 'IO' $id '!Exit'
+    if ($Scenario -eq 'manager' -and !$DecisionProbe) {
+        $question = Wait-State { param($s) $s.message_open -and $s.request_active -and $s.message_created -eq 3 -and $s.message_returned -eq 2 -and $s.geometry_ready }
+        $before = $script:managerExitState
+        if ($question.message_title -cne 'Unsaved subtitle changes' -or
+            $question.message_text -cne "Save your subtitle changes, including pending audio timing?`nYes: Save. No: Discard. Cancel: Keep editing." -or $question.manager_open) {
+            throw 'Dirty production owner Exit did not expose the real Save/Discard question.'
+        }
+        Manager-Assert $question @($before.styles) @($before.default_storage) @($before.review_storage) `
+            $before.revision $before.can_undo $before.can_redo $before.modified @($before.events)
+        Manager-Capture $question 3
+        Click-Target 'message_no' $false
+    }
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0 -or !(Test-Path -LiteralPath (Join-Path $outputPath 'fixture-result.txt')) -or
         (Read-SharedText (Join-Path $outputPath 'fixture-result.txt')) -notmatch '^STATUS passed') { throw 'Fixture did not complete normal bounded shutdown.' }
+    if ($Scenario -eq 'manager' -and !$DecisionProbe) {
+        $result.assertions += 'Dirty production owner Exit uses actual SDK Save/Discard No; actual exit0 and passed fixture verify complete preserved final history'
+    }
     $result.normal_exit = $true
     $result.status = 'passed'
 } catch {

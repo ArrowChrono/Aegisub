@@ -824,7 +824,7 @@ if(TARGET aegisub_audio_xaudio2)
 endif()
 
 if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
-    option(AEGISUB_GACUI_AUTOMATION_TRIAL "Build the opt-in WindowsAutomationService color-dialog trial" OFF)
+    option(AEGISUB_GACUI_AUTOMATION_TRIAL "Build opt-in WindowsAutomationService dialog trials" OFF)
     if(AEGISUB_GACUI_AUTOMATION_TRIAL)
         add_executable(gacui-windows-automation-smoke WIN32 EXCLUDE_FROM_ALL
             tests/smoke/gacui_windows_automation_smoke.cpp)
@@ -838,6 +838,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
         target_compile_options(gacui-style-windows-automation-smoke PRIVATE /W4 /utf-8)
         target_link_libraries(gacui-style-windows-automation-smoke PRIVATE aegisub_gacui_host)
         aegisub_stage_libass_runtime(gacui-style-windows-automation-smoke)
+        add_executable(gacui-manager-windows-automation-smoke WIN32 EXCLUDE_FROM_ALL
+            tests/smoke/gacui_manager_windows_automation_smoke.cpp)
+        target_compile_features(gacui-manager-windows-automation-smoke PRIVATE cxx_std_20)
+        target_compile_options(gacui-manager-windows-automation-smoke PRIVATE /W4 /utf-8)
+        target_link_libraries(gacui-manager-windows-automation-smoke PRIVATE aegisub_gacui_host)
+        aegisub_stage_libass_runtime(gacui-manager-windows-automation-smoke)
         if(BUILD_TESTING)
             find_program(AEGISUB_AUTOMATION_PWSH NAMES pwsh REQUIRED)
             foreach(_transport IN ITEMS http direct)
@@ -862,6 +868,28 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             set_tests_properties(gacui_style_windows_automation_http_smoke PROPERTIES
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
                 LABELS "smoke;gacui;automation;style;opt-in;process;windows"
+                RUN_SERIAL TRUE
+                TIMEOUT 95)
+            add_test(NAME gacui_manager_messagebox_http_probe
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-windows-automation-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-manager-windows-automation-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Scenario manager -DecisionProbe -Transport http)
+            set_tests_properties(gacui_manager_messagebox_http_probe PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                LABELS "smoke;gacui;automation;manager;modal;opt-in;process;windows"
+                RUN_SERIAL TRUE
+                TIMEOUT 95)
+            add_test(NAME gacui_manager_windows_http_automation
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-windows-automation-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-manager-windows-automation-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Scenario manager -Transport http)
+            set_tests_properties(gacui_manager_windows_http_automation PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                LABELS "smoke;gacui;automation;manager;opt-in;process;windows"
                 RUN_SERIAL TRUE
                 TIMEOUT 95)
         endif()
