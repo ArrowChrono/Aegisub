@@ -206,6 +206,16 @@ WorkspaceWindow::~WorkspaceWindow() {
 	// installed until the owner has joined the subtitle loader and drained jobs.
 	audio.reset();
 	video.reset();
+	if (detached_video) {
+		auto *bounds = video_content->GetBoundsComposition();
+		auto *destination = layout->GetVideoMount();
+		auto *parent = bounds->GetParent();
+		if (parent != destination->GetContainerComposition()) {
+			if (parent)
+				parent->RemoveChild(bounds);
+			destination->AddChild(video_content);
+		}
+	}
 	detached_video.reset();
 	editor.reset();
 }
