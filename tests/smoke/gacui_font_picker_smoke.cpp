@@ -1,5 +1,5 @@
 #include "gacui_owned_io.h"
-#include "gacui_window_capture.h"
+#include "gacui_layout_capture.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "font_family_catalog.h"
@@ -209,7 +209,7 @@ class Scenario {
 	}
 	void InformationViewport(FontPickerDialog& dialog, std::string const& name) {
 		auto& window = *dialog.GetWindow();
-		smoke::CaptureWindow(window, name + ".bmp");
+		smoke::CaptureAllocation(window, name + ".bmp");
 		auto *information = dialog.GetInformationControl();
 		auto *container = information->GetContainerComposition();
 		auto viewport = container->GetParent()->GetGlobalBounds();
@@ -252,7 +252,7 @@ class Scenario {
 		}
 		Require(previews == 0 && commits == 0 && Texts(document) == original, "Opening chooser mutated document");
 		FormMetrics("initial");
-		smoke::CaptureWindow(*window, "font-picker-initial.bmp");
+		smoke::CaptureAllocation(*window, "font-picker-initial.bmp");
 		Text(picker->GetFaceEditor(), L"Q");
 		InformationViewport(*picker, "font-information-short-first");
 		Text(picker->GetFaceEditor(), L"Long first font family name exercises nonwrapping horizontal scrolling without truncating later lines");
@@ -263,7 +263,7 @@ class Scenario {
 		smoke::OwnedKeyIo(*picker->GetWindow()).Run(L"!KeyPress:Ctrl+Home");
 		smoke::OwnedKeyIo(*picker->GetWindow()).Run(L"!KeyPress:End");
 		queue.Flush();
-		smoke::CaptureWindow(*picker->GetWindow(), "font-information-long-end.bmp");
+		smoke::CaptureAllocation(*picker->GetWindow(), "font-information-long-end.bmp");
 		Require(information->GetHorizontalScroll()->GetPosition() > 0, "Native End did not scroll to the long information suffix");
 		std::ofstream("font-information-viewport.txt", std::ios::app) << "native-long-end total=" << information->GetHorizontalScroll()->GetTotalSize() << " page=" << information->GetHorizontalScroll()->GetPageSize() << " position=" << information->GetHorizontalScroll()->GetPosition() << '\n';
 		Text(picker->GetFaceEditor(), L"Q");
@@ -278,7 +278,7 @@ class Scenario {
 
 		Text(picker->GetFaceEditor(), L"Shared Alias");
 		Later([this] {
-			smoke::CaptureWindow(*picker->GetWindow(), "font-picker-ambiguous.bmp");
+			smoke::CaptureAllocation(*picker->GetWindow(), "font-picker-ambiguous.bmp");
 			Require(Narrow(picker->GetInformationControl()->GetText()).find("Catalog match: Ambiguous") != std::string::npos, "Ambiguous aliases were silently promoted to exact");
 			OPT_SET("Subtitle/Font/Use Contains Matching")->SetBool(true);
 			OPT_SET("Subtitle/Font/Auto Expand List On Input")->SetBool(true);
@@ -304,7 +304,7 @@ class Scenario {
 				Require(document.ActiveText().find("\\b650") != std::string::npos && document.ActiveText().find("\\i1") != std::string::npos, "Preview replaced protected explicit numeric/italic tags");
 				Click(picker->GetButton(FontPickerAction::CopyInformation));
 				Require(GetCurrentController()->ClipboardService()->ReadClipboard()->GetText() == picker->GetInformationControl()->GetText(), "Copy All bypassed fake clipboard or copied different information");
-				smoke::CaptureWindow(*picker->GetWindow(), "font-picker-cancel-preview.bmp");
+				smoke::CaptureAllocation(*picker->GetWindow(), "font-picker-cancel-preview.bmp");
 				Click(picker->GetButton(FontPickerAction::Cancel));
 				Later([this] { Cancelled(); });
 			});
@@ -331,8 +331,8 @@ class Scenario {
 			CheckHistoryClean();
 			FormMetrics("canonical");
 			Require(!picker->GetStatusControl()->GetVisible(), "Canonical family incorrectly displays a status line");
-			smoke::CaptureWindow(*picker->GetWindow(), "font-picker-canonical.bmp");
-			smoke::CaptureWindow(*picker->GetWindow(), "font-picker-commit-preview.bmp");
+			smoke::CaptureAllocation(*picker->GetWindow(), "font-picker-canonical.bmp");
+			smoke::CaptureAllocation(*picker->GetWindow(), "font-picker-commit-preview.bmp");
 			Click(picker->GetButton(FontPickerAction::Accept));
 			Later([this] { Committed(); });
 		});
@@ -456,7 +456,7 @@ class Scenario {
 		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
 		if (mode > 0)
 			Require(Texts(editor_document) != original && !editor_document.IsModified() && !editor_document.CanUndo(), "Owner teardown did not have a dirty live preview with clean history");
-		smoke::CaptureWindow(*dialog->GetWindow(), "font-owner-" + std::to_string(mode) + "-before.bmp");
+		smoke::CaptureAllocation(*dialog->GetWindow(), "font-owner-" + std::to_string(mode) + "-before.bmp");
 		InformationViewport(*dialog, "font-information-owner-" + std::to_string(mode));
 		std::vector<std::string> committed;
 		if (mode == 2) {
@@ -477,7 +477,7 @@ class Scenario {
 		else
 			Require(Texts(editor_document) == committed && editor_document.Undo() && Texts(editor_document) == original && !editor_document.CanUndo(), "Pending accepted completion duplicated or reverted the single font commit");
 		editor_document.SaveAs("font-owner-" + std::to_string(mode) + "-after.ass");
-		smoke::CaptureWindow(*editor_owner, "font-owner-" + std::to_string(mode) + "-after.bmp");
+		smoke::CaptureAllocation(*editor_owner, "font-owner-" + std::to_string(mode) + "-after.bmp");
 		editor_loader->CancelAndWait();
 		editor_loader.reset();
 		editor_owner.reset();

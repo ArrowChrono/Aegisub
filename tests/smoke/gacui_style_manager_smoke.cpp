@@ -1,5 +1,5 @@
 #include "gacui_owned_io.h"
-#include "gacui_window_capture.h"
+#include "gacui_layout_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -98,7 +98,7 @@ class Scenario {
 	std::vector<Line> baseline;
 	std::vector<std::string> original_styles;
 	std::vector<int> selection;
-	int active = 0, help_calls = 0, closed = 0;
+	int active = 0, help_calls = 0, closed = 0, prompt_capture = 0;
 	SubtitleTextSelection bookmark{.insertion_point = 3, .selection_start = 1, .selection_end = 3};
 	bool completed = false;
 	std::string failure;
@@ -142,7 +142,7 @@ class Scenario {
 				auto native_size = native->GetClientSize();
 				trace << "MIN cached=" << minimum.x << ',' << minimum.y << " main=" << main_minimum.x << ',' << main_minimum.y << " converted=" << requested.x.value << ',' << requested.y.value << " roundtrip=" << rounded.x << ',' << rounded.y << " native=" << native_size.x.value << ',' << native_size.y.value << '\n'
 					  << std::flush;
-				smoke::CaptureWindow(window, "style-manager-clipped-control.bmp");
+				smoke::CaptureAllocation(window, "style-manager-clipped-control.bmp");
 			}
 			Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2, "Style manager control is clipped by ancestor");
 		}
@@ -210,6 +210,7 @@ class Scenario {
 	void Prompt(bool accept) {
 		auto *window = manager->GetPromptWindow();
 		Require(window != nullptr, "Expected manager prompt missing");
+		smoke::CaptureAllocation(*window, "style-manager-prompt-" + std::to_string(prompt_capture++) + ".bmp");
 		Click(*window, accept ? manager->GetPromptAcceptButton() : manager->GetPromptCancelButton());
 		DrainClose(*window);
 		Require(!manager->GetPromptWindow(), "Manager prompt remained open");
@@ -260,7 +261,7 @@ class Scenario {
 		Text(window, color->GetAlphaEditor(), vl::itow(alpha).Buffer());
 		expected.a = alpha;
 		Require(color->GetColor() == expected && color->GetValueEditor()->GetText() == value && editor->Draft().primary == expected && Styles(document) == before && Lines(document) == lines && document.Revision() == revision, "Nested independent RGB/alpha preview did not remain an exact uncommitted style draft");
-		smoke::CaptureWindow(window, action == ColorPickerAction::Accept ? "style-manager-color-accept.bmp" : "style-manager-color-cancel.bmp");
+		smoke::CaptureAllocation(window, action == ColorPickerAction::Accept ? "style-manager-color-accept.bmp" : "style-manager-color-cancel.bmp");
 		auto handle = windows::GetWindowsForm(window.GetNativeWindow())->GetWindowHandle();
 		Click(window, color->GetButton(action));
 		MSG message{};
@@ -321,7 +322,7 @@ class Scenario {
 		Ready(*manager->GetWindow());
 		Require(manager->GetWindow()->GetNativeWindow()->GetBounds().LeftTop() == saved && manager->GetWindow()->GetNativeWindow()->GetBounds().GetSize() == size, "Manager reopen lost physical position or changed nonresizable fitted size");
 		positions << "reopened=" << saved.x.value << ',' << saved.y.value << '\n';
-		smoke::CaptureWindow(*manager->GetWindow(), "style-manager-position-reopen.bmp");
+		smoke::CaptureAllocation(*manager->GetWindow(), "style-manager-position-reopen.bmp");
 		CloseForPosition();
 		OPT_SET("Tool/Style Manager/Last/X")->SetInt(area.x1.value - 7);
 		OPT_SET("Tool/Style Manager/Last/Y")->SetInt(area.y1.value - 9);
@@ -346,7 +347,7 @@ class Scenario {
 		Require(manager->GetWindow()->GetNativeWindow()->GetBounds().LeftTop() == clamped && screens->GetScreen(manager->GetWindow()->GetNativeWindow()) == screen, "Fully offscreen restore did not use owner-monitor fallback and wx right/bottom clamp");
 		positions << "offscreen-request=" << far_x + size.x.value + 1000 << ',' << far_y + size.y.value + 1000 << " owner-monitor-clamp=" << clamped.x.value << ',' << clamped.y.value << '\n'
 				  << std::flush;
-		smoke::CaptureWindow(*manager->GetWindow(), "style-manager-position-clamped.bmp");
+		smoke::CaptureAllocation(*manager->GetWindow(), "style-manager-position-clamped.bmp");
 		Require(closed == 3 && document.Revision() == revision && Styles(document) == styles && Lines(document) == baseline && !document.IsModified() && !document.CanUndo(), "Position persistence or reopen changed document/history or callback count");
 		Bookmark();
 	}
@@ -470,7 +471,7 @@ void Scenario::Initial() {
 	Bookmark();
 	for (auto name : {"catalogNew", "catalogDelete", "storageTransfer", "currentTransfer", "storageNew", "storageEdit", "storageCopy", "storageDelete", "currentNew", "currentEdit", "currentCopy", "currentDelete", "currentImport", "currentClean", "storageUp", "storageDown", "storageTop", "storageBottom", "storageSort", "currentUp", "currentDown", "currentTop", "currentBottom", "currentSort", "close", "help"})
 		Geometry(*manager->GetWindow(), manager->GetButton(name)->GetBoundsComposition());
-	smoke::CaptureWindow(*manager->GetWindow(), "style-manager-initial.bmp");
+	smoke::CaptureAllocation(*manager->GetWindow(), "style-manager-initial.bmp");
 	auto fitted = manager->GetWindow()->GetClientSize();
 	auto minimum = manager->GetWindow()->GetBoundsComposition()->GetCachedMinSize();
 	trace << "FIT client=" << fitted.x << ',' << fitted.y << " minimum=" << minimum.x << ',' << minimum.y << '\n'
@@ -479,7 +480,7 @@ void Scenario::Initial() {
 	Ready(*manager->GetWindow());
 	for (auto name : {"currentImport", "currentClean", "currentNew", "currentDelete", "storageNew", "storageDelete", "currentSort", "storageSort", "close", "help"})
 		Geometry(*manager->GetWindow(), manager->GetButton(name)->GetBoundsComposition());
-	smoke::CaptureWindow(*manager->GetWindow(), "style-manager-minimum.bmp");
+	smoke::CaptureAllocation(*manager->GetWindow(), "style-manager-minimum.bmp");
 	manager->GetWindow()->SetClientSize(fitted);
 	Ready(*manager->GetWindow());
 	Require(!manager->GetButton("catalogDelete")->GetEnabled(), "Last catalog can be deleted");
@@ -490,7 +491,7 @@ void Scenario::Initial() {
 	Require(!owner->GetEnabled() && manager->IsBlockingOwner(), "Catalog prompt did not block owner like wx modal child");
 	Ready(*prompt);
 	Text(*prompt, manager->GetCatalogNameEditor(), L"Review:set");
-	smoke::CaptureWindow(*prompt, "style-manager-new-catalog.bmp");
+	smoke::CaptureAllocation(*prompt, "style-manager-new-catalog.bmp");
 	Prompt(true);
 	Require(owner->GetEnabled() && !manager->IsBlockingOwner(), "Catalog prompt did not restore modeless owner");
 	Require(document.StyleManagerCatalog() == "Review_set" && services->warnings == std::vector<std::string>{"Invalid characters"}, "Catalog invalid characters were not normalized/warned");
@@ -576,7 +577,7 @@ void Scenario::Storage() {
 				Require(std::ranges::is_sorted(names) && std::ranges::find(names, "Store edited") != names.end(), "Storage reorder/sort/edit was not persisted");
 				Require(document.Revision() == revision && Styles(document) == before && Lines(document) == baseline, "Storage operations changed script/history");
 				Bookmark();
-				smoke::CaptureWindow(*manager->GetWindow(), "style-manager-storage.bmp");
+				smoke::CaptureAllocation(*manager->GetWindow(), "style-manager-storage.bmp");
 				report << "PASS StyleManagerStorageNewEditCopyDeleteReorderAndSort\n"
 					   << std::flush;
 				Later([this] { Current(); });
@@ -598,12 +599,12 @@ void Scenario::Current() {
 	std::ofstream("clean-actual.txt", std::ios::binary) << Narrow(manager->GetCleanPreview()->GetText());
 	std::ofstream("clean-expected.txt", std::ios::binary) << document.StyleManagerCleanPreview();
 	Require(Narrow(manager->GetCleanPreview()->GetText()) == NativeLines(document.StyleManagerCleanPreview()), "Clean preview differs from complete plan in native line endings");
-	smoke::CaptureWindow(*prompt, "style-manager-clean-readable.bmp");
+	smoke::CaptureAllocation(*prompt, "style-manager-clean-readable.bmp");
 	manager->GetCleanPreview()->SetFocused();
 	Key(*prompt, L"!KeyPress:Ctrl+A");
 	Key(*prompt, L"!KeyPress:Ctrl+C");
 	Require(GetCurrentController()->ClipboardService()->ReadClipboard()->GetText() == manager->GetCleanPreview()->GetText(), "Copyable Clean preview escaped fake clipboard");
-	smoke::CaptureWindow(*prompt, "style-manager-clean-preview.bmp");
+	smoke::CaptureAllocation(*prompt, "style-manager-clean-preview.bmp");
 	Prompt(false);
 	Require(document.Revision() == revision, "Cancel Clean changed script");
 	auto before = Styles(document);
@@ -735,7 +736,7 @@ void Scenario::Imported() {
 		Require(choice && choice->IsOpen() && manager->IsImporting(), "Format FPS import did not request owned single choice");
 		auto *window = choice->GetWindow();
 		Ready(*window);
-		smoke::CaptureWindow(*window, "style-manager-fps-choice.bmp");
+		smoke::CaptureAllocation(*window, "style-manager-fps-choice.bmp");
 		Click(*window, choice->GetCancelButton());
 		DrainClose(*window);
 		Later([this, revision] {
@@ -756,7 +757,7 @@ void Scenario::Finish() {
 	check.LoadCatalog("Review_set");
 	check.Load(AssStyleStorage::GetCatalogPath("Review_set"));
 	std::filesystem::copy_file(AssStyleStorage::GetCatalogPath("Review_set"), "style-manager-final.sty", std::filesystem::copy_options::overwrite_existing);
-	smoke::CaptureWindow(*manager->GetWindow(), "style-manager-final.bmp");
+	smoke::CaptureAllocation(*manager->GetWindow(), "style-manager-final.bmp");
 	services->answers = {agi::InteractionResult::No};
 	Button("catalogDelete");
 	Require(document.StyleManagerCatalog() == "Review_set", "Rejected catalog delete changed selection");
