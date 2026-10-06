@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -25,7 +25,7 @@ if (!$Worker) {
     foreach ($name in @('profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
         New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
     }
-    if ($Suite -in @('grid', 'editor')) {
+    if ($Suite -in @('grid', 'editor', 'color-picker')) {
         if (!$FixtureDirectory) { throw 'The document smoke requires its repository fixture directory.' }
         $fixtures = (Resolve-Path -LiteralPath $FixtureDirectory).Path
         foreach ($name in @('unicode.ass', 'empty.ass', 'invalid.ass')) {
@@ -366,6 +366,13 @@ try {
         'PASS WaveformControlDrawsSignalSilenceUnknownAndTimelineMarkers',
         'PASS WaveformPointerStagesPreservedDraftAndCommitsOneSharedHistoryEntry',
         'PASS WaveformRefreshPreservesPlaybackAuthorityAndAppliedAudition',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'color-picker') { @(
+        'PASS ColorPickerWxStructureAndEveryAncestorAllocation',
+        'PASS ColorPickerChannelsHexAlphaPreviewAndCommit',
+        'PASS ColorPickerSpectrumModesRecentsAndCancelRestore',
+        'PASS ColorPickerOwnedSamplingCancellationFailureAndLifetime',
+        'PASS ColorPickerInlineUnicodeAcceptCancelHistoryAndSave',
         'STATUS passed'
     ) } elseif ($Suite -eq 'playback') { @(
         'PASS VideoPlaybackCoalescesClockBurstsWithoutStarvingInFlightFrames',

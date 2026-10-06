@@ -983,6 +983,13 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-paste-over-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-paste-over-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-paste-over-smoke)
+    add_executable(gacui-color-picker-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_color_picker_smoke.cpp
+    )
+    target_compile_features(gacui-color-picker-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-color-picker-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-color-picker-smoke PRIVATE aegisub_gacui_host)
+    aegisub_stage_libass_runtime(gacui-color-picker-smoke)
     add_executable(gacui-hotkey-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_hotkey_smoke.cpp
     )
@@ -1126,6 +1133,22 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
             LABELS "smoke;gacui;dialog;workspace;process;windows"
             RUN_SERIAL TRUE TIMEOUT 105)
+
+        add_test(NAME gacui_color_picker_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-color-picker-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite color-picker
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 90
+        )
+        set_tests_properties(gacui_color_picker_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;color;dialog;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 105
+        )
         add_test(NAME gacui_paste_over_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

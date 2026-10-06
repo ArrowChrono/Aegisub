@@ -3003,3 +3003,120 @@ failures/errors (`build-dir/color-ass-unsigned-final-desktop.json`). Both change
 CPP files completed separate-database clang-tidy with no new warnings in the
 added lines; inherited constructor/readability warnings remain, recorded in
 `build-tidy/color-ass-unsigned-*.log`. Modified ranges were formatted.
+
+## XML colour picker and nested-consumer acceptance
+
+The ASS-only placeholder is replaced by an XML-owned colour picker with RGB,
+HSL/HSV, ASS/HTML, optional alpha, the five wx spectrum modes, spectrum/component
+sliders, recents, owned dropper/magnifier and OK/Cancel/Help. Shared conversions
+and 0-255 scales are unchanged. Recents preserve current alpha; Escape cancels the
+whole picker. Sampling retains its source and rejects cancelled/replaced/expired
+replies, with captured state retired before external cancellation. Native DCs are
+scope-owned. Inline editing remains completion-only and creates one history item.
+
+Main-agent source/visual review removed the extra status/advice row and retained
+wx alpha guidance only as its tooltip. The picker/magnifier/recents are arranged
+in the right input region; preview is intrinsically 40x40 and numeric fields do
+not stretch their last row. Invalid drafts retain their content and block OK
+without adding status controls. Sampler failures stop capture and are logged.
+Native-detached destruction is exercised before picker cleanup.
+
+Fresh exact-coordinate evidence caught lossy native-to-logical-to-native sampling
+at 120 DPI. Native move/up events now sample their original device coordinates.
+Strong ancestor bounds also found logical minimum501 converted to native626 and
+back to500, cropping the footer by one pixel. The chooser's own view rounds the
+native fit upward and enforces its declared minimum at the native move boundary,
+including callers that force layout before a click; no vendor/shared arithmetic
+was modified, assertion weakened or arbitrary extra padding introduced.
+
+RelWithDebInfo AegisubGac, dedicated colour and existing editor targets built.
+All four representative native colour scenarios passed, covering five actual
+popup choices, independent gradient pixels, high alpha, invalid drafts, recents,
+owned D2D source/reentrancy, Unicode inline acceptance and Undo/Redo/save. Final
+all-ancestor run retains the original force-layout-before-click contract without
+a render workaround:
+`build-gacui/color-editor-consumer-boundary-e2e.log`, artifact
+`build-gacui/artifacts/gacui-color-picker-85c4c1804aa3407bbb8884295e8baaf8`.
+The main agent reviewed the fresh spectrum/fields/buttons composition. Existing
+editor and media-command scenarios passed on the integrated component as recorded
+in `build-gacui/color-editor-rounding-boundary-editor-e2e.log` and earlier unchanged
+menu-dispatch `color-editor-integrated-media-commands-final-e2e.log`.
+
+Independent Style and Manager consumers were then rebuilt against the exact
+frozen root component and passed their registered finite private-desktop tests,
+with original ancestor checks preserved. Manager exercises nested colour
+Cancel/Accept, draft-only preview, Style Apply and exact Undo/Redo/bookmarks.
+Their retained source-specific artifacts are collected under
+`build-gacui/artifacts/parallel-ports/`; these lane results do not replace the
+later central integration gates for those components.
+
+The complete C++ target was built in this batch and a fresh finite private-desktop
+run passed2825 cases,2789 passes,36 conditional skips,no failures/errors:
+`build-dir/color-editor-final-boundary-desktop.json`. Both changed CPP files
+completed final separate-database tidy with no own modernize/performance warning:
+`build-tidy/color-editor-final-boundary-*.log`. The new smoke source was fully
+formatted; existing CPP modified ranges only. No new unit test was added.
+Default real-screen capture and external Help browser launch were deliberately
+not exercised; injected owned pixels validate the boundary without reading the
+user's desktop. Earlier clipping/coordinate failures remain in their artifacts.
+
+## Colour form hierarchy correction
+
+The previous colour-picker acceptance covered behavior, visibility and ancestor
+containment, but did not establish the wx form hierarchy. Reviewing the wx native
+reference and `dialog_colorpicker.cpp` exposed flattened group captions, stacked
+RGB/ASS/HTML/Alpha fields and oversized controls. XML now retains the Color spectrum,
+RGB color, HSL color and HSV color GroupBoxes. The RGB group has three paired rows:
+Red/ASS, Green/HTML and Blue/Alpha. HSL and HSV remain side by side, with the owned
+dropper, magnifier and recents below. Spectrum-mode label and dropdown are vertically
+centred; numeric editors use compact stacked arrow buttons including decimal alpha.
+Control typography is 12 DIP, with 6-DIP spin arrows. The spectrum is 256 DIP inside
+its border; component/alpha strips retain 10-DIP colour content plus border/marker.
+Rendering and native click coordinates use the same inset. No shared colour/time
+arithmetic or vendor sizing implementation was changed.
+
+Visual review uses fresh 120-DPI white-seed HSV/H/alpha-zero captures comparable to
+the reference, plus chosen-colour and alpha-disabled states. A new native structure
+scenario checks real group ancestry, paired geometry and pointer-based RGB/alpha
+spin input in addition to the four existing channel/spectrum/sampling/document
+scenarios. The exact report ordering remains enforced by the supervisor. ASS entry uses the wx `GetAssOverrideFormatted()` RGB-only form `&HBBGGRR&`.
+Alpha stays in its independent decimal/hex fields and is preserved when ASS RGB
+is edited, including legacy eight-digit input accepted by the existing parser.
+No shared formatting/parser rewrite is involved. Fixture recent palettes are independent of the
+user's saved palette.
+
+The corrected main-worktree RelWithDebInfo build of `AegisubGac`,
+`gacui-color-picker-smoke` and `gacui-editor-smoke` succeeded. Fresh native runs
+passed all five colour scenarios and the existing editor suite with finite
+90-second supervisors, no global input and normal process exit. Evidence:
+`build-gacui/colour-form-integrated-{color,editor}-e2e.log` and source-specific
+artifacts `build-gacui/artifacts/gacui-color-picker-0d38779c590b4cb282d7ae4de596181f`
+and `build-gacui/artifacts/gacui-editor-31f78705464a4c0899ba012451540cf3`.
+The complete C++ target built; a fresh private-desktop run bounded at 180 seconds
+passed 2825 cases (2789 passed, 36 skipped, zero failures/errors), recorded in
+`build-dir/colour-form-final-desktop.json`. Both changed CPP files completed
+separate-database analysis with no own modernize/performance warnings; the copied
+four-file source identity matches the reviewed lane snapshot. Style, Font and
+Manager structural revisions remain separate pending central integration; their
+lane results do not certify that future combined source snapshot.
+
+ASS RGB and alpha separation was then checked against the wx update path:
+`UpdateFromAss` updates RGB/HSL/HSV but does not publish parsed alpha. The Gac
+picker now displays `GetAssOverrideFormatted()` and always preserves the separate
+alpha during ASS input. A native `&H0000FF&` edit with alpha 128 visibly produces
+red while retaining `&H80&`/128; changing alpha is exercised independently before
+one-step inline acceptance, Undo/Redo and save. Legacy eight-digit parser input
+still cannot overwrite the alpha. Shared `agi::Color` storage formatting is unchanged.
+
+Fresh integrated colour and editor runs passed with normal exit under their
+90-second bounds: `build-gacui/colour-ass-proof-e2e.log` and
+`build-gacui/colour-ass-rgb-editor-e2e.log`. The exact red/alpha capture is retained
+in `build-gacui/artifacts/gacui-color-picker-14790dda7a274ac4b9c850845f265851`;
+editor evidence is in `build-gacui/artifacts/gacui-editor-57825540d643417a9084313800716eac`.
+The complete C++ private-desktop gate was rerun, with the same 2825 cases,
+2789 passes, 36 skips and no failures/errors under its 180-second limit.
+Three changed CPP files completed separate-database clang-tidy without new own
+modernize/performance warnings. Fresh Style and Manager lane consumers also
+passed their five native scenarios after replacing combined colour input with
+independent RGB and alpha actions; exact expected document colours/history were
+retained. These consumer artifacts remain separate from later central port gates.

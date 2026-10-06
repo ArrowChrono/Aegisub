@@ -55,6 +55,17 @@ set_target_properties(aegisub_gacui_properties_layout PROPERTIES CXX_CLANG_TIDY 
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_properties_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_properties_layout>)
 
+add_library(aegisub_gacui_color_layout OBJECT)
+target_link_libraries(aegisub_gacui_color_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_color_layout
+    resources/color_picker.xml AegisubColorPicker)
+target_compile_options(aegisub_gacui_color_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_color_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_color_layout)
+target_sources(aegisub_gacui_host INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_color_layout>)
+
 add_executable(AegisubGac WIN32 main.cpp)
 target_compile_features(AegisubGac PRIVATE cxx_std_20)
 target_compile_options(AegisubGac PRIVATE /W4 /utf-8)

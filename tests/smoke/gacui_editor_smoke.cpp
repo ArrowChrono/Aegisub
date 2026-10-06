@@ -1089,7 +1089,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				Require(picker->GetWindow()->GetGraphicsHost()->GetFocusedComposition() == picker->GetValueEditor()->GetFocusableComposition(), "Could not focus the colour entry for native high-alpha input");
 				aegisub::gacui::smoke::OwnedKeyIo picker_io(*picker->GetWindow());
 				picker_io.Run(L"!KeyPress:Ctrl+A");
-				picker_io.Run(L"!Type:&HFF332211");
+				picker_io.Run(L"!Type:&H332211&");
+				picker->GetAlphaEditor(true)->SetFocused();
+				picker_io.Run(L"!KeyPress:Ctrl+A");
+				picker_io.Run(L"!Type:&HFF&");
 				aegisub::gacui::smoke::CaptureWindow(*picker->GetWindow(), "color-ass-high-alpha.bmp");
 				picker_io.Run(L"!KeyPress:Enter");
 				GetApplication()->DelayExecuteInMainThread([this] { FinishPickerCheck(); }, 10);
@@ -1384,8 +1387,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		// The colour entry is the only place these forms are read, so the accepted
 		// spellings and the refusals are checked here rather than through a modal.
 		auto const round_trip = ParseColorText(FormatColorText(agi::Color(0x11, 0x22, 0x33, 0x40)));
-		Require(round_trip && round_trip->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33, 0x40).GetAssStyleFormatted(),
-				"The colour entry did not round-trip its own form");
+		Require(round_trip && round_trip->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33).GetAssStyleFormatted(),
+				"The RGB-only colour entry did not preserve BGR order while separating alpha");
 		auto const no_alpha = ParseColorText("&H332211&");
 		Require(no_alpha && no_alpha->GetAssStyleFormatted() == agi::Color(0x11, 0x22, 0x33).GetAssStyleFormatted(),
 				"The six-digit colour form did not read as opaque");
