@@ -638,6 +638,20 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Click(EditorAction::Redo);
 		Require(ui_document.ActiveText() == pair_body && text_box->GetCaretBegin() == TextPos(0, 3) && text_box->GetCaretEnd() == TextPos(0, 3), "Unicode input Redo lost the complete surrogate-pair caret");
 		Click(EditorAction::Undo);
+		Require(window->GetGraphicsHost()->SetFocus(text_box->GetFocusableComposition()), "Cannot focus the body for pending-input cancellation");
+		auto const cancel_revision = ui_document.Revision();
+		auto const cancel_bytes = ReadBytes(ui_document.Path());
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		Require(!editor->GetGrid()->GetEnabled() && ui_document.ActiveText() == saved_body && ui_document.Revision() == cancel_revision, "Buffered high-surrogate input did not close the navigation gate");
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot leave the body to cancel pending native input");
+		std::ofstream("editor-pending-focus.tsv") << "grid-enabled\t" << editor->GetGrid()->GetEnabled() << "\nrevision\t" << ui_document.Revision() << "\nexpected-revision\t" << cancel_revision << "\nbody-unchanged\t" << (ui_document.ActiveText() == saved_body) << '\n';
+		Require(editor->GetGrid()->GetEnabled(), "Focus loss left the body navigation gate closed");
+		Require(editor->Save(), "Saving after native focus-loss cancellation was rejected");
+		Require(ui_document.ActiveText() == saved_body && ui_document.Revision() == cancel_revision + 1, "Focus-loss cancellation changed the body or ordinary save publication");
+		Require(ReadBytes(ui_document.Path()) == cancel_bytes, "Saving after focus-loss cancellation changed persisted bytes");
+		Require(window->GetGraphicsHost()->SetFocus(text_box->GetFocusableComposition()), "Cannot refocus the body after pending-input cancellation");
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xDE00)));
+		Require(ui_document.ActiveText() == saved_body && ui_document.Revision() == cancel_revision + 1 && !ui_document.IsModified(), "An orphan low surrogate committed after focus-loss cancellation");
 		Pass("EditorMultilineShortcutsRestoreReverseUtf16Bookmark");
 	}
 

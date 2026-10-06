@@ -281,7 +281,7 @@ class EditorWindow {
 	}
 
 	void RunAction(std::function<void()> const& action);
-	void RefreshState();
+	void RefreshState(bool refresh_metadata = true);
 	void SetActivity(vl::WString text);
 	// The edit-box font options are a point size and an optional face; an empty
 	// face means the platform's own GUI font.

@@ -105,6 +105,13 @@ enum class BodyTextState : std::uint8_t { Ready,
 										  PendingSurrogate,
 										  Invalid };
 
+class NativeBodyInputState : public GuiDocumentCommonInterface {
+	public:
+	[[nodiscard]] static bool HasPendingScalar(GuiDocumentCommonInterface const& body) {
+		return body.*(&NativeBodyInputState::pendingHighSurrogate) != 0;
+	}
+};
+
 BodyTextState InspectBodyText(vl::WString const& text) {
 	bool pending = false;
 	for (vl::vint i = 0; i < text.Length(); ++i) {
@@ -121,6 +128,11 @@ BodyTextState InspectBodyText(vl::WString const& text) {
 			return BodyTextState::Invalid;
 	}
 	return pending ? BodyTextState::PendingSurrogate : BodyTextState::Ready;
+}
+
+BodyTextState InspectBodyInput(GuiMultilineTextBox& body, vl::WString const& text) {
+	auto const state = InspectBodyText(text);
+	return state == BodyTextState::Ready && NativeBodyInputState::HasPendingScalar(body) ? BodyTextState::PendingSurrogate : state;
 }
 
 // What the original-text row demands while it is shown: the read-only editor's
@@ -426,6 +438,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		UpdateDraft();
 	};
 	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
+	Listen(editor->GetFocusableComposition()->GetEventReceiver()->charInput,
+		   [this](GuiGraphicsComposition *, GuiCharEventArgs&) { RunAction([this] { RefreshState(false); }); });
+	Listen(editor->GetFocusableComposition()->GetEventReceiver()->lostFocus,
+		   [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { RefreshState(false); }); });
 	for (auto *control : {start_editor, end_editor, duration_editor})
 		BindTimingInput(control);
 	Listen(start_editor->TextChanged, changed);
@@ -455,7 +471,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   }
 		   });
 	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-		if (!updating_editor && !this->loader.IsLoading() && InspectBodyText(editor->GetText()) == BodyTextState::Ready) {
+		if (!updating_editor && !this->loader.IsLoading() && InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready) {
 			auto const selection = CaptureTextSelection();
 			if (selection.insertion_point != before_selection.insertion_point ||
 				selection.selection_start != before_selection.selection_start || selection.selection_end != before_selection.selection_end)
@@ -1178,12 +1194,13 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 	}
 }
 
-void EditorWindow::RefreshState() {
-	RefreshStyleMetadata();
+void EditorWindow::RefreshState(bool refresh_metadata) {
+	if (refresh_metadata)
+		RefreshStyleMetadata();
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	bool const invalid_timing = HasUncommittableInput();
-	bool const incomplete_body = InspectBodyText(editor->GetText()) != BodyTextState::Ready;
+	bool const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
 	GetButton(EditorAction::Open)->SetEnabled(!loading);
 	GetButton(EditorAction::New)->SetEnabled(!loading);
 	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
@@ -1283,7 +1300,8 @@ void EditorWindow::RefreshState() {
 	duration_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
 	NotifyCommandChanged();
-	RefreshMetadata();
+	if (refresh_metadata)
+		RefreshMetadata();
 	auto name = document.Path().empty() ? vl::WString(loaded ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
 	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 	if (loading)
@@ -1581,14 +1599,14 @@ void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
 }
 
 bool EditorWindow::HasUncommittableInput() const {
-	return (timing_draft && !GetTimingRange()) || InspectBodyText(editor->GetText()) != BodyTextState::Ready;
+	return (timing_draft && !GetTimingRange()) || InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
 }
 
 void EditorWindow::UpdateBody() {
 	if (updating_editor || loader.IsLoading())
 		return;
 	auto const text = editor->GetText();
-	auto const state = InspectBodyText(text);
+	auto const state = InspectBodyInput(*editor, text);
 	if (state == BodyTextState::Invalid)
 		throw agi::InvalidInputException("Subtitle text must contain valid Unicode without NUL characters");
 	if (state == BodyTextState::PendingSurrogate) {
@@ -1936,7 +1954,7 @@ void EditorWindow::Redo() {
 }
 
 bool EditorWindow::SaveDocument(bool save_as) {
-	if (InspectBodyText(editor->GetText()) != BodyTextState::Ready)
+	if (InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
 		throw agi::InvalidInputException("Complete or correct the Unicode body text before saving");
 	if (!document.HasDocument())
 		return false;
@@ -1973,7 +1991,7 @@ bool EditorWindow::Save(bool save_as) {
 }
 
 bool EditorWindow::ConfirmDiscardChanges(bool allow_save_while_loading) {
-	if (!timing_draft && !document.IsModified() && InspectBodyText(editor->GetText()) == BodyTextState::Ready)
+	if (!timing_draft && !document.IsModified() && InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready)
 		return true;
 	auto answer = interactions->Request({.title = "Unsaved subtitle changes",
 										 .message = "Save your subtitle changes, including pending audio timing?\nYes: Save. No: Discard. Cancel: Keep editing.",
