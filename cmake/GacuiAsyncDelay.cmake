@@ -301,6 +301,50 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
+    set(before [=[
+		{
+			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf42_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
+			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_24.Obj())->SelectedFolderChanged, __vwsn_event_handler_);
+		}
+		{
+			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf43_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
+			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_24.Obj())->IsLoadingFilesChanged, __vwsn_event_handler_);
+		}
+]=])
+    set(after [=[
+		{
+			class FilePickerViewModelEvents final : public ::vl::presentation::controls::GuiComponent
+			{
+				::vl::Ptr<::vl::presentation::IFileDialogViewModel> viewModel;
+			public:
+				::vl::Ptr<::vl::reflection::description::IEventHandler> selectedFolderHandler;
+				::vl::Ptr<::vl::reflection::description::IEventHandler> loadingFilesHandler;
+
+				explicit FilePickerViewModelEvents(::vl::Ptr<::vl::presentation::IFileDialogViewModel> const& model)
+					:viewModel(model)
+				{
+				}
+
+				void Detach(::vl::presentation::controls::GuiInstanceRootObject*) override
+				{
+					::vl::__vwsn::EventDetach(viewModel->SelectedFolderChanged, selectedFolderHandler);
+					::vl::__vwsn::EventDetach(viewModel->IsLoadingFilesChanged, loadingFilesHandler);
+					selectedFolderHandler = nullptr;
+					loadingFilesHandler = nullptr;
+					viewModel = nullptr;
+				}
+			};
+
+			auto events = new FilePickerViewModelEvents(this->__vwsn_precompile_24);
+			this->self->AddComponent(events);
+			events->selectedFolderHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_24->SelectedFolderChanged,
+				vl::Func(::vl_workflow_global::__vwsnf42_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
+			events->loadingFilesHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_24->IsLoadingFilesChanged,
+				vl::Func(::vl_workflow_global::__vwsnf43_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
+		}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
     get_filename_component(output_directory "${output}" DIRECTORY)
     file(MAKE_DIRECTORY "${output_directory}")
     # configure_file preserves the C++ output timestamp when content is equal.
