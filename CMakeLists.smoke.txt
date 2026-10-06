@@ -983,6 +983,15 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-paste-over-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-paste-over-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-paste-over-smoke)
+    add_executable(gacui-style-editor-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_style_editor_smoke.cpp)
+    target_compile_features(gacui-style-editor-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-style-editor-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-style-editor-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-style-editor-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-style-editor-smoke)
+    set_target_properties(gacui-style-editor-smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     add_executable(gacui-font-picker-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_font_picker_smoke.cpp)
     target_compile_features(gacui-font-picker-smoke PRIVATE cxx_std_20)
@@ -1141,6 +1150,15 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             LABELS "smoke;gacui;dialog;workspace;process;windows"
             RUN_SERIAL TRUE TIMEOUT 105)
 
+        add_test(NAME gacui_style_editor_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-style-editor-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite style-editor -TimeoutSeconds 90)
+        set_tests_properties(gacui_style_editor_smoke PROPERTIES
+            TIMEOUT 100 RUN_SERIAL TRUE LABELS "smoke;gacui;style-editor;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_font_picker_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

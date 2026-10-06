@@ -1461,3 +1461,113 @@ subtitle_grid_selection_policy::SelectionPlan SubtitleDocument::SelectKeyboard(
 }
 
 }
+
+namespace aegisub::gacui {
+namespace {
+struct StyleReferenceEdit {
+	std::string const& source;
+	std::string const& replacement;
+	bool replace;
+	bool found = false;
+	static void Visit(std::string const& tag, AssOverrideParameter *parameter, void *context) {
+		auto& edit = *static_cast<StyleReferenceEdit *>(context);
+		if (tag != "\\r" || parameter->GetType() != VariableDataType::TEXT || parameter->Get<std::string>() != edit.source)
+			return;
+		edit.found = true;
+		if (edit.replace)
+			parameter->Set(edit.replacement);
+	}
+};
+bool EditStyleReferences(AssDialogue& line, std::string const& source, std::string const& replacement, bool replace) {
+	StyleReferenceEdit edit{.source = source, .replacement = replacement, .replace = replace};
+	if (line.Style == source) {
+		edit.found = true;
+		if (replace)
+			line.Style = replacement;
+	}
+	auto blocks = line.ParseTags();
+	for (auto const& block : blocks)
+		if (auto *overrides = dynamic_cast<AssDialogueBlockOverride *>(block.get()))
+			overrides->ProcessParameters(&StyleReferenceEdit::Visit, &edit);
+	if (replace && edit.found)
+		line.UpdateText(blocks);
+	return edit.found;
+}
+}
+
+std::unique_ptr<AssStyle> SubtitleDocument::ActiveStyle() const {
+	if (!file)
+		return {};
+	auto const *active = ActiveLine();
+	auto *style = active ? file->GetStyle(active->Style) : nullptr;
+	if (!style)
+		style = file->GetStyle("Default");
+	if (!style && !file->Styles.empty())
+		style = &file->Styles.front();
+	return style ? std::make_unique<AssStyle>(*style) : nullptr;
+}
+
+bool SubtitleDocument::HasStyleReferences(std::string const& name) const {
+	if (!file)
+		return false;
+	for (auto const& line : file->Events) {
+		AssDialogue staged(static_cast<AssDialogueBase const&>(line));
+		if (EditStyleReferences(staged, name, name, false))
+			return true;
+	}
+	return false;
+}
+
+bool SubtitleDocument::ApplyStyle(std::string const& original_name, AssStyle const& edited, bool rename_references) {
+	if (!file)
+		return false;
+	auto *original = file->GetStyle(original_name);
+	if (!original)
+		throw std::runtime_error("The style being edited no longer exists.");
+	return ApplyStyleEntry(original, edited, rename_references);
+}
+
+bool SubtitleDocument::ApplyManagedStyle(int index, AssStyle const& edited, bool rename_references) {
+	if (!file)
+		return false;
+	if (index == -1)
+		return ApplyStyleEntry(nullptr, edited, false);
+	if (index < 0 || std::cmp_greater_equal(index, file->Styles.size()))
+		throw std::runtime_error("The style being edited no longer exists.");
+	auto position = file->Styles.begin();
+	std::advance(position, index);
+	return ApplyStyleEntry(&*position, edited, rename_references);
+}
+
+bool SubtitleDocument::ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references) {
+	RetireFontPreview();
+	AssStyle staged(edited);
+	std::ranges::replace(staged.name, ',', ';');
+	auto *conflict = file->GetStyle(staged.name);
+	if (conflict && conflict != original)
+		throw std::runtime_error("There is already a style with this name. Please choose another name.");
+	staged.UpdateData();
+	if (original && staged.GetEntryData() == original->GetEntryData())
+		return false;
+	auto original_name = original ? original->name : std::string();
+	auto insertion = original ? std::unique_ptr<AssStyle>() : std::make_unique<AssStyle>(staged);
+	std::vector<std::pair<AssDialogue *, AssDialogueBase>> references;
+	if (original && rename_references && staged.name != original_name) {
+		for (auto& line : file->Events) {
+			AssDialogue changed(static_cast<AssDialogueBase const&>(line));
+			if (EditStyleReferences(changed, original_name, staged.name, true))
+				references.emplace_back(&line, static_cast<AssDialogueBase const&>(changed));
+		}
+	}
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	if (original)
+		*original = staged;
+	else
+		file->Styles.push_back(*insertion.release());
+	for (auto& [line, changed] : references)
+		static_cast<AssDialogueBase&>(*line) = changed;
+	RecordChange({}, AssFile::COMMIT_STYLES | (references.empty() ? 0 : AssFile::COMMIT_DIAG_FULL), "style change");
+	return true;
+}
+}

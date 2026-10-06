@@ -2,6 +2,8 @@
 
 #include "color_picker_dialog.h"
 #include "font_picker_dialog.h"
+#include "style_editor_dialog.h"
+#include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
 #include "native_bitmaps.h"
 
@@ -479,7 +481,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// A pick writes into the row it was armed against, so a commit, a row change or
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
-	document_connections.emplace_back(document.AddContentChangedListener([this] { CancelVideoColorPick(); }));
+	document_connections.emplace_back(document.AddContentChangedListener([this] { CancelVideoColorPick(); RefreshStyleMetadata(); }));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] { CancelVideoColorPick(); }));
 	if (config::opt)
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
@@ -522,6 +524,9 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		comment_check = mounts.panel.comment;
 		style_items = mounts.panel.style_items;
 		style_combo = mounts.panel.style;
+		style_edit = mounts.panel.style_edit;
+		if (style_edit)
+			Listen(style_edit->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { OpenStyleEditor(BuildGacFontFamilySelectionModel()); }); });
 		actor_editor = mounts.panel.actor;
 		effect_editor = mounts.panel.effect;
 		char_count_label = mounts.panel.char_count;
@@ -875,6 +880,25 @@ std::optional<int> EditorWindow::ParseMetadataInteger(vl::WString const& text, i
 	return std::clamp(parsed, minimum, maximum);
 }
 
+void EditorWindow::RefreshStyleMetadata() {
+	if (!style_combo || !style_items)
+		return;
+	auto previous = updating_metadata;
+	updating_metadata = true;
+	auto reset = agi::make_scope_exit([this, previous] { updating_metadata = previous; });
+	RefreshStyleChoices();
+	auto const *line = document.ActiveLine();
+	auto const *file = document.ReadOnlyFile();
+	auto found = line ? std::ranges::find(style_names, line->Style.get()) : style_names.end();
+	auto index = found == style_names.end() ? -1 : static_cast<vl::vint>(std::distance(style_names.begin(), found));
+	style_combo->SetSelectedIndex(index);
+	if (index < 0)
+		style_combo->SetText(line ? ToGac(line->Style.get()) : vl::WString());
+	style_combo->SetEnabled(!loader.IsLoading() && line && !style_names.empty());
+	if (style_edit)
+		style_edit->SetEnabled(!loader.IsLoading() && line && file && ass_style_resolution::ResolveEventStyle(*file, line->Style));
+}
+
 void EditorWindow::RefreshStyleChoices() {
 	std::vector<std::string> styles;
 	if (auto const *file = document.ReadOnlyFile())
@@ -893,18 +917,9 @@ void EditorWindow::RefreshMetadata() {
 	auto const line = document.ActiveLine();
 	updating_metadata = true;
 	auto reset = agi::make_scope_exit([this] { updating_metadata = false; });
-	RefreshStyleChoices();
+	RefreshStyleMetadata();
 	comment_check->SetSelected(line && line->Comment);
 	comment_check->SetEnabled(!loader.IsLoading() && line != nullptr);
-	auto select_style = [&] {
-		if (!line)
-			return;
-		auto found = std::ranges::find(style_names, line->Style.get());
-		if (found != style_names.end())
-			style_combo->SetSelectedIndex(static_cast<vl::vint>(std::distance(style_names.begin(), found)));
-	};
-	select_style();
-	style_combo->SetEnabled(!loader.IsLoading() && line != nullptr && !style_names.empty());
 	auto set_text = [](GuiSinglelineTextBox *control, vl::WString const& text) {
 		if (control->GetText() != text)
 			control->LoadTextAndClearUndoRedo(text);
@@ -1105,6 +1120,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
 	SetWorkspaceCommands({}, {});
+	style_editor_dialog.reset();
 	font_picker_dialog.reset();
 	document.CancelFontPreview();
 	keyboard.reset();
@@ -1158,6 +1174,7 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 }
 
 void EditorWindow::RefreshState() {
+	RefreshStyleMetadata();
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	bool const invalid_timing = HasUncommittableInput();
@@ -2387,7 +2404,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
@@ -2462,5 +2479,59 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	suppress_command_char = handled && !info.ctrl && !info.alt &&
 							((explicit_always && (chord.size() == 1 || chord == "Space" || chord.starts_with("KP_"))) || body_return);
 	return handled;
+}
+}
+
+namespace aegisub::gacui {
+bool EditorWindow::OpenStyleEditor(FontFamilySelectionModel const& model, std::shared_ptr<agi::NotificationSink> const& notifications) {
+	if (CommandsBlocked() || loader.IsLoading() || HasUncommittableInput())
+		return false;
+	auto seed = document.ActiveStyle();
+	if (!seed)
+		return false;
+	auto name = seed->name;
+	auto revision = document.Revision();
+	style_editor_dialog = std::make_unique<StyleEditorDialog>(*seed, model, document.ReadOnlyFile()->GetTransientFonts(), [this, name = std::move(name), revision](AssStyle const& edited) mutable {
+			auto owner_lifetime = activation.GetLifetime();
+			auto dialog_lifetime = style_editor_dialog->GetLifetime();
+			if (document.Revision() != revision)
+				throw std::runtime_error("The document changed while the style editor was open. Reopen it to edit the current style.");
+			auto const& file = *document.ReadOnlyFile();
+			auto const *existing = ass_style_resolution::ResolveEventStyle(file, edited.name);
+			auto const *original = ass_style_resolution::ResolveEventStyle(file, name);
+			if (existing && existing != original)
+				throw std::runtime_error("There is already a style with this name. Please choose another name.");
+			bool rename = false;
+			if (name != edited.name && document.HasStyleReferences(name)) {
+				auto requester = interactions;
+				auto result = requester->Request({.title = "Update script?", .message = "Do you want to change all instances of this style in the script to this new name?", .buttons = agi::InteractionButtons::YesNoCancel, .icon = agi::InteractionIcon::Question});
+				if (result == agi::InteractionResult::Cancel)
+					return false;
+				if (owner_lifetime.expired() || dialog_lifetime.expired()) return false;
+				if (!style_editor_dialog->GetWindow()->GetOpening()) return false;
+				if (document.Revision() != revision)
+					throw std::runtime_error("The document changed while the style editor was open. Reopen it to edit the current style.");
+				rename = result == agi::InteractionResult::Yes;
+			}
+			document.ApplyStyle(name, edited, rename);
+		if (owner_lifetime.expired() || dialog_lifetime.expired()) return false;
+			name = edited.name;
+			revision = document.Revision();
+			RefreshRows(false);
+			RefreshMetadata();
+			RefreshState();
+			return true; }, [this, weak = activation.GetLifetime()] {
+			if (weak.expired())
+				return;
+			auto *closing = style_editor_dialog.get();
+			auto closing_lifetime = closing->GetLifetime();
+			agi::ui::MainAsyncIfAlive(weak, [this, closing, closing_lifetime] {
+				if (closing_lifetime.expired() || style_editor_dialog.get() != closing) return;
+				style_editor_dialog.reset();
+				FocusBody();
+				RefreshState();
+			}); }, notifications);
+	style_editor_dialog->Show(window);
+	return true;
 }
 }

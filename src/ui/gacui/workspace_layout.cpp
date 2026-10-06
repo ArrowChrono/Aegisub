@@ -127,6 +127,7 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 		.comment = editComment,
 		.style = editStyle,
 		.style_items = editStyleItems,
+		.style_edit = editStyleEdit,
 		.actor = editActor,
 		.effect = editEffect,
 		.layer = editLayer,

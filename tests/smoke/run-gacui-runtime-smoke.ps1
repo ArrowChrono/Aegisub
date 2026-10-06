@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -168,6 +168,14 @@ try {
         'PASS CustomFontStalePreviewNeverOverwritesNewerEdits',
         'PASS CustomFontReentrantPreviewCloseNeverCommits',
         'PASS CustomFontEditorOwnerTeardownPreservesPreviewAndPendingCommit',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'style-editor') { @(
+        'PASS StyleEditorNativeControlsPreviewApplyCancelPreserveDialogueState',
+        'PASS StyleEditorRenameUndoRedoPreserveBookmarksAndSavedCheckpoint',
+        'PASS StyleEditorConflictAndRenameNoRespectWxChoices',
+        'PASS StyleEditorRejectsChangedDocumentAuthority',
+        'PASS StyleEditorManagedNewCopyAndExactDuplicateTransactions',
+        'PASS StyleEditorPrimaryXmlEntryAndPhysicalLocationPersistence',
         'STATUS passed'
     ) } elseif ($Suite -eq 'grid') { @(
         'PASS LoadsUnicodeAssFields',

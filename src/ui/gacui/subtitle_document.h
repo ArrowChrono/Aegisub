@@ -25,6 +25,7 @@
 
 class AssDialogue;
 class AssFile;
+class AssStyle;
 namespace agi::vfr {
 class Framerate;
 }
@@ -132,6 +133,7 @@ class SubtitleDocument {
 	bool RestoreHistory(bool redo);
 	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id = nullptr);
 	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
+	bool ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references);
 
 	public:
 	static constexpr int MaxWindowRows = 512;
@@ -223,6 +225,10 @@ class SubtitleDocument {
 	// only the part that actually differs so a selection that keeps the style's own
 	// font gains no redundant override.
 	bool ApplyFontOverride(std::string const& face, int point_size);
+	[[nodiscard]] std::unique_ptr<AssStyle> ActiveStyle() const;
+	[[nodiscard]] bool HasStyleReferences(std::string const& name) const;
+	bool ApplyStyle(std::string const& original_name, AssStyle const& edited, bool rename_references);
+	bool ApplyManagedStyle(int index, AssStyle const& edited, bool rename_references);
 	[[nodiscard]] std::optional<FontFaceDialogSelection> EffectiveFontSelectionAtCaret(FontFamilySelectionModel const& model) const;
 	bool BeginFontPreview();
 	bool PreviewFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model);

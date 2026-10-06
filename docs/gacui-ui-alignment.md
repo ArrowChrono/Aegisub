@@ -3151,3 +3151,32 @@ zero failures (`build-dir/artifacts/font-central-cpp-5380f34cfe9c4899861516e8ba7
 Separate-database tidy covered all four modified/new CPP files with no new own
 modernize/performance warning on changed lines. Style/Manager integration and the
 released dependency upgrade remain subsequent increments.
+
+## Central Style Editor and wx entry integration
+
+The grouped XML Style Editor and real libass preview are integrated behind the
+wx metadata Edit button beside the style combo. The entry is enabled only for
+the actual assigned style; the existing direct API's fallback seed remains intact.
+Styles-only model updates refresh the combo/entry without discarding staged actor,
+effect or numeric drafts. Apply/OK publish one transaction, preserve IDs/bookmarks
+and use last-compatible script winners; rename Yes/No/Cancel and earlier duplicate
+editing retain the wx conflict semantics. Font previews are retired before staging
+style-reference edits so temporary tags cannot enter persistent history.
+
+The owned view fits before the first Show, preserves valid saved physical dimensions
+rather than re-canonicalizing them through logical DPI coordinates, and persists
+wx Style Editor position/size policy with owner-monitor/inclusive-edge clamping.
+Deferred Editor cleanup is restricted to the old instance's pointer and lifetime;
+ordinary close/reopen is exercised, not a forced two-queue rapid-reopen race claim.
+
+Fresh central RelWithDebInfo App/Style/Font/Workspace/Editor builds and four registered
+native tests passed. The six Style scenarios include actual XML-entry clicks,
+first-layout sizing, exact physical reopen/offscreen geometry, staged multilingual
+drafts across external styles updates/Undo, nested independent RGB/alpha edits,
+font-preview retirement, managed New/Copy and duplicate/reference history cases.
+Root visually reviewed the fresh form and primary metadata entry; source evidence:
+`build-gacui/artifacts/gacui-style-editor-d901551b00dd45e4a3723d7f918316e0`.
+The 180-second complete C++ gate passed 2825 cases, 2789 passes, 36 existing skips,
+zero failures (`build-dir/artifacts/style-central-cpp-cbf7c7a8d9c549ed8b784ed7eec997fd`).
+Five CPP files completed separate-database tidy, with no own modernize/performance
+warning on changed lines. Manager central integration remains the next increment.

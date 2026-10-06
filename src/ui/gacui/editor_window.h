@@ -27,6 +27,7 @@
 namespace agi {
 class FileDialogService;
 class InteractionSink;
+class NotificationSink;
 class BackgroundRunnerFactory;
 namespace hotkey {
 class Hotkey;
@@ -42,6 +43,7 @@ class PasteOverDialog;
 
 class ColorPickerDialog;
 class FontPickerDialog;
+class StyleEditorDialog;
 class SubtitlePropertiesDialog;
 class KeyboardShortcuts;
 
@@ -110,6 +112,7 @@ struct EditorPanelView {
 	vl::presentation::controls::GuiSelectableButton *comment = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *style = nullptr;
 	vl::presentation::controls::GuiTextList *style_items = nullptr;
+	vl::presentation::controls::GuiButton *style_edit = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *actor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer = nullptr;
@@ -177,6 +180,7 @@ class EditorWindow {
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
 	std::unique_ptr<FontPickerDialog> font_picker_dialog;
+	std::unique_ptr<StyleEditorDialog> style_editor_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::function<std::optional<VideoResolution>()> video_resolution;
 	void ShowSubtitleProperties();
@@ -221,6 +225,7 @@ class EditorWindow {
 	vl::presentation::controls::GuiSelectableButton *comment_check = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *style_combo = nullptr;
 	vl::presentation::controls::GuiTextList *style_items = nullptr;
+	vl::presentation::controls::GuiButton *style_edit = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *actor_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
@@ -327,6 +332,7 @@ class EditorWindow {
 	void RefreshMetadata();
 	void CommitMetadataField(SubtitleMetadataEdit const& edit);
 	void RefreshStyleChoices();
+	void RefreshStyleMetadata();
 
 	// The style toggles rewrite the body through the shared tag editor, so the
 	// control is reloaded afterwards: the document, not the control, produced the
@@ -393,6 +399,9 @@ class EditorWindow {
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	// Inspect a detached snapshot; no subtitle mutation or font collection.
 	bool CheckFonts();
+	bool OpenStyleEditor(FontFamilySelectionModel const& model, std::shared_ptr<agi::NotificationSink> const& notifications = {});
+	[[nodiscard]] StyleEditorDialog *GetStyleEditorDialog() const { return style_editor_dialog.get(); }
+	[[nodiscard]] vl::presentation::controls::GuiButton *GetStyleEditButton() const { return style_edit; }
 	bool Save(bool save_as = false);
 	// Compatibility command for committing only the audio timing draft.
 	bool ApplyText();

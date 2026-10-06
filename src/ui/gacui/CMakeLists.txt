@@ -9,6 +9,7 @@ add_library(aegisub_gacui_host STATIC
     editor_window.cpp
     color_picker_dialog.cpp
     font_picker_dialog.cpp
+    style_editor_dialog.cpp
     single_choice_dialog.cpp
     subtitle_properties_dialog.cpp
     keyboard_shortcuts.cpp
@@ -86,6 +87,17 @@ target_compile_definitions(aegisub_gacui_gl_surface PRIVATE CMAKE_BUILD)
 target_compile_options(aegisub_gacui_gl_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_gl_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_core aegisub_gacui_runtime OpenGL::GL d3d11 dxgi d2d1)
+
+add_library(aegisub_gacui_style_layout OBJECT)
+target_link_libraries(aegisub_gacui_style_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_style_layout
+    resources/style_editor.xml AegisubStyleEditor)
+target_compile_options(aegisub_gacui_style_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_style_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_style_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_style_layout>)
+
 
 add_library(aegisub_gacui_font_layout OBJECT)
 target_link_libraries(aegisub_gacui_font_layout PUBLIC aegisub_gacui_runtime)
