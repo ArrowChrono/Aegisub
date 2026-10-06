@@ -3210,3 +3210,29 @@ Six CPP files completed separate-database tidy with no own modernize/performance
 warning. TXT options remain a distinct unported dialog and are explicitly deferred,
 not imported silently. The parallel port batch is integrated; released GacUI upgrade,
 easy-layout and the new Windows automation experiment follow this checkpoint.
+
+## TXT import settings and predefined-selector lifetime
+
+Style Manager TXT import now uses a generated XML/ez options dialog before its
+existing background reader. OK alone updates the existing three options;
+Cancel/Escape/X preserve options and the complete document/history. Ordinary
+GacUI Open remains ASS/SSA, and the shared TXT parser is unchanged. Form and
+footer have separate easy-layout owners so input tracks do not stretch OK.
+
+The normal-speed HTTP scene discovered a Release 1.5.0.0 predefined-selector
+lifetime defect: asynchronous VM completion could invoke two raw FilePicker
+callbacks after first Finalize. A matching WER dump and independent review
+identified this chain. The fingerprint-checked build-local runtime adaptation
+now owns those event tokens through an existing GuiComponent and detaches both
+at Finalize. The vendor submodule/release pin remains clean and unchanged.
+
+RelWithDebInfo App and all affected fixtures built. The registered TXT HTTP
+scenario, five native suites and four existing Color/Style/Font/Manager HTTP
+regressions passed. Fresh final default/UTF-8 draft/Manager pixels were reviewed;
+independent complete style/history/config/parser oracles and strict JSON artifacts
+are retained in the build directory. A fresh 180-second private-desktop complete
+C++ gate reported 2825 cases, 2789 passes, 36 existing skips, no failures/errors.
+Precise limits, including parent-child teardown extremes, generic fixture-owner
+history and ASCII-only parser observation, are recorded in gacui-text-import.md.
+Resample Resolution is a separately frozen source candidate, not yet integrated
+or runtime-accepted by this checkpoint.

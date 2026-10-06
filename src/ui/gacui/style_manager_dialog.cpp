@@ -17,6 +17,7 @@
 #include "charset_detect.h"
 #include "subtitle_format.h"
 #include "single_choice_dialog.h"
+#include "text_import_options_dialog.h"
 #include "progress_dialog.h"
 #include <libaegisub/vfr.h>
 #include <condition_variable>
@@ -323,6 +324,7 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 		closing = true;
 		import_worker.request_stop();
 		import_activation.Deactivate();
+		text_import_options.reset();
 		ChildActive(false);
 		if (!activation.IsActive())
 			return;
@@ -688,14 +690,29 @@ void StyleManagerDialog::DeleteCatalog() {
 	LoadCatalogs();
 }
 void StyleManagerDialog::Import() {
-	if (importing || prompt_open || (editor && editor->IsOpen()))
+	if (importing || IsBlockingOwner() || prompt_open || (editor && editor->IsOpen()))
 		return;
 	auto path = files->RequestOpenFile({.title = "Open subtitles file", .option_name = "Path/Last/Subtitles", .default_filename = "", .default_extension = "", .wildcard = SubtitleFormat::GetWildcards(0)});
 	if (path.empty())
 		return;
-	if (agi::fs::HasExtension(path, "txt"))
-		throw std::runtime_error("Plain text import settings are not available in this host.");
 	auto revision = document.Revision();
+	if (agi::fs::HasExtension(path, "txt")) {
+		auto weak = activation.GetLifetime();
+		text_import_options = std::make_unique<TextImportOptionsDialog>([this, weak, path, revision](bool accepted) {
+			agi::ui::MainAsyncIfAlive(weak, [this, path, revision, accepted] {
+				ChildActive(false);
+				if (!open || closing || !accepted)
+					return;
+				Run([this, path, revision] { BeginImport(path, revision); });
+			});
+		});
+		ChildActive(true);
+		text_import_options->Show(*window);
+		return;
+	}
+	BeginImport(path, revision);
+}
+void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Revision revision) {
 	import_activation.Activate();
 	auto runners = CreateBackgroundRunnerFactory(*window, import_activation.GetLifetime());
 	auto weak = import_activation.GetLifetime();
@@ -876,6 +893,7 @@ StyleManagerDialog::~StyleManagerDialog() {
 	ChildActive(false);
 	import_activation.Deactivate();
 	import_worker.request_stop();
+	text_import_options.reset();
 	import_choice.reset();
 	if (import_worker.joinable())
 		import_worker.join();

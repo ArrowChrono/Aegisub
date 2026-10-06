@@ -15,11 +15,13 @@ class AssStyleStorage;
 namespace aegisub::gacui {
 class StyleEditorDialog;
 class SingleChoiceDialog;
+class TextImportOptionsDialog;
 class StyleManagerDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window, prompt;
 	vl::presentation::controls::GuiWindow *owner = nullptr;
 	std::unique_ptr<StyleEditorDialog> editor;
 	std::unique_ptr<SingleChoiceDialog> import_choice;
+	std::unique_ptr<TextImportOptionsDialog> text_import_options;
 	std::jthread import_worker;
 	vl::presentation::controls::GuiComboBoxListControl *catalog = nullptr;
 	vl::presentation::controls::GuiTextList *catalog_items = nullptr, *storage_list = nullptr, *current_list = nullptr, *prompt_choices = nullptr;
@@ -65,6 +67,7 @@ class StyleManagerDialog {
 	void Move(bool stored, int action);
 	void Clipboard(bool stored, bool paste);
 	void Import();
+	void BeginImport(agi::fs::path const& path, presentation::Revision revision);
 	void Clean();
 	void NewCatalog();
 	void DeleteCatalog();
@@ -86,6 +89,7 @@ class StyleManagerDialog {
 	[[nodiscard]] vl::presentation::controls::GuiWindow *GetPromptWindow() const { return prompt_open ? prompt.get() : nullptr; }
 	[[nodiscard]] StyleEditorDialog *GetStyleEditor() const { return editor.get(); }
 	[[nodiscard]] SingleChoiceDialog *GetImportChoiceDialog() const { return import_choice.get(); }
+	[[nodiscard]] TextImportOptionsDialog *GetTextImportOptionsDialog() const { return text_import_options.get(); }
 	[[nodiscard]] bool IsImporting() const { return importing; }
 	[[nodiscard]] agi::ui::WeakLifetime GetLifetime() const { return activation.GetLifetime(); }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetCleanPreview() const { return prompt_preview; }
