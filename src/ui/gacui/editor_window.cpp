@@ -1003,26 +1003,49 @@ void EditorWindow::PickColor(ColorSlot slot) {
 void EditorWindow::PickFont() {
 	if (loader.IsLoading() || !document.ActiveLine() || (font_picker_dialog && font_picker_dialog->IsOpen()))
 		return;
-	auto const seed = document.EffectiveFontAtCaret();
-	if (!seed)
+	auto model = BuildGacFontFamilySelectionModel();
+	auto seed = document.EffectiveFontSelectionAtCaret(model);
+	if (!seed || !document.BeginFontPreview())
 		return;
-	font_picker_dialog = std::make_unique<FontPickerDialog>(
-		seed->first, seed->second, [this, weak = activation.GetLifetime()](std::optional<std::pair<std::string, int>> const& chosen) {
-			if (weak.expired() || !chosen)
-				return;
-			RunAction([this, chosen] {
-				if (!document.ApplyFontOverride(chosen->first, chosen->second))
-					return;
-				ReloadBodyText();
-				FocusBody();
-				SetActivity(L"Dialogue font updated.");
-				RefreshRows(false);
-				RefreshState();
-			});
-		});
+	auto update = [this] {
+		ReloadBodyText();
+		RefreshRows(false);
+		RefreshState();
+	};
+	FontFaceDialogHooks hooks;
+	hooks.on_preview = [this, weak = activation.GetLifetime(), model, update](FontFaceDialogSelection const& selected) {
+		if (weak.expired())
+			return;
+		auto const changed = document.PreviewFontSelection(selected, model);
+		if (weak.expired())
+			return;
+		if (changed)
+			update();
+	};
+	hooks.on_commit = [this, weak = activation.GetLifetime(), model, update](FontFaceDialogSelection const& selected) {
+		if (weak.expired())
+			return;
+		auto const changed = document.CommitFontSelection(selected, model);
+		if (weak.expired())
+			return;
+		if (changed) {
+			update();
+			SetActivity(L"Dialogue font updated.");
+		}
+	};
+	hooks.on_revert = [this, weak = activation.GetLifetime(), update] { document.CancelFontPreview(); if(!weak.expired()) update(); };
+	font_picker_dialog = std::make_unique<FontPickerDialog>(*seed, std::move(model), std::move(hooks),
+															[this, weak = activation.GetLifetime()](std::optional<FontFaceDialogSelection> const&) {
+																if (weak.expired())
+																	return;
+																document.CancelFontPreview();
+																ReloadBodyText();
+																FocusBody();
+																RefreshRows(false);
+																RefreshState();
+															});
 	font_picker_dialog->Show(window);
 }
-
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	int const grid_row = mounts.toolbar ? 0 : 1;
 	auto *grid_table = MakeEditorTable(mounts.grid->GetContainerComposition(), grid_row + (mounts.status ? 1 : 3), 1);
@@ -1082,6 +1105,8 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
 	SetWorkspaceCommands({}, {});
+	font_picker_dialog.reset();
+	document.CancelFontPreview();
 	keyboard.reset();
 	subtitle_properties_dialog.reset();
 	paste_over_dialog.reset();

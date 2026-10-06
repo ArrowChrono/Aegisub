@@ -87,6 +87,15 @@ target_compile_options(aegisub_gacui_gl_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_gl_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_core aegisub_gacui_runtime OpenGL::GL d3d11 dxgi d2d1)
 
+add_library(aegisub_gacui_font_layout OBJECT)
+target_link_libraries(aegisub_gacui_font_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_font_layout resources/font_picker.xml AegisubFontPicker)
+target_compile_options(aegisub_gacui_font_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_font_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_layout>)
+
+
 add_library(aegisub_gacui_workspace_layout OBJECT)
 target_link_libraries(aegisub_gacui_workspace_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_workspace_layout

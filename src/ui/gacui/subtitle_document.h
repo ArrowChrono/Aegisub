@@ -1,6 +1,8 @@
 #pragma once
 
 #include "paste_over_policy.h"
+#include "font_face_dialog_types.h"
+#include "font_family_selection_model.h"
 #include "presentation/presentation_contract.h"
 #include "subtitle_clipboard.h"
 #include "subtitle_grid_selection_policy.h"
@@ -104,6 +106,22 @@ class SubtitleDocument {
 	agi::signal::Signal<> content_changed;
 	agi::signal::Signal<> active_line_changed;
 
+	struct FontPreviewLine {
+		AssDialogue *line;
+		int line_id;
+		std::string pristine;
+		std::string rendered;
+	};
+	std::vector<FontPreviewLine> font_preview_lines;
+	SubtitleTextSelection font_preview_selection;
+	SubtitleTextSelection font_preview_rendered_selection;
+	std::vector<int> font_preview_rows;
+	int font_preview_active = -1;
+	presentation::Revision font_preview_revision = 0;
+	bool ValidateFontPreview();
+	void RetireFontPreview();
+	[[nodiscard]] SubtitleTextSelection RetireFontPreview(SubtitleTextSelection const& before);
+	bool ApplyFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model, bool permanent);
 	static FileFingerprint Fingerprint(agi::fs::path const& path, std::stop_token const& stop = {});
 	void ApplySelection(subtitle_grid_selection_policy::SelectionPlan const& plan);
 	[[nodiscard]] SubtitleHistoryBookmark CaptureBookmark() const;
@@ -205,6 +223,11 @@ class SubtitleDocument {
 	// only the part that actually differs so a selection that keeps the style's own
 	// font gains no redundant override.
 	bool ApplyFontOverride(std::string const& face, int point_size);
+	[[nodiscard]] std::optional<FontFaceDialogSelection> EffectiveFontSelectionAtCaret(FontFamilySelectionModel const& model) const;
+	bool BeginFontPreview();
+	bool PreviewFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model);
+	bool CommitFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model);
+	void CancelFontPreview();
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	// Structural edits share wx timing and survivor-selection policies. Insert

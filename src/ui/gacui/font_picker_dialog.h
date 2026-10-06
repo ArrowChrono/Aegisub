@@ -1,9 +1,10 @@
 #pragma once
 
 #include "ui_dispatch.h"
-
+#include "../../font_face_dialog_types.h"
+#include "../../font_family_selection_model.h"
+#include "../../font_variant_resolver.h"
 #include <GacUI.h>
-
 #include <array>
 #include <functional>
 #include <memory>
@@ -13,50 +14,77 @@
 #include <vector>
 
 namespace aegisub::gacui {
-
 enum class FontPickerAction { Accept,
-							  Cancel };
+							  Cancel,
+							  CopyInformation };
+FontFamilySelectionModel BuildGacFontFamilySelectionModel();
 
-/// A face name and point size entry seeded with the value in effect at the caret.
-/// GacUI has no font dialog, and the wx command's family catalog is wx-side, so
-/// this keeps the same tags and the same only-what-changed write rule without
-/// pulling the catalog into the host.
-///
-/// The editor owns this controller until after the native close callback, as it
-/// does the colour entry.
 class FontPickerDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
-	vl::presentation::controls::GuiSinglelineTextBox *face = nullptr;
-	vl::presentation::controls::GuiSinglelineTextBox *size = nullptr;
-	std::array<vl::presentation::controls::GuiButton *, 2> buttons{};
+	vl::presentation::controls::GuiSinglelineTextBox *face = nullptr, *size = nullptr;
+	vl::presentation::controls::GuiMultilineTextBox *information = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *family_combo = nullptr, *variant_combo = nullptr;
+	vl::presentation::controls::GuiButton *size_up = nullptr, *size_down = nullptr;
+	vl::presentation::controls::GuiTextList *families = nullptr, *variants = nullptr;
+	vl::presentation::controls::GuiSelectableButton *bold = nullptr, *italic = nullptr, *underline = nullptr, *vertical = nullptr, *replace_explicit = nullptr;
+	vl::presentation::controls::GuiLabel *status = nullptr;
+	vl::presentation::controls::GuiControl *font_group = nullptr, *information_group = nullptr;
+	std::array<vl::presentation::controls::GuiButton *, 3> buttons{};
+	FontFamilySelectionModel model;
+	FontFaceDialogSelection selection;
+	FontFaceDialogHooks hooks;
+	std::unique_ptr<FontVariantResolver> resolver;
+	std::vector<FontVariantChoice> variant_choices;
 	std::vector<std::function<void()>> disconnect;
-	std::function<void(std::optional<std::pair<std::string, int>>)> completed;
+	std::function<void(std::optional<FontFaceDialogSelection>)> completed;
 	agi::ui::UiActivationScope activation;
-	std::optional<std::pair<std::string, int>> result;
-	bool open = false;
-	bool closing = false;
-	bool pending = false;
-
+	std::optional<FontFaceDialogSelection> result;
+	bool open = false, closing = false, pending = false, syncing = false, preview_dirty = false, preview_pending = false, family_changed = false;
+	bool accepting = false;
+	int implicit_base_weight = 400;
+	bool implicit_base_italic = false;
+	std::string committed_family;
 	template <typename Event, typename Callback>
 	void Listen(Event& event, Callback callback) {
 		auto handler = event.AttachLambda(callback);
 		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
 	}
+	void MatchFamilies(bool opening = false);
+	void CommitFamilyChoice(vl::vint index);
+	void StepSize(int direction);
+	void SyncControls(bool changed_family);
+	void QueuePreview();
+	void RevertPreview();
+	std::optional<FontFaceDialogSelection> ReadSelection();
 	void Accept();
 	void Cancel();
 
 	public:
 	FontPickerDialog(std::string face, int point_size, std::function<void(std::optional<std::pair<std::string, int>>)> completed);
+	FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontFaceDialogHooks hooks,
+					 std::function<void(std::optional<FontFaceDialogSelection>)> completed);
 	~FontPickerDialog();
 	FontPickerDialog(FontPickerDialog const&) = delete;
 	FontPickerDialog& operator=(FontPickerDialog const&) = delete;
-
 	void Show(vl::presentation::controls::GuiWindow& owner);
 	[[nodiscard]] vl::presentation::controls::GuiWindow *GetWindow() const { return window.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(FontPickerAction action) const { return buttons.at(static_cast<std::size_t>(action)); }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetFaceEditor() const { return face; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetSizeEditor() const { return size; }
+	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetFamilyCombo() const { return family_combo; }
+	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetVariantCombo() const { return variant_combo; }
+	[[nodiscard]] vl::presentation::controls::GuiButton *GetSizeStepButton(bool up) const { return up ? size_up : size_down; }
+	[[nodiscard]] vl::presentation::controls::GuiTextList *GetFamilyList() const { return families; }
+	[[nodiscard]] vl::presentation::controls::GuiTextList *GetVariantList() const { return variants; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetBoldControl() const { return bold; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetItalicControl() const { return italic; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetUnderlineControl() const { return underline; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetVerticalControl() const { return vertical; }
+	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetReplaceExplicitControl() const { return replace_explicit; }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetFontGroup() const { return font_group; }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetInformationGroup() const { return information_group; }
+	[[nodiscard]] vl::presentation::controls::GuiLabel *GetStatusControl() const { return status; }
+	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetInformationControl() const { return information; }
 	[[nodiscard]] bool IsOpen() const { return open || pending; }
 };
-
 }

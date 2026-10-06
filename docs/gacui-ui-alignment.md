@@ -3120,3 +3120,34 @@ modernize/performance warnings. Fresh Style and Manager lane consumers also
 passed their five native scenarios after replacing combined colour input with
 independent RGB and alpha actions; exact expected document colours/history were
 retained. These consumer artifacts remain separate from later central port gates.
+
+## Central custom-font integration
+
+The wx custom Font chooser is now XML-owned: editable family popup, conditional
+variant combo, numeric size spin, centred style toggles, explicit replacement
+permission, and a separate information group containing Copy All. No system font
+chooser is ported. Family matching uses the existing shared catalog/policies;
+preview callbacks publish only through the document's bounded temporary-preview
+boundary. Preview retirement precedes persistent editing/history/save/selection
+boundaries and preserves newer text, line identities and UTF-16 bookmarks.
+
+First-show review found both a lazy nonwrapping information-width clip and delayed
+native intrinsic sizing. The owned information content now has the actual viewport
+width as its minimum while retaining natural long-line horizontal scrolling. The
+owned native view fits its initialized intrinsic minimum before Show and rounds
+native minimums outward. Six immediate post-Show openings assert the declared
+130 information height before any test capture/render, including catalog-unavailable
+owners. Repeated expand/shrink, long-line End scrolling, stale preview authority,
+reentrant close and owner teardown remain covered.
+
+Central RelWithDebInfo `AegisubGac`, Font and existing Editor targets built; the
+original wx-enabled build also built `Aegisub` and `gtest-run` to check the neutral
+DTO extraction. Registered Font/Editor native tests passed with 90-second private-
+desktop supervisors; CTest's outer deadline allows supervisor cleanup. Fresh root
+Font evidence is `build-gacui/artifacts/gacui-font-picker-e1ecaf79f45e489396ed64f7e73a1ed1`,
+with the exact first-frame minimum and full catalog-unavailable text. The finite
+180-second complete C++ run passed 2825 cases, 2789 passes, 36 capability skips,
+zero failures (`build-dir/artifacts/font-central-cpp-5380f34cfe9c4899861516e8ba75a959`).
+Separate-database tidy covered all four modified/new CPP files with no new own
+modernize/performance warning on changed lines. Style/Manager integration and the
+released dependency upgrade remain subsequent increments.
