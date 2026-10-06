@@ -1,4 +1,4 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <Resource>
   <Folder name="GacGenConfig">
     <Folder name="Cpp">
@@ -14,363 +14,269 @@
         <Window Text="Styles Manager" MaximizedBox="false" MinimizedBox="false" SizeBox="false" Font="size:12">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
-          <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:5 top:5 right:5 bottom:5">
-            <att.Rows>
-              <CellOption>composeType:MinSize</CellOption>
-              <CellOption>composeType:MinSize</CellOption>
-              <CellOption>composeType:MinSize</CellOption>
-            </att.Rows>
-            <att.Columns>
-              <CellOption>composeType:MinSize</CellOption>
-            </att.Columns>
-            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-              <GroupBox ref.Name="catalogGroup" Text="Catalog of available storages" Font="size:12">
-                <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
-                <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                  <att.Rows>
-                    <CellOption>composeType:MinSize</CellOption>
-                  </att.Rows>
-                  <att.Columns>
-                    <CellOption>composeType:Percentage percentage:1</CellOption>
-                    <CellOption>composeType:MinSize</CellOption>
-                    <CellOption>composeType:MinSize</CellOption>
-                  </att.Columns>
-                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                    <ComboBox ref.Name="catalog" Font="size:12">
-                      <att.BoundsComposition-set PreferredMinSize="x:160 y:23" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                      <att.ListControl>
-                        <TextList ref.Name="catalogItems" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Font="size:12" />
-                      </att.ListControl>
-                    </ComboBox>
-                  </Cell>
-                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                    <Button ref.Name="catalogNew" Text="New" Font="size:12">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                    </Button>
-                  </Cell>
-                  <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                    <Button ref.Name="catalogDelete" Text="Delete" Font="size:12">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                    </Button>
-                  </Cell>
-                </Table>
-              </GroupBox>
-            </Cell>
-            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-              <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                <att.Rows>
-                  <CellOption>composeType:MinSize</CellOption>
-                </att.Rows>
-                <att.Columns>
-                  <CellOption>composeType:MinSize</CellOption>
-                  <CellOption>composeType:MinSize</CellOption>
-                </att.Columns>
-                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                  <GroupBox ref.Name="storageGroup" Text="Storage" Font="size:12">
-                    <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                    <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
-                    <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                      <att.Rows>
-                        <CellOption>composeType:MinSize</CellOption>
-                        <CellOption>composeType:MinSize</CellOption>
-                        <CellOption>composeType:MinSize</CellOption>
-                      </att.Rows>
-                      <att.Columns>
-                        <CellOption>composeType:MinSize</CellOption>
-                      </att.Columns>
-                      <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <TextList ref.Name="storageList" MultiSelect="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Font="size:12">
-                              <att.BoundsComposition-set PreferredMinSize="x:240 y:250" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                            </TextList>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:MinSize</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                <Button ref.Name="storageUp" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style up" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                                <Button ref.Name="storageDown" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style down" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0">
-                                <Button ref.Name="storageTop" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style to top" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:0">
-                                <Button ref.Name="storageBottom" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style to bottom" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:0">
-                                <Button ref.Name="storageSort" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Sort styles alphabetically" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                            </Table>
-                          </Cell>
-                        </Table>
-                      </Cell>
-                      <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                        <Button ref.Name="storageTransfer" Text="Copy to current script -&gt;" Font="size:12">
-                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
+          <ez:Layout Padding="5" Border="true">
+            <ez:Column>
+              <ez:Row>
+                <GroupBox ref.Name="catalogGroup" Text="Catalog of available storages" Font="size:12">
+                  <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                  <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                  <ez:Layout Padding="5" Border="false">
+                    <ez:Row>
+                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                        <ComboBox ref.Name="catalog" Font="size:12">
+                          <att.BoundsComposition-set PreferredMinSize="x:160 y:23" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                          <att.ListControl>
+                            <TextList ref.Name="catalogItems" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Font="size:12" />
+                          </att.ListControl>
+                        </ComboBox>
+                      </ez:Column>
+                      <ez:Column>
+                        <Button ref.Name="catalogNew" Text="New" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                         </Button>
-                      </Cell>
-                      <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <Button ref.Name="storageNew" Text="New" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Button ref.Name="storageEdit" Text="Edit" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                            <Button ref.Name="storageCopy" Text="Copy" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
-                            <Button ref.Name="storageDelete" Text="Delete" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                        </Table>
-                      </Cell>
-                    </Table>
-                  </GroupBox>
-                </Cell>
-                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                  <GroupBox ref.Name="currentGroup" Text="Current script" Font="size:12">
-                    <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                    <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
-                    <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                      <att.Rows>
-                        <CellOption>composeType:MinSize</CellOption>
-                        <CellOption>composeType:MinSize</CellOption>
-                        <CellOption>composeType:MinSize</CellOption>
-                      </att.Rows>
-                      <att.Columns>
-                        <CellOption>composeType:MinSize</CellOption>
-                      </att.Columns>
-                      <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <TextList ref.Name="currentList" MultiSelect="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Font="size:12">
-                              <att.BoundsComposition-set PreferredMinSize="x:240 y:250" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                              <att.TooltipControl>
-                                <Label ref.Name="issueTooltip" Text="" Font="size:12" />
-                              </att.TooltipControl>
-                            </TextList>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <att.Rows>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:MinSize</CellOption>
-                                <CellOption>composeType:Percentage percentage:1</CellOption>
-                              </att.Rows>
-                              <att.Columns>
-                                <CellOption>composeType:MinSize</CellOption>
-                              </att.Columns>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                                <Button ref.Name="currentUp" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style up" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                                <Button ref.Name="currentDown" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style down" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0">
-                                <Button ref.Name="currentTop" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style to top" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:0">
-                                <Button ref.Name="currentBottom" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Move style to bottom" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:0">
-                                <Button ref.Name="currentSort" Text="" Font="size:12">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
-                                  <att.TooltipControl>
-                                    <Label Text="Sort styles alphabetically" Font="size:12" />
-                                  </att.TooltipControl>
-                                </Button>
-                              </Cell>
-                            </Table>
-                          </Cell>
-                        </Table>
-                      </Cell>
-                      <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <Button ref.Name="currentTransfer" Text="&lt;- Copy to storage" Font="size:12">
+                      </ez:Column>
+                      <ez:Column>
+                        <Button ref.Name="catalogDelete" Text="Delete" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                        </Button>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </GroupBox>
+              </ez:Row>
+              <ez:Row>
+                <ez:Row>
+                  <ez:Column>
+                    <GroupBox ref.Name="storageGroup" Text="Storage" Font="size:12">
+                      <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                      <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                      <ez:Layout Padding="5" Border="false">
+                        <ez:Column>
+                          <ez:Row>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Row>
+                                <ez:Column CellOption="composeType:Percentage percentage:1">
+                                  <TextList ref.Name="storageList" MultiSelect="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Font="size:12">
+                                    <att.BoundsComposition-set PreferredMinSize="x:240 y:250" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                  </TextList>
+                                </ez:Column>
+                                <ez:Column>
+                                  <ez:Column>
+                                    <ez:Row CellOption="composeType:Percentage percentage:1" />
+                                    <ez:Row>
+                                      <Button ref.Name="storageUp" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style up" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="storageDown" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style down" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="storageTop" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style to top" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="storageBottom" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style to bottom" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="storageSort" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Sort styles alphabetically" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:Percentage percentage:1" />
+                                  </ez:Column>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Row>
+                          <ez:Row>
+                            <Button ref.Name="storageTransfer" Text="Copy to current script -&gt;" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
                             </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Button ref.Name="currentImport" Text="Import from script..." Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                            <Button ref.Name="currentClean" Text="Clean" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                              <att.TooltipControl>
-                                <Label ref.Name="cleanTooltip" Text="" Font="size:12" />
-                              </att.TooltipControl>
-                            </Button>
-                          </Cell>
-                        </Table>
-                      </Cell>
-                      <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <att.Rows>
-                            <CellOption>composeType:MinSize</CellOption>
-                          </att.Rows>
-                          <att.Columns>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                            <CellOption>composeType:Percentage percentage:1</CellOption>
-                          </att.Columns>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <Button ref.Name="currentNew" Text="New" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                            <Button ref.Name="currentEdit" Text="Edit" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                            <Button ref.Name="currentCopy" Text="Copy" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
-                            <Button ref.Name="currentDelete" Text="Delete" Font="size:12">
-                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                            </Button>
-                          </Cell>
-                        </Table>
-                      </Cell>
-                    </Table>
-                  </GroupBox>
-                </Cell>
-              </Table>
-            </Cell>
-            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-              <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                <att.Rows>
-                  <CellOption>composeType:MinSize</CellOption>
-                </att.Rows>
-                <att.Columns>
-                  <CellOption>composeType:Percentage percentage:1</CellOption>
-                  <CellOption>composeType:MinSize</CellOption>
-                  <CellOption>composeType:MinSize</CellOption>
-                </att.Columns>
-                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                  <Button ref.Name="close" Text="Close" Font="size:12">
-                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                  </Button>
-                </Cell>
-                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                  <Button ref.Name="help" Text="Help" Font="size:12">
-                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
-                  </Button>
-                </Cell>
-              </Table>
-            </Cell>
-          </Table>
+                          </ez:Row>
+                          <ez:Row>
+                            <ez:Row>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="storageNew" Text="New" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="storageEdit" Text="Edit" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="storageCopy" Text="Copy" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="storageDelete" Text="Delete" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                            </ez:Row>
+                          </ez:Row>
+                        </ez:Column>
+                      </ez:Layout>
+                    </GroupBox>
+                  </ez:Column>
+                  <ez:Column>
+                    <GroupBox ref.Name="currentGroup" Text="Current script" Font="size:12">
+                      <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                      <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                      <ez:Layout Padding="5" Border="false">
+                        <ez:Column>
+                          <ez:Row>
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Row>
+                                <ez:Column CellOption="composeType:Percentage percentage:1">
+                                  <TextList ref.Name="currentList" MultiSelect="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Font="size:12">
+                                    <att.BoundsComposition-set PreferredMinSize="x:240 y:250" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.TooltipControl>
+                                      <Label ref.Name="issueTooltip" Text="" Font="size:12" />
+                                    </att.TooltipControl>
+                                  </TextList>
+                                </ez:Column>
+                                <ez:Column>
+                                  <ez:Column>
+                                    <ez:Row CellOption="composeType:Percentage percentage:1" />
+                                    <ez:Row>
+                                      <Button ref.Name="currentUp" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style up" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="currentDown" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style down" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="currentTop" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style to top" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="currentBottom" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Move style to bottom" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row>
+                                      <Button ref.Name="currentSort" Text="" Font="size:12">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
+                                        <att.TooltipControl>
+                                          <Label Text="Sort styles alphabetically" Font="size:12" />
+                                        </att.TooltipControl>
+                                      </Button>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:Percentage percentage:1" />
+                                  </ez:Column>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Row>
+                          <ez:Row>
+                            <ez:Row>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="currentTransfer" Text="&lt;- Copy to storage" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="currentImport" Text="Import from script..." Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column>
+                                <Button ref.Name="currentClean" Text="Clean" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                  <att.TooltipControl>
+                                    <Label ref.Name="cleanTooltip" Text="" Font="size:12" />
+                                  </att.TooltipControl>
+                                </Button>
+                              </ez:Column>
+                            </ez:Row>
+                          </ez:Row>
+                          <ez:Row>
+                            <ez:Row>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="currentNew" Text="New" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="currentEdit" Text="Edit" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="currentCopy" Text="Copy" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1">
+                                <Button ref.Name="currentDelete" Text="Delete" Font="size:12">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                                </Button>
+                              </ez:Column>
+                            </ez:Row>
+                          </ez:Row>
+                        </ez:Column>
+                      </ez:Layout>
+                    </GroupBox>
+                  </ez:Column>
+                </ez:Row>
+              </ez:Row>
+              <ez:Row>
+                <ez:Row>
+                  <ez:Column CellOption="composeType:Percentage percentage:1" />
+                  <ez:Column>
+                    <Button ref.Name="close" Text="Close" Font="size:12">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                    </Button>
+                  </ez:Column>
+                  <ez:Column>
+                    <Button ref.Name="help" Text="Help" Font="size:12">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
+                    </Button>
+                  </ez:Column>
+                </ez:Row>
+              </ez:Row>
+            </ez:Column>
+          </ez:Layout>
         </Window>
       </Instance>
     </Instance>
@@ -406,26 +312,21 @@
               </MultilineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0">
-              <Table BorderVisible="false" CellPadding="8" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                <att.Rows>
-                  <CellOption>composeType:Percentage percentage:1</CellOption>
-                </att.Rows>
-                <att.Columns>
-                  <CellOption>composeType:Percentage percentage:1</CellOption>
-                  <CellOption>composeType:Absolute absolute:90</CellOption>
-                  <CellOption>composeType:Absolute absolute:90</CellOption>
-                </att.Columns>
-                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                  <Button ref.Name="accept" Text="OK">
-                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                  </Button>
-                </Cell>
-                <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                  <Button ref.Name="cancel" Text="Cancel">
-                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                  </Button>
-                </Cell>
-              </Table>
+              <ez:Layout Padding="8" Border="false" MinSizeLimitation="NoLimit">
+                <ez:Row CellOption="composeType:Percentage percentage:1">
+                  <ez:Column CellOption="composeType:Percentage percentage:1" />
+                  <ez:Column CellOption="composeType:Absolute absolute:90">
+                    <Button ref.Name="accept" Text="OK">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                    </Button>
+                  </ez:Column>
+                  <ez:Column CellOption="composeType:Absolute absolute:90">
+                    <Button ref.Name="cancel" Text="Cancel">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                    </Button>
+                  </ez:Column>
+                </ez:Row>
+              </ez:Layout>
             </Cell>
           </Table>
         </Window>
