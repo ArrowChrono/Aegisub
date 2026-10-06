@@ -502,7 +502,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// A pick writes into the row it was armed against, so a commit, a row change or
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
-	document_connections.emplace_back(document.AddContentChangedListener([this] { CancelVideoColorPick(); RefreshStyleMetadata(); }));
+	document_connections.emplace_back(document.AddContentChangedListener([this] {
+		CancelVideoColorPick();
+		RefreshStyleMetadata();
+		RefreshHistoryState();
+		NotifyCommandChanged();
+	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] { CancelVideoColorPick(); }));
 	if (config::opt)
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
@@ -1194,6 +1199,18 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 	}
 }
 
+void EditorWindow::RefreshHistoryState() {
+	auto const undo_enabled = !loader.IsLoading() && document.CanUndo();
+	auto const redo_enabled = !loader.IsLoading() && document.CanRedo();
+	commands.at("edit/undo").enabled = [undo_enabled] { return undo_enabled; };
+	commands.at("edit/redo").enabled = [redo_enabled] { return redo_enabled; };
+	GetButton(EditorAction::Undo)->SetEnabled(undo_enabled);
+	GetButton(EditorAction::Redo)->SetEnabled(redo_enabled);
+	auto name = document.Path().empty() ? vl::WString(document.HasDocument() ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
+	auto const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
+	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
+}
+
 void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (refresh_metadata)
 		RefreshStyleMetadata();
@@ -1231,8 +1248,6 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("subtitle/open").enabled = flag(!loading);
 	commands.at("subtitle/save").enabled = flag(loaded && !loading);
 	commands.at("subtitle/save/as").enabled = flag(loaded && !loading);
-	commands.at("edit/undo").enabled = flag(!loading && document.CanUndo());
-	commands.at("edit/redo").enabled = flag(!loading && document.CanRedo());
 	commands.at("gacui/subtitle/cancel-load").enabled = flag(loading && !cancel_requested);
 	commands.at("subtitle/insert/before").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
 	commands.at("subtitle/insert/after").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
@@ -1262,6 +1277,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 			bool const sort_enabled = row_operations && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
 			entry.enabled = flag(sort_enabled);
 		}
+	RefreshHistoryState();
 	RefreshVideoState();
 	NotifyCommandChanged();
 	rows_menu->SetEnabled(row_operations);
@@ -1289,8 +1305,6 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	GetButton(EditorAction::SaveAs)->SetEnabled(loaded && !loading);
 	GetButton(EditorAction::Apply)->SetEnabled(timing_draft && !loading);
 	GetButton(EditorAction::Discard)->SetEnabled(timing_draft && !loading);
-	GetButton(EditorAction::Undo)->SetEnabled(!loading && document.CanUndo());
-	GetButton(EditorAction::Redo)->SetEnabled(!loading && document.CanRedo());
 	GetButton(EditorAction::CancelLoad)->SetEnabled(loading && !cancel_requested);
 	GetButton(EditorAction::CancelLoad)->SetVisible(loading);
 	grid->SetEnabled(!loading && !invalid_timing);
@@ -1302,8 +1316,6 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	NotifyCommandChanged();
 	if (refresh_metadata)
 		RefreshMetadata();
-	auto name = document.Path().empty() ? vl::WString(loaded ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
-	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 	if (loading)
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
 	else if (incomplete_body)
