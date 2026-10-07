@@ -129,6 +129,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 			return std::nullopt;
 		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes};
 	});
+	editor->SetTimingProcessorReferenceCallback([this] {
+		auto const& state = video->Snapshot();
+		return TimingProcessorReference{.timecodes = state.loaded ? state.summary.timecodes : agi::vfr::Framerate{},
+										.keyframes = state.loaded ? state.summary.keyframes : std::vector<int>{},
+										.frame_count = state.loaded ? state.frame_count : 0,
+										.source_generation = state.source_generation};
+	});
 	// Frame timing needs the rate itself, not just a frame that happens to be shown.
 	editor->SetTimecodesCallback([this]() -> agi::vfr::Framerate const * {
 		auto const& state = video->Snapshot();
@@ -194,6 +201,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	docked_repaint.reset();
 	editor->SetTranslationPlayback({});
 	editor->SetWorkspaceCommands({}, {});
+	editor->SetTimingProcessorReferenceCallback({});
 	audio->SetCommandCallback({});
 	media_commands.reset();
 	connections.clear();

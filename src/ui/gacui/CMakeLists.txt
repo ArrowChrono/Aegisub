@@ -9,6 +9,8 @@ add_library(aegisub_gacui_host STATIC
     translation_assistant_dialog.cpp
     subtitle_document_translation.cpp
     select_lines_dialog.cpp
+    timing_processor_dialog.cpp
+    subtitle_document_timing_processor.cpp
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
@@ -265,3 +267,11 @@ target_compile_options(aegisub_gacui_translation_layout PRIVATE /W3 /bigobj /utf
 set_target_properties(aegisub_gacui_translation_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_translation_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_translation_layout>)
+
+add_library(aegisub_gacui_timing_processor_layout OBJECT)
+target_link_libraries(aegisub_gacui_timing_processor_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_timing_processor_layout resources/timing_processor.xml AegisubTimingProcessor)
+target_compile_options(aegisub_gacui_timing_processor_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_timing_processor_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_timing_processor_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_timing_processor_layout>)

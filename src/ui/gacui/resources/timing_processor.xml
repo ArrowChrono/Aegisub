@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+<Folder name="GacGenConfig">
+<Folder name="Cpp">
+<Text name="SourceFolder">Source</Text>
+<Text name="NormalInclude">GacUI.h</Text>
+<Text name="Name">AegisubTimingProcessor</Text>
+<Text name="CppResource">AegisubTimingProcessorResource.cpp</Text>
+</Folder>
+</Folder>
+<Folder name="Dialogs">
+<Instance name="TimingProcessorResource">
+<Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::TimingProcessorWindow">
+<ref.Members><![CDATA[
+prop KeyframesAvailable : bool = false {}
+prop Acceptable : bool = false {}
+]]></ref.Members>
+<Window ref.Name="self" Text="Timing Post-Processor" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+<att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:700 y:0"/>
+<att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<ez:Layout Padding="8" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Absolute absolute:180">
+<GroupBox Text="Apply to styles">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+<ez:Layout Padding="6" Border="false">
+<ez:Row CellOption="composeType:Percentage percentage:1.0">
+<ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1.0">
+<TextList ref.Name="styles" View="Check" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+<att.BoundsComposition-set PreferredMinSize="x:160 y:150" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</TextList>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Button ref.Name="all" Text="All">
+<att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Button>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Button ref.Name="none" Text="None">
+<att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Button>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</GroupBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ez:Layout Padding="5" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<GroupBox Text="Options">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+<ez:Layout Padding="6" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<CheckBox ref.Name="onlySelection" Text="Affect selection only">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</CheckBox>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</GroupBox>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<GroupBox Text="Lead-in/Lead-out">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+<ez:Layout Padding="6" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<CheckBox ref.Name="addLeadIn" Text="Add lead in:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</CheckBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="leadIn" Enabled-bind="addLeadIn.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<CheckBox ref.Name="addLeadOut" Text="Add lead out:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</CheckBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="leadOut" Enabled-bind="addLeadOut.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</GroupBox>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<GroupBox Text="Make adjacent subtitles continuous">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+<ez:Layout Padding="6" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Absolute absolute:75">
+<CheckBox ref.Name="adjacent" Text="Enable">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</CheckBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ez:Layout Padding="4" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ez:Layout Padding="0" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Label Text="Max gap:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="gap" Enabled-bind="adjacent.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Label Text="Max overlap:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="overlap" Enabled-bind="adjacent.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ez:Layout Padding="0" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Absolute absolute:100">
+<Label Text="Bias: Start &lt;-">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<HTracker ref.Name="bias" Enabled-bind="adjacent.Selected" TotalSize="100" PageSize="0" SmallMove="1" BigMove="10">
+<att.BoundsComposition-set PreferredMinSize="x:170 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</HTracker>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:70">
+<Label Text="-&gt; End">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</GroupBox>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<GroupBox Text="Keyframe snapping">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+<ez:Layout Padding="6" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Absolute absolute:75">
+<CheckBox ref.Name="keyframes" Enabled-bind="self.KeyframesAvailable" Text="Enable">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</CheckBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ez:Layout Padding="4" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Label Text="Starts before thres.:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="startBefore" Enabled-bind="keyframes.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Label Text="Starts after thres.:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="startAfter" Enabled-bind="keyframes.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Label Text="Ends before thres.:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="endBefore" Enabled-bind="keyframes.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<Label Text="Ends after thres.:">
+<att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Label>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<SinglelineTextBox ref.Name="endAfter" Enabled-bind="keyframes.Selected" AcceptTabInput="false">
+<att.BoundsComposition-set PreferredMinSize="x:72 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</SinglelineTextBox>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</GroupBox>
+</ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:Percentage percentage:1.0">
+<ez:Column CellOption="composeType:Percentage percentage:1.0"><Bounds/></ez:Column>
+</ez:Row>
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ez:Layout Padding="4" Border="false">
+<ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<Button ref.Name="help" Text="Help">
+<att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Button>
+</ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0"><Bounds/></ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<Button ref.Name="accept" Enabled-bind="self.Acceptable" Text="OK">
+<att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Button>
+</ez:Column>
+<ez:Column CellOption="composeType:Absolute absolute:80">
+<Button ref.Name="cancel" Text="Cancel">
+<att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+</Button>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</ez:Column>
+</ez:Row>
+</ez:Layout>
+</Window>
+</Instance>
+</Instance>
+</Folder>
+</Resource>

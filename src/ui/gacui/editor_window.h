@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_timing_edit.h"
+#include "timing_processor_settings.h"
 #include "color_pick_result.h"
 #include "subtitle_document.h"
 #include "translation_assistant_dialog.h"
@@ -51,6 +52,7 @@ class ResampleDialog;
 class FontCollectorDialog;
 class ShiftTimesDialog;
 class SelectLinesDialog;
+class TimingProcessorDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -193,6 +195,9 @@ class EditorWindow {
 	std::function<std::optional<VideoResolution>()> video_resolution;
 	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
 	void ShowSelectLines();
+	std::unique_ptr<TimingProcessorDialog> timing_processor_dialog;
+	std::function<TimingProcessorReference()> timing_processor_reference;
+	void ShowTimingProcessor();
 	std::unique_ptr<TranslationAssistantDialog> translation_assistant;
 	TranslationPlayback translation_playback;
 	void ShowTranslationAssistant();
@@ -452,6 +457,8 @@ class EditorWindow {
 	}
 	[[nodiscard]] TranslationAssistantDialog *GetTranslationAssistant() const { return translation_assistant.get(); }
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
+	void SetTimingProcessorReferenceCallback(std::function<TimingProcessorReference()> callback) { timing_processor_reference = std::move(callback); }
+	[[nodiscard]] TimingProcessorDialog *GetTimingProcessorDialog() const { return timing_processor_dialog.get(); }
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }

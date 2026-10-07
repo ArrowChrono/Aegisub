@@ -3318,3 +3318,25 @@ its target starts; it is not counted as passing.
 Translation Assistant and Timing Post-Processor now have independently reviewed
 source candidates in separate lanes. Their authored native scenarios and source
 checks are not central build/runtime/visual acceptance; they are not yet merged.
+
+## Timing Post-Processor integrated checkpoint
+
+Translation Assistant is already integrated in the preceding checkpoint. Timing
+Post-Processor now uses the wx plain integer-field form rather than additional
+spinner buttons. XML owns checkbox-derived threshold/bias enablement and the two
+domain-state bindings; nested layouts isolate distinct shared tracks, compact
+footer buttons remain minimum-sized, and the styles percentage row absorbs
+available height without forcing a tall empty right panel.
+
+The final fresh native form captures were reviewed. Timing HTTP plus nine
+related collector/editor/grid/workspace/timing/document/playback/translation gates pass
+(10/10); the complete 2,825-case C++ gate has 2,789 passes and 36 existing skips.
+Separate-database analysis introduces no owned modernize/performance findings.
+See `docs/gacui-timing-processor-port.md` for reproducible evidence and explicit
+real-media/lifecycle/DPI coverage limits. Shared Exact/grid time arithmetic is
+unchanged.
+
+The overflow fix was first validated on exp, then imported independently. The
+Gac adapter publishes stable dialogue-base timings atomically and keeps a failed
+processor open for correction. Valid owner timing drafts commit before opening;
+Cancel/no-op adds no processor transaction and does not reload the editor.

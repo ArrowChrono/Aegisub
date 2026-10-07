@@ -10,6 +10,7 @@
 #include "font_collector_dialog.h"
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
+#include "timing_processor_dialog.h"
 #include "native_bitmaps.h"
 
 #include "libresrc/bitmap.h"
@@ -369,6 +370,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("tool/font_collector", collector_button, [this] { ShowFontCollector(); });
 	else
 		RegisterCommand("tool/font_collector", nullptr, [this] { ShowFontCollector(); });
+	if (auto *timing_button = mounts.toolbar_buttons[24])
+		BindCommand("tool/time/postprocess", timing_button, [this] { ShowTimingProcessor(); });
+	else
+		RegisterCommand("tool/time/postprocess", nullptr, [this] { ShowTimingProcessor(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
 		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
@@ -1148,6 +1153,7 @@ EditorWindow::~EditorWindow() {
 	keyboard.reset();
 	translation_assistant.reset();
 	select_lines_dialog.reset();
+	timing_processor_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
 	font_collector_dialog.reset();
@@ -1248,6 +1254,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
+	commands.at("tool/time/postprocess").enabled = flag(row_operations);
+	if (auto *timing_button = commands.at("tool/time/postprocess").button)
+		timing_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
 	commands.at("tool/font_collector").enabled = flag(loaded && !loading);
 	if (auto *collector_button = commands.at("tool/font_collector").button)
@@ -2130,6 +2139,30 @@ void EditorWindow::ShowTranslationAssistant() {
 	RefreshState();
 }
 
+void EditorWindow::ShowTimingProcessor() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	if (HasDraft())
+		ApplyDraft(false);
+	ExecuteCommand("video/stop");
+	auto const expected_revision = document.Revision();
+	auto const reference = timing_processor_reference ? timing_processor_reference() : TimingProcessorReference{};
+	timing_processor_dialog = std::make_unique<TimingProcessorDialog>(document.ReadOnlyFile()->GetStyles(), reference, [this, weak = activation.GetLifetime(), expected_revision, reference](TimingProcessorSettings const& settings) {
+			if (weak.expired())
+				throw agi::InvalidInputException("The subtitle editor is no longer available; no subtitles were changed");
+			auto current = timing_processor_reference ? timing_processor_reference() : TimingProcessorReference{};
+			if (loader.IsLoading() || HasUncommittableInput() || current.source_generation != reference.source_generation)
+				throw agi::InvalidInputException("Subtitle or video state changed while choosing timing settings; no subtitles were changed");
+			document.ProcessTiming(settings, reference, expected_revision); }, [this, weak = activation.GetLifetime(), expected_revision] {
+			if (weak.expired())
+				return;
+			if (document.Revision() != expected_revision)
+				RefreshRows(true);
+			else
+				RefreshState(); });
+	timing_processor_dialog->Show(window);
+}
+
 void EditorWindow::ShowSelectLines() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
 		return;
@@ -2527,7 +2560,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
