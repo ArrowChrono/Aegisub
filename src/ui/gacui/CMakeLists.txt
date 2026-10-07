@@ -4,6 +4,9 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    subtitle_document_selection.cpp
+    ../../subtitle_matcher.cpp
+    select_lines_dialog.cpp
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
@@ -34,6 +37,7 @@ target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)
 target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_host PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_app_runtime aegisub_gacui_runtime)
+target_link_libraries(aegisub_gacui_host PRIVATE Boost::locale)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_content aegisub_bitmaps)
 if(TARGET aegisub_audio_xaudio2)
     target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_xaudio2)
@@ -224,3 +228,11 @@ target_compile_options(aegisub_gacui_resample_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_resample_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_resample_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_resample_layout>)
+
+add_library(aegisub_gacui_select_lines_layout OBJECT)
+target_link_libraries(aegisub_gacui_select_lines_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_select_lines_layout resources/select_lines.xml AegisubSelectLines)
+target_compile_options(aegisub_gacui_select_lines_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_select_lines_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_select_lines_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_select_lines_layout>)

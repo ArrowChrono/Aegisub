@@ -47,6 +47,7 @@ class StyleEditorDialog;
 class StyleManagerDialog;
 class SubtitlePropertiesDialog;
 class ResampleDialog;
+class SelectLinesDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -187,6 +188,8 @@ class EditorWindow {
 	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::function<std::optional<VideoResolution>()> video_resolution;
+	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
+	void ShowSelectLines();
 	void ShowSubtitleProperties();
 	std::unique_ptr<ResampleDialog> resample_dialog;
 	void ShowResample();
@@ -428,6 +431,7 @@ class EditorWindow {
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
+	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);

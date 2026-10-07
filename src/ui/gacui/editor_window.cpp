@@ -7,6 +7,7 @@
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
 #include "resample_dialog.h"
+#include "select_lines_dialog.h"
 #include "native_bitmaps.h"
 
 #include "libresrc/bitmap.h"
@@ -392,6 +393,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		MountWorkspaceControls(mounts);
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
+	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
 		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
@@ -1155,6 +1157,7 @@ EditorWindow::~EditorWindow() {
 	font_picker_dialog.reset();
 	document.CancelFontPreview();
 	keyboard.reset();
+	select_lines_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
 	paste_over_dialog.reset();
@@ -1246,6 +1249,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
+	commands.at("tool/line/select").enabled = flag(loaded && !loading);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
 	if (auto *resample_button = commands.at("tool/resampleres").button)
@@ -2140,6 +2144,25 @@ void EditorWindow::ShowResample() {
 		});
 	});
 	resample_dialog->Show(window);
+}
+
+void EditorWindow::ShowSelectLines() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
+		return;
+	if (!select_lines_dialog || !select_lines_dialog->IsOpen()) {
+		select_lines_dialog = std::make_unique<SelectLinesDialog>(document, CreateNotificationSink(window, activation.GetLifetime()), [this](std::string const& message, bool active_changed) {
+			SetActivity(ToGac(message));
+			if (active_changed)
+				RefreshRows(true);
+			else {
+				refreshing_rows = true;
+				auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+				grid->RefreshRows(false);
+				RefreshState(false);
+			}
+		});
+	}
+	select_lines_dialog->Show(window);
 }
 
 void EditorWindow::ShowSubtitleProperties() {

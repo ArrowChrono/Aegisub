@@ -27,11 +27,17 @@ class AssDialogue;
 class AssFile;
 class AssStyle;
 struct ResampleSettings;
+struct SearchReplaceSettings;
 namespace agi::vfr {
 class Framerate;
 }
 
 namespace aegisub::gacui {
+
+enum class SelectLinesAction { Set,
+							   Add,
+							   Subtract,
+							   Intersect };
 
 enum class SubtitleSortKey { Start,
 							 End,
@@ -266,6 +272,7 @@ class SubtitleDocument {
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
+	std::size_t SelectLines(SearchReplaceSettings const& settings, bool invert, bool dialogue, bool comments, SelectLinesAction action);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

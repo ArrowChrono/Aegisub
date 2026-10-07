@@ -3277,3 +3277,28 @@ synchronously before content removal. The TXT file-input driver now waits within
 its original deadline for the actual SDK loading and enabled states before its
 single Open click; it does not retry or substitute a file answer. Both repairs
 are separate from Resample and retain their own failure evidence.
+
+## Select Lines integrated checkpoint
+
+The wx modeless Select Lines command is now bound to an ez-layout XML form. The
+existing matcher handles all fields and matching modes; selection publication
+uses the existing grid-only refresh when the active row is unchanged, preserving
+the owner timing draft and caret rather than reloading the editor. No shared
+matching or time arithmetic is changed.
+
+Fresh HTTP native-input, Editor and Document Ops gates pass (3/3), and the actual
+form capture was reviewed. The complete C++ gate has 2825 cases, 2789 passes,
+36 existing skips and no failures/errors; separate-database analysis of the four
+changed CPPs introduces no own modernize/performance findings. See
+docs/gacui-select-lines-port.md for reproducible evidence and coverage limits.
+
+Shift Times is the next independent source lane. It is not yet build/runtime
+accepted, and its dedicated document operation must mirror wx time/frame and
+history semantics without reviving withdrawn shared Exact arithmetic changes.
+
+Select Lines visual correction: the wx In Field group is one horizontal row,
+not four vertical rows. Its standard buttons now use minimum-sized columns,
+with Help separated from OK/Cancel/Apply; the form no longer expands these
+buttons to fill the window. The new actual capture and the representative HTTP
+layout checks passed. Earlier unclipped-form acceptance did not establish this
+arrangement parity and is superseded by the focused comparison.

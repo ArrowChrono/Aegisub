@@ -1600,3 +1600,23 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()
 endif()
+
+if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_executable(gacui-select-lines-http-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_select_lines_http_smoke.cpp)
+    target_compile_features(gacui-select-lines-http-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-select-lines-http-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-select-lines-http-smoke PRIVATE aegisub_gacui_host)
+    aegisub_stage_libass_runtime(gacui-select-lines-http-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-select-lines-http-smoke)
+    if(BUILD_TESTING)
+        add_test(NAME gacui_select_lines_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-select-lines-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-select-lines-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8896)
+        set_tests_properties(gacui_select_lines_http_smoke PROPERTIES
+            TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;select-lines;automation;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()
