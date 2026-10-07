@@ -1404,6 +1404,7 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 	if (!plan.handled)
 		return;
 
+	bool const selection_changed = plan.set_selection && selected_rows != plan.selected_rows;
 	bool const active_changed = plan.set_active && active_row != plan.active_row;
 	bool const changed = active_changed || (plan.set_selection && selected_rows != plan.selected_rows) || anchor_row != plan.anchor_row;
 	if (changed)
@@ -1421,6 +1422,8 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 		EndMetadataEdit();
 		UpdateHistoryBookmark();
 		++revision;
+		if (selection_changed)
+			selected_set_changed();
 		if (active_changed)
 			active_line_changed();
 	}

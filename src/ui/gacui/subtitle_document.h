@@ -90,6 +90,8 @@ using SubtitleScriptProperties = std::vector<std::pair<std::string, std::string>
 
 // Owns the ASS document and host-local selection. All edits use the same
 // SubtitleHistory implementation as the wx document controller.
+struct ShiftTimesSettings;
+struct ShiftTimesResult;
 class SubtitleDocument {
 	struct FileFingerprint {
 		std::uint64_t size = 0;
@@ -113,6 +115,7 @@ class SubtitleDocument {
 	std::chrono::steady_clock::time_point last_text_edit;
 	agi::signal::Signal<> content_changed;
 	agi::signal::Signal<> active_line_changed;
+	agi::signal::Signal<> selected_set_changed;
 
 	struct FontPreviewLine {
 		AssDialogue *line;
@@ -180,6 +183,7 @@ class SubtitleDocument {
 	[[nodiscard]] AssDialogue const *ActiveLine() const;
 	DEFINE_SIGNAL_ADDERS(content_changed, AddContentChangedListener)
 	DEFINE_SIGNAL_ADDERS(active_line_changed, AddActiveLineChangedListener)
+	DEFINE_SIGNAL_ADDERS(selected_set_changed, AddSelectedSetChangedListener)
 
 	// Unlike QueryRows, this is the complete editable UTF-8 text. The reference
 	// is borrowed until the next edit, undo/redo, load, or document adoption.
@@ -233,6 +237,7 @@ class SubtitleDocument {
 	// font gains no redundant override.
 	std::vector<AssStyle> StyleManagerStyles() const;
 	bool ApplyStyleManagerStyles(std::vector<AssStyle> styles, std::string const& description);
+	ShiftTimesResult ShiftTimes(ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps);
 	bool ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCleanPreview() const;
 	bool CleanStyleManagerStyles(presentation::Revision expected_revision);

@@ -1,0 +1,170 @@
+function Shift-Key([string] $Command) { Resample-Key 'timeInput' $Command }
+function Shift-Time([string] $Text) { Resample-Type 'timeInput' $Text }
+function Shift-Recall {
+ $s=Wait-State { param($s) $s.shift_open -and $s.targets.historyFirst }
+ $target=$s.targets.historyFirst
+ $id=Window-Id $false $target.bounds $target.window_title $true
+ $null=Request 'IO' $id "!LeftDbClick:$($target.center[0]),$($target.center[1])"
+ return Wait-State { param($s) $s.controls.timeInput.text -ceq '0:00:01.25' -and $s.settings.by_time -and !$s.settings.backward -and $s.settings.mode -eq 1 -and $s.settings.fields -eq 0 }
+}
+function Shift-InputScenario {
+ Resample-Click 'timeInput'; Shift-Key '!KeyPress:Home'; Shift-Key '!Type:1234567'
+ $s=Wait-State { param($s) $s.controls.timeInput.text -ceq '1:23:45.67' -and ($s.time_caret -join ',') -eq '10,10' }
+ Shift-Key '!Type:999'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '1:23:45.67' -and ($s.time_caret -join ',') -eq '10,10' }
+ Shift-Key '!KeyPress:Backspace'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '1:23:45.67' -and ($s.time_caret -join ',') -eq '9,9' }
+ Shift-Key '!KeyPress:Delete'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '1:23:45.67' -and ($s.time_caret -join ',') -eq '9,9' }
+ Shift-Key '!KeyPress:Home'; Shift-Key '!KeyPress:Right'; Shift-Key '!Type::'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '1:23:45.67' -and ($s.time_caret -join ',') -eq '2,2' }
+ Shift-Key '!KeyPress:Ctrl+A'; Shift-Key '!Type:0'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '0:23:45.67' -and ($s.time_caret -join ',') -eq '1,1' }
+ Shift-Key '!KeyPress:F7'; $null=Wait-State { param($s) $s.clipboard_seed -eq 1 }
+ Shift-Key '!KeyPress:Ctrl+V'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '0:00:01.25' -and ($s.time_caret -join ',') -eq '0,10' }
+ Shift-Key '!KeyPress:F6'; $null=Wait-State { param($s) $s.clipboard_seed -eq 2 }
+ Shift-Key '!KeyPress:Ctrl+V'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '0:00:01.25' -and ($s.time_caret -join ',') -eq '0,10' }
+ Shift-Key '!KeyPress:Ctrl+X'
+ $null=Wait-State { param($s) $s.controls.timeInput.text -ceq '0:00:01.25' -and ($s.time_caret -join ',') -eq '0,10' }
+ $result.assertions += 'Shared timing policy: digit overwrite/terminal limit, Backspace navigation, Delete suppression, separator navigation, selection overwrite, owned legal/illegal paste and nondestructive Cut'
+}
+function Shift-Open {
+    Resample-Click 'shift'
+    return Wait-State { param($s) $s.shift_open -and $s.geometry_ready -and !$s.owner_enabled }
+}
+function Shift-Close([string] $Button = 'accept') {
+    Resample-Click $Button
+    return Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
+}
+function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bool] $Modified) {
+    if (($State.ids -join ',') -cne ($script:shiftIds -join ',') -or
+        ($State.selected_rows -join ',') -cne '1,3' -or $State.active_row -ne 3 -or
+        ($State.text_selection -join ',') -cne '3,1,3' -or
+        $State.can_undo -ne $Undo -or $State.can_redo -ne $Redo -or $State.modified -ne $Modified) {
+        throw 'Shift Times complete identity, selection, text bookmark or history mismatch.'
+    }
+    $expected = @()
+    for ($i = 0; $i -lt 5; $i++) {
+        if (($State.timings[$i] -join ',') -cne ($Timing[$i] -join ',')) { throw "Independent native millisecond oracle mismatch in row $i" }
+        $start = [TimeSpan]::FromMilliseconds($Timing[$i][0]); $end = [TimeSpan]::FromMilliseconds($Timing[$i][1])
+        $a = '{0}:{1:00}:{2:00}.{3:00}' -f [int]$start.TotalHours, $start.Minutes, $start.Seconds, [int]($start.Milliseconds/10)
+        $b = '{0}:{1:00}:{2:00}.{3:00}' -f [int]$end.TotalHours, $end.Minutes, $end.Seconds, [int]($end.Milliseconds/10)
+        $expected += $script:shiftRows[$i].Replace('{start}', $a).Replace('{end}', $b)
+    }
+    if (($State.events -join "`n") -cne ($expected -join "`n") -or $State.errors.Count) { throw 'Full independent ASS events or unexpected errors differ.' }
+}
+function Shift-Undo([int[][]] $Timing) {
+    Resample-Key 'shift' '!KeyPress:Ctrl+Z'
+    $state = Wait-State { param($s) !$s.can_undo -and $s.can_redo -and !$s.modified }
+    Shift-Assert $state $Timing $false $true $false
+    return $state
+}
+function Shift-Scenario {
+    if ($Transport -ne 'http') { throw 'Shift Times representative scenario requires real HTTP.' }
+    $script:shiftRows = @(
+        'Dialogue: 2,{start},{end},Default,語り手,11,22,33,scroll up,{\u1}你好🌏\N日本語',
+        'Comment: 5,{start},{end},Default,Reviewer,0,0,0,review,保留コメント',
+        'Dialogue: 0,{start},{end},Default,Drawing,0,0,0,,{\p1}m 0 0 l 10 10{\p0}',
+        'Dialogue: 3,{start},{end},Default,Selected,4,5,6,karaoke,{\k20}甲🌙乙',
+        'Dialogue: 0,{start},{end},Default,Untouched,7,8,9,,Tail')
+    $baseTiming = @(@(1000,4000),@(5000,8000),@(9000,12000),@(13000,16000),@(17000,20000))
+    $baseline = Wait-State { param($s) !$s.shift_open -and $s.geometry_ready }
+    $script:shiftIds = @($baseline.ids)
+    if ($shiftIds.Count -ne 5 -or (@($shiftIds | Select-Object -Unique)).Count -ne 5) { throw 'Fixture has invalid event identities.' }
+    Shift-Assert $baseline $baseTiming $false $false $false
+    $open = Shift-Open
+    if (!$open.settings.by_time -or $open.controls.byFrames.enabled -or $open.controls.frameInput.enabled -or !$open.controls.timeInput.enabled) { throw 'Unloaded timecodes did not disable frame shifting.' }
+    Shift-InputScenario
+    Resample-Click 'selected'; Resample-Click 'both'; Resample-Click 'forward'
+    $cancel = Shift-Close 'cancel'
+    Shift-Assert $cancel $baseTiming $false $false $false
+    $open = Shift-Open
+    if ($open.controls.timeInput.text -cne '0:00:01.25' -or $open.settings.mode -ne 1 -or $open.history_count -ne 0) { throw 'Cancel/reopen lost persisted Shift Times settings or added history.' }
+    Resample-Key 'timeInput' '!KeyPress:F10'
+    $null = Wait-State { param($s) $s.captures.Count -eq 1 }
+    $selectedTiming = @(@(1000,4000),@(6250,9250),@(9000,12000),@(14250,17250),@(17000,20000))
+    Shift-Key '!KeyPress:Enter'
+    $shifted = Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
+    Shift-Assert $shifted $selectedTiming $true $false $true
+    $historyPath = Join-Path $outputPath 'profile/user/shift_history.json'
+    $history = @(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json)
+    if ($history.Count -ne 1 -or $history[0].filename -cne 'shift-times-input.ass' -or
+        $history[0].amount -cne '0:00:01.25' -or !$history[0].'is by time' -or $history[0].'is backward' -or
+        $history[0].mode -ne 1 -or $history[0].fields -ne 0 -or
+        ($history[0].selection.start -join ',') -ne '2,4' -or ($history[0].selection.end -join ',') -ne '2,4') { throw 'Persisted wx-compatible history or disjoint selection ranges mismatch.' }
+    $null = Shift-Undo $baseTiming
+    Resample-Key 'shift' '!KeyPress:Ctrl+Y'
+    $redo = Wait-State { param($s) $s.can_undo -and !$s.can_redo -and $s.modified }
+    Shift-Assert $redo $selectedTiming $true $false $true
+    $null = Shift-Undo $baseTiming
+    $null = Shift-Open
+    Shift-Time '0:00:09.99'; Resample-Click 'backward'; Resample-Click 'all'; Resample-Click 'end'
+    $null = Shift-Recall
+    Shift-Key '!KeyPress:Esc'
+    $recalled = Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
+    Shift-Assert $recalled $baseTiming $false $true $false
+    $reopen = Shift-Open
+    if ($reopen.controls.timeInput.text -cne '0:00:01.25' -or $reopen.settings.backward -or $reopen.settings.mode -ne 1 -or $reopen.settings.fields -ne 0) { throw 'Escape did not persist recalled canonical settings.' }
+    Shift-Time '0:00:02.50'; Resample-Click 'backward'; Resample-Click 'all'; Resample-Click 'end'
+    Resample-Key 'timeInput' '!Exit'
+    $closed = Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
+    Shift-Assert $closed $baseTiming $false $true $false
+    $reopen = Shift-Open
+    if ($reopen.controls.timeInput.text -cne '0:00:02.50' -or !$reopen.settings.backward -or $reopen.settings.mode -ne 0 -or $reopen.settings.fields -ne 2) { throw 'Native window close did not persist current settings.' }
+    $null = Shift-Close 'cancel'
+    $result.assertions += 'Real native history first-item double-click restores canonical amount/direction/range/fields; Escape and native window close preserve options without document/history mutation'
+    $result.assertions += 'Production command, native input, Cancel/reopen settings, non-contiguous selected time shift, complete ASS metadata and Undo/Redo IDs/bookmark/history'
+    $null = Shift-Open
+    Resample-Type 'timeInput' '0:00:15.00'; Resample-Click 'start'; Resample-Click 'forward'; Resample-Click 'selected'
+    $inverted = Shift-Close
+    Shift-Assert $inverted @(@(1000,4000),@(20000,8000),@(9000,12000),@(28000,16000),@(17000,20000)) $true $false $true
+    $null = Shift-Undo $baseTiming
+    $null = Shift-Open
+    Resample-Type 'timeInput' '0:00:20.00'; Resample-Click 'backward'; Resample-Click 'end'; Resample-Click 'onward'
+    $clamped = Shift-Close
+    Shift-Assert $clamped @(@(1000,4000),@(5000,0),@(9000,0),@(13000,0),@(17000,0)) $true $false $true
+    $null = Shift-Undo $baseTiming
+    $result.assertions += 'Start-only allows wx inverted ranges; backward end-only selection-onward starts at first selected row and clamps negatives through AssTime'
+    $null = Shift-Open
+    Resample-Type 'timeInput' '0:00:00.00'
+    $zeroBefore = Wait-State { param($s) $s.shift_open }
+    $zero = Shift-Close
+    if ($zero.revision -ne $zeroBefore.revision -or $zero.history_count -ne 3) { throw 'Time-zero changed undo/revision or shift-list history.' }
+    Shift-Assert $zero $baseTiming $false $true $false
+    $null = Shift-Open
+    Resample-Key 'timeInput' '!KeyPress:F8'
+    $null = Wait-State { param($s) $s.fps_loaded -and $s.controls.byFrames.enabled }
+    Resample-Click 'byFrames'; Resample-Click 'selected'; Resample-Click 'both'; Resample-Click 'forward'
+    Resample-Type 'frameInput' '2147483648'
+    $null = Wait-State { param($s) !$s.controls.accept.enabled }
+    Resample-Type 'frameInput' '-2147483648'; Resample-Click 'backward'
+    $null = Wait-State { param($s) !$s.controls.accept.enabled }
+    Resample-Type 'frameInput' '-2'
+    $frames = Shift-Close
+    Shift-Assert $frames @(@(1000,4000),@(5060,8060),@(9000,12000),@(13060,16060),@(17000,20000)) $true $false $true
+    $null = Shift-Undo $baseTiming
+    $null = Shift-Open
+    Resample-Type 'frameInput' '0'; Resample-Click 'start'
+    $frameZero = Shift-Close
+    Shift-Assert $frameZero @(@(1000,4000),@(4980,8000),@(9000,12000),@(12980,16000),@(17000,20000)) $true $false $true
+    if ($frameZero.history_count -ne 5) { throw 'Frame-zero did not append the wx shift-list history entry.' }
+    $null = Shift-Undo $baseTiming
+    $result.assertions += 'Time-zero differs from frame-zero; signed frames and overflow rejection; native 25fps START/END boundary conversion uses independent 5060/8060 and 4980 expected values'
+    $null = Shift-Open
+    Resample-Key 'frameInput' '!KeyPress:F8'
+    $lost = Wait-State { param($s) !$s.fps_loaded -and $s.settings.by_time -and !$s.controls.byFrames.enabled }
+    if (!$lost.controls.timeInput.enabled -or $lost.controls.frameInput.enabled) { throw 'Loss of timecodes did not force time mode.' }
+    Resample-Key 'timeInput' '!KeyPress:F9'
+    $empty = Wait-State { param($s) $s.selected_rows.Count -eq 0 -and $s.settings.mode -eq 0 }
+    if ($empty.controls.selected.enabled -or $empty.controls.onward.enabled) { throw 'Empty selection did not disable selected/onward modes.' }
+    Resample-Key 'timeInput' '!KeyPress:F9'
+    $null = Wait-State { param($s) ($s.selected_rows -join ',') -eq '1,3' -and $s.controls.selected.enabled -and $s.controls.onward.enabled }
+    Resample-Click 'clear'
+    $null = Wait-State { param($s) $s.history_count -eq 0 }
+    if (Test-Path -LiteralPath $historyPath) { throw 'Clear did not remove the persisted history file.' }
+    $final = Shift-Close 'cancel'
+    if ($final.can_undo -or $final.modified -or (($final.timings | ForEach-Object { $_ -join ',' }) -join ';') -cne '1000,4000;5000,8000;9000,12000;13000,16000;17000,20000') { throw 'Final cancellation changed pristine timing/history.' }
+    $result.assertions += 'Live timecode loss and selection-empty/restore follow wx policy; Clear removes persistent history; clean owner exits normally'
+}

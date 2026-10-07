@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -82,6 +82,9 @@ $source = Get-Content -LiteralPath 'tools/gui-resize-probe.ps1' -Raw
 $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
 if ($definitions.Count -ne 1) { throw 'Existing private-desktop helper could not be located unambiguously.' }
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
+if ($Scenario -eq 'shift-times') {
+    Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/shift_times.ass' -Destination (Join-Path $outputPath 'shift-times-input.ass')
+}
 if ($Scenario -eq 'resample') {
     Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/resample.ass' -Destination (Join-Path $outputPath 'resample-input.ass')
 }
@@ -141,7 +144,7 @@ function Wait-State([scriptblock] $Predicate) {
             $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
             if (& $Predicate $state) { return $state }
         }
-        if ($Scenario -notin @('manager','resample')) { Start-Sleep -Milliseconds 25 }
+        if ($Scenario -notin @('manager','resample','shift-times')) { Start-Sleep -Milliseconds 25 }
     } while ($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Observed fixture state did not reach the required condition within five seconds.'
 }
@@ -191,7 +194,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -676,6 +679,7 @@ function Manager-Scenario {
 }
 
 . (Join-Path $repo 'tests/smoke/gacui_resample_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_shift_times_http_scenario.ps1')
 
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
@@ -684,6 +688,7 @@ try {
         if ($DecisionProbe) { Manager-DecisionProbe } else { Manager-Scenario }
     }
     elseif ($Scenario -eq 'resample') { Resample-Scenario }
+    elseif ($Scenario -eq 'shift-times') { Shift-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }

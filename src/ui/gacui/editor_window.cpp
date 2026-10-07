@@ -7,6 +7,7 @@
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
 #include "resample_dialog.h"
+#include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
 #include "native_bitmaps.h"
 
@@ -25,6 +26,7 @@
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
 #include "time_display_mode.h"
+#include "timing_text_input.h"
 #include "tooltip_label.h"
 #include "ui_services.h"
 
@@ -140,42 +142,6 @@ BodyTextState InspectBodyInput(GuiMultilineTextBox& body, vl::WString const& tex
 // What the original-text row demands while it is shown: the read-only editor's
 // floor, the button row and the cell padding between them.
 constexpr vl::vint OriginalRowHeight = 100 + 28 + 6;
-
-int ParseEditorTime(vl::WString const& value, bool exact) {
-	auto text = ToUtf8(value);
-	int milliseconds = 0;
-	auto const digits = exact ? 3 : 2;
-	// Bound the compatibility parser before calling it, then require the format the
-	// field actually shows. This rejects signs, overflow and normalized components.
-	if (text.size() < 8 + digits || text.size() > 10 + digits || text[text.size() - digits - 1] != '.' ||
-		!AssCompat::ParseTime(text, milliseconds) || AssCompat::FormatTime(milliseconds, exact) != text)
-		throw agi::InvalidInputException(exact ? "Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647"
-											   : "Use h:mm:ss.cs timing between 0:00:00.00 and 596:31:23.64");
-	return milliseconds;
-}
-
-std::optional<std::int64_t> ParseOverwriteTime(vl::WString const& text, bool exact) {
-	auto const fractional_digits = exact ? 3 : 2;
-	auto const hours = text.Length() - 7 - fractional_digits;
-	if (hours < 1 || hours > 3)
-		return std::nullopt;
-	std::int64_t milliseconds = 0;
-	std::int64_t component = 0;
-	for (vl::vint i = 0; i < text.Length(); ++i) {
-		if (i == hours || i == hours + 3 || i == hours + 6) {
-			if (text[i] != (i == hours + 6 ? L'.' : L':'))
-				return std::nullopt;
-			milliseconds = milliseconds * 60 + component;
-			component = 0;
-		}
-		else {
-			if (text[i] < L'0' || text[i] > L'9')
-				return std::nullopt;
-			component = component * 10 + text[i] - L'0';
-		}
-	}
-	return milliseconds * 1000 + component * (exact ? 1 : 10);
-}
 
 GuiTableComposition *MakeEditorTable(GuiGraphicsComposition *parent, int rows, int columns) {
 	auto *table = new GuiTableComposition;
@@ -425,6 +391,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("edit/undo", GetButton(EditorAction::Undo), [this] { Undo(); });
 	BindCommand("edit/redo", GetButton(EditorAction::Redo), [this] { Redo(); });
 	BindCommand("gacui/subtitle/cancel-load", GetButton(EditorAction::CancelLoad), [this] { CancelLoad(); });
+	if (auto *shift_button = mounts.toolbar_buttons[20])
+		BindCommand("time/shift", shift_button, [this] { ShowShiftTimes(); });
+	else
+		RegisterCommand("time/shift", nullptr, [this] { ShowShiftTimes(); });
 	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
 	BindCommand("gacui/tool/check-fonts", GetButton(EditorAction::CheckFonts), [this] { CheckFonts(); });
@@ -510,10 +480,16 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
 	document_connections.emplace_back(document.AddContentChangedListener([this] {
+		if (shift_times_dialog && shift_times_dialog->IsOpen())
+			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 		CancelVideoColorPick();
 		RefreshStyleMetadata();
 		RefreshHistoryState();
 		NotifyCommandChanged();
+	}));
+	document_connections.emplace_back(document.AddSelectedSetChangedListener([this] {
+		if (shift_times_dialog && shift_times_dialog->IsOpen())
+			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] { CancelVideoColorPick(); }));
 	if (config::opt)
@@ -1160,6 +1136,7 @@ EditorWindow::~EditorWindow() {
 	select_lines_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
+	shift_times_dialog.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
@@ -1223,6 +1200,8 @@ void EditorWindow::RefreshHistoryState() {
 void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (refresh_metadata)
 		RefreshStyleMetadata();
+	if (shift_times_dialog && shift_times_dialog->IsOpen())
+		shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	bool const invalid_timing = HasUncommittableInput();
@@ -1270,6 +1249,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("grid/move/down").enabled = flag(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
 	commands.at("edit/line/copy").enabled = flag(row_operations && !selected.empty());
 	commands.at("edit/line/cut").enabled = flag(row_operations && !selected.empty());
+	commands.at("time/shift").enabled = flag(row_operations);
+	if (auto *shift_button = commands.at("time/shift").button)
+		shift_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("edit/line/paste").enabled = flag(row_operations);
 	commands.at("edit/line/paste/over").enabled = flag(row_operations && !selected.empty());
 	commands.at("gacui/tool/check-fonts").enabled = flag(row_operations);
@@ -1410,98 +1392,22 @@ void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::i
 void EditorWindow::BindTimingInput(GuiSinglelineTextBox *control) {
 	Listen(control->GetFocusableComposition()->GetEventReceiver()->previewCharInput,
 		   [this, control](GuiGraphicsComposition *, GuiCharEventArgs& args) {
-			   if (args.handled || suppress_command_char || args.ctrl || args.alt || args.osSuper || args.code < L' ' ||
-				   time_display_mode == SubtitleTimeDisplayMode::Frame ||
-				   !config::GetBoolOptionOrDefault("Subtitle/Time Edit/Insert Mode", true))
-				   return;
-			   auto const text = control->GetText();
-			   bool const exact = time_display_mode != SubtitleTimeDisplayMode::Ass;
-			   auto const existing = ParseOverwriteTime(text, exact);
-			   if (!existing || *existing > std::numeric_limits<int>::max())
-				   return;
-			   args.handled = true;
-			   bool const digit = args.code >= L'0' && args.code <= L'9';
-			   bool const punctuation = args.code == L':' || args.code == L';' || args.code == L'.' || args.code == L',';
-			   if (!digit && !punctuation)
-				   return;
-			   auto position = std::min(control->GetCaretBegin().column, control->GetCaretEnd().column);
-			   if (position >= text.Length())
-				   return;
-			   if (text[position] == L':' || text[position] == L'.')
-				   ++position;
-			   if (punctuation) {
-				   control->SetCaret(vl::presentation::TextPos(0, position), vl::presentation::TextPos(0, position));
-				   return;
-			   }
-			   if (text[position] != args.code) {
-				   auto edited = std::wstring(text.Buffer(), static_cast<std::size_t>(text.Length()));
-				   edited[static_cast<std::size_t>(position)] = args.code;
-				   auto const milliseconds = ParseOverwriteTime(vl::WString(edited.c_str()), exact);
-				   if (!milliseconds || *milliseconds > std::numeric_limits<int>::max())
-					   return;
-				   control->SetText(ToGac(FormatTimeForDisplay(static_cast<int>(*milliseconds), time_display_mode)));
-			   }
-			   position = std::min(position + 1, control->GetText().Length());
-			   control->SetCaret(vl::presentation::TextPos(0, position), vl::presentation::TextPos(0, position));
+			   if (!suppress_command_char)
+				   HandleTimingCharacter(control, args, time_display_mode);
 		   });
 }
-
 std::optional<bool> EditorWindow::OnTimingClipboardKey(NativeWindowKeyInfo const& info) {
-	if (info.alt || info.osSuper)
-		return std::nullopt;
-	bool const copy = info.ctrl && (info.code == VKEY::KEY_C || info.code == VKEY::KEY_X);
-	bool const paste = (info.ctrl && info.code == VKEY::KEY_V) || (!info.ctrl && info.shift && info.code == VKEY::KEY_INSERT);
-	if (!copy && !paste)
-		return std::nullopt;
-	for (auto *control : {start_editor, end_editor, duration_editor}) {
-		if (!IsBodyEditorFocused(window, control))
-			continue;
-		if (paste && time_display_mode == SubtitleTimeDisplayMode::Frame)
-			return false;
-		auto *clipboard_service = GetCurrentController()->ClipboardService();
-		if (copy) {
-			if (auto writer = clipboard_service->WriteClipboard()) {
-				writer->SetText(control->GetText());
-				writer->Submit();
-			}
-		}
-		else if (auto reader = clipboard_service->ReadClipboard(); reader && reader->ContainsText()) {
-			auto const text = reader->GetText();
-			try {
-				ParseEditorTime(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
-			}
-			catch (agi::InvalidInputException const&) {
-				return true;
-			}
-			control->SetText(text);
-			control->SetCaret(TextPos(0, 0), TextPos(0, text.Length()));
-		}
-		return true;
-	}
+	for (auto *control : {start_editor, end_editor, duration_editor})
+		if (IsBodyEditorFocused(window, control))
+			return HandleTimingClipboard(control, info, time_display_mode);
 	return std::nullopt;
 }
-
 bool EditorWindow::OnTimingKey(NativeWindowKeyInfo const& info) {
-	if (info.ctrl || info.alt || info.osSuper ||
-		time_display_mode == SubtitleTimeDisplayMode::Frame ||
-		!config::GetBoolOptionOrDefault("Subtitle/Time Edit/Insert Mode", true) ||
-		(info.code != VKEY::KEY_BACK && info.code != VKEY::KEY_DELETE))
-		return false;
-	for (auto *control : {start_editor, end_editor, duration_editor}) {
-		if (!IsBodyEditorFocused(window, control))
-			continue;
-		auto const value = ParseOverwriteTime(control->GetText(), time_display_mode != SubtitleTimeDisplayMode::Ass);
-		if (!value || *value > std::numeric_limits<int>::max())
-			return false;
-		if (info.code == VKEY::KEY_BACK) {
-			auto const position = std::max<vl::vint>(0, control->GetCaretEnd().column - 1);
-			control->SetCaret(vl::presentation::TextPos(0, position), vl::presentation::TextPos(0, position));
-		}
-		return true;
-	}
+	for (auto *control : {start_editor, end_editor, duration_editor})
+		if (IsBodyEditorFocused(window, control))
+			return HandleTimingDelete(control, info, time_display_mode);
 	return false;
 }
-
 agi::vfr::Framerate const *EditorWindow::TimingFramerate() const {
 	auto const *fps = timecodes ? timecodes() : nullptr;
 	return fps && fps->IsLoaded() ? fps : nullptr;
@@ -1532,7 +1438,7 @@ std::int64_t EditorWindow::ParseTimingValue(vl::WString const& text, bool is_end
 			throw agi::InvalidInputException("Use a frame number from the loaded timecodes");
 		return fps->TimeAtFrame(*frame, is_end ? agi::vfr::END : agi::vfr::START);
 	}
-	return ParseEditorTime(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
+	return ParseTimingText(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
 }
 
 std::int64_t EditorWindow::ParseDurationValue(vl::WString const& text) const {
@@ -1542,7 +1448,7 @@ std::int64_t EditorWindow::ParseDurationValue(vl::WString const& text) const {
 			throw agi::InvalidInputException("Use a frame count of at least one");
 		return *frames;
 	}
-	return ParseEditorTime(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
+	return ParseTimingText(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
 }
 
 std::int64_t EditorWindow::EndForDisplayedDuration(std::int64_t start_ms, std::int64_t current_end_ms, std::int64_t displayed) const {
@@ -1661,6 +1567,8 @@ void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<Display
 }
 
 void EditorWindow::RefreshVideoState() {
+	if (shift_times_dialog && shift_times_dialog->IsOpen())
+		shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	bool enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
 				   frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
@@ -2104,6 +2012,19 @@ bool EditorWindow::PasteLines() {
 	return true;
 }
 
+void EditorWindow::ShowShiftTimes() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	shift_times_dialog = std::make_unique<ShiftTimesDialog>([this](ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps) {
+		if (loader.IsLoading() || !document.HasDocument() || HasUncommittableInput())
+			throw agi::InvalidInputException("Subtitle state is not ready for Shift Times");
+		auto const result = document.ShiftTimes(settings, fps);
+		shift_times_dialog->SaveHistory(agi::fs::PathToString(document.Path().filename()), result);
+		if (result.committed)
+			RefreshRows(true); }, [this] { RefreshState(); }, [this](std::exception_ptr error) { if (report_error) report_error(error); });
+	shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
+	shift_times_dialog->Show(window);
+}
 void EditorWindow::ShowResample() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
 		return;
@@ -2541,6 +2462,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
+		   (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
 }

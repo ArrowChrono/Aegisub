@@ -3302,3 +3302,19 @@ with Help separated from OK/Cancel/Apply; the form no longer expands these
 buttons to fill the window. The new actual capture and the representative HTTP
 layout checks passed. Earlier unclipped-form acceptance did not establish this
 arrangement parity and is superseded by the focused comparison.
+
+## Shift Times integrated checkpoint
+
+The time/shift menu and existing toolbar slot now open an ez-layout modal form.
+Time input reuses the editor's Gac-only timestamp editing policy rather than
+adding an unrestricted string field. XML owns time/frame enablement; the host
+retains wx context and persistence policy. Shared core/time arithmetic is not
+changed. Final native HTTP input, actual form review, Editor/Timing/Hotkey/Select
+Lines and real-media input workflow gates pass, as does the full 2825-case C++
+gate (2789 passed, 36 existing skips). An extra isolated native row-clipboard
+probe is environment-blocked by named Window Station creation error 5, before
+its target starts; it is not counted as passing.
+
+Translation Assistant and Timing Post-Processor now have independently reviewed
+source candidates in separate lanes. Their authored native scenarios and source
+checks are not central build/runtime/visual acceptance; they are not yet merged.
