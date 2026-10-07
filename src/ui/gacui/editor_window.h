@@ -55,6 +55,7 @@ class SelectLinesDialog;
 class TimingProcessorDialog;
 class StylingAssistantDialog;
 struct StylingAssistantMedia;
+class AttachmentManagerDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -207,6 +208,8 @@ class EditorWindow {
 	TranslationPlayback translation_playback;
 	void ShowTranslationAssistant();
 	bool ExecuteTranslationHostCommand(std::string const& name, bool repeat);
+	std::unique_ptr<AttachmentManagerDialog> attachment_manager_dialog;
+	void ShowAttachmentManager();
 	void ShowSubtitleProperties();
 	std::unique_ptr<ResampleDialog> resample_dialog;
 	void ShowResample();
@@ -466,6 +469,7 @@ class EditorWindow {
 	[[nodiscard]] TimingProcessorDialog *GetTimingProcessorDialog() const { return timing_processor_dialog.get(); }
 	void SetStylingAssistantMedia(std::function<StylingAssistantMedia()> factory);
 	[[nodiscard]] StylingAssistantDialog* GetStylingAssistantDialog() const { return styling_assistant_dialog.get(); }
+	[[nodiscard]] AttachmentManagerDialog *GetAttachmentManagerDialog() const { return attachment_manager_dialog.get(); }
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }

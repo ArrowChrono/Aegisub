@@ -4,6 +4,7 @@
 #include "font_picker_dialog.h"
 #include "style_editor_dialog.h"
 #include "style_manager_dialog.h"
+#include "attachment_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
 #include "resample_dialog.h"
@@ -377,6 +378,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	else
 		RegisterCommand("tool/time/postprocess", nullptr, [this] { ShowTimingProcessor(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
+	RegisterCommand("subtitle/attachment", nullptr, [this] { ShowAttachmentManager(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
 		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
 	else
@@ -1157,6 +1159,7 @@ EditorWindow::~EditorWindow() {
 	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
 	timing_processor_dialog.reset();
+	attachment_manager_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
 	font_collector_dialog.reset();
@@ -1290,6 +1293,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("edit/line/paste").enabled = flag(row_operations);
 	commands.at("edit/line/paste/over").enabled = flag(row_operations && !selected.empty());
 	commands.at("gacui/tool/check-fonts").enabled = flag(row_operations);
+	commands.at("subtitle/attachment").enabled = flag(loaded && !loading && !invalid_timing);
 	commands.at("edit/style/bold").enabled = flag(style_toggle);
 	commands.at("edit/style/italic").enabled = flag(style_toggle);
 	commands.at("edit/style/underline").enabled = flag(style_toggle);
@@ -2212,6 +2216,16 @@ void EditorWindow::ShowSelectLines() {
 	select_lines_dialog->Show(window);
 }
 
+void EditorWindow::ShowAttachmentManager() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	if (HasDraft())
+		ApplyDraft(false);
+	ExecuteCommand("video/stop");
+	attachment_manager_dialog = std::make_unique<AttachmentManagerDialog>(document, [this] { RefreshState(); FocusBody(); }, [this](bool redo) { if (redo) Redo(); else Undo(); });
+	attachment_manager_dialog->Show(window);
+}
+
 void EditorWindow::ShowSubtitleProperties() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
 		return;
@@ -2590,7 +2604,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,

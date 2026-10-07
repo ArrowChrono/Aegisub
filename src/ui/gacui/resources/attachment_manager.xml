@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource><Folder name="GacGenConfig"><Folder name="Cpp">
+<Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text><Text name="Name">AegisubAttachmentManager</Text><Text name="CppResource">AegisubAttachmentManagerResource.cpp</Text>
+</Folder></Folder><Folder name="Dialogs"><Instance name="AttachmentManagerResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AttachmentManagerWindow">
+<ref.Members><![CDATA[
+prop HasSelection : bool = false {}
+]]></ref.Members>
+<Window ref.Name="self" Text="Attachment List" Font="size:12" MaximizedBox="false" MinimizedBox="false">
+<att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:580 y:300"/>
+<att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+<ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0">
+<ListView ref.Name="attachments" View="Detail" MultiSelect="true"><att.BoundsComposition-set PreferredMinSize="x:540 y:200" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ListView>
+</ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0"><ez:Layout Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="attachFont" Text="Attach Font"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="attachGraphics" Text="Attach Graphics"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="extract" Text="Extract" Enabled-bind="self.HasSelection"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="remove" Text="Delete" Enabled-bind="self.HasSelection"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1.0"><Bounds/></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text="Help"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="Close"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+</ez:Row></ez:Layout></ez:Column></ez:Row>
+</ez:Layout></Window></Instance></Instance></Folder></Resource>

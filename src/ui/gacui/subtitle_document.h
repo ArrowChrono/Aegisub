@@ -242,6 +242,8 @@ class SubtitleDocument {
 	// font gains no redundant override.
 	std::vector<AssStyle> StyleManagerStyles() const;
 	bool ApplyStyleManagerStyles(std::vector<AssStyle> styles, std::string const& description);
+	bool AttachFiles(std::vector<agi::fs::path> const& paths, std::string const& description);
+	bool DeleteAttachments(std::vector<int> indices);
 	ShiftTimesResult ShiftTimes(ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps);
 	bool ProcessTiming(TimingProcessorSettings const& settings, TimingProcessorReference const& reference, presentation::Revision expected_revision);
 	bool ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision);

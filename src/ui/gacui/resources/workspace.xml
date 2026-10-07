@@ -92,6 +92,7 @@
                       <MenuItemButton ref.Name="subtitleUnbound2" Text="Translation Assistant..." Alt="T" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="subtitleUnbound3" Text="Resample Resolution..." Alt="R" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="subtitleUnbound4" Text="Spell Checker..." Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleAttachments" Text="Attachments..." Alt="T" AutoSelection="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="subtitleInsertBefore" Text="Insert (before)" Alt="I" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleInsertAfter" Text="Insert (after)" Alt="" AutoSelection="false"/>

@@ -169,6 +169,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() const {
 			{"tool/font_collector", fileUnbound6},
 			{"tool/style/manager", subtitleUnbound0},
 			{"tool/style/assistant", subtitleUnbound1},
+			{"subtitle/attachment", subtitleAttachments},
 			{"edit/undo", editUndo},
 			{"edit/redo", editRedo},
 			{"edit/line/cut", editCut},
