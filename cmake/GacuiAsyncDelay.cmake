@@ -196,6 +196,25 @@ function(aegisub_prepare_gacui_async_delay source output)
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
     set(before [=[
+			void GuiTooltip::SetTemporaryContentControl(GuiControl* control)
+			{
+]=])
+    set(after [=[
+			void GuiTooltip::SetTemporaryContentControl(GuiControl* control)
+			{
+				if (!control)
+				{
+					if (popupType == 3)
+					{
+						popupInfo._3.control = nullptr;
+						popupInfo._3.controlWindow = nullptr;
+					}
+					popupType = -1;
+				}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
 			GuiTooltip::~GuiTooltip()
 			{
 				GetCurrentController()->CallbackService()->UninstallListener(this);
