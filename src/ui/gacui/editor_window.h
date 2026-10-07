@@ -52,6 +52,7 @@ class ResampleDialog;
 class FontCollectorDialog;
 class ShiftTimesDialog;
 class SelectLinesDialog;
+class KaraokeCopierDialog;
 class TimingProcessorDialog;
 class StylingAssistantDialog;
 struct StylingAssistantMedia;
@@ -205,6 +206,8 @@ class EditorWindow {
 	void ShowStylingAssistant();
 	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
 	void ShowSelectLines();
+	std::unique_ptr<KaraokeCopierDialog> karaoke_copier_dialog;
+	void ShowKaraokeCopier();
 	std::unique_ptr<TimingProcessorDialog> timing_processor_dialog;
 	std::function<TimingProcessorReference()> timing_processor_reference;
 	void ShowTimingProcessor();
@@ -480,6 +483,7 @@ class EditorWindow {
 	[[nodiscard]] AttachmentManagerDialog *GetAttachmentManagerDialog() const { return attachment_manager_dialog.get(); }
 	[[nodiscard]] SearchReplaceDialog *GetSearchReplaceDialog() const { return search_replace_dialog.get(); }
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
+	[[nodiscard]] KaraokeCopierDialog *GetKaraokeCopierDialog() const { return karaoke_copier_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }
 	[[nodiscard]] FontCollectorDialog *GetFontCollectorDialog() const { return font_collector_dialog.get(); }

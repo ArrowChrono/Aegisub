@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubKaraokeCopier</Text>
+      <Text name="CppResource">AegisubKaraokeCopierResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="KaraokeCopierResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::KaraokeCopierWindow">
+        <ref.Members><![CDATA[
+prop HasPair : bool = false {}
+prop HasSelection : bool = false {}
+prop HasLinks : bool = false {}
+prop HasPrevious : bool = false {}
+]]></ref.Members>
+        <Window ref.Name="self" Text="Kanji timing" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+          <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:700 y:0" />
+          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+          <ez:Layout Padding="8" Border="false">
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <GroupBox Text="Text">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                  <ez:Layout Padding="5" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Label Text="Source:">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        </Label>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <SinglelineTextBox ref.Name="sourceText" EditMode="Selectable" AcceptTabInput="false">
+                          <att.BoundsComposition-set PreferredMinSize="x:500 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        </SinglelineTextBox>
+                      </ez:Column>
+                    </ez:Row>
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Label Text="Target:">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        </Label>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <SinglelineTextBox ref.Name="targetText" EditMode="Selectable" AcceptTabInput="false">
+                          <att.BoundsComposition-set PreferredMinSize="x:500 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        </SinglelineTextBox>
+                      </ez:Column>
+                    </ez:Row>
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellSpan="2">
+                        <MultilineTextBox ref.Name="linkedText" EditMode="Selectable" AcceptTabInput="false">
+                          <att.BoundsComposition-set PreferredMinSize="x:500 y:48" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        </MultilineTextBox>
+                      </ez:Column>
+                    </ez:Row>
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellSpan="2">
+                        <CheckBox ref.Name="interpolate" Text="Attempt to interpolate kanji">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        </CheckBox>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </GroupBox>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout Padding="6" Border="false">
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                      <ez:Layout Padding="0" Border="false">
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <GroupBox Text="Styles">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                              <ez:Layout Padding="5" Border="false">
+                                <ez:Row CellOption="composeType:MinSize">
+                                  <ez:Column CellOption="composeType:MinSize">
+                                    <Label Text="Source:">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    </Label>
+                                  </ez:Column>
+                                  <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                    <ComboBox ref.Name="sourceStyle">
+                                      <att.BoundsComposition-set PreferredMinSize="x:200 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                      <att.ListControl>
+                                        <TextList ref.Name="sourceStyleItems" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" />
+                                      </att.ListControl>
+                                    </ComboBox>
+                                  </ez:Column>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:MinSize">
+                                  <ez:Column CellOption="composeType:MinSize">
+                                    <Label Text="Target:">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    </Label>
+                                  </ez:Column>
+                                  <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                    <ComboBox ref.Name="targetStyle">
+                                      <att.BoundsComposition-set PreferredMinSize="x:200 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                      <att.ListControl>
+                                        <TextList ref.Name="targetStyleItems" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" />
+                                      </att.ListControl>
+                                    </ComboBox>
+                                  </ez:Column>
+                                </ez:Row>
+                              </ez:Layout>
+                            </GroupBox>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <GroupBox Text="Shortcut Keys">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                              <ez:Layout Padding="6" Border="false">
+                                <ez:Row CellOption="composeType:MinSize">
+                                  <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                    <Label>
+                                      <att.Text><![CDATA[When Source or Target has focus:
+Right / Left: increase / decrease target selection
+Up / Down: increase / decrease source selection
+Enter: Link source; accept or confirm unlinked tail
+Backspace: Unlink last
+Escape: Close and apply accepted lines]]></att.Text>
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    </Label>
+                                  </ez:Column>
+                                </ez:Row>
+                              </ez:Layout>
+                            </GroupBox>
+                          </ez:Column>
+                        </ez:Row>
+                      </ez:Layout>
+                    </ez:Column>
+                    <ez:Column CellOption="composeType:MinSize">
+                      <GroupBox Text="Commands">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                        <ez:Layout Padding="5" Border="false">
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="start" Text="Start!" Enabled="true">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="link" Text="Link" Enabled-bind="self.HasPair and self.HasSelection">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="unlink" Text="Unlink" Enabled-bind="self.HasLinks">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="skipSource" Text="Skip Source Line" Enabled-bind="self.HasPair">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="skipTarget" Text="Skip Target Line" Enabled-bind="self.HasPair">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="previous" Text="Go Back a Line" Enabled-bind="self.HasPrevious">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                              <Button ref.Name="accept" Text="Accept Line" Enabled-bind="self.HasPair">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                              </Button>
+                            </ez:Column>
+                          </ez:Row>
+                        </ez:Layout>
+                      </GroupBox>
+                    </ez:Column>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout Padding="5" Border="false">
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:MinSize">
+                      <Button ref.Name="help" Text="Help">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                      </Button>
+                    </ez:Column>
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                    <ez:Column CellOption="composeType:MinSize">
+                      <Button ref.Name="close" Text="Close" Enabled="true">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
+                      </Button>
+                    </ez:Column>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+          </ez:Layout>
+        </Window>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

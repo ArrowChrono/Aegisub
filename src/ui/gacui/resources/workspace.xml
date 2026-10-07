@@ -137,6 +137,7 @@
                       <MenuItemButton ref.Name="timingUnbound0" Text="Shift Times..." Alt="H" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="timingUnbound1" Text="Shift to Current Frame" Alt="C" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="timingUnbound2" Text="Snap to Scene" Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="timingKaraokeCopier" Text="Kanji Timer..." Alt="K" AutoSelection="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
                   <MenuBarButton ref.Name="videoMenu" Text="Video" Alt="V">

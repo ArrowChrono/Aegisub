@@ -1,0 +1,27 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Other,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+Style: Source,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+Style: Target,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+Style: Missing,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.00,Other,Unrelated,1,2,3,keep,untouched α
+Dialogue: 1,0:00:01.00,0:00:01.40,Source,Romaji,4,5,6,kana,{\kf10}ka{\ko20}na
+Dialogue: 2,0:00:02.00,0:00:03.00,Target,Kana,7,8,9,target,{\i1}かな{\i0}{\p1}m 0 0 l 10 10{\p0}
+Dialogue: 3,0:00:03.00,0:00:03.20,Source,Latin,10,11,12,combining,{\k10}e{\k10}x
+Dialogue: 4,0:00:04.00,0:00:05.00,Target,Emoji,13,14,15,target,{\b1}é🙂Z{\b0}
+Comment: 5,0:00:05.00,0:00:05.30,Source,Comment,16,17,18,explicit,{\kt5\k10}A{\k50}B
+Dialogue: 6,0:00:06.00,0:00:07.00,Target,Latin,19,20,21,target,LatinXY
+Dialogue: 7,0:00:07.00,0:00:07.20,Source,Drawing,22,23,24,empty,{\k20}{\p1}m 0 0 l 1 1{\p0}
+Dialogue: 8,0:00:08.00,0:00:09.00,Target,Drawing,25,26,27,empty,{\p1}m 0 0 l 2 2{\p0}
+Dialogue: 9,0:00:09.00,0:00:09.30,Source,Plain,28,29,30,last,C
+Dialogue: 10,0:00:10.00,0:00:11.00,Target,Last,31,32,33,last,CD
+Dialogue: 11,0:00:11.00,0:00:11.40,Source,Long,34,35,36,long,Q
+Dialogue: 12,0:00:12.00,0:00:13.00,Target,Long,37,38,39,long,QLONGTAIL

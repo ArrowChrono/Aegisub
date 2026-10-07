@@ -12,6 +12,8 @@ add_library(aegisub_gacui_host STATIC
     translation_assistant_dialog.cpp
     subtitle_document_translation.cpp
     select_lines_dialog.cpp
+    karaoke_copier_dialog.cpp
+    subtitle_document_karaoke_copier.cpp
     timing_processor_dialog.cpp
     subtitle_document_timing_processor.cpp
     styling_assistant_dialog.cpp
@@ -330,3 +332,11 @@ target_compile_options(aegisub_gacui_search_results_layout PRIVATE /W3 /bigobj /
 set_target_properties(aegisub_gacui_search_results_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_search_results_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_search_results_layout>)
+
+add_library(aegisub_gacui_karaoke_copier_layout OBJECT)
+target_link_libraries(aegisub_gacui_karaoke_copier_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_karaoke_copier_layout resources/karaoke_copier.xml AegisubKaraokeCopier)
+target_compile_options(aegisub_gacui_karaoke_copier_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_karaoke_copier_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_karaoke_copier_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_karaoke_copier_layout>)

@@ -3340,3 +3340,24 @@ The overflow fix was first validated on exp, then imported independently. The
 Gac adapter publishes stable dialogue-base timings atomically and keeps a failed
 processor open for correction. Valid owner timing drafts commit before opening;
 Cancel/no-op adds no processor transaction and does not reload the editor.
+
+## Karaoke timing copier integrated checkpoint
+
+The existing tool/time/kanji entry and toolbar slot now open the XML ez-layout
+Copier. It reuses the shared karaoke parser and matcher, with allocator-neutral
+snapshots and a revision-checked atomic text publication. XML owns matching
+action enablement. Invalid Start retains accepted work; valid missing/empty
+pairs reset to an empty display without an extra notification, matching the
+exp-first Start repairs imported as independent commits.
+
+The final nine-group native HTTP scenario passes with actual matching/warning/
+empty-pair capture review; freshly rebuilt Editor/Timing/Document Ops gates
+pass 3/3. The complete local C++ gate is 2,825 cases, 2,789 passed and 36
+existing skips. See docs/gacui-karaoke-copier-boundary-review.md for reproducible
+artifacts, exact behavior coverage and remaining limits.
+
+Preferences, About, Log Viewer and Export have independent source candidates;
+they are not yet central build/native/visual accepted. Preferences will expose
+only the nine approved effective options, with Restore Defaults scoped to those
+options. Font audit/name-normalization migration is being prepared in parallel
+using one wx-equivalent dialog and the existing shared analysis rules.

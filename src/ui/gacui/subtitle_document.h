@@ -253,6 +253,7 @@ class SubtitleDocument {
 	ShiftTimesResult ShiftTimes(ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps);
 	bool ProcessTiming(TimingProcessorSettings const& settings, TimingProcessorReference const& reference, presentation::Revision expected_revision);
 	bool ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision);
+	bool ApplyKaraokeCopier(std::vector<std::pair<int, std::string>> const& edits, presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCleanPreview() const;
 	bool CleanStyleManagerStyles(presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCatalog() const;

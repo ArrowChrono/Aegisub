@@ -11,6 +11,7 @@
 #include "font_collector_dialog.h"
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
+#include "karaoke_copier_dialog.h"
 #include "timing_processor_dialog.h"
 #include "styling_assistant_dialog.h"
 #include "spell_checker_dialog.h"
@@ -371,6 +372,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
 	RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
+	if (auto *copier_button = mounts.toolbar_buttons[25])
+		BindCommand("tool/time/kanji", copier_button, [this] { ShowKaraokeCopier(); });
+	else
+		RegisterCommand("tool/time/kanji", nullptr, [this] { ShowKaraokeCopier(); });
 	if (auto *button = mounts.toolbar_buttons[26])
 		BindCommand("subtitle/spellcheck", button, [this] { ShowSpellChecker(); });
 	else
@@ -1173,6 +1178,7 @@ EditorWindow::~EditorWindow() {
 	spell_checker_dialog.reset();
 	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
+	karaoke_copier_dialog.reset();
 	timing_processor_dialog.reset();
 	attachment_manager_dialog.reset();
 	search_replace_dialog.reset();
@@ -1279,6 +1285,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (auto *button = commands.at("tool/translation_assistant").button)
 		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
+	commands.at("tool/time/kanji").enabled = flag(row_operations);
+	if (auto *copier_button = commands.at("tool/time/kanji").button)
+		copier_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("subtitle/spellcheck").enabled = flag(loaded && !loading && document.ActiveLine());
 	if (auto *button = commands.at("subtitle/spellcheck").button)
 		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
@@ -2288,6 +2297,20 @@ void EditorWindow::ShowSelectLines() {
 	select_lines_dialog->Show(window);
 }
 
+void EditorWindow::ShowKaraokeCopier() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	if (HasDraft())
+		ApplyDraft();
+	auto const expected_revision = document.Revision();
+	karaoke_copier_dialog = std::make_unique<KaraokeCopierDialog>(*document.ReadOnlyFile(), [this, expected_revision](std::vector<std::pair<int, std::string>> const& edits) {
+			if (loader.IsLoading())
+				throw agi::InvalidInputException("Subtitle state changed while copying karaoke timing; no subtitles were changed");
+			if (document.ApplyKaraokeCopier(edits, expected_revision))
+				RefreshRows(true); }, [this] { RefreshState(); });
+	karaoke_copier_dialog->Show(window);
+}
+
 void EditorWindow::ShowAttachmentManager() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
 		return;
@@ -2674,6 +2697,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
+		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
