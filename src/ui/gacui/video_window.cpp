@@ -763,6 +763,8 @@ void VideoWindow::CancelOpen() {
 	session->CancelOpen();
 }
 
+std::optional<VideoSessionDetails> VideoWindow::Details() const { return session->Details(); }
+
 void VideoWindow::ShowDetails(GuiWindow& owner) {
 	if (details_dialog && details_dialog->IsOpen())
 		return;

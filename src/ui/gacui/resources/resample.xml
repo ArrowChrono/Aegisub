@@ -1,0 +1,426 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubResample</Text>
+      <Text name="CppResource">AegisubResampleResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="ResampleResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ResampleWindow">
+        <Window Text="Resample Resolution" Font="size:12" ClientSize="x:440 y:500" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+          <att.BoundsComposition-set PreferredMinSize="x:440 y:0" MinSizeLimitation="LimitToElementAndChildren" />
+          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+          <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
+            <ez:Layout Padding="5" Border="false">
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <GroupBox Text="Source Resolution" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                    <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                    <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
+                      <ez:Layout Padding="5" Border="false">
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ez:Layout Padding="0" Border="false">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <ez:Row CellSpan="2">
+                                        <SinglelineTextBox ref.Name="sourceX" AcceptTabInput="false" Font="size:12">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
+                                        </SinglelineTextBox>
+                                      </ez:Row>
+                                    </ez:Column>
+                                    <ez:Column CellOption="composeType:Absolute absolute:22">
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="up0" Text="▲">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="down0" Text="▼">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                    </ez:Column>
+                                  </ez:Layout>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                                    <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0" /></ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <Label Text="x" Font="size:12"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" /></Label>
+                                    </ez:Column></ez:Row>
+                                    <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0" /></ez:Row>
+                                  </ez:Layout>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ez:Layout Padding="0" Border="false">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <ez:Row CellSpan="2">
+                                        <SinglelineTextBox ref.Name="sourceY" AcceptTabInput="false" Font="size:12">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
+                                        </SinglelineTextBox>
+                                      </ez:Row>
+                                    </ez:Column>
+                                    <ez:Column CellOption="composeType:Absolute absolute:22">
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="up1" Text="▲">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="down1" Text="▼">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                    </ez:Column>
+                                  </ez:Layout>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <Button ref.Name="fromScript" Text="From script" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" />
+                                  </Button>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Absolute absolute:118">
+                                  <Label Text="YCbCr Matrix:" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </Label>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ComboBox ref.Name="sourceMatrix" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                    <att.ListControl>
+                                      <TextList ref.Name="sourceMatrixItems" />
+                                    </att.ListControl>
+                                  </ComboBox>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Column>
+                        </ez:Row>
+                      </ez:Layout>
+                    </Bounds>
+                  </GroupBox>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <GroupBox Text="Destination Resolution" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                    <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                    <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
+                      <ez:Layout Padding="5" Border="false">
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ez:Layout Padding="0" Border="false">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <ez:Row CellSpan="2">
+                                        <SinglelineTextBox ref.Name="destX" AcceptTabInput="false" Font="size:12">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
+                                        </SinglelineTextBox>
+                                      </ez:Row>
+                                    </ez:Column>
+                                    <ez:Column CellOption="composeType:Absolute absolute:22">
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="up2" Text="▲">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="down2" Text="▼">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                    </ez:Column>
+                                  </ez:Layout>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                                    <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0" /></ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <Label Text="x" Font="size:12"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" /></Label>
+                                    </ez:Column></ez:Row>
+                                    <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0" /></ez:Row>
+                                  </ez:Layout>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ez:Layout Padding="0" Border="false">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <ez:Row CellSpan="2">
+                                        <SinglelineTextBox ref.Name="destY" AcceptTabInput="false" Font="size:12">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
+                                        </SinglelineTextBox>
+                                      </ez:Row>
+                                    </ez:Column>
+                                    <ez:Column CellOption="composeType:Absolute absolute:22">
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="up3" Text="▲">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                        <Button ref.Name="down3" Text="▼">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.Font>size:6</att.Font>
+                                        </Button>
+                                      </ez:Row>
+                                    </ez:Column>
+                                  </ez:Layout>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <Button ref.Name="fromVideo" Text="From video" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" />
+                                  </Button>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Absolute absolute:118">
+                                  <Label Text="YCbCr Matrix:" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </Label>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ComboBox ref.Name="destMatrix" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                    <att.ListControl>
+                                      <TextList ref.Name="destMatrixItems" />
+                                    </att.ListControl>
+                                  </ComboBox>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Column>
+                        </ez:Row>
+                      </ez:Layout>
+                    </Bounds>
+                  </GroupBox>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <GroupBox Text="Aspect Ratio Handling" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                    <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                    <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
+                      <ez:Layout Padding="5" Border="false">
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <RadioButton ref.Name="stretch" Text="Stretch" Font="size:12">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                            </RadioButton>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <RadioButton ref.Name="addBorder" Text="Add borders" Font="size:12">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                            </RadioButton>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <RadioButton ref.Name="removeBorder" Text="Remove borders" Font="size:12">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                            </RadioButton>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <RadioButton ref.Name="manual" Text="Manual" Font="size:12">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                            </RadioButton>
+                          </ez:Column>
+                        </ez:Row>
+                      </ez:Layout>
+                    </Bounds>
+                  </GroupBox>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <GroupBox Text="Margin offset" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                    <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                    <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
+                      <ez:Layout Padding="5" Border="false">
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="marginTop" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:22">
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="up6" Text="▲">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="down6" Text="▼">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="marginLeft" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:22">
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="up4" Text="▲">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="down4" Text="▼">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <CheckBox ref.Name="symmetrical" Text="Symmetrical" Font="size:12">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                            </CheckBox>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="marginRight" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:22">
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="up5" Text="▲">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="down5" Text="▼">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout Padding="0" Border="false">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <ez:Row CellSpan="2">
+                                  <SinglelineTextBox ref.Name="marginBottom" AcceptTabInput="false" Font="size:12">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
+                                  </SinglelineTextBox>
+                                </ez:Row>
+                              </ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:22">
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="up7" Text="▲">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                                  <Button ref.Name="down7" Text="▼">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                    <att.Font>size:6</att.Font>
+                                  </Button>
+                                </ez:Row>
+                              </ez:Column>
+                            </ez:Layout>
+                          </ez:Column>
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                        </ez:Row>
+                      </ez:Layout>
+                    </Bounds>
+                  </GroupBox>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="help" Text="Help" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="accept" Text="OK" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="cancel" Text="Cancel" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </ez:Column>
+              </ez:Row>
+            </ez:Layout>
+          </Bounds>
+        </Window>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

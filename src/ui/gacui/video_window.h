@@ -193,6 +193,7 @@ class VideoWindow {
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
 	void ShowDetails(vl::presentation::controls::GuiWindow& owner);
+	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
 	[[nodiscard]] VideoDetailsDialog *GetDetailsDialog() const { return details_dialog.get(); }
 	void Close();
 	void CancelOpen();

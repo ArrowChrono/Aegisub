@@ -3236,3 +3236,44 @@ Precise limits, including parent-child teardown extremes, generic fixture-owner
 history and ASCII-only parser observation, are recorded in gacui-text-import.md.
 Resample Resolution is a separately frozen source candidate, not yet integrated
 or runtime-accepted by this checkpoint.
+
+## Central Resample Resolution integration
+
+The existing Subtitle command and toolbar slot now open the wx-aligned XML/ez
+Resample form. Script/video references, dimension-only reset enabling, AR rules,
+manual/symmetric margins and guarded completion use the existing shared policy.
+The narrow document adapter transforms a detached copy and publishes one full
+history transaction without replacing live dialogue nodes or folding references.
+The shared resampler and withdrawn Exact/time/grid arithmetic are unchanged.
+
+The actual HTTP scene uses hosted Video menu controls and stock SDK file/message
+decisions, no canned paths. Its isolated profile seeds the normal last-video
+folder, the real selected folder is checked, and actual FileName/Open input
+selects the generated video. No-video/loaded-video, validation, playback Stop,
+AR/symmetry, stale document/provider, no-op Redo/dirty and complete transformation
+Apply/Undo/Redo scenes pass with normal exit. Final default/manual/reopen pixels
+were reviewed, including compact margins and XML-centered dimension separators.
+
+Normal RelWithDebInfo App/affected producers rebuilt. The registered Resample
+HTTP scene and seven directly related native suites pass. Six changed CPPs ran
+separate-database tidy with no new own modernize/performance findings. The fresh
+180-second full C++ gate reports 2825 cases, 2789 passes, 36 existing skips and
+zero failures/errors. Actual warning Yes/No, nonempty attachments and temporary
+fold-view projection remain explicitly outside this scene's coverage.
+
+Playback also exposed a prior detached-pane subscription lifetime defect;
+its introducing XML ownership change and matching crash are recorded separately.
+Teardown now returns the stopped pane to its owning main layout before deleting
+its secondary host, preserving the SDK recursive finalization protocol. This
+repair is an independent commit, not a resampler or fixture workaround.
+
+Select Lines is the next independent source-only candidate. Its modeless dialog,
+shared matcher, selection actions, draft-preserving grid refresh and dedicated
+HTTP scenario have independent static review; it is not yet runtime accepted.
+
+Final cross-component SDK-port acceptance: 15/15 registered HTTP/native cases
+pass. The independently diagnosed shared-tooltip positioning borrow is retired
+synchronously before content removal. The TXT file-input driver now waits within
+its original deadline for the actual SDK loading and enabled states before its
+single Open click; it does not retry or substitute a file answer. Both repairs
+are separate from Resample and retain their own failure evidence.

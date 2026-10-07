@@ -12,6 +12,8 @@ add_library(aegisub_gacui_host STATIC
     style_editor_dialog.cpp
     style_manager_dialog.cpp
     subtitle_document_style_manager.cpp
+    subtitle_document_resample.cpp
+    resample_dialog.cpp
     ../../charset_detect.cpp
     single_choice_dialog.cpp
     text_import_options_dialog.cpp
@@ -214,3 +216,11 @@ set_target_properties(aegisub_gacui_text_import_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_text_import_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_text_import_layout>)
+
+add_library(aegisub_gacui_resample_layout OBJECT)
+target_link_libraries(aegisub_gacui_resample_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_resample_layout resources/resample.xml AegisubResample)
+target_compile_options(aegisub_gacui_resample_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_resample_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_resample_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_resample_layout>)

@@ -6,6 +6,7 @@
 #include "style_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
+#include "resample_dialog.h"
 #include "native_bitmaps.h"
 
 #include "libresrc/bitmap.h"
@@ -392,6 +393,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
+	if (auto *resample_button = mounts.toolbar_buttons[23])
+		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
+	else
+		RegisterCommand("tool/resampleres", nullptr, [this] { ShowResample(); });
 	if (auto *manager_button = mounts.toolbar_buttons[14])
 		BindCommand("tool/style/manager", manager_button, [this] { OpenStyleManager(BuildGacFontFamilySelectionModel()); });
 	else
@@ -1151,6 +1156,7 @@ EditorWindow::~EditorWindow() {
 	document.CancelFontPreview();
 	keyboard.reset();
 	subtitle_properties_dialog.reset();
+	resample_dialog.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
@@ -1241,6 +1247,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
+	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
+	if (auto *resample_button = commands.at("tool/resampleres").button)
+		resample_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	commands.at("tool/style/manager").enabled = flag(loaded && !loading);
 	if (auto *manager_button = commands.at("tool/style/manager").button)
 		manager_button->SetEnabled(loaded && !loading && !CommandsBlocked());
@@ -2091,6 +2100,48 @@ bool EditorWindow::PasteLines() {
 	return true;
 }
 
+void EditorWindow::ShowResample() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	ExecuteCommand("video/stop");
+	auto const expected_revision = document.Revision();
+	auto const expected_video = video_resolution ? video_resolution() : std::nullopt;
+	if (HasLayoutResSensitiveTags(*document.ReadOnlyFile())) {
+		auto answer = interactions->Request({.title = "LayoutRes-dependent tags detected",
+											 .message = "This script contains \\frx, \\fry, or \\be tags whose rendering depends on the LayoutRes headers. Changing the resolution may alter their appearance in ways that cannot be automatically corrected.\n\nContinue anyway?",
+											 .buttons = agi::InteractionButtons::YesNo,
+											 .icon = agi::InteractionIcon::Warning});
+		if (answer != agi::InteractionResult::Yes)
+			return;
+	}
+	if (document.Revision() != expected_revision || loader.IsLoading() || (video_resolution ? video_resolution() : std::nullopt) != expected_video)
+		throw agi::InvalidInputException("Subtitle or video state changed while choosing resample settings; no subtitles were changed");
+	auto reference = BuildResampleDialogReference(*document.ReadOnlyFile(), nullptr);
+	if (expected_video) {
+		reference.has_video = true;
+		reference.video_w = expected_video->width;
+		reference.video_h = expected_video->height;
+		reference.video_matrix = MatrixFromString(expected_video->source_matrix);
+	}
+	resample_dialog = std::make_unique<ResampleDialog>(reference, [this, weak = activation.GetLifetime(), expected_revision, expected_video](std::optional<ResampleSettings> result) {
+		if (weak.expired())
+			return;
+		if (!result) {
+			RefreshState();
+			return;
+		}
+		RunAction([&] {
+			if (document.Revision() != expected_revision || loader.IsLoading() || HasUncommittableInput() || (video_resolution ? video_resolution() : std::nullopt) != expected_video)
+				throw agi::InvalidInputException("Subtitle or video state changed while choosing resample settings; no subtitles were changed");
+			if (document.ResampleResolution(*result, expected_revision))
+				RefreshRows(true);
+			else
+				RefreshState();
+		});
+	});
+	resample_dialog->Show(window);
+}
+
 void EditorWindow::ShowSubtitleProperties() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
 		return;
@@ -2468,7 +2519,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,

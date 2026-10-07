@@ -26,6 +26,7 @@
 class AssDialogue;
 class AssFile;
 class AssStyle;
+struct ResampleSettings;
 namespace agi::vfr {
 class Framerate;
 }
@@ -226,6 +227,7 @@ class SubtitleDocument {
 	// font gains no redundant override.
 	std::vector<AssStyle> StyleManagerStyles() const;
 	bool ApplyStyleManagerStyles(std::vector<AssStyle> styles, std::string const& description);
+	bool ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCleanPreview() const;
 	bool CleanStyleManagerStyles(presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCatalog() const;
