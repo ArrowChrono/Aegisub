@@ -177,6 +177,13 @@ class Fixture final : public INativeControllerListener {
 		auto const actual = native->GetClientSize();
 		auto const requested = native->Convert(minimum);
 		bool geometry_ready = minimum.x > 0 && minimum.y > 0 && actual.x.value >= requested.x.value && actual.y.value >= requested.y.value;
+		bool const chooser_loading = dialogs.view_model && dialogs.view_model->GetIsLoadingFiles();
+		bool file_accept_enabled = false;
+		std::string file_name_text, chooser_folder;
+		if (auto folder = dialogs.view_model ? dialogs.view_model->GetSelectedFolder() : Ptr<IFileDialogFolder>{}) {
+			auto relative = std::filesystem::path(folder->GetFullPath().Buffer()).lexically_relative(std::filesystem::current_path());
+			chooser_folder = Narrow(WString(relative.c_str()));
+		}
 		std::ostringstream out;
 		out << "{\"open\":" << (txt_open ? "true" : "false") << ",\"chooser\":" << (dialogs.chooser ? "true" : "false")
 			<< R"(,"file_request_active":)" << (dialogs.request_active ? "true" : "false")
@@ -209,7 +216,7 @@ class Fixture final : public INativeControllerListener {
 			if (!first)
 				out << ',';
 			first = false;
-			out << Json(name) << ":{\"window_title\":" << Json(Narrow(window.GetText())) << ",\"center\":[" << (b.x1 + b.x2) / 2 << ',' << (b.y1 + b.y2) / 2 << "],\"bounds\":{\"x1\":" << b.x1 << ",\"y1\":" << b.y1 << ",\"x2\":" << b.x2 << ",\"y2\":" << b.y2 << "}}";
+			out << Json(name) << ":{\"window_title\":" << Json(Narrow(window.GetText())) << ",\"center\":[" << (b.x1 + b.x2) / 2 << ',' << (b.y1 + b.y2) / 2 << R"(],"bounds":{"x1":)" << b.x1 << ",\"y1\":" << b.y1 << ",\"x2\":" << b.x2 << ",\"y2\":" << b.y2 << "}}";
 		};
 		if (dialogs.chooser) {
 			std::vector<GuiGraphicsComposition *> pending{window.GetBoundsComposition()};
@@ -231,6 +238,8 @@ class Fixture final : public INativeControllerListener {
 					pending.push_back(child);
 			}
 			Require(accept && cancel && fields.size() == 1, "SDK file chooser targets are not unique");
+			file_accept_enabled = accept->GetVisuallyEnabled();
+			file_name_text = Narrow(fields.front()->GetText());
 			target("file_accept", window, accept->GetBoundsComposition());
 			target("file_cancel", window, cancel->GetBoundsComposition());
 			target("file_name", window, fields.front()->GetBoundsComposition());
@@ -257,7 +266,11 @@ class Fixture final : public INativeControllerListener {
 			for (auto const& [name, control] : controls)
 				target(name.c_str(), owner, control->GetBoundsComposition());
 		}
-		out << "},\"geometry_ready\":" << (geometry_ready ? "true" : "false") << "}";
+		out << R"(},"geometry_ready":)" << (geometry_ready ? "true" : "false")
+			<< R"(,"chooser_loading":)" << (chooser_loading ? "true" : "false")
+			<< R"(,"file_accept_enabled":)" << (file_accept_enabled ? "true" : "false")
+			<< R"(,"file_name_text":)" << Json(file_name_text)
+			<< R"(,"chooser_folder":)" << Json(chooser_folder) << "}";
 		if (out.str() != observation) {
 			observation = out.str();
 			PublishObservation(sequence++, observation);
@@ -296,7 +309,7 @@ class Fixture final : public INativeControllerListener {
 
 	public:
 	explicit Fixture(Dialogs& dialogs) : dialogs(dialogs) {}
-	~Fixture() { dialogs.trace = {}; }
+	~Fixture() override { dialogs.trace = {}; }
 	void Run() {
 		dialogs.trace = [this](char const *event) { Trace(event); };
 		AppRuntimeInitOptions opts;

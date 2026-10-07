@@ -233,6 +233,7 @@ function Import-Dialog {
     Click 'import'
     $null = Wait-State { param($s) $s.chooser }
     Text 'file_name' 'source.txt'
+    $null = Wait-State { param($s) $s.chooser -and $s.geometry_ready -and !$s.chooser_loading -and $s.file_accept_enabled -and $s.file_name_text -ceq 'source.txt' }
     Click 'file_accept'
     return Wait-State { param($s) $s.open -and $s.blocking -and !$s.owner_enabled -and !$s.manager_enabled -and !$s.importing }
 }
