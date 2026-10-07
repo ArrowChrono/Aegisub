@@ -56,6 +56,7 @@ class TimingProcessorDialog;
 class StylingAssistantDialog;
 struct StylingAssistantMedia;
 class AttachmentManagerDialog;
+class SpellCheckerDialog;
 class SearchReplaceDialog;
 class KeyboardShortcuts;
 
@@ -197,6 +198,8 @@ class EditorWindow {
 	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::function<std::optional<VideoResolution>()> video_resolution;
+	std::unique_ptr<SpellCheckerDialog> spell_checker_dialog;
+	void ShowSpellChecker();
 	std::unique_ptr<StylingAssistantDialog> styling_assistant_dialog;
 	std::function<StylingAssistantMedia()> styling_media;
 	void ShowStylingAssistant();
@@ -469,6 +472,7 @@ class EditorWindow {
 	}
 	[[nodiscard]] TranslationAssistantDialog *GetTranslationAssistant() const { return translation_assistant.get(); }
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
+	[[nodiscard]] SpellCheckerDialog *GetSpellCheckerDialog() const { return spell_checker_dialog.get(); }
 	void SetTimingProcessorReferenceCallback(std::function<TimingProcessorReference()> callback) { timing_processor_reference = std::move(callback); }
 	[[nodiscard]] TimingProcessorDialog *GetTimingProcessorDialog() const { return timing_processor_dialog.get(); }
 	void SetStylingAssistantMedia(std::function<StylingAssistantMedia()> factory);

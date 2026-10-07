@@ -1,0 +1,14 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 2,0:00:01.00,0:00:04.00,Default,Actor,10,20,30,fx,{\i1}😀 café wrng {\p1}m 0 0 l 30 10{\p0} good BADWORD
+Comment: 1,0:00:04.00,0:00:05.00,Default,Comment Actor,0,0,0,comment,commenttypo wrng
+Dialogue: 0,0:00:05.00,0:00:07.00,Default,Other,0,0,0,,wrng correct

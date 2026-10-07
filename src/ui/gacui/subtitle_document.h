@@ -292,6 +292,10 @@ class SubtitleDocument {
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	std::size_t SelectLines(SearchReplaceSettings const& settings, bool invert, bool dialogue, bool comments, SelectLinesAction action);
+	[[nodiscard]] AssDialogue const *SpellCheckLine(int row) const;
+	bool ApplySpellCheckReplacement(presentation::Revision expected_revision, int expected_line_id,
+		std::string const& expected_text, std::size_t start, std::size_t length, std::string const& replacement,
+		SubtitleTextSelection const& after, int *automatic_commit = nullptr);
 	bool ApplyTranslationBlocks(std::vector<std::unique_ptr<AssDialogueBlock>>& blocks, presentation::Revision expected_revision, int expected_line_id);
 	[[nodiscard]] std::string SelectedText() const;
 	SearchResult SearchReplace(SearchReplaceSettings const& settings, SearchOperation operation, SearchCursor& cursor);

@@ -13,6 +13,7 @@
 #include "select_lines_dialog.h"
 #include "timing_processor_dialog.h"
 #include "styling_assistant_dialog.h"
+#include "spell_checker_dialog.h"
 #include "search_replace_dialog.h"
 #include "native_bitmaps.h"
 
@@ -370,6 +371,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
 	RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
+	if (auto *button = mounts.toolbar_buttons[26])
+		BindCommand("subtitle/spellcheck", button, [this] { ShowSpellChecker(); });
+	else
+		RegisterCommand("subtitle/spellcheck", nullptr, [this] { ShowSpellChecker(); });
 	if (auto *collector_button = mounts.toolbar_buttons[17])
 		BindCommand("tool/font_collector", collector_button, [this] { ShowFontCollector(); });
 	else
@@ -491,6 +496,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
+	Listen(window.EnabledChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (spell_checker_dialog && spell_checker_dialog->IsOpen())
+			RefreshState();
+	});
 	// Deferred until every command is bound: applying the switch refreshes state. wx
 	// persists it, so a session that left the original showing reopens that way.
 	auto const show_initial = config::GetBoolOptionOrDefault("Subtitle/Show Original", false);
@@ -1161,6 +1170,7 @@ EditorWindow::~EditorWindow() {
 	document.CancelFontPreview();
 	keyboard.reset();
 	translation_assistant.reset();
+	spell_checker_dialog.reset();
 	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
 	timing_processor_dialog.reset();
@@ -1238,6 +1248,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	bool const invalid_timing = HasUncommittableInput();
+	if (spell_checker_dialog)
+		spell_checker_dialog->SetOwnerReady(window.GetEnabled() && !loading && document.ActiveLine() && !CommandsBlocked() && !invalid_timing);
 	if (styling_assistant_dialog)
 		styling_assistant_dialog->UpdateInputState();
 	bool const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
@@ -1267,6 +1279,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (auto *button = commands.at("tool/translation_assistant").button)
 		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
+	commands.at("subtitle/spellcheck").enabled = flag(loaded && !loading && document.ActiveLine());
+	if (auto *button = commands.at("subtitle/spellcheck").button)
+		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	for (auto const *name : {"subtitle/find", "edit/find_replace", "subtitle/find/next", "subtitle/find/all"})
 		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !incomplete_body);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
@@ -2223,6 +2238,35 @@ void EditorWindow::SearchLast(bool all) {
 	ExecuteCommand("video/stop");
 	if (!search_replace_dialog || !search_replace_dialog->ExecuteLast(all ? SearchOperation::FindAll : SearchOperation::FindNext))
 		ShowSearchReplace(false);
+}
+
+void EditorWindow::ShowSpellChecker() {
+	if (loader.IsLoading() || !document.ActiveLine() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	if (HasDraft())
+		ApplyDraft(false);
+	if (HasDraft() || HasUncommittableInput())
+		return;
+	if (!spell_checker_dialog || !spell_checker_dialog->IsOpen())
+		spell_checker_dialog = std::make_unique<SpellCheckerDialog>(document, CreateNotificationSink(window, activation.GetLifetime()), [this] {
+			if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput())
+				return false;
+			if (HasDraft())
+				ApplyDraft(false);
+			return !HasDraft() && !HasUncommittableInput();
+		}, [this](bool reload_owner) {
+			if (reload_owner || (document.ActiveLine() && document.ActiveLine()->Id != initial_line_id)) {
+				RefreshRows(true);
+				return;
+			}
+			refreshing_rows = true;
+			auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+			grid->RefreshRows(true);
+			before_selection = document.TextSelection();
+			RestoreTextSelection(before_selection);
+			RefreshState();
+		});
+	spell_checker_dialog->Show(window);
 }
 
 void EditorWindow::ShowSelectLines() {
