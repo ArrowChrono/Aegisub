@@ -221,6 +221,7 @@ class SubtitleDocument {
 	// and effect are bounded to MaxFieldBytes. An empty selection or an edit
 	// whose effective values all match returns false without touching history.
 	bool ApplyMetadata(SubtitleMetadataEdit const& edit, bool coalesce = false);
+	bool ApplyStylingAssistantStyle(std::string const& name);
 	// Toggle a boolean override over the selected rows, addressing them from the
 	// active row's caret like the wx command: the state read honours \r resets, a
 	// nonempty selection flips only the selected span, and one undo entry covers

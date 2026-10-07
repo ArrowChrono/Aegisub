@@ -1,4 +1,5 @@
 #include "workspace_window.h"
+#include "styling_assistant_dialog.h"
 
 #include "workspace_layout.h"
 #include "keyboard_shortcuts.h"
@@ -89,6 +90,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); RefreshAudioMarkers(); });
 	audio->SetTimingEditCallback([this](AudioTimingEdit const& edit) { return editor->SetAudioTimingDraft(edit, audio_marker_rows); });
 	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
+	editor->SetStylingAssistantMedia([this] { return StylingAssistantMedia{
+												  .audio_available = [this] { return audio->Snapshot().loaded; }, .video_available = [this] { return video->Snapshot().loaded; }, .play_audio = [this] { audio->PlaySelection(); }, .play_video = [this] { playback->PlayLine(); }, .seek = [this] { if(auto* line = this->document.ActiveLine(); line && video->Snapshot().loaded) { playback->Stop(); video->SeekTime(line->Start); } }}; });
 	playback->SetRangeCallback([this]() -> std::optional<std::pair<int, int>> {
 		if (auto const *line = this->document.ActiveLine())
 			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
@@ -200,6 +203,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	detached_keyboard.reset();
 	docked_repaint.reset();
 	editor->SetTranslationPlayback({});
+	editor->SetStylingAssistantMedia({});
 	editor->SetWorkspaceCommands({}, {});
 	editor->SetTimingProcessorReferenceCallback({});
 	audio->SetCommandCallback({});

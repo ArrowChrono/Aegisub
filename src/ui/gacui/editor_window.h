@@ -53,6 +53,8 @@ class FontCollectorDialog;
 class ShiftTimesDialog;
 class SelectLinesDialog;
 class TimingProcessorDialog;
+class StylingAssistantDialog;
+struct StylingAssistantMedia;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -193,6 +195,9 @@ class EditorWindow {
 	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::function<std::optional<VideoResolution>()> video_resolution;
+	std::unique_ptr<StylingAssistantDialog> styling_assistant_dialog;
+	std::function<StylingAssistantMedia()> styling_media;
+	void ShowStylingAssistant();
 	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
 	void ShowSelectLines();
 	std::unique_ptr<TimingProcessorDialog> timing_processor_dialog;
@@ -459,6 +464,8 @@ class EditorWindow {
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
 	void SetTimingProcessorReferenceCallback(std::function<TimingProcessorReference()> callback) { timing_processor_reference = std::move(callback); }
 	[[nodiscard]] TimingProcessorDialog *GetTimingProcessorDialog() const { return timing_processor_dialog.get(); }
+	void SetStylingAssistantMedia(std::function<StylingAssistantMedia()> factory);
+	[[nodiscard]] StylingAssistantDialog* GetStylingAssistantDialog() const { return styling_assistant_dialog.get(); }
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }

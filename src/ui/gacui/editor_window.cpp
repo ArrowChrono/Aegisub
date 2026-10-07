@@ -11,6 +11,7 @@
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
 #include "timing_processor_dialog.h"
+#include "styling_assistant_dialog.h"
 #include "native_bitmaps.h"
 
 #include "libresrc/bitmap.h"
@@ -365,6 +366,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("tool/translation_assistant", button, [this] { ShowTranslationAssistant(); });
 	else
 		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
+	RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
 	if (auto *collector_button = mounts.toolbar_buttons[17])
 		BindCommand("tool/font_collector", collector_button, [this] { ShowFontCollector(); });
@@ -1152,6 +1154,7 @@ EditorWindow::~EditorWindow() {
 	document.CancelFontPreview();
 	keyboard.reset();
 	translation_assistant.reset();
+	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
 	timing_processor_dialog.reset();
 	subtitle_properties_dialog.reset();
@@ -1226,6 +1229,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	bool const invalid_timing = HasUncommittableInput();
+	if (styling_assistant_dialog)
+		styling_assistant_dialog->UpdateInputState();
 	bool const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
 	GetButton(EditorAction::Open)->SetEnabled(!loading);
 	GetButton(EditorAction::New)->SetEnabled(!loading);
@@ -2161,6 +2166,31 @@ void EditorWindow::ShowTimingProcessor() {
 			else
 				RefreshState(); });
 	timing_processor_dialog->Show(window);
+}
+
+void EditorWindow::SetStylingAssistantMedia(std::function<StylingAssistantMedia()> factory) {
+	if (!factory)
+		styling_assistant_dialog.reset();
+	styling_media = std::move(factory);
+}
+void EditorWindow::ShowStylingAssistant() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
+		return;
+	if (!styling_assistant_dialog || !styling_assistant_dialog->IsOpen())
+		styling_assistant_dialog = std::make_unique<StylingAssistantDialog>(document, hotkeys, styling_media ? styling_media() : StylingAssistantMedia{}, [this](auto const& name) { return ExecuteCommand(name); }, [this] { return !loader.IsLoading() && !CommandsBlocked() && !HasUncommittableInput() && document.ActiveLine() && document.ActiveLine()->Id == initial_line_id; }, [this] {
+			if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.ActiveLine() || document.ActiveLine()->Id != initial_line_id)
+				return false;
+			ApplyDraft(false);
+			return !timing_draft && !HasUncommittableInput(); }, [this](bool changed_active) {
+			if (changed_active)
+				RefreshRows(true);
+			else {
+				refreshing_rows = true;
+				auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+				grid->RefreshRows(false);
+				RefreshState();
+			} });
+	styling_assistant_dialog->Show(window);
 }
 
 void EditorWindow::ShowSelectLines() {
