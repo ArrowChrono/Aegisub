@@ -168,6 +168,15 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
+	editor->SetTranslationPlayback({.ready = [this](bool wants_video) {
+            if (wants_video) return video->Snapshot().loaded && !video->Snapshot().opening && !audio->Snapshot().opening;
+            return audio->Snapshot().loaded && !audio->Snapshot().opening; },
+									.play = [this](bool wants_video) {
+            if (wants_video) { SetDisplayMode(true, IsAudioVisible()); playback->PlayLine(); }
+            else audio->PlaySelection(); },
+									.seek = [this](int time) { if (video->Snapshot().loaded && !video->Snapshot().opening) video->SeekTime(time); },
+									.stop = [this] { playback->Stop(); },
+									.stop_audio = [this] { audio->Stop(); }});
 	audio->SetCommandCallback([this](std::string_view name) { media_commands->Execute(std::string(name)); });
 	auto closed = window.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
 		playback->Stop();
@@ -183,6 +192,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 		disconnect();
 	detached_keyboard.reset();
 	docked_repaint.reset();
+	editor->SetTranslationPlayback({});
 	editor->SetWorkspaceCommands({}, {});
 	audio->SetCommandCallback({});
 	media_commands.reset();
@@ -453,6 +463,7 @@ void WorkspaceWindow::RestoreDetachedVideoPosition() {
 }
 
 void WorkspaceWindow::RefreshMediaVisibility() {
+	editor->RefreshTranslationPlayback();
 	if (!changing_video_host) {
 		if (video_detached && !video->Snapshot().loaded)
 			ChangeVideoHost(false);

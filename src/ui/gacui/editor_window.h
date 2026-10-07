@@ -3,6 +3,7 @@
 #include "audio_timing_edit.h"
 #include "color_pick_result.h"
 #include "subtitle_document.h"
+#include "translation_assistant_dialog.h"
 #include "subtitle_edit_box_color_click.h"
 #include "time_display_mode.h"
 #include "ui_dispatch.h"
@@ -191,6 +192,10 @@ class EditorWindow {
 	std::function<std::optional<VideoResolution>()> video_resolution;
 	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
 	void ShowSelectLines();
+	std::unique_ptr<TranslationAssistantDialog> translation_assistant;
+	TranslationPlayback translation_playback;
+	void ShowTranslationAssistant();
+	bool ExecuteTranslationHostCommand(std::string const& name, bool repeat);
 	void ShowSubtitleProperties();
 	std::unique_ptr<ResampleDialog> resample_dialog;
 	void ShowResample();
@@ -433,6 +438,16 @@ class EditorWindow {
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange() const;
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
+	void SetTranslationPlayback(TranslationPlayback callbacks) {
+		translation_playback = std::move(callbacks);
+		if (translation_assistant)
+			translation_assistant->SetPlayback(translation_playback);
+	}
+	void RefreshTranslationPlayback() {
+		if (translation_assistant)
+			translation_assistant->RefreshPlayback();
+	}
+	[[nodiscard]] TranslationAssistantDialog *GetTranslationAssistant() const { return translation_assistant.get(); }
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }

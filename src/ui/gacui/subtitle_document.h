@@ -24,6 +24,7 @@
 #include <vector>
 
 class AssDialogue;
+class AssDialogueBlock;
 class AssFile;
 class AssStyle;
 struct ResampleSettings;
@@ -278,6 +279,7 @@ class SubtitleDocument {
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	std::size_t SelectLines(SearchReplaceSettings const& settings, bool invert, bool dialogue, bool comments, SelectLinesAction action);
+	bool ApplyTranslationBlocks(std::vector<std::unique_ptr<AssDialogueBlock>>& blocks, presentation::Revision expected_revision, int expected_line_id);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

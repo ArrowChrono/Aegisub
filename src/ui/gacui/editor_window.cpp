@@ -359,6 +359,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		MountWorkspaceControls(mounts);
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
+	if (auto *button = mounts.toolbar_buttons[22])
+		BindCommand("tool/translation_assistant", button, [this] { ShowTranslationAssistant(); });
+	else
+		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
@@ -491,7 +495,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
-	document_connections.emplace_back(document.AddActiveLineChangedListener([this] { CancelVideoColorPick(); }));
+	document_connections.emplace_back(document.AddActiveLineChangedListener([this] {
+		CancelVideoColorPick();
+		if (translation_assistant && translation_assistant->IsOpen())
+			RefreshRows(true);
+	}));
 	if (config::opt)
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
@@ -1133,6 +1141,7 @@ EditorWindow::~EditorWindow() {
 	font_picker_dialog.reset();
 	document.CancelFontPreview();
 	keyboard.reset();
+	translation_assistant.reset();
 	select_lines_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
@@ -1228,6 +1237,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	bool const row_operations = loaded && !loading && !invalid_timing;
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
+	commands.at("tool/translation_assistant").enabled = flag(loaded && !loading && document.ActiveLine());
+	if (auto *button = commands.at("tool/translation_assistant").button)
+		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
@@ -2067,6 +2079,42 @@ void EditorWindow::ShowResample() {
 	resample_dialog->Show(window);
 }
 
+bool EditorWindow::ExecuteTranslationHostCommand(std::string const& name, bool repeat) {
+	if (name != "edit/undo" && name != "edit/redo" && name != "subtitle/save" && name != "edit/line/delete" && name != "edit/line/duplicate" && name != "app/toggle/global_hotkeys")
+		return false;
+	if (repeat || !activation.IsActive() || loader.IsLoading() || !translation_assistant || !translation_assistant->IsOpen())
+		return true;
+	if (name == "edit/undo")
+		Undo();
+	else if (name == "edit/redo")
+		Redo();
+	else if (name == "edit/line/delete")
+		DeleteSelectedLines();
+	else if (name == "edit/line/duplicate")
+		DuplicateSelectedLines();
+	else if (name == "subtitle/save") {
+		if (document.CanSave() && !HasUncommittableInput())
+			Save();
+	}
+	else {
+		OPT_SET("Audio/Medusa Timing Hotkeys")->SetBool(!OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool());
+		RefreshState();
+	}
+	return true;
+}
+
+void EditorWindow::ShowTranslationAssistant() {
+	if (loader.IsLoading() || !document.ActiveLine() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	if (HasDraft() && !ApplyDraft(false))
+		return;
+	if (translation_playback.stop)
+		translation_playback.stop();
+	translation_assistant = std::make_unique<TranslationAssistantDialog>(document, CreateNotificationSink(window, activation.GetLifetime()), hotkeys, translation_playback, [this] { RefreshRows(true); }, [this](std::string const& name, bool repeat) { return ExecuteTranslationHostCommand(name, repeat); });
+	translation_assistant->Show(window);
+	RefreshState();
+}
+
 void EditorWindow::ShowSelectLines() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
 		return;
@@ -2462,7 +2510,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
-		   (shift_times_dialog && shift_times_dialog->IsOpen()) ||
+		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
 }

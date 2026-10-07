@@ -1,0 +1,53 @@
+# Translation Assistant
+
+## Contract and source evidence
+
+`src/command/tool.cpp` invokes `DialogManager::ShowModal<DialogTranslation>` and stops video playback before opening. `src/dialog_manager.h` really calls wx `ShowModal`; this is not a modeless tool. The Gac window uses asynchronous `ShowModal`, blocks the owner, and restores its prior composition focus on deferred completion.
+
+`src/dialog_translation.cpp` parses with `AssDialogue::ParseTags`, skips every non-PLAIN block and optionally whitespace-only PLAIN blocks, and navigates blocks before crossing rows. Drawing, override and comment blocks are never translation targets. The Gac adapter uses these same parsed block classes and `AssDialogue::UpdateText`, not a regex or whole-line replacement. Like wx, UpdateText serializes parsed override tags; it is not a byte-for-byte promise for unusual tag spelling.
+
+Preview (F8 in the default shared map) is a permanent document commit, not a speculative draft. It clears the input without advancing; Cancel does not undo it. Accept (Enter) makes the same active-only transaction then advances. CRLF, CR and LF in the draft become ASS `\N`. Insert Original inserts the current PLAIN block at the actual native input caret; it does not replace the selected draft span. Moving away drops an uncommitted draft. Each changed preview/accept uses the shared SubtitleHistory with the `translation assistant` description, and untouched selected rows remain unchanged even when the active row is outside that selection.
+
+The original, translation, Keys/preview, Actions, Cancel and Help groups retain wx ordering. XML `ez` layout owns sizing and the 85 x 30 standard button minima. A selectable DocumentViewer renders the original block highlight because the SDK's MultilineTextBox defaults to pasteAsPlainText and silently ignores EditStyle. Generated Workflow AudioReady/VideoReady properties own XML-bound playback enablement; C++ publishes session state and transactions.
+
+## Boundary correction rather than copying a wx bug
+
+wx `NextBlock`/`PrevBlock` return false on exhausted selection without resetting `switching_lines` or restoring the last valid block. The reimplementation in `fc46b25726` (2011-07-27) introduced the early-return traversal structure; `d0150d6b6d` (2012-03-12) added the switching-lines guard while leaving the early exits outside its reset. Current `src/dialog_translation.cpp` retains this chain. Manual navigation across trailing skipped rows can therefore leave the wx cursor on a non-PLAIN block, despite displaying the old valid text.
+
+The Gac adapter deliberately restores its original row/block on failed manual navigation, retains the draft and does not create a history entry. Accept exhaustion still commits its valid block, closes the assistant and shows the normal end-of-translation notification. It does not copy that unsafe wx state or modify the shared wx algorithm. The literal HTTP scenario covers both manual Previous at the beginning and Next across a trailing whitespace-only row.
+
+## Global shortcuts and modal-safe commands
+
+The assistant uses the authoritative shared hotkey map's Translation Assistant context and Default fallback. Like wx `hotkey::check`, it passes the current Audio/Medusa Timing Hotkeys option to `Hotkey::Scan`, so Always wins only when that option is enabled. It does not replace the user's map with a fixed set of keys.
+
+A finite modal-safe editor dispatcher supports the already implemented Undo, Redo, selected-line Delete/Duplicate, Save to the current ASS path, and global timing-hotkey toggle. It bypasses only the modal-owner input guard, still honors editor activation/loading and input validity, and invokes existing editor/document operations. It does not enable a whole menu/plugin dispatcher behind the modal window. Save As, document replacement/open, other tools and unimplemented plugin commands return unsupported rather than reporting successful execution. Repeat key-down is suppressed only after a supported command is identified. Assistant media shortcuts also support existing audio/video stop routes. Document observers keep a draft for unchanged active identity/text and retire it when a structural Undo/Delete changes the actual target.
+
+## Playback and lifetime
+
+Workspace injection uses actual VideoWindow/AudioWindow snapshots, not a synthetic success callback: availability requires loaded and not opening; video additionally waits for audio opening to finish. Play Video uses the existing PlaybackController::PlayLine; Play Audio uses AudioWindow::PlaySelection, preserving dynamic selection playback. Display updates seek the active start through VideoWindow::SeekTime only when Enable preview is checked and a video is loaded. Opening stops existing video playback, as wx does. Closing the assistant does not introduce a new playback stop policy; workspace close already stops transport.
+
+Callbacks are UI-thread-only. The workspace clears the editor's injected callbacks and the active assistant's copied callbacks before disposing its transport. The assistant disconnects document listeners and native handlers, restores its shortcut manager before destroying the window, and invalidates queued completion work through UiActivationScope. Text/active identity changes reparse the cursor; unrelated metadata or other-row changes update revision without discarding the current draft.
+
+## Reproducible validation
+
+The source-only lane runs no C++ configure/build, clang-tidy, GUI or global input. GacGen successfully generated fresh output for the XML; PowerShell parsing and `git diff --check` were checked. These do not establish C++ compile or E2E success.
+
+Central acceptance targets: `aegisub_gacui_host`, `aegisub_gacui_video_surface`, `gacui-translation-assistant-http-smoke`; CTest `gacui_translation_assistant_http_smoke` uses port 8897 and RUN_SERIAL. The independent `gacui_translation_assistant_loaded_media_http_smoke` uses the same fixture executable, port 8898 and `-LoadedMedia`. Both run real WorkspaceWindow instances. Run the supplied `tests/smoke/run-gacui-translation-assistant-http-smoke.ps1` from the repository root with the fixture executable and an explicit build-local artifact root. `-CaptureDialogs` requests native window BMPs through the fixture's F10 capture key.
+
+The process supervisor enforces 85 seconds plus bounded collection/termination; CTest allows 105 seconds. The worker has a 75-second total scenario deadline, each state wait is five seconds and each HTTP request has a five-second timeout. It runs on an inactive private desktop, owns automation/clipboard/dialog substitutions, discovers Controls window IDs and target bounds, and sends HTTP native click, key and typing input. It never raises synthetic control events to perform assistant actions. Artifacts include request/response transcripts, state snapshots, independent literal-oracle assertions, complete saved ASS, fixture status, supervisor result and optional captures.
+
+Authored document coverage: active-outside-selection commit isolation; mixed tags/comments/whitespace/drawing blocks; a real typed CJK/non-BMP prefix before the native caret with a complete literal insertion oracle; permanent Preview; Accept/Next/Previous; discarded drafts; CRLF normalization; both manual boundary failures; exhaustion notification; undo/redo granularity; Cancel; whitespace option; disabled unloaded-provider actions; Default shortcut Delete of a selected-other row; survivor reparse; structural Undo/Redo through native global shortcuts; stale-target draft retirement; modal Save; local-versus-Always priority with Medusa off/on; and active-row deletion followed by exhaustion close.
+
+Authored loaded-media coverage: generate a relative-path 25fps Y4M and a 48kHz 16-bit mono WAV; use actual SDK FileName/Open controls, production YUV4MPEG/PCM providers and the production configured XAudio2 player. No fake source/player or assistant playback callback is injected. The WAV contains zero samples, avoiding audible test noise while still requiring real audio-device playback/sample progression. The scenario asserts preview-on 1000ms seek, preview-off cross-line navigation while Video/Subtitle Sync is explicitly disabled, actual 4000–6000ms PlaySelection sample progression, PlaybackController PlayLine video/audio progression, and external production provider Close stopping transport/disablement without losing the draft. Native F9 triggers only the external fixture close, not a synthetic assistant action. Device-unavailable/player-open failures fail the bounded scenario; they are not replaced by a fake success.
+
+## Central acceptance
+
+The RelWithDebInfo `AegisubGac` and translation HTTP fixture targets were rebuilt from the integrated source. Both bounded native HTTP scenarios passed on an inactive private desktop, with no global input or real clipboard access. Fresh captures were visually inspected for complete form layout, compact footer buttons, playback enablement and readable active-block contrast on the pinned dark skin. Re-run with `-CaptureDialogs` to generate the native bitmaps.
+
+The loaded-media scenario additionally exercises the audio hotkey, backward navigation back to the first range and forward navigation to the second range. Assistant-owned active-line changes refresh the host editor/grid projection and publish its timing range; disabling video preview does not freeze audio selection. Completion notices wait until the modal owner is re-enabled, and a successful modal Save refreshes the expected document revision without discarding an unchanged translation draft.
+
+The seven directly related editor/grid/workspace/timing/audio/playback/document-operations smoke tests and both translation HTTP scenarios passed together (9/9). The full `test-aegisub` target ran 2,825 cases: 2,789 passed and 36 reported their existing environment-dependent skips. Separate compile-database clang-tidy was run on the changed C++ sources; no new owned modernize/performance diagnostics were found. Third-party and existing warnings remain non-blocking.
+
+Reproducible evidence resides under the build directory: `translation-final-regressions.log`, `translation-core-build.log`, `translation-final-*-tidy.log`, and `artifacts/gacui-translation-assistant-http-*/`. Failure evidence is separately archived with SHA-256 verification under `translation-evidence/`; failed runs are not counted as acceptance.
+
+This does not claim every wx global command/plugin is available in the finite modal host dispatcher, or that all themes, DPI/monitor arrangements and native clipboard environments have been verified.
