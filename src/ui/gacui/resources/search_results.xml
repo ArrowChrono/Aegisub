@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubSearchResults</Text>
+      <Text name="CppResource">AegisubSearchResultsResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="SearchResultsResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SearchResultsWindow">
+        <Window Text="Search results" Font="size:12" MaximizedBox="true" MinimizedBox="false" SizeBox="true">
+          <att.BoundsComposition-set PreferredMinSize="x:980 y:420"/>
+          <ez:Layout Padding="8" Border="false">
+            <ez:Row CellOption="composeType:Percentage percentage:1.0">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <CustomControl ref.Name="listMount">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                </CustomControl>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <Label ref.Name="status">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                </Label>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout Padding="5" Border="false">
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:MinSize">
+                      <Button ref.Name="copy" Text="Copy selected lines">
+                        <att.BoundsComposition-set PreferredMinSize="x:130 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      </Button>
+                    </ez:Column>
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
+                    <ez:Column CellOption="composeType:MinSize">
+                      <Button ref.Name="close" Text="Close">
+                        <att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      </Button>
+                    </ez:Column>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+          </ez:Layout>
+        </Window>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

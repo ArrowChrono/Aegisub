@@ -7,6 +7,7 @@
 #include "subtitle_clipboard.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
+#include "search_replace_types.h"
 
 #include <libaegisub/color.h>
 #include <libaegisub/fs_fwd.h>
@@ -118,7 +119,10 @@ class SubtitleDocument {
 	int metadata_commit_id = -1;
 	std::chrono::steady_clock::time_point last_text_edit;
 	agi::signal::Signal<> content_changed;
+	agi::signal::Signal<AssFileCommitDetails> commit_details;
+	void NotifyContentChanged(int type, AssDialogueCommitSpan changed = {});
 	agi::signal::Signal<> active_line_changed;
+	agi::signal::Signal<> text_selection_changed;
 	agi::signal::Signal<> selected_set_changed;
 
 	struct FontPreviewLine {
@@ -186,7 +190,9 @@ class SubtitleDocument {
 	[[nodiscard]] AssFile const *ReadOnlyFile() const { return file.get(); }
 	[[nodiscard]] AssDialogue const *ActiveLine() const;
 	DEFINE_SIGNAL_ADDERS(content_changed, AddContentChangedListener)
+	DEFINE_SIGNAL_ADDERS(commit_details, AddCommitDetailsListener)
 	DEFINE_SIGNAL_ADDERS(active_line_changed, AddActiveLineChangedListener)
+	DEFINE_SIGNAL_ADDERS(text_selection_changed, AddTextSelectionChangedListener)
 	DEFINE_SIGNAL_ADDERS(selected_set_changed, AddSelectedSetChangedListener)
 
 	// Unlike QueryRows, this is the complete editable UTF-8 text. The reference
@@ -287,6 +293,8 @@ class SubtitleDocument {
 	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	std::size_t SelectLines(SearchReplaceSettings const& settings, bool invert, bool dialogue, bool comments, SelectLinesAction action);
 	bool ApplyTranslationBlocks(std::vector<std::unique_ptr<AssDialogueBlock>>& blocks, presentation::Revision expected_revision, int expected_line_id);
+	[[nodiscard]] std::string SelectedText() const;
+	SearchResult SearchReplace(SearchReplaceSettings const& settings, SearchOperation operation, SearchCursor& cursor);
 	bool Undo();
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.

@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "text_offsets.h"
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -77,36 +78,6 @@ std::string NormalizeDialogueText(std::string_view text) {
 			normalized += character;
 	}
 	return normalized;
-}
-
-// Committed-text offsets count UTF-16 units (GacUI caret positions; an ASS \N
-// escape is its two bytes) while the shared tag editor addresses raw UTF-8
-// bytes. The two scales only differ across a supplementary codepoint, and its
-// four UTF-8 bytes are exactly the two units it contributes, so the decoded
-// codepoint alone decides the step.
-int ByteOffsetOf(std::string const& text, int text_offset) {
-	std::size_t byte = 0;
-	int units = 0;
-	while (byte < text.size()) {
-		if (units >= text_offset)
-			break;
-		UChar32 character;
-		U8_NEXT(text.data(), byte, text.size(), character);
-		units += character > 0xFFFF ? 2 : 1;
-	}
-	return static_cast<int>(byte);
-}
-
-int TextOffsetOf(std::string const& text, int byte_offset) {
-	std::size_t const limit = std::clamp(static_cast<std::size_t>(std::max(byte_offset, 0)), std::size_t(), text.size());
-	std::size_t byte = 0;
-	int units = 0;
-	while (byte < limit) {
-		UChar32 character;
-		U8_NEXT(text.data(), byte, text.size(), character);
-		units += character > 0xFFFF ? 2 : 1;
-	}
-	return units;
 }
 
 struct StyleOverrideInfo {
@@ -273,7 +244,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
 	++revision;
-	content_changed();
+	NotifyContentChanged(AssFile::COMMIT_NEW);
 	active_line_changed();
 }
 
@@ -302,7 +273,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	anchor_row = active_row;
 	++revision;
 	++loaded.revision;
-	content_changed();
+	NotifyContentChanged(AssFile::COMMIT_NEW);
 	active_line_changed();
 }
 
@@ -344,11 +315,14 @@ void SubtitleDocument::UpdateHistoryBookmark() {
 }
 
 void SubtitleDocument::SetTextSelection(SubtitleTextSelection const& selection) {
-	if (selection.insertion_point != text_selection.insertion_point || selection.selection_start != text_selection.selection_start || selection.selection_end != text_selection.selection_end)
+	bool const changed = selection.insertion_point != text_selection.insertion_point || selection.selection_start != text_selection.selection_start || selection.selection_end != text_selection.selection_end;
+	if (changed)
 		RetireFontPreview();
 	text_selection = selection;
 	if (history)
 		history->UpdateTextSelection(selection.insertion_point, selection.selection_start, selection.selection_end);
+	if (changed)
+		text_selection_changed();
 }
 
 void SubtitleDocument::EnsureHistory() {
@@ -464,6 +438,10 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 	return true;
 }
 
+void SubtitleDocument::NotifyContentChanged(int type, AssDialogueCommitSpan changed) {
+	content_changed();
+	commit_details({type, changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr, changed});
+}
 void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id) {
 	RetireFontPreview();
 	// Keep only the amended edit kind open; a different edit kind or a one-shot
@@ -486,7 +464,7 @@ void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& chan
 	if (amend_id)
 		*amend_id = commit;
 	++revision;
-	content_changed();
+	NotifyContentChanged(type, changed);
 }
 
 bool SubtitleDocument::ApplyTiming(std::int64_t start_ms, std::int64_t end_ms) {
@@ -692,7 +670,7 @@ void SubtitleDocument::RetireFontPreview() {
 	if (!changed.empty()) {
 		file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr, changed);
 		++revision;
-		content_changed();
+		NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, changed);
 	}
 }
 
@@ -789,7 +767,7 @@ bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selecti
 		else if (!refresh.empty()) {
 			file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, refresh.size() == 1 ? const_cast<AssDialogue *>(refresh.front()) : nullptr, refresh);
 			++revision;
-			content_changed();
+			NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, refresh);
 		}
 		return !changed.empty();
 	}
@@ -797,7 +775,7 @@ bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selecti
 		file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, refresh.size() == 1 ? const_cast<AssDialogue *>(refresh.front()) : nullptr, refresh);
 		++revision;
 		font_preview_revision = revision;
-		content_changed();
+		NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, refresh);
 	}
 	return !refresh.empty();
 }
@@ -1308,7 +1286,7 @@ bool SubtitleDocument::RestoreHistory(bool redo) {
 		throw;
 	}
 	++revision;
-	content_changed();
+	NotifyContentChanged(AssFile::COMMIT_NEW);
 	if (previous.active_line_id != (ActiveLine() ? ActiveLine()->Id : -1))
 		active_line_changed();
 	return true;

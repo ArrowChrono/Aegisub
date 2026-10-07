@@ -13,6 +13,10 @@ add_library(aegisub_gacui_host STATIC
     subtitle_document_timing_processor.cpp
     styling_assistant_dialog.cpp
     subtitle_document_styling.cpp
+    search_replace_dialog.cpp
+    search_results_dialog.cpp
+    subtitle_document_search_replace.cpp
+    ../../subtitle_match_report.cpp
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
@@ -293,3 +297,17 @@ target_compile_options(aegisub_gacui_attachments_layout PRIVATE /W3 /bigobj /utf
 set_target_properties(aegisub_gacui_attachments_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_attachments_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_attachments_layout>)
+add_library(aegisub_gacui_search_replace_layout OBJECT)
+target_link_libraries(aegisub_gacui_search_replace_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_search_replace_layout resources/search_replace.xml AegisubSearchReplace)
+target_compile_options(aegisub_gacui_search_replace_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_search_replace_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_search_replace_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_search_replace_layout>)
+add_library(aegisub_gacui_search_results_layout OBJECT)
+target_link_libraries(aegisub_gacui_search_results_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_search_results_layout resources/search_results.xml AegisubSearchResults)
+target_compile_options(aegisub_gacui_search_results_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_search_results_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_search_results_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_search_results_layout>)
