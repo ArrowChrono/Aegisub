@@ -7,6 +7,7 @@
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
 #include "resample_dialog.h"
+#include "font_collector_dialog.h"
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
 #include "native_bitmaps.h"
@@ -364,6 +365,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	else
 		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
+	if (auto *collector_button = mounts.toolbar_buttons[17])
+		BindCommand("tool/font_collector", collector_button, [this] { ShowFontCollector(); });
+	else
+		RegisterCommand("tool/font_collector", nullptr, [this] { ShowFontCollector(); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
 		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
@@ -1145,6 +1150,7 @@ EditorWindow::~EditorWindow() {
 	select_lines_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
+	font_collector_dialog.reset();
 	shift_times_dialog.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
@@ -1243,6 +1249,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
+	commands.at("tool/font_collector").enabled = flag(loaded && !loading);
+	if (auto *collector_button = commands.at("tool/font_collector").button)
+		collector_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	if (auto *resample_button = commands.at("tool/resampleres").button)
 		resample_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	commands.at("tool/style/manager").enabled = flag(loaded && !loading);
@@ -2078,6 +2087,12 @@ void EditorWindow::ShowResample() {
 	});
 	resample_dialog->Show(window);
 }
+void EditorWindow::ShowFontCollector() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	font_collector_dialog = std::make_unique<FontCollectorDialog>(std::make_shared<AssFile>(*document.ReadOnlyFile()), document.Path(), [this] { RefreshState(); });
+	font_collector_dialog->Show(window);
+}
 
 bool EditorWindow::ExecuteTranslationHostCommand(std::string const& name, bool repeat) {
 	if (name != "edit/undo" && name != "edit/redo" && name != "subtitle/save" && name != "edit/line/delete" && name != "edit/line/duplicate" && name != "app/toggle/global_hotkeys")
@@ -2512,7 +2527,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,

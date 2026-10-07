@@ -66,7 +66,7 @@
                       <MenuItemButton ref.Name="fileUnbound3" Text="Export..." Alt="E" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound4" Text="Properties..." Alt="P" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound5" Text="Attachments..." Alt="T" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound6" Text="Font Collector..." Alt="F" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound6" Text="Font Collector..." Alt="F" AutoSelection="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
                   <MenuBarButton ref.Name="editMenu" Text="Edit" Alt="E">

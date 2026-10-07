@@ -30,6 +30,7 @@ add_library(aegisub_gacui_host STATIC
     native_bitmaps.cpp
     progress_dialog.cpp
     font_check.cpp
+    font_collector_dialog.cpp
     video_session.cpp
     audio_session.cpp
     audio_content.cpp
@@ -38,6 +39,13 @@ add_library(aegisub_gacui_host STATIC
     audio_spectrum_options.cpp
     ../../audio_player.cpp
 )
+add_library(aegisub_gacui_collector_layout OBJECT)
+target_link_libraries(aegisub_gacui_collector_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_collector_layout resources/font_collector.xml AegisubFontCollector)
+target_compile_options(aegisub_gacui_collector_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_collector_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_collector_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_collector_layout>)
 target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)
 target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_host PRIVATE "${PROJECT_BINARY_DIR}/src")

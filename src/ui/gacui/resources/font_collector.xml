@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubFontCollector</Text><Text name="CppResource">AegisubFontCollectorResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="FontCollectorResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontCollectorWindow">
+      <ref.Members><![CDATA[
+prop Running : bool = false {}
+prop DestinationEnabled : bool = false {}
+prop StartEnabled : bool = true {}
+]]></ref.Members>
+      <Window ref.Name="self" Text="Fonts Collector" Font="size:12" ClientSize="x:640 y:630" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
+        <att.BoundsComposition-set PreferredMinSize="x:640 y:580" MinSizeLimitation="LimitToElementAndChildren"/>
+        <ez:Layout Padding="6" Border="true">
+          <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+            <GroupBox Text="Action"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              <ez:Layout Padding="5" Border="true">
+                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode0" Text="Check fonts for availability" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode1" Text="Copy fonts to folder" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode2" Text="Copy fonts to subtitle file&apos;s folder" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode3" Text="Copy fonts to zipped archive" Enabled="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+              </ez:Layout>
+            </GroupBox>
+          </ez:Column></ez:Row>
+          <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+            <GroupBox Text="Font matcher"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              <ez:Layout Padding="5" Border="true"><ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="matcher0" Text="Platform" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column>
+<ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="matcher1" Text="libass" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column>
+              </ez:Row></ez:Layout>
+            </GroupBox>
+          </ez:Column></ez:Row>
+          <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+            <GroupBox Text="Destination"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              <ez:Layout Padding="5" Border="true">
+                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label ref.Name="destinationLabel" Text="N/A"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
+                <ez:Row CellOption="composeType:MinSize">
+                  <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="destination" Enabled-bind="self.DestinationEnabled" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></SinglelineTextBox></ez:Column>
+                  <ez:Column CellOption="composeType:MinSize"><Button ref.Name="browse" Text="Browse..." Enabled-bind="self.DestinationEnabled"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28"/></Button></ez:Column>
+                </ez:Row>
+              </ez:Layout>
+            </GroupBox>
+          </ez:Column></ez:Row>
+          <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
+            <GroupBox Text="Log"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+              <ez:Layout Padding="5" Border="true"><ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
+                <DocumentViewer ref.Name="log" Behavior="doubleLineBreaksBetweenParagraph:false paragraphPadding:false" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:240"/></DocumentViewer>
+              </ez:Column></ez:Row></ez:Layout>
+            </GroupBox>
+          </ez:Column></ez:Row>
+          <ez:Row CellOption="composeType:MinSize">
+            <ez:Column CellOption="composeType:Percentage percentage:1">
+              <ez:Layout><ez:Row CellOption="composeType:MinSize">
+            <ez:Column CellOption="composeType:Percentage percentage:1"/>
+            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="start" Text="Start!" Enabled-bind="self.StartEnabled"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
+            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="Close" Enabled-bind="not self.Running"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
+            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text="Help"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
+              </ez:Row></ez:Layout>
+            </ez:Column>
+          </ez:Row>
+        </ez:Layout>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

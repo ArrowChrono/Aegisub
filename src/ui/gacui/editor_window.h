@@ -48,6 +48,7 @@ class StyleEditorDialog;
 class StyleManagerDialog;
 class SubtitlePropertiesDialog;
 class ResampleDialog;
+class FontCollectorDialog;
 class ShiftTimesDialog;
 class SelectLinesDialog;
 class KeyboardShortcuts;
@@ -199,6 +200,8 @@ class EditorWindow {
 	void ShowSubtitleProperties();
 	std::unique_ptr<ResampleDialog> resample_dialog;
 	void ShowResample();
+	std::unique_ptr<FontCollectorDialog> font_collector_dialog;
+	void ShowFontCollector();
 	std::unique_ptr<ShiftTimesDialog> shift_times_dialog;
 	void ShowShiftTimes();
 	// The video pane samples the colour and the edit box owns the rows it lands on,
@@ -452,6 +455,7 @@ class EditorWindow {
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }
+	[[nodiscard]] FontCollectorDialog *GetFontCollectorDialog() const { return font_collector_dialog.get(); }
 	[[nodiscard]] ShiftTimesDialog *GetShiftTimesDialog() const { return shift_times_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
 	// Mounts the video pane's pick operations for a double-clicked colour button.
