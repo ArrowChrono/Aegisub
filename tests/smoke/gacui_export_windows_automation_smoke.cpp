@@ -21,6 +21,7 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/workspace_media_commands.h"
+#include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/video_window.h"
 #include "ui/gacui/video_session.h"
 #include "ui/gacui/playback_controller.h"
@@ -171,6 +172,7 @@ class Fixture final : public INativeControllerListener {
 	int sequence = 0;
 	bool running = false, observing = false;
 	bool teardown_ebu = false;
+	bool timeline_mode = false;
 	void DisposeWorkspace() {
 		running = false;
 		auto *dialog = workspace ? workspace->Editor().GetExportDialog() : nullptr;
@@ -378,12 +380,15 @@ class Fixture final : public INativeControllerListener {
 		}
 		auto *encoding_list = form_open ? static_cast<GuiTextList *>(dialog->GetControl("encodings")) : nullptr;
 		auto *encoding_host = Hosted(encoding_list);
-		auto& host = message_open ? *dialogs.message : file_open   ? *dialogs.file_window
-												   : ebu_open      ? *ebu->GetWindow()
-												   : choice_open   ? *choice->GetWindow()
-												   : encoding_host ? *encoding_host
-												   : form_open     ? *dialog->GetWindow()
-																   : owner;
+		auto *video_menu_button = workspace->MediaCommands().GetMenuButton(false);
+		auto *video_menu_host = video_menu_button->GetSubMenuOpening() ? video_menu_button->GetSubMenu() : nullptr;
+		auto& host = message_open ? *dialogs.message : file_open     ? *dialogs.file_window
+												   : ebu_open        ? *ebu->GetWindow()
+												   : choice_open     ? *choice->GetWindow()
+												   : encoding_host   ? *encoding_host
+												   : form_open       ? *dialog->GetWindow()
+												   : video_menu_host ? *video_menu_host
+																	 : owner;
 		InstallCapture(host);
 		host.GetBoundsComposition()->ForceCalculateSizeImmediately();
 		auto min = host.GetNativeWindow()->Convert(host.GetBoundsComposition()->GetCachedMinSize());
@@ -417,7 +422,42 @@ class Fixture final : public INativeControllerListener {
 		out << '}';
 		out << R"(,"draft":)" << (workspace->Editor().HasDraft() ? "true" : "false") << R"(,"export_enabled":)" << (workspace->Editor().QueryCommand("tool/export").enabled ? "true" : "false") << R"(,"start_text":)" << Json(Narrow(workspace->Editor().GetStartEditor()->GetText()));
 		out << R"(,"file_name_text":)" << Json(file_open ? Narrow(FileNameBox()->GetText()) : "") << ',';
+		out << R"("file_directory":)" << Json(file_open && dialogs.file_model->GetSelectedFolder() ? Narrow(dialogs.file_model->GetSelectedFolder()->GetFullPath()) : "") << ',';
 		auto const& video = workspace->Video().Snapshot();
+		out << R"("timing_revision":)" << video.timing_revision << R"(,"timecodes_file":)" << Json(agi::fs::PathToString(video.timecodes_file))
+			<< R"(,"keyframes_file":)" << Json(agi::fs::PathToString(video.keyframes_file)) << R"(,"timeline_loaded":)" << (video.summary.timecodes.IsLoaded() ? "true" : "false") << R"(,"keyframes":[)";
+		for (std::size_t i = 0; i < video.summary.keyframes.size(); ++i) {
+			if (i)
+				out << ',';
+			out << video.summary.keyframes[i];
+		}
+		out << R"(],"timeline_sample":[)";
+		if (video.summary.timecodes.IsLoaded())
+			for (int i = 0; i < 8; ++i) {
+				if (i)
+					out << ',';
+				out << video.summary.timecodes.TimeAtFrame(i, agi::vfr::EXACT);
+			}
+		out << R"(],"draft_range":[)";
+		if (auto range = workspace->Editor().GetTimingRange())
+			out << range->first << ',' << range->second;
+		out << R"(],"audio_keyframes":[)";
+		auto const& audio_keyframes = workspace->Audio().Waveform().Snapshot().keyframes;
+		for (std::size_t i = 0; i < audio_keyframes.size(); ++i) {
+			if (i)
+				out << ',';
+			out << audio_keyframes[i];
+		}
+		out << R"(],"timeline_menu":{)";
+		bool first_timing = true;
+		for (auto name : {"timecode/open", "timecode/save", "timecode/close", "keyframe/open", "keyframe/save", "keyframe/close"}) {
+			if (!first_timing)
+				out << ',';
+			first_timing = false;
+			auto *item = workspace->MediaCommands().GetMenuItem(name);
+			out << Json(name) << ':' << (item && item->GetEnabled() ? "true" : "false");
+		}
+		out << "},";
 		out << R"("video_loaded":)" << (video.loaded ? "true" : "false") << R"(,"video_opening":)" << (video.opening ? "true" : "false")
 			<< R"(,"video_generation":)" << video.source_generation << R"(,"video_vfr":)" << (video.summary.timecodes.IsVFR() ? "true" : "false")
 			<< R"(,"video_fps":)" << (video.summary.timecodes.IsLoaded() ? video.summary.timecodes.FPS() : 0) << R"(,"video_frames":)" << video.frame_count
@@ -492,6 +532,7 @@ class Fixture final : public INativeControllerListener {
 		if (ready && message_open) {
 			emit("message_ok", WindowButton(host, "OK"));
 			emit("message_yes", WindowButton(host, "Yes"));
+			emit("message_no", WindowButton(host, "No"));
 			emit("message_cancel", WindowButton(host, "Cancel"));
 		}
 		else if (ready && file_open && !dialogs.file_model->GetIsLoadingFiles()) {
@@ -542,7 +583,10 @@ class Fixture final : public INativeControllerListener {
 			if (video_menu && video_menu->GetSubMenuOpening()) {
 				emit("videoOpen", WindowButton(*video_menu->GetSubMenu(), "Open Video..."));
 				emit("videoClose", WindowButton(*video_menu->GetSubMenu(), "Close Video"));
+				for (auto [name, command] : {std::pair{"timecodeOpen", "timecode/open"}, {"timecodeSave", "timecode/save"}, {"timecodeClose", "timecode/close"}, {"keyframeOpen", "keyframe/open"}, {"keyframeSave", "keyframe/save"}, {"keyframeClose", "keyframe/close"}})
+					emit(name, workspace->MediaCommands().GetMenuItem(command));
 			}
+			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
 			if (file && file->GetSubMenuOpening())
 				emit("export", WindowButton(*file->GetSubMenu(), "Export..."));
 		}
@@ -571,6 +615,10 @@ class Fixture final : public INativeControllerListener {
 		}
 	}
 	void Run() {
+		std::ifstream mode_file("fixture-mode.txt");
+		std::string mode;
+		mode_file >> mode;
+		timeline_mode = mode == "timeline";
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");
 		AppRuntimeInitOptions options;
@@ -594,7 +642,13 @@ class Fixture final : public INativeControllerListener {
 		document.SetTextSelection({.insertion_point = 3, .selection_start = 1, .selection_end = 3});
 		baseline_revision = document.Revision();
 		owner.SetClientSize(Size(1100, 900));
-		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { errors.push_back(ErrorText(e)); });
+		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) {
+			errors.push_back(ErrorText(e));
+			if (timeline_mode) {
+				std::ofstream("timeline-errors.txt", std::ios::app) << errors.back() << '\n';
+				CreateInteractionSink(owner, owner_activation.GetLifetime())->Request({.title = "Error", .message = errors.back(), .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Error});
+			}
+		});
 		workspace->SetDisplayMode(false, false);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
 			DisposeWorkspace();
@@ -607,11 +661,11 @@ class Fixture final : public INativeControllerListener {
 		running = true;
 		GetApplication()->Run(&owner);
 		queue.Flush();
-		Require(fatal.empty() && errors.empty(), "Export fixture failed");
+		Require(fatal.empty() && (timeline_mode ? errors.size() == 2 : errors.empty()), "Media fixture reported unexpected errors");
 		Require(!document.IsModified() && !document.CanUndo(), "Export changed owner history");
 		std::ofstream("state.json") << previous;
 		runtime.Shutdown();
-		std::ofstream("fixture-result.txt") << "STATUS passed\nscope=export_representative_http\nnormal_exit=true\nowner_ebu_teardown=" << (teardown_ebu ? "true" : "false") << '\n';
+		std::ofstream("fixture-result.txt") << "STATUS passed\nscope=" << (timeline_mode ? "timeline_files_http" : "export_representative_http") << "\nnormal_exit=true\nowner_ebu_teardown=" << (teardown_ebu ? "true" : "false") << '\n';
 	}
 };
 }

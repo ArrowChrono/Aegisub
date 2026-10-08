@@ -31,12 +31,15 @@ struct VideoSessionSnapshot {
 	std::uint64_t source_generation = 0;
 	// Accepted upload identity, not proof that the host has drawn the frame.
 	std::uint64_t frame_revision = 0;
+	std::uint64_t timing_revision = 0;
 	bool frame_pending = false;
 	bool playback_request_pending = false;
 	int desired_playback_frame = -1;
 	std::string last_frame_error;
 	agi::fs::path path;
 	agi::fs::path opening_path;
+	agi::fs::path timecodes_file;
+	agi::fs::path keyframes_file;
 	int width = 0;
 	int height = 0;
 	int frame_count = 0;
@@ -61,6 +64,7 @@ struct VideoSessionCallbacks {
 	std::function<void(agi::SingleChoiceInteractionRequest const&,
 					   std::function<void(std::optional<int>)>)>
 		on_choice;
+	std::function<void()> on_timecodes_changing;
 };
 
 struct VideoSessionDetails {
@@ -97,6 +101,12 @@ class VideoSession {
 	// Reopening supersedes any pending open. Failure/cancellation preserve the
 	// previously accepted provider and image. An empty preference means Auto.
 	void Open(agi::fs::path path, std::string preferred_provider = {});
+	void LoadTimecodes(agi::fs::path path);
+	void SaveTimecodes(agi::fs::path const& path) const;
+	void CloseTimecodes();
+	void LoadKeyframes(agi::fs::path path);
+	void SaveKeyframes(agi::fs::path const& path) const;
+	void CloseKeyframes();
 	void Seek(int frame);
 	// Playback does not supersede its in-flight decode: intermediate clock
 	// targets coalesce and the latest target is requested after acceptance.

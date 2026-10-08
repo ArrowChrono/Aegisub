@@ -1682,6 +1682,16 @@ void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const 
 	RefreshVideoState();
 }
 
+void EditorWindow::RefreshTimingSource(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
+	RefreshVideoState();
+	if (range) {
+		updating_editor = true;
+		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
+		LoadTimingFields(range);
+	}
+	RefreshState();
+}
+
 void EditorWindow::SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback) {
 	editor_height_request = std::move(callback);
 }

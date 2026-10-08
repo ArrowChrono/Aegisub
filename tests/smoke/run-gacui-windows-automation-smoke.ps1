@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -124,9 +124,17 @@ if ($Scenario -eq 'export') {
     $desktopCode = $desktopCode.Replace($entry, $exportNativeClose + "`n" + $entry)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Scenario -eq 'export') {
+if ($Scenario -in @('export','timeline')) {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
 }
+if ($Scenario -eq 'timeline') {
+    $pts=@(0..63 | ForEach-Object { 240*[int][Math]::Floor($_/4)+@(0,30,90,150)[$_%4] })
+    @('# timecode format v2')+$pts | Set-Content -LiteralPath (Join-Path $outputPath 'timeline-input.txt') -Encoding utf8NoBOM
+    @('# keyframe format v1','fps 0','0','2','7','15','31','63') | Set-Content -LiteralPath (Join-Path $outputPath 'keyframes-input.txt') -Encoding utf8NoBOM
+    'not timecodes' | Set-Content -LiteralPath (Join-Path $outputPath 'invalid-timecodes.txt') -Encoding utf8NoBOM
+    'not keyframes' | Set-Content -LiteralPath (Join-Path $outputPath 'invalid-keyframes.txt') -Encoding utf8NoBOM
+}
+[IO.File]::WriteAllText((Join-Path $outputPath 'fixture-mode.txt'),$Scenario)
 if ($Scenario -eq 'shift-times') {
     Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/shift_times.ass' -Destination (Join-Path $outputPath 'shift-times-input.ass')
 }
@@ -252,7 +260,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample','shift-times','font-collector','export')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -972,6 +980,7 @@ function Manager-Scenario {
 . (Join-Path $repo 'tests/smoke/gacui_shift_times_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_font_collector_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_export_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_timeline_files_http_scenario.ps1')
 
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
@@ -983,6 +992,7 @@ try {
     elseif ($Scenario -eq 'shift-times') { Shift-Scenario }
     elseif ($Scenario -eq 'font-collector') { Collector-Scenario }
     elseif ($Scenario -eq 'export') { Export-Scenario }
+    elseif ($Scenario -eq 'timeline') { Timeline-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }
@@ -1023,6 +1033,11 @@ try {
     if ($Scenario -ne 'export') {
         $id = Window-Id $false
         $null = Request 'IO' $id '!Exit'
+    }
+    if ($Scenario -eq 'timeline') {
+        $question=Export-WaitState { param($s) $s.message_open -and $s.targets.message_no }
+        if($question.message_title -cne 'Unsaved subtitle changes' -or !$question.message_text.Contains('pending audio timing')) { throw 'Pending timing draft did not use the existing owner Save/Discard/Cancel question.' }
+        Export-Click 'message_no'
     }
     if ($Scenario -eq 'manager' -and !$DecisionProbe) {
         $question = Wait-State { param($s) $s.message_open -and $s.request_active -and $s.message_created -eq 3 -and $s.message_returned -eq 2 -and $s.geometry_ready }

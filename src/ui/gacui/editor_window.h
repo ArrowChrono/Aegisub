@@ -519,6 +519,7 @@ class EditorWindow {
 	// Asks the workspace for extra pane height while the original-text row is shown.
 	void SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback);
 	void RefreshVideoState();
+	void RefreshTimingSource(std::optional<std::pair<std::int64_t, std::int64_t>> const& range);
 	void DiscardDraft();
 	void Undo();
 	void Redo();

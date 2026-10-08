@@ -134,8 +134,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	});
 	editor->SetTimingProcessorReferenceCallback([this] {
 		auto const& state = video->Snapshot();
-		return TimingProcessorReference{.timecodes = state.loaded ? state.summary.timecodes : agi::vfr::Framerate{},
-										.keyframes = state.loaded ? state.summary.keyframes : std::vector<int>{},
+		return TimingProcessorReference{.timecodes = state.summary.timecodes,
+										.keyframes = state.summary.keyframes,
 										.frame_count = state.loaded ? state.frame_count : 0,
 										.source_generation = state.source_generation};
 	});
@@ -146,13 +146,25 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	});
 	editor->SetTimecodesCallback([this]() -> agi::vfr::Framerate const * {
 		auto const& state = video->Snapshot();
-		return state.loaded ? &state.summary.timecodes : nullptr;
+		return state.summary.timecodes.IsLoaded() ? &state.summary.timecodes : nullptr;
+	});
+	video->SetBeforeTimecodesChangeCallback([this] {
+		preserved_timing_range = editor->GetTimingRange();
+		timecodes_changing = true;
 	});
 	editor->SetEditorHeightRequestCallback([this](vl::vint extra) { layout->SetEditorExtraHeight(extra); });
 	video->SetStateChangedCallback([this] {
 		auto const& state = video->Snapshot();
 		audio->SetVideoPosition(state.loaded && state.displayed_frame >= 0 ? std::optional<std::int64_t>(state.summary.timecodes.TimeAtFrame(state.displayed_frame)) : std::nullopt);
-		editor->RefreshVideoState();
+		if (timecodes_changing) {
+			editor->RefreshTimingSource(preserved_timing_range);
+			preserved_timing_range.reset();
+			timecodes_changing = false;
+		}
+		else
+			editor->RefreshVideoState();
+		if (state.timing_revision != marker_timing_revision)
+			RefreshAudioMarkers();
 		playback->RefreshRangeState();
 		RefreshMediaVisibility();
 		if (video_size_pending)
@@ -222,6 +234,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	video->SetViewportSizeChangedCallback({});
 	video->SetSeekCallback({});
 	video->SetBeforeSourceChangeCallback({});
+	video->SetBeforeTimecodesChangeCallback({});
 	video->SetTransportCallbacks({}, {}, {});
 	audio->SetBeforeCommandCallback({});
 	audio->SetSeekCallback({});
@@ -547,8 +560,9 @@ void WorkspaceWindow::RefreshAudioMarkers() {
 	}
 	auto const& state = video->Snapshot();
 	marker_video_generation = state.source_generation;
+	marker_timing_revision = state.timing_revision;
 	std::vector<std::int64_t> keyframes;
-	if (state.loaded && OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool())
+	if (state.summary.timecodes.IsLoaded() && OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool())
 		for (auto frame : state.summary.keyframes) {
 			auto time = state.summary.timecodes.TimeAtFrame(frame);
 			points.push_back(time);

@@ -3392,3 +3392,12 @@ left-column group heights keep Display radio spacing uniform. The lifecycle
 scene distinguishes blocked ordinary modal owner Close from fixture-driven host
 disposal, which completes without unconfirmed Save or output. See
 docs/gacui-ebu-export-options.md for reproducible evidence and untested boundaries.
+
+Timecodes and keyframes now have Video-menu Open/Save/Close routes through the
+existing filepicker. The effective timeline is shared by frame editing, playback,
+subtitle frame context, audio keyframe markers and timing references; raw provider
+FPS remains separately available to Export. Closing external files restores the
+current provider data; closing video retains the effective project timeline, as
+in wx. Native file/popup captures were reviewed and the seven directly related
+gates pass. See docs/gacui-timeline-files.md for critical-field output evidence
+and explicit generation, Recent-menu and linked-file persistence gaps.

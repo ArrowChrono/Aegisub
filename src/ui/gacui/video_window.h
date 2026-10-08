@@ -122,6 +122,7 @@ class VideoWindow {
 	std::function<void()> on_state_changed;
 	std::function<void(int)> on_seek;
 	std::function<void()> before_source_change;
+	std::function<void()> before_timecodes_change;
 	std::function<void()> on_play;
 	std::function<void()> on_play_line;
 	std::function<void()> on_stop;
@@ -192,6 +193,13 @@ class VideoWindow {
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
+	void OpenTimecodes();
+	void SetBeforeTimecodesChangeCallback(std::function<void()> callback) { before_timecodes_change = std::move(callback); }
+	void SaveTimecodes();
+	void CloseTimecodes();
+	void OpenKeyframes();
+	void SaveKeyframes();
+	void CloseKeyframes();
 	void ShowDetails(vl::presentation::controls::GuiWindow& owner);
 	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
 	[[nodiscard]] VideoDetailsDialog *GetDetailsDialog() const { return details_dialog.get(); }

@@ -50,6 +50,9 @@ class WorkspaceWindow {
 	bool audio_opening = false;
 	std::vector<int> audio_marker_rows;
 	std::uint64_t marker_video_generation = 0;
+	std::uint64_t marker_timing_revision = 0;
+	bool timecodes_changing = false;
+	std::optional<std::pair<std::int64_t, std::int64_t>> preserved_timing_range;
 
 	void UpdateSubtitles();
 	void SeekActiveLine();

@@ -10,6 +10,7 @@
 
 #include <libaegisub/background_runner.h>
 #include <libaegisub/exception.h>
+#include <libaegisub/keyframe.h>
 
 #include <algorithm>
 #include <condition_variable>
@@ -129,6 +130,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	VideoSessionSnapshot snapshot;
 	agi::ui::Lifetime lifetime = agi::ui::MakeLifetime();
 	std::unique_ptr<AsyncVideoProvider> provider;
+	agi::vfr::Framerate provider_timecodes;
+	std::vector<int> provider_keyframes;
 	std::shared_ptr<OpenOperation> current_open;
 	std::uint64_t next_generation = 0;
 	std::uint64_t accepted_generation = 0;
@@ -458,6 +461,12 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void AcceptOpen(std::shared_ptr<OpenOperation> const& operation, CompletedOpen& completed) {
+		if (completed.opened.provider) {
+			if (callbacks.on_timecodes_changing)
+				callbacks.on_timecodes_changing();
+			if (shut_down || current_open != operation || operation->cancellation.stop_requested())
+				return;
+		}
 		current_open.reset();
 		snapshot.opening = false;
 		snapshot.opening_path.clear();
@@ -478,7 +487,13 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.frame_count = completed.frame_count;
 		snapshot.selected_provider = snapshot.last_open.selected_provider;
 		snapshot.decoder_name = snapshot.last_open.decoder_name;
+		provider_timecodes = completed.summary.timecodes;
+		provider_keyframes = completed.summary.keyframes;
 		snapshot.summary = std::move(completed.summary);
+		snapshot.timecodes_file.clear();
+		snapshot.keyframes_file.clear();
+		++snapshot.timing_revision;
+		provider->SetSubtitlesTimecodes(snapshot.summary.timecodes);
 		snapshot.summary.display_aspect_ratio_override = completed.plan.display_aspect_ratio_override;
 		snapshot.displayed_frame = -1;
 		PrepareRenderer();
@@ -505,6 +520,63 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			pending_open = operation;
 		}
 		work_changed.notify_one();
+		Notify();
+	}
+
+	void ApplyTimecodes(agi::vfr::Framerate const& timecodes, agi::fs::path path) {
+		if (callbacks.on_timecodes_changing)
+			callbacks.on_timecodes_changing();
+		if (shut_down)
+			return;
+		if (provider) {
+			provider->CancelPendingFrameRequests();
+			provider->SetSubtitlesTimecodes(timecodes);
+		}
+		snapshot.summary.timecodes = timecodes;
+		snapshot.timecodes_file = std::move(path);
+		++snapshot.timing_revision;
+		snapshot.desired_playback_frame = -1;
+		snapshot.playback_request_pending = false;
+		snapshot.frame_pending = false;
+		accepted_frame_version.reset();
+		if (provider) {
+			auto frame = snapshot.displayed_frame >= 0 ? snapshot.displayed_frame : snapshot.requested_frame;
+			frame = std::clamp(frame, 0, snapshot.frame_count - 1);
+			provider->SetCurrentFrameContext(frame, snapshot.summary.timecodes.TimeAtFrame(frame));
+			RequestFrame(frame);
+		}
+		Notify();
+	}
+
+	void LoadTimecodes(agi::fs::path path) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		auto timecodes = agi::vfr::Framerate(path);
+		ApplyTimecodes(timecodes, std::move(path));
+	}
+
+	void CloseTimecodes() {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		ApplyTimecodes(provider_timecodes, {});
+	}
+
+	void LoadKeyframes(agi::fs::path path) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		auto keyframes = agi::keyframe::Load(path);
+		snapshot.summary.keyframes = std::move(keyframes);
+		snapshot.keyframes_file = std::move(path);
+		++snapshot.timing_revision;
+		Notify();
+	}
+
+	void CloseKeyframes() {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		snapshot.summary.keyframes = provider_keyframes;
+		snapshot.keyframes_file.clear();
+		++snapshot.timing_revision;
 		Notify();
 	}
 
@@ -595,7 +667,19 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			current_open->cancellation.request_stop();
 		current_open.reset();
 		RetireProvider();
+		auto timecodes = snapshot.summary.timecodes;
+		auto keyframes = std::move(snapshot.summary.keyframes);
+		auto timecodes_file = std::move(snapshot.timecodes_file);
+		auto keyframes_file = std::move(snapshot.keyframes_file);
+		auto timing_revision = snapshot.timing_revision;
 		snapshot = {};
+		snapshot.summary.timecodes = timecodes;
+		snapshot.summary.keyframes = std::move(keyframes);
+		snapshot.timecodes_file = std::move(timecodes_file);
+		snapshot.keyframes_file = std::move(keyframes_file);
+		snapshot.timing_revision = timing_revision;
+		provider_timecodes = {};
+		provider_keyframes.clear();
 		Notify();
 	}
 
@@ -604,6 +688,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			return;
 		shut_down = true;
 		Close();
+		snapshot = {};
 		// Keep the lifetime object itself stable until the worker is joined.
 		// UI callbacks also check shut_down/current_open/accepted_generation.
 		worker.request_stop();
@@ -626,6 +711,42 @@ void VideoSession::Open(agi::fs::path path, std::string preferred_provider) {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->Open(std::move(path), std::move(preferred_provider));
+}
+
+void VideoSession::LoadTimecodes(agi::fs::path path) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->LoadTimecodes(std::move(path));
+}
+
+void VideoSession::SaveTimecodes(agi::fs::path const& path) const {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->snapshot.summary.timecodes.Save(path, owner->provider ? owner->provider->GetFrameCount() : -1);
+}
+
+void VideoSession::CloseTimecodes() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CloseTimecodes();
+}
+
+void VideoSession::LoadKeyframes(agi::fs::path path) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->LoadKeyframes(std::move(path));
+}
+
+void VideoSession::SaveKeyframes(agi::fs::path const& path) const {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	agi::keyframe::Save(path, owner->snapshot.summary.keyframes);
+}
+
+void VideoSession::CloseKeyframes() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CloseKeyframes();
 }
 
 void VideoSession::Seek(int frame) {

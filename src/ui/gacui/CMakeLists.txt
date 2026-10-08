@@ -191,6 +191,7 @@ add_library(aegisub_gacui_video_surface STATIC
     composited_video_surface.cpp
     video_color_zoom.cpp
     video_window.cpp
+    video_window_timing_files.cpp
     video_details_dialog.cpp
     workspace_window.cpp
     workspace_layout.cpp

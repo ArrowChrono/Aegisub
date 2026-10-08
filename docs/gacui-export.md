@@ -157,9 +157,11 @@ MicroDVD prompting are not a direct backend unloaded-FPS traversal test.
 Automation export filters are not executed; preserving opaque preference names
 is not execution support. EBU now prompts for settings through its XML form;
 see `docs/gacui-ebu-export-options.md` for behavior and native coverage limits.
-Workspace has no independent project-timecodes
-override loading command; the real-provider VFR case does not cover that missing
-capability. None of these are implied by resource generation, compilation, the
+Workspace now supports external timecodes and keyframes through the existing
+filepicker. The dedicated native file scene distinguishes raw video input FPS
+from an effective external VFR timeline; see `docs/gacui-timeline-files.md` for
+its evidence and remaining linked-file/Recent-menu limits.
+None of the remaining gaps are implied by resource generation, compilation, the
 CFR Reverse tests or the normal VFR test. They remain explicit migration gaps,
 not claims of complete wx export parity.
 

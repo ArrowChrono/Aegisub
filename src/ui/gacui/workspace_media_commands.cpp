@@ -214,6 +214,12 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
 		BindItem(menu_view.media_items.at("video/jump"), "video/jump", [this] { this->playback.Stop(); this->video.ShowJumpTo(this->window); }, [this] { return VideoReady() && this->video.Snapshot().summary.timecodes.IsLoaded(); });
+		BindItem(menu_view.media_items.at("timecode/open"), "timecode/open", [this] { this->video.OpenTimecodes(); }, [this] { return !this->video.Snapshot().opening; });
+		BindItem(menu_view.media_items.at("timecode/save"), "timecode/save", [this] { this->video.SaveTimecodes(); }, [this] { return !this->video.Snapshot().opening && this->video.Snapshot().summary.timecodes.IsLoaded(); });
+		BindItem(menu_view.media_items.at("timecode/close"), "timecode/close", [this] { this->video.CloseTimecodes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().timecodes_file.empty(); });
+		BindItem(menu_view.media_items.at("keyframe/open"), "keyframe/open", [this] { this->video.OpenKeyframes(); }, [this] { return !this->video.Snapshot().opening; });
+		BindItem(menu_view.media_items.at("keyframe/save"), "keyframe/save", [this] { this->video.SaveKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().summary.keyframes.empty(); });
+		BindItem(menu_view.media_items.at("keyframe/close"), "keyframe/close", [this] { this->video.CloseKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().keyframes_file.empty(); });
 		for (std::size_t index = 0; index < VideoWindow::ContextCommandNames.size(); ++index) {
 			std::string name = VideoWindow::ContextCommandNames[index];
 			BindItem(nullptr, name, [this, name] { this->video.ExecuteContextCommand(name); }, [this, name] { return this->video.ContextCommandEnabled(name); }, false, {}, video.GetContextButton(index)->GetText());
