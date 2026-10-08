@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubExport</Text><Text name="CppResource">AegisubExportResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="ExportResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ExportWindow">
+      <Window Text="Export" Font="size:12" ClientSize="x:760 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
+          <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+            <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
+              <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <ez:Row CellOption="composeType:Percentage percentage:1">
+                  <ez:Column CellOption="composeType:MinSize">
+                    <GroupBox ref.Name="filterGroup" Text="Filters">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                      <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+                      <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                        <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                          <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
+                            <TextList ref.Name="filters" View="Check" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:260 y:100"/></TextList>
+                          </ez:Column></ez:Row>
+                          <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+                            <ez:Layout Padding="4" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="up" Text="Move Up"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="down" Text="Move Down"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="all" Text="Select All"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="none" Text="Select None"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                            </ez:Row></ez:Layout>
+                          </ez:Column></ez:Row>
+                          <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+                            <DocumentViewer ref.Name="description" Behavior="wrapLine:true pasteAsPlainText:true paragraphMode:Multiline paragraphPadding:false doubleLineBreaksBetweenParagraph:false" EditMode="Selectable" AcceptTabInput="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:260 y:115"/></DocumentViewer>
+                          </ez:Column></ez:Row>
+                          <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+                            <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:MinSize"><Label Text="Text encoding:"/></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><ComboBox ref.Name="encoding"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.ListControl><TextList ref.Name="encodings"/></att.ListControl></ComboBox></ez:Column>
+                            </ez:Row></ez:Layout>
+                          </ez:Column></ez:Row>
+                        </ez:Layout>
+                      </Bounds>
+                    </GroupBox>
+                  </ez:Column>
+                  <ez:Column CellOption="composeType:Percentage percentage:1">
+                    <GroupBox ref.Name="framerateGroup" Text="Transform Framerate">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                      <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+                      <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                        <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:MinSize"><Label Text="Input framerate:"/></ez:Column>
+                            <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="input" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
+                              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="fromVideo" Text="From video"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+                            </ez:Row></ez:Layout></ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize">
+                            <ez:Column CellOption="composeType:MinSize"><Label Text="Output:"/></ez:Column>
+                            <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="4" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                              <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="variable" Text="Variable"/></ez:Column></ez:Row>
+                              <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:MinSize"><RadioButton ref.Name="constant" Text="Constant:"/></ez:Column>
+                                <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="output" AcceptTabInput="false" Enabled-bind="constant.Selected"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
+                              </ez:Row></ez:Layout></ez:Column></ez:Row>
+                            </ez:Layout></ez:Column>
+                          </ez:Row>
+                          <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="reverse" Text="Reverse transformation"/></ez:Column></ez:Row>
+                          <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"/></ez:Row>
+                        </ez:Layout>
+                      </Bounds>
+                    </GroupBox>
+                  </ez:Column>
+                </ez:Row>
+              </ez:Layout>
+            </ez:Column></ez:Row>
+            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text="Help"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+              <ez:Column CellOption="composeType:Percentage percentage:1"/>
+              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="accept" Text="Export..."><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+            </ez:Row></ez:Layout></ez:Column></ez:Row>
+          </ez:Layout>
+        </Bounds>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

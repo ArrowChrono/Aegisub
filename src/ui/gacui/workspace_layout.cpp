@@ -170,6 +170,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() const {
 			{"subtitle/properties", fileUnbound4},
 			{"tool/font_collector", fileUnbound6},
 			{"tool/font_portability_audit", fontPortabilityAudit},
+			{"tool/export", fileUnbound3},
 			{"tool/style/manager", subtitleUnbound0},
 			{"tool/time/kanji", timingKaraokeCopier},
 			{"tool/style/assistant", subtitleUnbound1},

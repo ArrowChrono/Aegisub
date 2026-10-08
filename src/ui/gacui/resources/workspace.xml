@@ -63,7 +63,7 @@
                       <MenuItemButton ref.Name="fileUnbound0" Text="Open Subtitles with Charset..." Alt="C" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound1" Text="Open Subtitles from Video" Alt="V" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound2" Text="Open Autosaved Subtitles..." Alt="U" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound3" Text="Export..." Alt="E" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound3" Text="Export..." Alt="E" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fileUnbound4" Text="Properties..." Alt="P" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound5" Text="Attachments..." Alt="T" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound6" Text="Font Collector..." Alt="F" AutoSelection="false"/>

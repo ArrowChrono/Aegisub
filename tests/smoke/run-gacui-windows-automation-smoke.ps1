@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -46,12 +46,13 @@ if (!$Worker) {
     $timedOut = $false
     $exitCode = -1
     $started = $false
+    $workerDeadlineMs = $(if ($Scenario -eq 'export') { 175000 } else { 85000 })
     try {
         if (!$process.Start()) { throw 'Could not start the automation supervisor worker.' }
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit(85000)) {
+        if (!$process.WaitForExit($workerDeadlineMs)) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -66,7 +67,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = 90; request_timeout_seconds = 5
+            timeout_seconds = $(if ($Scenario -eq 'export') { 180 } else { 90 }); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -82,6 +83,9 @@ $source = Get-Content -LiteralPath 'tools/gui-resize-probe.ps1' -Raw
 $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
 if ($definitions.Count -ne 1) { throw 'Existing private-desktop helper could not be located unambiguously.' }
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
+if ($Scenario -eq 'export') {
+    Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
+}
 if ($Scenario -eq 'shift-times') {
     Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/shift_times.ass' -Destination (Join-Path $outputPath 'shift-times-input.ass')
 }
@@ -130,6 +134,7 @@ $client.Timeout = [TimeSpan]::FromSeconds(5)
 $base = "http://localhost:$Port/Automation/AegisubColourFixture"
 $script:requestNumber = 0
 $watch = [Diagnostics.Stopwatch]::StartNew()
+$scenarioDeadlineSeconds = $(if ($Scenario -eq 'export') { 170 } else { 75 })
 $result = [ordered]@{ status = 'failed'; transport = $Transport; scenario = $Scenario; assertions = @(); normal_exit = $false }
 
 function Read-SharedText([string] $Path) {
@@ -139,7 +144,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge 75) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $scenarioDeadlineSeconds) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         $failure = Join-Path $outputPath 'fixture-result.txt'
         if (Test-Path -LiteralPath $failure) { throw (Read-SharedText $failure) }
@@ -156,7 +161,7 @@ function Wait-State([scriptblock] $Predicate) {
             $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
             if (& $Predicate $state) { return $state }
         }
-        if ($Scenario -notin @('manager','resample','shift-times','font-collector')) { Start-Sleep -Milliseconds 25 }
+        if ($Scenario -notin @('manager','resample','shift-times','font-collector','export')) { Start-Sleep -Milliseconds 25 }
     } while ($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Observed fixture state did not reach the required condition within five seconds.'
 }
@@ -206,7 +211,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample','shift-times','font-collector')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times','font-collector','export')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -925,6 +930,7 @@ function Manager-Scenario {
 . (Join-Path $repo 'tests/smoke/gacui_resample_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_shift_times_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_font_collector_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_export_http_scenario.ps1')
 
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
@@ -935,6 +941,7 @@ try {
     elseif ($Scenario -eq 'resample') { Resample-Scenario }
     elseif ($Scenario -eq 'shift-times') { Shift-Scenario }
     elseif ($Scenario -eq 'font-collector') { Collector-Scenario }
+    elseif ($Scenario -eq 'export') { Export-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }

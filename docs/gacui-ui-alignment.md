@@ -3365,5 +3365,11 @@ fonts, revision-checked Apply, stale-plan rescan, complete literal document
 preservation and multilevel Undo/Redo. The main XML layout uses a full-width
 single-column grid with an independent header layout, and details start at the
 first line. See docs/gacui-font-audit-native.md for reproducible evidence and
-coverage limits. Export remains an unaccepted source candidate; its partial
-native results must not be interpreted as complete migration or visual parity.
+coverage limits. The retained built-in Export workflow is now integrated: its
+native scenario exercises filter ordering, exact CFR/Reverse and normal VFR
+output, real format/charset choices, stock Save/overwrite/error transactions,
+and editor draft/history boundaries. Original form/popup/error captures were
+reviewed after restoring one-row filter buttons, inline charset controls and
+wrapped descriptions. See docs/gacui-export.md for reproducible evidence and
+remaining Automation, EBU and additional coverage gaps; this is not complete
+wx export parity.

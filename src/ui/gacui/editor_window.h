@@ -13,6 +13,7 @@
 #include <GacUI.h>
 
 #include <libaegisub/signal.h>
+#include <libaegisub/vfr.h>
 
 #include <array>
 #include <cstdint>
@@ -48,6 +49,7 @@ class FontPickerDialog;
 class StyleEditorDialog;
 class StyleManagerDialog;
 class SubtitlePropertiesDialog;
+class ExportDialog;
 class ResampleDialog;
 class FontCollectorDialog;
 class FontPortabilityAuditDialog;
@@ -201,6 +203,8 @@ class EditorWindow {
 	std::unique_ptr<StyleEditorDialog> style_editor_dialog;
 	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
+	std::unique_ptr<ExportDialog> export_dialog;
+	std::function<agi::vfr::Framerate()> export_video_fps;
 	std::function<std::optional<VideoResolution>()> video_resolution;
 	std::unique_ptr<SpellCheckerDialog> spell_checker_dialog;
 	std::unique_ptr<PreferencesDialog> preferences_dialog;
@@ -227,6 +231,7 @@ class EditorWindow {
 	void ShowSearchReplace(bool replace);
 	void SearchLast(bool all);
 	void ShowSubtitleProperties();
+	void ShowExport();
 	std::unique_ptr<ResampleDialog> resample_dialog;
 	void ShowResample();
 	std::unique_ptr<FontCollectorDialog> font_collector_dialog;
@@ -458,6 +463,8 @@ class EditorWindow {
 	[[nodiscard]] StyleEditorDialog *GetStyleEditorDialog() const { return style_editor_dialog.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetStyleEditButton() const { return style_edit; }
 	bool Save(bool save_as = false);
+	void SetExportVideoFramerate(std::function<agi::vfr::Framerate()> callback) { export_video_fps = std::move(callback); }
+	[[nodiscard]] ExportDialog *GetExportDialog() const { return export_dialog.get(); }
 	// Compatibility command for committing only the audio timing draft.
 	bool ApplyText();
 	bool CommitTiming(bool next_line = false, bool coalesce = false);

@@ -1,0 +1,32 @@
+[Script Info]
+Title: Export boundary fixture
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+WrapStyle: 0
+
+[Aegisub Project Garbage]
+Export Filters: Fix Styles|Transform Framerate|Automation sentinel
+Export Encoding: Unicode (UTF-8)
+Active Line: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1
+Style: Accent,Arial,44,&H0000FFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Missing,Alice,0,0,0,,{\move(10,20,30,40,00100,00900)\fad(120,220)}Hello Ω\Nsecond
+Dialogue: 1,0:00:02.00,0:00:04.00,Accent,Bob,0,0,0,,{\k020}ka{\kt50\kf30}ra
+Comment: 0,0:00:02.50,0:00:03.50,Missing,,0,0,0,,{\i1}comment café
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,Alice,0,0,0,,Plain 日本語
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,
+Dialogue: 0,0:00:06.00,0:00:07.00,Accent,Bob,0,0,0,,{\t(050,0400,\bord4)}Final\hword
+
+[Aegisub Extradata]
+Data: 0,fixture,eowner-only
+
+[Graphics]
+filename: owner-only.bin
+!!!!

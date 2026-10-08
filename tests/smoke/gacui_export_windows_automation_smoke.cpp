@@ -1,0 +1,538 @@
+#include "gacui_automation_fixture.h"
+#include <algorithm>
+#include <string_view>
+#include <set>
+#include "gacui_window_capture.h"
+#include "app_runtime.h"
+#include "options.h"
+#include <libaegisub/fs.h>
+#include "ass_dialogue.h"
+#include "ass_attachment.h"
+#include "ass_file.h"
+#include "ass_info.h"
+#include "ass_style.h"
+#include <libaegisub/exception.h>
+#include "ui/gacui/editor_window.h"
+#include "ui/gacui/export_dialog.h"
+#include "ui/gacui/single_choice_dialog.h"
+#include "ui/gacui/runtime_host.h"
+#include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_media_commands.h"
+#include "ui/gacui/video_window.h"
+#include "ui/gacui/video_session.h"
+#include "ui/gacui/playback_controller.h"
+#include "ui/gacui/ui_services.h"
+
+namespace {
+using namespace vl;
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+using namespace aegisub::gacui;
+using namespace aegisub::gacui::smoke;
+std::string Narrow(WString const& value) {
+	auto bytes = wtou8(value);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+std::string Json(std::string_view value) {
+	static constexpr char digits[] = "0123456789abcdef";
+	std::string result = "\"";
+	for (unsigned char byte : value) {
+		switch (byte) {
+			case '"': result += "\\\""; break;
+			case '\\': result += "\\\\"; break;
+			case '\n': result += "\\n"; break;
+			case '\r': result += "\\r"; break;
+			case '\t': result += "\\t"; break;
+			default:
+				if (byte < 0x20) {
+					result += "\\u00";
+					result += digits[byte >> 4];
+					result += digits[byte & 15];
+				}
+				else
+					result += static_cast<char>(byte);
+		}
+	}
+	result += '"';
+	return result;
+}
+
+class ObservedDialogs final : public FakeDialogService {
+	GuiWindow *CreateOpenFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial_name) override {
+		file_model = model;
+		file_window = FakeDialogService::CreateOpenFileDialog(model, initial_name);
+		++file_created;
+		auto *created_window = file_window;
+		file_window->WindowClosed.AttachLambda([this, created_window](auto *, auto&) { if (file_window == created_window) file_window = nullptr; });
+		return file_window;
+	}
+	GuiWindow *CreateSaveFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial_name) override {
+		file_model = model;
+		file_window = FakeDialogService::CreateSaveFileDialog(model, initial_name);
+		++file_created;
+		auto *created_window = file_window;
+		file_window->WindowClosed.AttachLambda([this, created_window](auto *, auto&) { if (file_window == created_window) file_window = nullptr; });
+		return file_window;
+	}
+	GuiWindow *CreateMessageBoxDialog(Ptr<IMessageBoxDialogViewModel> model) override {
+		message_model = model;
+		message = FakeDialogService::CreateMessageBoxDialog(model);
+		++created;
+		auto *created_window = message;
+		message->WindowClosed.AttachLambda([this, created_window](auto *, auto&) {
+			if (message == created_window)
+				message = nullptr;
+		});
+		return message;
+	}
+
+	public:
+	GuiWindow *message = nullptr;
+	GuiWindow *file_window = nullptr;
+	Ptr<IFileDialogViewModel> file_model;
+	bool file_request_active = false, file_accepted = false;
+	int file_created = 0, file_returned = 0;
+	std::vector<std::string> selected_names;
+	bool ShowFileDialog(INativeWindow *window, collections::List<WString>& selection, vint& filter_index, FileDialogTypes type,
+						WString const& title, WString const& initial_name, WString const& initial_directory, WString const& default_extension,
+						WString const& filter, FileDialogOptions options) override {
+		file_request_active = true;
+		file_accepted = false;
+		selected_names.clear();
+		auto finish = agi::make_scope_exit([this] { file_request_active = false; });
+		file_accepted = FakeDialogService::ShowFileDialog(window, selection, filter_index, type, title, initial_name, initial_directory, default_extension, filter, options);
+		++file_returned;
+		for (auto const& name : selection)
+			selected_names.push_back(Narrow(name));
+		return file_accepted;
+	}
+	Ptr<IMessageBoxDialogViewModel> message_model;
+	bool request_active = false;
+	int created = 0, returned = 0;
+	std::vector<std::string> captures;
+	std::string capture_error;
+	MessageBoxButtonsOutput last_result = SelectOK;
+	MessageBoxButtonsOutput ShowMessageBox(INativeWindow *window, WString const& text, WString const& title,
+										   MessageBoxButtonsInput buttons, MessageBoxDefaultButton default_button, MessageBoxIcons icon,
+										   MessageBoxModalOptions modal) override {
+		request_active = true;
+		auto finish = agi::make_scope_exit([this] { request_active = false; ++returned; });
+		last_result = FakeDialogService::ShowMessageBox(window, text, title, buttons, default_button, icon, modal);
+		return last_result;
+	}
+};
+
+class ExportDialogsPlugin : public Object, public IGuiPlugin {
+	public:
+	inline static ExportDialogsPlugin *instance = nullptr;
+	ObservedDialogs dialogs;
+	GUI_PLUGIN_NAME(Custom_ExportDialogsPlugin) {
+		GUI_PLUGIN_DEPEND(Custom_AutomationFixturePlugin);
+	}
+	void Load(bool, bool) override {
+		instance = this;
+		GetNativeServiceSubstitution()->Substitute(&dialogs, false);
+	}
+	void Unload(bool, bool) override { GetNativeServiceSubstitution()->Unsubstitute(&dialogs); }
+};
+GUI_REGISTER_PLUGIN(ExportDialogsPlugin)
+
+std::string ErrorText(std::exception_ptr const& failure) {
+	try {
+		std::rethrow_exception(failure);
+	}
+	catch (agi::Exception const& error) {
+		return error.GetMessage();
+	}
+	catch (vl::Exception const& error) {
+		return Narrow(error.Message());
+	}
+	catch (...) {
+		return FailureText(failure);
+	}
+}
+class Fixture final : public INativeControllerListener {
+	std::string fatal, previous;
+	MainQueue queue{[this](auto const& e) { fatal = ErrorText(e); }};
+	AppRuntime runtime;
+	SubtitleDocument document;
+	SubtitleLoader loader;
+	GuiWindow owner{theme::ThemeName::Window};
+	agi::ui::UiActivationScope owner_activation;
+	std::unique_ptr<WorkspaceWindow> workspace;
+	ObservedDialogs& dialogs = ExportDialogsPlugin::instance->dialogs;
+	std::vector<std::string> errors;
+	aegisub::presentation::Revision baseline_revision = 0;
+	int sequence = 0;
+	bool running = false, observing = false;
+	std::set<GuiWindow *> capture_hosts;
+	void InstallCapture(GuiWindow& window) {
+		if (!capture_hosts.insert(&window).second)
+			return;
+		auto *events = window.GetBoundsComposition()->GetEventReceiver();
+		auto handler = events->keyUp.AttachLambda([this, &window](auto *, GuiKeyEventArgs& args) {
+			if (args.code != VKEY::KEY_F10 || args.ctrl || args.alt || args.shift || args.osSuper || args.handled)
+				return;
+			args.handled = true;
+			try {
+				auto path = "export-capture-" + std::to_string(dialogs.captures.size() + 1) + ".bmp";
+				CaptureWindow(window, path);
+				dialogs.captures.push_back(path);
+			}
+			catch (...) {
+				dialogs.capture_error = FailureText(std::current_exception());
+			}
+		});
+		window.WindowClosed.AttachLambda([this, events, handler, host = &window](auto *, auto&) {
+			events->keyUp.Detach(handler);
+			capture_hosts.erase(host);
+		});
+	}
+
+	void Strings(std::ostream& output, std::vector<std::string> const& values) const {
+		output << '[';
+		for (std::size_t i = 0; i < values.size(); ++i) {
+			if (i)
+				output << ',';
+			output << Json(values[i]);
+		}
+		output << ']';
+	}
+	void Document(std::ostream& output) const {
+		std::vector<std::string> info, styles, events, extradata, event_extradata, addresses, attachments;
+		for (auto const& value : document.ReadOnlyFile()->Info)
+			info.push_back(value.GetEntryData());
+		for (auto const& value : document.ReadOnlyFile()->Styles)
+			styles.push_back(value.GetEntryData());
+		for (auto const& value : document.ReadOnlyFile()->Events) {
+			events.push_back(value.GetEntryData());
+			std::string references;
+			for (auto id : value.ExtradataIds.get()) {
+				if (!references.empty())
+					references += ',';
+				references += std::to_string(id);
+			}
+			event_extradata.push_back(references);
+			addresses.push_back(std::to_string(reinterpret_cast<std::uintptr_t>(&value)));
+		}
+		for (auto const& entry : document.ReadOnlyFile()->Extradata)
+			extradata.push_back(std::to_string(entry.id) + '|' + entry.key + '|' + entry.value);
+		for (auto const& attachment : document.ReadOnlyFile()->Attachments)
+			attachments.push_back(attachment.GetEntryData());
+		output << R"("path":)" << Json(document.Path().generic_string()) << R"(,"attachments":)";
+		Strings(output, attachments);
+		output << R"(,"transient_fonts_address":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(document.ReadOnlyFile()->GetTransientFonts().get())));
+		output << R"(,"revision":)" << document.Revision() << R"(,"baseline_revision":)" << baseline_revision
+			   << R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false") << R"(,"can_redo":)" << (document.CanRedo() ? "true" : "false")
+			   << R"(,"modified":)" << (document.IsModified() ? "true" : "false") << R"(,"info":)";
+		Strings(output, info);
+		output << R"(,"styles":)";
+		Strings(output, styles);
+		output << R"(,"events":)";
+		Strings(output, events);
+		output << R"(,"extradata":)";
+		Strings(output, extradata);
+		output << R"(,"event_extradata":)";
+		Strings(output, event_extradata);
+		output << R"(,"event_addresses":)";
+		Strings(output, addresses);
+		output << R"(,"rows":[)";
+		bool first_row = true;
+		for (auto const& event : document.ReadOnlyFile()->Events) {
+			if (!first_row)
+				output << ',';
+			output << event.Row;
+			first_row = false;
+		}
+		output << R"(],"ids":[)";
+		bool first = true;
+		for (auto const& event : document.ReadOnlyFile()->Events) {
+			if (!first)
+				output << ',';
+			output << event.Id;
+			first = false;
+		}
+		output << R"(],"active_row":)" << document.ActiveRow() << R"(,"anchor_row":)" << document.AnchorRow() << R"(,"selected_rows":[)";
+		for (std::size_t i = 0; i < document.SelectedRows().size(); ++i) {
+			if (i)
+				output << ',';
+			output << document.SelectedRows()[i];
+		}
+		auto selection = document.TextSelection();
+		output << R"(],"text_selection":[)" << selection.insertion_point << ',' << selection.selection_start << ',' << selection.selection_end << ']';
+	}
+	void Target(std::ostream& output, char const *name, GuiWindow& window, GuiGraphicsComposition *node) const {
+		Require(node != nullptr, "Actual target composition is absent");
+		Require(window.GetOpening() && window.GetNativeWindow() && window.GetNativeWindow()->IsVisible() && node->GetRelatedControlHost() == &window, "Target is not in its actual open native host");
+		auto b = node->GetGlobalBounds();
+		Require(b.Width() > 0 && b.Height() > 0,
+				("Actual target geometry is empty: " + std::string(name) + " [" + std::to_string(b.x1) + "," + std::to_string(b.y1) + "," + std::to_string(b.x2) + "," + std::to_string(b.y2) + "] in " + Narrow(window.GetText())).c_str());
+		output << Json(name) << R"(:{"window_title":)" << Json(Narrow(window.GetText())) << R"(,"window_id":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(window.GetNativeWindow()))) << R"(,"kind":)" << Json(node->GetAssociatedControl() ? "control" : "composition") << R"(,"center":[)"
+			   << (b.x1 + b.x2) / 2 << ',' << (b.y1 + b.y2) / 2 << R"(],"bounds":{"x1":)" << b.x1 << R"(,"y1":)" << b.y1 << R"(,"x2":)" << b.x2 << R"(,"y2":)" << b.y2 << "}}";
+	}
+	GuiButton *WindowButton(GuiWindow& window, char const *text) const {
+		std::vector<GuiGraphicsComposition *> pending{window.GetBoundsComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (auto *button = dynamic_cast<GuiButton *>(node->GetAssociatedControl())) {
+				auto label = Narrow(button->GetText());
+				if (label == text || label == std::string("&") + text)
+					return button;
+			}
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		return nullptr;
+	}
+	GuiWindow *Hosted(GuiControl *control) const {
+		if (!control || !control->GetVisible())
+			return nullptr;
+		for (auto *parent = control->GetParent(); parent; parent = parent->GetParent())
+			if (!parent->GetVisible())
+				return nullptr;
+		auto *host = dynamic_cast<GuiWindow *>(control->GetRelatedControlHost());
+		return host && host->GetOpening() && host->GetNativeWindow() && host->GetNativeWindow()->IsVisible() ? host : nullptr;
+	}
+	GuiSinglelineTextBox *FileNameBox() const {
+		std::set<GuiSinglelineTextBox *> fields;
+		std::vector<GuiGraphicsComposition *> pending{dialogs.file_window->GetBoundsComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (auto *field = dynamic_cast<GuiSinglelineTextBox *>(node->GetAssociatedControl()); field && Hosted(field) == dialogs.file_window)
+				fields.insert(field);
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		Require(fields.size() == 1, "Stock SDK file picker did not uniquely expose its actual FileName text control");
+		return *fields.begin();
+	}
+	void Observe() {
+		Require(fatal.empty(), fatal.c_str());
+		auto *dialog = workspace->Editor().GetExportDialog();
+		bool form_open = dialog && dialog->GetWindow()->GetOpening();
+		bool file_open = dialogs.file_window && dialogs.file_window->GetOpening();
+		bool message_open = dialogs.message && dialogs.message->GetOpening();
+		auto *choice = dialog ? dialog->GetChoiceDialog() : nullptr;
+		bool choice_open = choice && choice->GetWindow()->GetOpening();
+		auto *encoding_list = form_open ? static_cast<GuiTextList *>(dialog->GetControl("encodings")) : nullptr;
+		auto *encoding_host = Hosted(encoding_list);
+		auto& host = message_open ? *dialogs.message : file_open   ? *dialogs.file_window
+												   : choice_open   ? *choice->GetWindow()
+												   : encoding_host ? *encoding_host
+												   : form_open     ? *dialog->GetWindow()
+																   : owner;
+		InstallCapture(host);
+		host.GetBoundsComposition()->ForceCalculateSizeImmediately();
+		auto min = host.GetNativeWindow()->Convert(host.GetBoundsComposition()->GetCachedMinSize());
+		auto client = host.GetNativeWindow()->GetClientSize();
+		bool ready = client.x.value >= min.x.value && client.y.value >= min.y.value;
+		std::ostringstream out;
+		out << R"({"export_open":)" << (form_open ? "true" : "false") << R"(,"export_pending":)" << (dialog && dialog->IsOpen() && !form_open ? "true" : "false") << R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false") << R"(,"geometry_ready":)" << (ready ? "true" : "false") << R"(,"file_open":)" << (file_open ? "true" : "false") << R"(,"message_open":)" << (message_open ? "true" : "false") << R"(,"choice_open":)" << (choice_open ? "true" : "false") << R"(,"file_created":)" << dialogs.file_created << R"(,"file_returned":)" << dialogs.file_returned << R"(,"message_created":)" << dialogs.created << R"(,"message_returned":)" << dialogs.returned << R"(,"outcome":)" << Json(dialog ? dialog->Outcome() : "");
+		out << R"(,"message_request_active":)" << (dialogs.request_active ? "true" : "false")
+			<< R"(,"message_title":)" << Json(dialogs.message_model ? Narrow(dialogs.message_model->GetTitle()) : "")
+			<< R"(,"message_text":)" << Json(dialogs.message_model ? Narrow(dialogs.message_model->GetText()) : "")
+			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
+			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
+		Strings(out, dialogs.captures);
+		out << R"(,"draft":)" << (workspace->Editor().HasDraft() ? "true" : "false") << R"(,"export_enabled":)" << (workspace->Editor().QueryCommand("tool/export").enabled ? "true" : "false") << R"(,"start_text":)" << Json(Narrow(workspace->Editor().GetStartEditor()->GetText()));
+		out << R"(,"file_name_text":)" << Json(file_open ? Narrow(FileNameBox()->GetText()) : "") << ',';
+		auto const& video = workspace->Video().Snapshot();
+		out << R"("video_loaded":)" << (video.loaded ? "true" : "false") << R"(,"video_opening":)" << (video.opening ? "true" : "false")
+			<< R"(,"video_generation":)" << video.source_generation << R"(,"video_vfr":)" << (video.summary.timecodes.IsVFR() ? "true" : "false")
+			<< R"(,"video_fps":)" << (video.summary.timecodes.IsLoaded() ? video.summary.timecodes.FPS() : 0) << R"(,"video_frames":)" << video.frame_count
+			<< R"(,"video_provider":)" << Json(video.selected_provider) << R"(,"video_pts":[)";
+		for (int i = 0; i < video.frame_count; ++i) {
+			if (i)
+				out << ',';
+			out << video.summary.timecodes.TimeAtFrame(i, agi::vfr::EXACT);
+		}
+		out << "],";
+		Document(out);
+		out << R"(,"writer":)" << Json(dialog ? dialog->Output().writer : "") << R"(,"writer_fps":)" << (dialog && dialog->Output().fps.IsLoaded() ? dialog->Output().fps.FPS() : 0);
+		out << R"(,"applied_filters":[)";
+		if (dialog) {
+			bool first = true;
+			for (auto filter : dialog->AppliedFilters()) {
+				if (!first)
+					out << ',';
+				first = false;
+				out << Json(ExportFilterName(filter));
+			}
+		}
+		out << ']';
+		out << R"(,"export_filters":)" << Json(document.ReadOnlyFile()->Properties.export_filters) << R"(,"export_encoding":)" << Json(document.ReadOnlyFile()->Properties.export_encoding) << R"(,"errors":)";
+		Strings(out, errors);
+		if (form_open) {
+			out << R"(,"encoding_choices":[)";
+			auto *encodings = static_cast<GuiTextList *>(dialog->GetControl("encodings"));
+			for (vint i = 0; i < encodings->GetItems().Count(); ++i) {
+				if (i)
+					out << ',';
+				out << Json(Narrow(encodings->GetItems().Get(i)->GetText()));
+			}
+			out << ']';
+			out << R"(,"controls":{)";
+			bool first = true;
+			for (auto name : {"input", "output", "variable", "constant", "reverse", "fromVideo", "accept", "cancel", "encoding", "up", "down"}) {
+				if (!first)
+					out << ',';
+				first = false;
+				auto *c = dialog->GetControl(name);
+				out << Json(name) << R"(:{"text":)" << Json(Narrow(c->GetText())) << R"(,"enabled":)" << (c->GetEnabled() ? "true" : "false");
+				if (auto *combo = dynamic_cast<GuiComboBoxListControl *>(c))
+					out << R"(,"selected_index":)" << combo->GetSelectedIndex();
+				if (auto *b = dynamic_cast<GuiSelectableButton *>(c))
+					out << R"(,"selected":)" << (b->GetSelected() ? "true" : "false");
+				out << '}';
+			}
+			out << R"(},"filters":[)";
+			auto *list = static_cast<GuiTextList *>(dialog->GetControl("filters"));
+			for (vint i = 0; i < list->GetItems().Count(); ++i) {
+				if (i)
+					out << ',';
+				auto item = list->GetItems().Get(i);
+				out << R"({"name":)" << Json(Narrow(item->GetText())) << R"(,"checked":)" << (item->GetChecked() ? "true" : "false") << '}';
+			}
+			out << ']';
+		}
+		out << R"(,"targets":{)";
+		bool first = true;
+		auto emit = [&](char const *name, GuiControl *c) {if(auto*w=Hosted(c)) {if(!first)out<<',';first=false;Target(out,name,*w,c->GetBoundsComposition());} };
+		if (ready && message_open) {
+			emit("message_ok", WindowButton(host, "OK"));
+			emit("message_yes", WindowButton(host, "Yes"));
+			emit("message_cancel", WindowButton(host, "Cancel"));
+		}
+		else if (ready && file_open && !dialogs.file_model->GetIsLoadingFiles()) {
+			emit("fileName", FileNameBox());
+			emit("fileSave", WindowButton(host, "Save"));
+			emit("fileOpen", WindowButton(host, "Open"));
+			emit("fileCancel", WindowButton(host, "Cancel"));
+		}
+		else if (ready && choice_open) {
+			emit("choiceAccept", choice->GetAcceptButton());
+			emit("choiceCancel", choice->GetCancelButton());
+			emit("choices", choice->GetChoices());
+		}
+		else if (ready && encoding_host) {
+			for (vint i = 0; i < encoding_list->GetItems().Count(); ++i)
+				if (Narrow(encoding_list->GetItems().Get(i)->GetText()) == "Unicode (UTF-16)") {
+					auto *row = encoding_list->GetArranger()->GetVisibleStyle(i);
+					Target(out, "encodingUtf16", host, row);
+					first = false;
+				}
+		}
+		else if (ready && form_open) {
+			for (auto name : {"filters", "input", "output", "variable", "constant", "reverse", "fromVideo", "accept", "cancel", "up", "down", "all", "none", "encoding", "help"})
+				emit(name, dialog->GetControl(name));
+			auto *list = static_cast<GuiTextList *>(dialog->GetControl("filters"));
+			for (int i = 0; i < 2; ++i)
+				if (auto *item = list->GetArranger()->GetVisibleStyle(i)) {
+					if (!first)
+						out << ',';
+					first = false;
+					Target(out, i ? "filterSecond" : "filterFirst", host, item);
+				}
+		}
+		else if (ready) {
+			emit("startDraft", workspace->Editor().GetStartEditor());
+			auto *file = dynamic_cast<GuiMenuButton *>(WindowButton(owner, "File"));
+			emit("fileMenu", file);
+			auto *video_menu = dynamic_cast<GuiMenuButton *>(WindowButton(owner, "Video"));
+			emit("videoMenu", video_menu);
+			if (video_menu && video_menu->GetSubMenuOpening()) {
+				emit("videoOpen", WindowButton(*video_menu->GetSubMenu(), "Open Video..."));
+				emit("videoClose", WindowButton(*video_menu->GetSubMenu(), "Close Video"));
+			}
+			if (file && file->GetSubMenuOpening())
+				emit("export", WindowButton(*file->GetSubMenu(), "Export..."));
+		}
+		out << "}}";
+		auto current = out.str();
+		if (current != previous) {
+			PublishObservation(sequence++, current);
+			previous = std::move(current);
+		}
+	}
+
+	public:
+	void GlobalTimer() override {
+		if (!running || observing)
+			return;
+		observing = true;
+		auto finish = agi::make_scope_exit([this] { observing = false; });
+		try {
+			Observe();
+		}
+		catch (...) {
+			fatal = ErrorText(std::current_exception());
+			std::ofstream("fixture-result.txt") << "STATUS failed\n"
+												<< fatal;
+			owner.Close();
+		}
+	}
+	void Run() {
+		std::filesystem::create_directories("profile/user");
+		std::filesystem::create_directories("profile/local");
+		AppRuntimeInitOptions options;
+		options.shell_mode = RuntimeShellMode::Gui;
+		options.path_overrides.user_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/user");
+		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/local");
+		options.path_overrides.allow_portable_config = false;
+		options.main_queue_hooks = queue.Hooks();
+		options.ui_timer_host = CreateUiTimerHost([this](auto const& e) { fatal = ErrorText(e); });
+		options.initialize_commands = false;
+		options.initialize_ui_locale = false;
+		options.register_automation_script_factory = false;
+		options.warm_subtitles_provider_font_cache = false;
+		options.register_export_filters = false;
+		options.install_png_handler = false;
+		std::string failure;
+		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		document.Load("export-input.ass");
+		document.SelectMouse(1);
+		document.SelectMouse(3, {.ctrl = true});
+		document.SetTextSelection({.insertion_point = 3, .selection_start = 1, .selection_end = 3});
+		baseline_revision = document.Revision();
+		owner.SetClientSize(Size(1100, 900));
+		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { errors.push_back(ErrorText(e)); });
+		workspace->SetDisplayMode(false, false);
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {running=false;workspace.reset();owner_activation.Deactivate();loader.CancelAndWait();queue.Flush(); });
+		GetCurrentController()->CallbackService()->InstallListener(this);
+		auto uninstall = agi::make_scope_exit([this] {running=false;GetCurrentController()->CallbackService()->UninstallListener(this); });
+		running = true;
+		GetApplication()->Run(&owner);
+		queue.Flush();
+		Require(fatal.empty() && errors.empty(), "Export fixture failed");
+		Require(!document.IsModified() && !document.CanUndo(), "Export changed owner history");
+		std::ofstream("state.json") << previous;
+		runtime.Shutdown();
+		std::ofstream("fixture-result.txt") << "STATUS passed\nscope=export_representative_http\nnormal_exit=true\n";
+	}
+};
+}
+void GuiMain() {
+	try {
+		RequireIsolatedKeyDesktop();
+		auto *plugin = AutomationFixturePlugin::instance;
+		Require(plugin && GetCurrentController()->AutomationService() == &plugin->automation, "Owned native automation missing");
+		std::ifstream transport("transport.txt");
+		std::string mode;
+		int port = 0;
+		transport >> mode >> port;
+		Require(mode == "http", "Export requires HTTP");
+		windows::StartWindowsHttpAutomationService(L"Automation/AegisubColourFixture", port);
+		auto stop = agi::make_scope_exit([] { windows::StopWindowsHttpAutomationService(); });
+		Fixture fixture;
+		fixture.Run();
+	}
+	catch (...) {
+		std::ofstream("fixture-result.txt", std::ios::app) << "STATUS failed\n"
+														   << ErrorText(std::current_exception());
+	}
+}

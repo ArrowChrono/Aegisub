@@ -4,6 +4,9 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    subtitle_document_export.cpp
+    subtitle_export.cpp
+    export_dialog.cpp
     subtitle_document_selection.cpp
     ../../subtitle_matcher.cpp
     preferences_dialog.cpp
@@ -347,6 +350,13 @@ target_compile_options(aegisub_gacui_search_results_layout PRIVATE /W3 /bigobj /
 set_target_properties(aegisub_gacui_search_results_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_search_results_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_search_results_layout>)
+add_library(aegisub_gacui_export_layout OBJECT)
+target_link_libraries(aegisub_gacui_export_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_export_layout resources/export.xml AegisubExport)
+target_compile_options(aegisub_gacui_export_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_export_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_export_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_export_layout>)
 
 add_library(aegisub_gacui_karaoke_copier_layout OBJECT)
 target_link_libraries(aegisub_gacui_karaoke_copier_layout PUBLIC aegisub_gacui_runtime)

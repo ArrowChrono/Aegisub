@@ -1,0 +1,97 @@
+#include "subtitle_export.h"
+
+#include "ass_file.h"
+#include "ass_fixstyle_core.h"
+#include "export_framerate_file.h"
+#include "subtitle_format.h"
+
+#include <libaegisub/charset_conv.h>
+#include <libaegisub/exception.h>
+#include <libaegisub/split.h>
+#include <libaegisub/format.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <utility>
+
+namespace aegisub::gacui {
+std::string ExportFilterName(ExportFilter filter) {
+	return filter == ExportFilter::TransformFramerate ? "Transform Framerate" : "Fix Styles";
+}
+std::string ExportFilterDescription(ExportFilter filter) {
+	return filter == ExportFilter::TransformFramerate
+			   ? "Transform subtitle times, including those in override tags, from an input framerate to an output framerate.\n\nThis is useful for converting regular time subtitles to VFRaC time subtitles for hardsubbing.\nIt can also be used to convert subtitles to a different speed video, such as NTSC to PAL speedup."
+			   : "Fixes styles by replacing any style that isn't available on file with Default.";
+}
+ExportSettings BuildExportSettings(AssFile const& file, agi::vfr::Framerate const& project_fps, agi::vfr::Framerate const& video_fps) {
+	ExportSettings result;
+	result.filters = {{.filter = ExportFilter::TransformFramerate, .checked = false}, {.filter = ExportFilter::FixStyles, .checked = false}};
+	for (auto token : agi::Split(file.Properties.export_filters, '|')) {
+		if (token.empty())
+			continue;
+		auto found = std::ranges::find_if(result.filters, [&](auto const& entry) { return ExportFilterName(entry.filter) == token; });
+		if (found != result.filters.end())
+			found->checked = true;
+		else
+			result.opaque_filters.emplace_back(token.begin(), token.end());
+	}
+	auto encodings = agi::charset::GetEncodingsList<std::vector<std::string>>();
+	result.encoding = std::ranges::find(encodings, file.Properties.export_encoding) == encodings.end()
+						  ? "Unicode (UTF-8)"
+						  : file.Properties.export_encoding;
+	auto input = video_fps.IsLoaded() ? video_fps : project_fps;
+	result.input_rate = input.IsLoaded() ? agi::format("%.3f", input.FPS()) : "23.976";
+	result.output_rate = result.input_rate;
+	result.variable = project_fps.IsVFR();
+	return result;
+}
+std::string ExportFilterPreferences(ExportSettings const& settings) {
+	std::string result;
+	auto append = [&](std::string const& name) { if (!result.empty()) result += '|'; result += name; };
+	for (auto const& entry : settings.filters)
+		if (entry.checked)
+			append(ExportFilterName(entry.filter));
+	for (auto const& name : settings.opaque_filters)
+		append(name);
+	return result;
+}
+ExportFramerate ResolveExportFramerate(ExportSettings const& settings, agi::vfr::Framerate const& project_fps) {
+	bool const selected = std::ranges::any_of(settings.filters, [](auto const& entry) {
+		return entry.checked && entry.filter == ExportFilter::TransformFramerate;
+	});
+	if (!selected)
+		return {};
+	auto parse = [](std::string const& text) {
+		double value = 0;
+		auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value) || value <= 0)
+			throw agi::InvalidInputException("Framerate must be a finite positive number");
+		return agi::vfr::Framerate(value);
+	};
+	ExportFramerate result{.source = settings.variable ? project_fps : parse(settings.output_rate), .destination = parse(settings.input_rate)};
+	if (!result.source.IsLoaded())
+		throw agi::InvalidInputException("Variable output requires loaded timecodes");
+	if (settings.reverse)
+		std::swap(result.source, result.destination);
+	return result;
+}
+ExportOutput ExportSubtitleSnapshot(AssFile snapshot, agi::fs::path const& path, ExportSettings const& settings,
+									agi::vfr::Framerate fps, ExportFramerate const& transform, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::function<void(ExportFilter)> const& applied) {
+	for (auto const& entry : settings.filters) {
+		if (!entry.checked)
+			continue;
+		if (entry.filter == ExportFilter::FixStyles)
+			aegisub::ass_fixstyle::ReplaceMissingStylesWithDefault(&snapshot);
+		else {
+			TransformAssFileFramerateForExport(snapshot, transform.source, transform.destination);
+			fps = transform.destination;
+		}
+		if (applied)
+			applied(entry.filter);
+	}
+	auto const *writer = SubtitleFormat::GetWriter(path);
+	writer->ExportFile(&snapshot, path, fps, settings.encoding, std::move(choices));
+	return {.writer = writer->GetName(), .fps = fps};
+}
+}

@@ -1,0 +1,16 @@
+{
+  "status": "source-only oracle, not executed",
+  "input": "tests/fixtures/export/representative.ass",
+  "writer": "TXT",
+  "encoding": "Unicode (UTF-8)",
+  "header_prefix": "# Exported by Aegisub ",
+  "expected_payload_lines": [
+    "Alice: Hello Ω\\Nsecond",
+    "Bob: kara",
+    "# : comment café",
+    "Alice: Plain 日本語",
+    "Bob: Final\\hword"
+  ],
+  "expected_omissions": ["empty dialogue", "project garbage", "extradata", "ASS override tags"],
+  "rationale": "Four of five dialogue rows have actors, so actor prefixes are emitted for every written row, including the actor-empty comment; tags are stripped but ASS newline and hard-space escapes are retained by TXT writer."
+}

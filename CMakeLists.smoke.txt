@@ -1889,3 +1889,25 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()
 endif()
+
+if(TARGET aegisub_gacui_video_surface AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_executable(test-gacui-export-http WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_export_windows_automation_smoke.cpp)
+    target_compile_features(test-gacui-export-http PRIVATE cxx_std_20)
+    target_compile_options(test-gacui-export-http PRIVATE /W4 /utf-8)
+    target_include_directories(test-gacui-export-http PRIVATE "${PROJECT_BINARY_DIR}/src")
+    target_link_libraries(test-gacui-export-http PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(test-gacui-export-http)
+    aegisub_stage_xaudio2_runtime(test-gacui-export-http)
+    set_target_properties(test-gacui-export-http PROPERTIES CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    if(BUILD_TESTING)
+        add_test(NAME gacui_export_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-windows-automation-smoke.ps1"
+                -Executable $<TARGET_FILE:test-gacui-export-http>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Transport http -Scenario export -CaptureDialogs -Port 8913)
+        set_tests_properties(gacui_export_http_smoke PROPERTIES
+            TIMEOUT 190 RUN_SERIAL TRUE LABELS "smoke;gacui;export;automation;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()

@@ -140,6 +140,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 										.source_generation = state.source_generation};
 	});
 	// Frame timing needs the rate itself, not just a frame that happens to be shown.
+	editor->SetExportVideoFramerate([this] {
+		auto details = video->Details();
+		return details ? details->fps : agi::vfr::Framerate{};
+	});
 	editor->SetTimecodesCallback([this]() -> agi::vfr::Framerate const * {
 		auto const& state = video->Snapshot();
 		return state.loaded ? &state.summary.timecodes : nullptr;

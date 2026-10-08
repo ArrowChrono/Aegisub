@@ -7,6 +7,7 @@
 #include "attachment_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
+#include "export_dialog.h"
 #include "resample_dialog.h"
 #include "font_collector_dialog.h"
 #include "font_portability_audit_dialog.h"
@@ -402,6 +403,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	RegisterCommand("subtitle/find/all", nullptr, [this] { SearchLast(true); });
 	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
 	RegisterCommand("subtitle/attachment", nullptr, [this] { ShowAttachmentManager(); });
+	RegisterCommand("tool/export", nullptr, [this] { ShowExport(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
 		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
 	else
@@ -1199,6 +1201,7 @@ EditorWindow::~EditorWindow() {
 	timing_processor_dialog.reset();
 	attachment_manager_dialog.reset();
 	search_replace_dialog.reset();
+	export_dialog.reset();
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
 	font_collector_dialog.reset();
@@ -1315,6 +1318,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("tool/time/postprocess").enabled = flag(row_operations);
 	if (auto *timing_button = commands.at("tool/time/postprocess").button)
 		timing_button->SetEnabled(row_operations && !CommandsBlocked());
+	commands.at("tool/export").enabled = flag(loaded && !loading && !HasUncommittableInput());
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
 	for (auto const *name : {"tool/font_portability_audit", "tool/font_variant_audit", "tool/font_collector/normalize"})
 		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !HasDraft());
@@ -2362,6 +2366,21 @@ void EditorWindow::ShowAttachmentManager() {
 	attachment_manager_dialog->Show(window);
 }
 
+void EditorWindow::ShowExport() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+		return;
+	ExecuteCommand("video/stop");
+	auto const *current = timecodes ? timecodes() : nullptr;
+	auto fps = current ? *current : agi::vfr::Framerate{};
+	auto video_fps = export_video_fps ? export_video_fps() : fps;
+	export_dialog = std::make_unique<ExportDialog>(BuildExportSettings(*document.ReadOnlyFile(), fps, video_fps), fps, [this]() {
+			if (loader.IsLoading() || !document.HasDocument() || HasUncommittableInput())
+				throw agi::InvalidInputException("Complete or correct editor input before exporting");
+			ApplyDraft();
+			return std::make_shared<AssFile>(*document.ReadOnlyFile()); }, [this](ExportSettings const& settings, bool attempted) { document.SetExportPreferences(ExportFilterPreferences(settings), attempted ? std::optional(settings.encoding) : std::nullopt); }, [this, weak = activation.GetLifetime()] { if (!weak.expired()) RefreshState(); });
+	export_dialog->Show(window);
+}
+
 void EditorWindow::ShowSubtitleProperties() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked())
 		return;
@@ -2740,6 +2759,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
+		   (export_dialog && export_dialog->IsOpen()) ||
 		   (preferences_dialog && preferences_dialog->IsOpen()) || (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (font_portability_audit_dialog && font_portability_audit_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
 }

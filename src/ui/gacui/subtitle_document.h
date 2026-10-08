@@ -306,6 +306,7 @@ class SubtitleDocument {
 	bool Redo();
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.
 	// An externally changed/deleted current file must be reloaded or saved elsewhere.
+	void SetExportPreferences(std::string filters, std::optional<std::string> encoding = {});
 	void Save();
 	void SaveAs(agi::fs::path const& path);
 
