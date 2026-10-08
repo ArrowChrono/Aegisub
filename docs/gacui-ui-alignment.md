@@ -3373,3 +3373,12 @@ reviewed after restoring one-row filter buttons, inline charset controls and
 wrapped descriptions. See docs/gacui-export.md for reproducible evidence and
 remaining Automation, EBU and additional coverage gaps; this is not complete
 wx export parity.
+
+Export's additional native boundary scenario now covers ordinary Cancel and
+actual Win32 caption Close preference persistence, changed-charset Save picker
+cancellation, and Reverse VFR with complete independent ASS literals and writer
+timecode state. Twelve assertion groups pass with normal exit; all six fresh
+native captures were reviewed. See docs/gacui-export.md for the reproducible
+artifact and remaining untested boundaries. Shared export/time arithmetic is
+unchanged. The EBU options source candidate remains separate and unaccepted
+until central code generation, host integration and native visual/output gates.

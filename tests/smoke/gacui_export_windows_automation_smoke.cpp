@@ -270,7 +270,7 @@ class Fixture final : public INativeControllerListener {
 		auto b = node->GetGlobalBounds();
 		Require(b.Width() > 0 && b.Height() > 0,
 				("Actual target geometry is empty: " + std::string(name) + " [" + std::to_string(b.x1) + "," + std::to_string(b.y1) + "," + std::to_string(b.x2) + "," + std::to_string(b.y2) + "] in " + Narrow(window.GetText())).c_str());
-		output << Json(name) << R"(:{"window_title":)" << Json(Narrow(window.GetText())) << R"(,"window_id":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(window.GetNativeWindow()))) << R"(,"kind":)" << Json(node->GetAssociatedControl() ? "control" : "composition") << R"(,"center":[)"
+		output << Json(name) << R"(:{"window_title":)" << Json(Narrow(window.GetText())) << R"(,"window_id":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(window.GetNativeWindow()))) << R"(,"native_handle":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(windows::GetWindowsForm(window.GetNativeWindow())->GetWindowHandle()))) << R"(,"kind":)" << Json(node->GetAssociatedControl() ? "control" : "composition") << R"(,"center":[)"
 			   << (b.x1 + b.x2) / 2 << ',' << (b.y1 + b.y2) / 2 << R"(],"bounds":{"x1":)" << b.x1 << R"(,"y1":)" << b.y1 << R"(,"x2":)" << b.x2 << R"(,"y2":)" << b.y2 << "}}";
 	}
 	GuiButton *WindowButton(GuiWindow& window, char const *text) const {
@@ -287,6 +287,22 @@ class Fixture final : public INativeControllerListener {
 				pending.push_back(child);
 		}
 		return nullptr;
+	}
+	GuiGraphicsComposition *CaptionClose(GuiWindow& window) const {
+		GuiGraphicsComposition *close = nullptr;
+		std::vector<GuiGraphicsComposition *> pending{window.GetBoundsComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (node->GetAssociatedHitTestResult() == INativeWindowListener::ButtonClose) {
+				Require(!close, "Native caption exposes more than one close hit-test composition");
+				close = node;
+			}
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		Require(close, "Actual native caption close hit-test composition is absent");
+		return close;
 	}
 	GuiWindow *Hosted(GuiControl *control) const {
 		if (!control || !control->GetVisible())
@@ -354,6 +370,16 @@ class Fixture final : public INativeControllerListener {
 		out << "],";
 		Document(out);
 		out << R"(,"writer":)" << Json(dialog ? dialog->Output().writer : "") << R"(,"writer_fps":)" << (dialog && dialog->Output().fps.IsLoaded() ? dialog->Output().fps.FPS() : 0);
+		auto writer_state = dialog ? dialog->Output().fps.GetState() : agi::vfr::Framerate{}.GetState();
+		out << R"(,"writer_vfr":)" << (dialog && dialog->Output().fps.IsVFR() ? "true" : "false")
+			<< R"(,"writer_numerator":)" << writer_state.numerator << R"(,"writer_denominator":)" << writer_state.denominator
+			<< R"(,"writer_last":)" << writer_state.last << R"(,"writer_drop":)" << (writer_state.drop ? "true" : "false") << R"(,"writer_pts":[)";
+		for (std::size_t i = 0; i < writer_state.timecodes.size(); ++i) {
+			if (i)
+				out << ',';
+			out << writer_state.timecodes[i];
+		}
+		out << ']';
 		out << R"(,"applied_filters":[)";
 		if (dialog) {
 			bool first = true;
@@ -430,6 +456,10 @@ class Fixture final : public INativeControllerListener {
 		else if (ready && form_open) {
 			for (auto name : {"filters", "input", "output", "variable", "constant", "reverse", "fromVideo", "accept", "cancel", "up", "down", "all", "none", "encoding", "help"})
 				emit(name, dialog->GetControl(name));
+			if (!first)
+				out << ',';
+			first = false;
+			Target(out, "windowClose", host, CaptionClose(host));
 			auto *list = static_cast<GuiTextList *>(dialog->GetControl("filters"));
 			for (int i = 0; i < 2; ++i)
 				if (auto *item = list->GetArranger()->GetVisibleStyle(i)) {

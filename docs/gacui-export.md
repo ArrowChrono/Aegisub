@@ -147,10 +147,9 @@ apply to the retained workflow, not every shared writer or all wx options.
 
 ## Remaining coverage and capability limits
 
-Additional native coverage remains for Reverse VFR, a deterministically observed
-pending-video-open operation, nonempty transient-font preservation, ordinary
-Export Cancel/window-close filter persistence, changing charset before Save
-picker cancellation, invalid Unicode input, other DPI settings, minimum-size
+Additional native coverage remains for a deterministically observed
+pending-video-open operation, nonempty transient-font preservation,
+invalid Unicode input, other DPI settings, minimum-size
 clipping and complete keyboard/accessibility navigation. The current scenario
 observes a null transient-font resource only. Unloaded Workspace defaults and
 MicroDVD prompting are not a direct backend unloaded-FPS traversal test.
@@ -162,3 +161,29 @@ override loading command; the real-provider VFR case does not cover that missing
 capability. None of these are implied by resource generation, compilation, the
 CFR Reverse tests or the normal VFR test. They remain explicit migration gaps,
 not claims of complete wx export parity.
+
+## Additional Export boundary evidence
+
+The native extension on 2026-10-08 completed twelve assertion groups with normal
+integer-zero exit. Fresh artifacts are in
+`build-gacui/artifacts/gacui-automation-export-http-cb6c1144361e4f2d899511219b46e6e0`.
+Ordinary Cancel and native caption Close retain checked filter membership but
+not an unconfirmed charset change. Reopening restores that membership and the
+previous charset. Cancelling Save after changing charset retains the open draft
+without persisting charset or changing owner content/history.
+
+The caption test first resolves the actual HTTP hit-test composition, then
+selects the owned inactive desktop on a dedicated native thread. Enumeration
+requires a unique visible, enabled Export HWND with the fixture PID, exact title
+and published handle before posting `WM_SYSCOMMAND/SC_CLOSE`. This exercises
+native closing rather than invoking the dialog's Cancel handler; it neither
+switches the input desktop nor sends global input.
+
+Reverse VFR uses the real provider's 64 timecodes as the destination and CFR25
+as the source. Checks compare all six serialized ASS events and timing tags
+against independently calculated literals, including averaged tail padding and
+the ASS centisecond boundary. Complete writer PTS, numerator, denominator, last
+timestamp, drop-frame flag and filter order are observed. No shared timing or
+export algorithm was changed. The integrator reviewed all six fresh original
+captures, including the unchecked form and Reverse VFR controls; these captures
+do not establish other-DPI, minimum-size or accessibility coverage.

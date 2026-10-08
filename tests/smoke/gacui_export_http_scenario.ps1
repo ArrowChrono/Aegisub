@@ -44,6 +44,12 @@ function Export-Click([string] $Name) {
     $target = $resolved.target
     $null = Request 'IO' $resolved.id "!LeftClick:$($target.center[0]),$($target.center[1])"
 }
+function Export-NativeCaptionClose {
+    $resolved = Export-Resolve 'windowClose'
+    $session.CloseExportCaption([long]$resolved.target.native_handle)
+    [ordered]@{pid=$session.Process.Id;native_handle=$resolved.target.native_handle;title='Export';message='WM_SYSCOMMAND';command='SC_CLOSE';owned_desktop_membership=$true;global_input=$false} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'native-caption-close.json') -Encoding utf8
+}
 function Export-Key([string] $Name, [string] $Command) {
     $resolved = Export-Resolve $Name
     $null = Request 'IO' $resolved.id $Command
@@ -109,10 +115,90 @@ function Export-AssertEvents([string] $Name, [string[]] $Expected) {
     $events=@($text -split '\r?\n' | Where-Object { $_ -cmatch '^(Dialogue|Comment):' })
     if (($events -join "`n") -cne ($Expected -join "`n")) { throw "Independent complete event/tag literal mismatch: $Name" }
 }
+function Export-SelectUtf16 {
+    $before=Export-WaitState { param($s) $s.export_open -and $s.targets.encoding }
+    $index=[Array]::IndexOf([string[]]$before.encoding_choices,'Unicode (UTF-16)')
+    if ($index -lt 0) { throw 'Actual charset choices lack generic UTF-16.' }
+    Export-Click 'encoding'
+    $charsetTarget=@{}
+    $null=Export-WaitState {
+        param($s)
+        if (!$s.geometry_ready -or !$s.targets.encodingUtf16) { return $false }
+        $expectedTarget=$s.targets.encodingUtf16
+        $tree=(Request 'Controls') | ConvertFrom-Json
+        $hosts=@($tree.MainWindow)+@($tree.SubWindows)+@($tree.Popups)
+        $matchingHosts=@($hosts | Where-Object { [string]$_.windowId -ceq [string]$expectedTarget.window_id -and $_.title -ceq $expectedTarget.window_title })
+        if ($matchingHosts.Count -ne 1) { return $false }
+        $rows=[Collections.Generic.List[object]]::new()
+        $queue=[Collections.Generic.Stack[object]]::new();$queue.Push($matchingHosts[0].composition)
+        while ($queue.Count) {
+            $node=$queue.Pop()
+            if ($node.control -ceq 'ListItemBackground') { $rows.Add($node) }
+            foreach ($child in $node.children) { $queue.Push($child) }
+        }
+        $wanted=[Collections.Generic.List[object]]::new()
+        foreach ($row in $rows) {
+            $labels=[Collections.Generic.Stack[object]]::new();$labels.Push($row)
+            $hasLabel=$false
+            while ($labels.Count) {
+                $label=$labels.Pop()
+                if ($label.elementText -ceq 'Unicode (UTF-16)') { $hasLabel=$true }
+                foreach ($child in $label.children) { $labels.Push($child) }
+            }
+            if ($hasLabel) { $wanted.Add($row) }
+        }
+        if ($wanted.Count -ne 1) { return $false }
+        $bounds=$wanted[0].bounds;$expected=$expectedTarget.bounds
+        if ($bounds.x1 -ne $expected.x1 -or $bounds.y1 -ne $expected.y1 -or $bounds.x2 -ne $expected.x2 -or $bounds.y2 -ne $expected.y2) { return $false }
+        foreach ($row in $rows) {
+            if ([object]::ReferenceEquals($row,$wanted[0])) { continue }
+            $other=$row.bounds
+            if ([Math]::Min($bounds.x2,$other.x2)-gt [Math]::Max($bounds.x1,$other.x1) -and [Math]::Min($bounds.y2,$other.y2)-gt [Math]::Max($bounds.y1,$other.y1)) { return $false }
+        }
+        $latestFile=Get-ChildItem -LiteralPath $outputPath -Filter 'state-*.json' -File | Sort-Object Name -Descending | Select-Object -First 1
+        $latest=(Read-SharedText $latestFile.FullName) | ConvertFrom-Json
+        $fresh=$latest.targets.encodingUtf16
+        if (!$fresh -or ($fresh | ConvertTo-Json -Depth 4 -Compress) -cne ($expectedTarget | ConvertTo-Json -Depth 4 -Compress)) { return $false }
+        $charsetTarget.id=$expectedTarget.window_id;$charsetTarget.center=$expectedTarget.center
+        return $true
+    }
+    $null=Request 'IO' $charsetTarget.id "!LeftClick:$($charsetTarget.center[0]),$($charsetTarget.center[1])"
+    return Export-WaitState { param($s) $s.controls.encoding.selected_index -eq $index -and $s.controls.encoding.text -ceq 'Unicode (UTF-16)' }
+}
+function Export-PreferenceBoundaries {
+    $before=Export-Open
+    Export-Click 'none'
+    $null=Export-SelectUtf16
+    Export-Capture 'encoding' 'Unchecked compact form before ordinary Cancel'
+    Export-Click 'cancel'
+    $cancelled=Export-Closed; Export-AssertOwner $cancelled
+    if ($cancelled.export_filters -cne 'Automation sentinel' -or $cancelled.export_encoding -cne 'Unicode (UTF-8)' -or $cancelled.outcome -cne 'cancelled' -or $cancelled.file_created -ne $before.file_created) { throw 'Ordinary Cancel did not retain filter membership alone without Save/history/charset side effects.' }
+    $reopened=Export-Open
+    if (($reopened.filters.checked -join ',') -cne 'False,False' -or $reopened.controls.encoding.text -cne 'Unicode (UTF-8)') { throw 'Ordinary Cancel preferences were not restored on fresh open.' }
+    Export-Click 'all'
+    $null=Export-SelectUtf16
+    Export-NativeCaptionClose
+    $closed=Export-Closed; Export-AssertOwner $closed
+    if ($closed.export_filters -cne 'Transform Framerate|Fix Styles|Automation sentinel' -or $closed.export_encoding -cne 'Unicode (UTF-8)' -or $closed.outcome -ceq 'exported' -or $closed.file_created -ne $before.file_created) { throw 'Native caption Close changed encoding/output/history or lost checked filters.' }
+    $reopened=Export-Open
+    if (($reopened.filters.checked -join ',') -cne 'True,True' -or $reopened.controls.encoding.text -cne 'Unicode (UTF-8)') { throw 'Native Close preferences were not restored on fresh open.' }
+    $null=Export-SelectUtf16
+    Export-Click 'accept'
+    $null=Export-WaitState { param($s) $s.file_open -and $s.targets.fileCancel }
+    Export-Click 'fileCancel'
+    $picker=Export-WaitState { param($s) $s.export_open -and !$s.file_open -and $s.outcome -ceq 'save-cancelled' }
+    Export-AssertOwner $picker
+    if ($picker.export_encoding -cne 'Unicode (UTF-8)' -or $picker.controls.encoding.text -cne 'Unicode (UTF-16)' -or $picker.file_created -ne $before.file_created+1 -or $picker.file_returned -ne $before.file_returned+1) { throw 'Save picker Cancel persisted the changed charset or lost the open dialog draft.' }
+    Export-Click 'cancel'
+    $closed=Export-Closed; Export-AssertOwner $closed
+    if ($closed.export_encoding -cne 'Unicode (UTF-8)' -or $closed.export_filters -cne 'Transform Framerate|Fix Styles|Automation sentinel') { throw 'Cancel after canceled Save changed final charset/filter preferences.' }
+    $result.assertions+='Ordinary Cancel and actual native caption Close persist checked filters only; fresh dialogs restore membership and original charset; changed-charset Save picker Cancel keeps draft open without preferences/history mutation'
+}
 function Export-Scenario {
     if ($Transport -ne 'http') { throw 'Export representative scenario requires actual HTTP.' }
     $result.visual_artifacts=@()
     $script:exportBaseline=Export-WaitState { param($s) !$s.export_open -and $s.geometry_ready -and $s.targets.fileMenu }
+    Export-PreferenceBoundaries
     $initial=Export-Open
     if ($initial.controls.input.text -cne '23.976' -or $initial.controls.variable.enabled -or $initial.controls.fromVideo.enabled) { throw 'Production unloaded Workspace defaults mismatch.' }
     if ($script:exportBaseline.path -cne 'export-input.ass' -or $script:exportBaseline.attachments.Count -ne 1 -or !$script:exportBaseline.attachments[0].Contains('owner-only.bin')) { throw 'Real loaded owner path/attachment fixture absent.' }
@@ -334,6 +420,28 @@ function Export-Scenario {
       'Dialogue: 0,0:00:04.86,0:00:05.66,Accent,Bob,0,0,0,,{\t(20,300,\bord4)}Final\hword')
     $vfrText=[IO.File]::ReadAllText((Join-Path $outputPath 'vfr-transformed.ass'),[Text.Encoding]::UTF8)
     if ($vfrText.Contains('[Aegisub Project Garbage]') -or $vfrText.Contains('[Aegisub Extradata]')) { throw 'VFR ExportFile leaked project/extradata sections.' }
+    $null=Export-Open
+    Export-Click 'all'
+    $null=Export-WaitState { param($s) $s.targets.input -and $s.controls.variable.selected -and !$s.controls.reverse.selected }
+    Export-Type 'input' '25'
+    Export-Click 'reverse'
+    $reverseVfr=Export-WaitState { param($s) $s.controls.reverse.selected -and $s.controls.variable.selected -and $s.controls.input.text -ceq '25' }
+    Export-AssertOwner $reverseVfr
+    Export-Capture 'input' 'Reverse VFR with real project timecodes'
+    Export-Save 'reverse-vfr.ass'
+    $reversed=Export-Closed; Export-AssertOwner $reversed
+    if ($reversed.outcome -cne 'exported' -or !$reversed.writer_vfr -or $reversed.writer_drop -or
+        ($reversed.writer_pts -join ',') -cne ($pts -join ',') -or $reversed.writer_numerator -ne 20192307692 -or
+        $reversed.writer_denominator -ne 1000000000 -or $reversed.writer_last -ne 63000000000000 -or
+        [Math]::Abs($reversed.writer_fps-20.1923076923077) -gt 0.0001 -or ($reversed.applied_filters -join '|') -cne 'Transform Framerate|Fix Styles') { throw 'Reverse VFR did not pass the complete real project framerate state to the writer.' }
+    Export-AssertEvents 'reverse-vfr.ass' @(
+      'Dialogue: 0,0:00:01.21,0:00:03.69,Default,Alice,0,0,0,,{\move(10,20,30,40,110,1110)\fad(190,273)}Hello Ω\Nsecond',
+      'Dialogue: 1,0:00:02.45,0:00:04.93,Accent,Bob,0,0,0,,{\k27}ka{\kt63\kf39}ra',
+      'Comment: 0,0:00:03.10,0:00:04.33,Default,,0,0,0,,{\i1}comment café',
+      'Dialogue: 0,0:00:04.93,0:00:06.17,Default,Alice,0,0,0,,Plain 日本語',
+      'Dialogue: 0,0:00:06.17,0:00:07.40,Default,,0,0,0,,',
+      'Dialogue: 0,0:00:07.40,0:00:08.64,Accent,Bob,0,0,0,,{\t(78,524,\bord4)}Final\hword')
+    $result.assertions+='Native Reverse VFR swaps CFR25 source and real VFR destination; complete 64-PTS writer state, independent six-event/tag/padded-tail literals and unchanged owner'
     Export-Click 'videoMenu'
     $null=Export-WaitState { param($s) $s.targets.videoClose }
     Export-Click 'videoClose'

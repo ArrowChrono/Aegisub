@@ -82,7 +82,48 @@ if (!$outputPath.StartsWith($artifactsPath.TrimEnd([IO.Path]::DirectorySeparator
 $source = Get-Content -LiteralPath 'tools/gui-resize-probe.ps1' -Raw
 $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
 if ($definitions.Count -ne 1) { throw 'Existing private-desktop helper could not be located unambiguously.' }
-Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
+$desktopCode = $definitions[0].Groups['code'].Value
+if ($Scenario -eq 'export') {
+    $exportNativeClose = @'
+    [DllImport("user32.dll", ExactSpelling = true)] static extern int IsWindowEnabled(IntPtr window);
+    public void CloseExportCaption(long expectedHandle) {
+        Exception failure = null;
+        var worker = new Thread(() => {
+            try {
+                if (SetThreadDesktop(desktop) == 0)
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Owned Export desktop selection failed");
+                IntPtr found = IntPtr.Zero;
+                int matches = 0;
+                EnumWindowProc callback = (window, argument) => {
+                    uint processId;
+                    uint threadId = GetWindowThreadProcessId(window, out processId);
+                    var text = new char[256];
+                    if (threadId != 0 && processId == Process.Id && IsWindowVisible(window) != 0
+                        && new string(text, 0, GetWindowTextW(window, text, text.Length)) == "Export") {
+                        found = window;
+                        matches++;
+                    }
+                    return 1;
+                };
+                if (EnumDesktopWindows(desktop, callback, IntPtr.Zero) == 0)
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Owned Export enumeration failed");
+                GC.KeepAlive(callback);
+                if (matches != 1 || found.ToInt64() != expectedHandle || IsWindowEnabled(found) == 0)
+                    throw new InvalidOperationException("Owned native Export HWND/PID/title/desktop membership mismatch");
+                if (PostMessageW(found, 0x112, new UIntPtr(0xF060), IntPtr.Zero) == 0)
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Owned Export SC_CLOSE failed");
+            } catch (Exception error) { failure = error; }
+        }) { IsBackground = true };
+        worker.Start();
+        if (!worker.Join(5000)) throw new TimeoutException("Owned Export caption Close exceeded five seconds");
+        if (failure != null) throw new InvalidOperationException(failure.Message, failure);
+    }
+'@
+    $entry = '    public bool FindMainWindow() {'
+    if ([regex]::Matches($desktopCode, [regex]::Escape($entry)).Count -ne 1) { throw 'Owned desktop helper entry point is ambiguous or missing.' }
+    $desktopCode = $desktopCode.Replace($entry, $exportNativeClose + "`n" + $entry)
+}
+Add-Type -TypeDefinition $desktopCode
 if ($Scenario -eq 'export') {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
 }
