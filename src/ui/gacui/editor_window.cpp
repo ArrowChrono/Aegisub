@@ -2010,10 +2010,12 @@ bool EditorWindow::SaveDocument(bool save_as) {
 		if (path.empty())
 			return false;
 		ApplyDraft();
+		if (before_save) before_save();
 		document.SaveAs(path);
 	}
 	else {
 		ApplyDraft();
+		if (before_save) before_save();
 		document.Save();
 	}
 	SetActivity(L"Saved as ASS (UTF-8).");

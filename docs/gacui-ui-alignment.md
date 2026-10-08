@@ -3401,3 +3401,19 @@ current provider data; closing video retains the effective project timeline, as
 in wx. Native file/popup captures were reviewed and the seven directly related
 gates pass. See docs/gacui-timeline-files.md for critical-field output evidence
 and explicit generation, Recent-menu and linked-file persistence gaps.
+
+### Timeline Recent and ASS references checkpoint
+
+Timecodes and Keyframes Recent are now XML-templated observable menus, with
+numbered MRU entries, disabled Empty state and direct path loading. ASS timeline
+references resolve against the subtitle directory and rebase on Save As.
+Never/Always/Ask association handling follows wx; pending video acceptance defers
+association application and preserves references during Save As. Audio/video
+linked-file loading and scene-change keyframe generation remain separate gaps.
+
+The linked-timeline HTTP scene passes with the existing filepicker and message
+services, native submenu hover/click, a real gated VFR provider, before/after
+acceptance saves, missing-file preservation and no subtitle-history changes.
+Eight related native gates and the complete C++ gate pass (36 existing skips).
+Original Empty/Recent/Ask captures were visually reviewed; no hash or whole-file
+comparison was added. See `docs/gacui-timeline-files.md` for evidence and limits.

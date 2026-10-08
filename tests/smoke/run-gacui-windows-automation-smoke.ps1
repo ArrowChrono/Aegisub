@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -124,15 +124,23 @@ if ($Scenario -eq 'export') {
     $desktopCode = $desktopCode.Replace($entry, $exportNativeClose + "`n" + $entry)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Scenario -in @('export','timeline')) {
+if ($Scenario -in @('export','timeline','timeline-links')) {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
 }
-if ($Scenario -eq 'timeline') {
+if ($Scenario -in @('timeline','timeline-links')) {
     $pts=@(0..63 | ForEach-Object { 240*[int][Math]::Floor($_/4)+@(0,30,90,150)[$_%4] })
     @('# timecode format v2')+$pts | Set-Content -LiteralPath (Join-Path $outputPath 'timeline-input.txt') -Encoding utf8NoBOM
     @('# keyframe format v1','fps 0','0','2','7','15','31','63') | Set-Content -LiteralPath (Join-Path $outputPath 'keyframes-input.txt') -Encoding utf8NoBOM
     'not timecodes' | Set-Content -LiteralPath (Join-Path $outputPath 'invalid-timecodes.txt') -Encoding utf8NoBOM
     'not keyframes' | Set-Content -LiteralPath (Join-Path $outputPath 'invalid-keyframes.txt') -Encoding utf8NoBOM
+}
+if ($Scenario -eq 'timeline-links') {
+    New-Item -ItemType Directory -Path (Join-Path $outputPath 'links'),(Join-Path $outputPath 'out/nested') | Out-Null
+    $source=[IO.File]::ReadAllText((Join-Path $outputPath 'export-input.ass'),[Text.Encoding]::UTF8)
+    $linked=$source.Replace('[Aegisub Project Garbage]',"[Aegisub Project Garbage]`nTimecodes File: ../timeline-input.txt`nKeyframes File: ../keyframes-input.txt")
+    [IO.File]::WriteAllText((Join-Path $outputPath 'links/linked.ass'),$linked,[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $outputPath 'links/empty.ass'),$source,[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $outputPath 'links/missing.ass'),$linked.Replace('../timeline-input.txt','../missing.txt'),[Text.UTF8Encoding]::new($false))
 }
 [IO.File]::WriteAllText((Join-Path $outputPath 'fixture-mode.txt'),$Scenario)
 if ($Scenario -eq 'shift-times') {
@@ -260,7 +268,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -981,6 +989,7 @@ function Manager-Scenario {
 . (Join-Path $repo 'tests/smoke/gacui_font_collector_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_export_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_timeline_files_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_timeline_links_http_scenario.ps1')
 
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
@@ -993,6 +1002,7 @@ try {
     elseif ($Scenario -eq 'font-collector') { Collector-Scenario }
     elseif ($Scenario -eq 'export') { Export-Scenario }
     elseif ($Scenario -eq 'timeline') { Timeline-Scenario }
+    elseif ($Scenario -eq 'timeline-links') { TimelineLinks-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }

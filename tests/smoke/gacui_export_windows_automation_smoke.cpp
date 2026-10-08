@@ -1,5 +1,12 @@
 #include "gacui_automation_fixture.h"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <stdexcept>
+#include <libaegisub/background_runner.h>
+#include "include/aegisub/video_provider.h"
+#include "video_provider_manager.h"
 #include <string_view>
 #include <set>
 #include "gacui_window_capture.h"
@@ -173,6 +180,9 @@ class Fixture final : public INativeControllerListener {
 	bool running = false, observing = false;
 	bool teardown_ebu = false;
 	bool timeline_mode = false;
+	bool timeline_links_mode = false;
+	std::atomic<bool> video_gate_closed{false};
+	std::atomic<bool> video_gate_waiting{false};
 	void DisposeWorkspace() {
 		running = false;
 		auto *dialog = workspace ? workspace->Editor().GetExportDialog() : nullptr;
@@ -188,6 +198,19 @@ class Fixture final : public INativeControllerListener {
 			return;
 		auto *events = window.GetBoundsComposition()->GetEventReceiver();
 		auto handler = events->keyUp.AttachLambda([this, &window](auto *, GuiKeyEventArgs& args) {
+			if (timeline_links_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8)) {
+				OPT_SET("App/Auto/Load Linked Files")->SetInt(args.code == VKEY::KEY_F7 ? 0 : 1);
+				args.handled = true;
+				return;
+			}
+			if (timeline_links_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && (args.code == VKEY::KEY_F9 || args.code == VKEY::KEY_F10)) {
+				args.handled = true;
+				if (args.code == VKEY::KEY_F9)
+					video_gate_closed.store(true);
+				else
+					video_gate_closed.store(false);
+				return;
+			}
 			if (args.code == VKEY::KEY_F9 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
 				auto *dialog = workspace->Editor().GetExportDialog();
 				if (dialog && dialog->GetEbuOptionsDialog() && dialog->GetEbuOptionsDialog()->GetWindow() == &window) {
@@ -382,6 +405,10 @@ class Fixture final : public INativeControllerListener {
 		auto *encoding_host = Hosted(encoding_list);
 		auto *video_menu_button = workspace->MediaCommands().GetMenuButton(false);
 		auto *video_menu_host = video_menu_button->GetSubMenuOpening() ? video_menu_button->GetSubMenu() : nullptr;
+		for (bool timecodes : {true, false}) {
+			auto *recent = workspace->MediaCommands().GetRecentMenuButton(timecodes);
+			if (recent->GetSubMenuOpening()) video_menu_host = recent->GetSubMenu();
+		}
 		auto& host = message_open ? *dialogs.message : file_open     ? *dialogs.file_window
 												   : ebu_open        ? *ebu->GetWindow()
 												   : choice_open     ? *choice->GetWindow()
@@ -459,6 +486,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		out << "},";
 		out << R"("video_loaded":)" << (video.loaded ? "true" : "false") << R"(,"video_opening":)" << (video.opening ? "true" : "false")
+			<< R"(,"video_gate_waiting":)" << (video_gate_waiting.load() ? "true" : "false")
 			<< R"(,"video_generation":)" << video.source_generation << R"(,"video_vfr":)" << (video.summary.timecodes.IsVFR() ? "true" : "false")
 			<< R"(,"video_fps":)" << (video.summary.timecodes.IsLoaded() ? video.summary.timecodes.FPS() : 0) << R"(,"video_frames":)" << video.frame_count
 			<< R"(,"video_provider":)" << Json(video.selected_provider) << R"(,"video_pts":[)";
@@ -469,6 +497,8 @@ class Fixture final : public INativeControllerListener {
 		}
 		out << "],";
 		Document(out);
+		auto links = document.GetTimelineFileReferences();
+		out << R"(,"autoload_mode":)" << OPT_GET("App/Auto/Load Linked Files")->GetInt() << R"(,"document_timecodes":)" << Json(agi::fs::PathToString(links.timecodes)) << R"(,"document_keyframes":)" << Json(agi::fs::PathToString(links.keyframes));
 		out << R"(,"writer":)" << Json(dialog ? dialog->Output().writer : "") << R"(,"writer_fps":)" << (dialog && dialog->Output().fps.IsLoaded() ? dialog->Output().fps.FPS() : 0);
 		auto writer_state = dialog ? dialog->Output().fps.GetState() : agi::vfr::Framerate{}.GetState();
 		out << R"(,"writer_vfr":)" << (dialog && dialog->Output().fps.IsVFR() ? "true" : "false")
@@ -585,10 +615,22 @@ class Fixture final : public INativeControllerListener {
 				emit("videoClose", WindowButton(*video_menu->GetSubMenu(), "Close Video"));
 				for (auto [name, command] : {std::pair{"timecodeOpen", "timecode/open"}, {"timecodeSave", "timecode/save"}, {"timecodeClose", "timecode/close"}, {"keyframeOpen", "keyframe/open"}, {"keyframeSave", "keyframe/save"}, {"keyframeClose", "keyframe/close"}})
 					emit(name, workspace->MediaCommands().GetMenuItem(command));
+				for (bool timecodes : {true, false}) {
+					auto *recent = workspace->MediaCommands().GetRecentMenuButton(timecodes);
+					emit(timecodes ? "timecodeRecent" : "keyframeRecent", recent);
+					if (recent->GetSubMenuOpening()) {
+						emit("recentEmpty", WindowButton(*recent->GetSubMenu(), "Empty"));
+						emit("recentFirst", WindowButton(*recent->GetSubMenu(), timecodes ? "1 timeline-input.txt" : "1 keyframes-input.txt"));
+					}
+				}
 			}
 			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
 			if (file && file->GetSubMenuOpening())
+			{
 				emit("export", WindowButton(*file->GetSubMenu(), "Export..."));
+				emit("openSubtitle", workspace->MediaCommands().GetMenuItem("subtitle/open"));
+				emit("saveSubtitleAs", workspace->MediaCommands().GetMenuItem("subtitle/save/as"));
+			}
 		}
 		out << "}}";
 		auto current = out.str();
@@ -618,7 +660,8 @@ class Fixture final : public INativeControllerListener {
 		std::ifstream mode_file("fixture-mode.txt");
 		std::string mode;
 		mode_file >> mode;
-		timeline_mode = mode == "timeline";
+		timeline_links_mode = mode == "timeline-links";
+		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");
 		AppRuntimeInitOptions options;
@@ -642,13 +685,35 @@ class Fixture final : public INativeControllerListener {
 		document.SetTextSelection({.insertion_point = 3, .selection_start = 1, .selection_end = 3});
 		baseline_revision = document.Revision();
 		owner.SetClientSize(Size(1100, 900));
+		VideoSessionSourceFactory source_factory;
+		if (timeline_links_mode) {
+			source_factory = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
+									std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+				auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix,
+																			 request.preferred_provider.value_or(""), runner, std::move(choices));
+				if (video_gate_closed.load()) {
+					runner->Run([this](agi::ProgressSink *progress) {
+						video_gate_waiting.store(true);
+						auto clear = agi::make_scope_exit([this] { video_gate_waiting.store(false); });
+						auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+						while (video_gate_closed.load()) {
+							if (progress->IsCancelled())
+								throw agi::UserCancelException("Gated video opening cancelled");
+							if (std::chrono::steady_clock::now() >= deadline)
+								throw std::runtime_error("Gated video opening exceeded its deadline");
+							std::this_thread::sleep_for(std::chrono::milliseconds(10));
+						}
+					});
+				}
+				return source;
+			};
+		}
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) {
 			errors.push_back(ErrorText(e));
 			if (timeline_mode) {
 				std::ofstream("timeline-errors.txt", std::ios::app) << errors.back() << '\n';
 				CreateInteractionSink(owner, owner_activation.GetLifetime())->Request({.title = "Error", .message = errors.back(), .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Error});
-			}
-		});
+			} }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, std::move(source_factory));
 		workspace->SetDisplayMode(false, false);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
 			DisposeWorkspace();
@@ -661,7 +726,7 @@ class Fixture final : public INativeControllerListener {
 		running = true;
 		GetApplication()->Run(&owner);
 		queue.Flush();
-		Require(fatal.empty() && (timeline_mode ? errors.size() == 2 : errors.empty()), "Media fixture reported unexpected errors");
+		Require(fatal.empty() && (timeline_mode ? errors.size() == (timeline_links_mode ? 1 : 2) : errors.empty()), "Media fixture reported unexpected errors");
 		Require(!document.IsModified() && !document.CanUndo(), "Export changed owner history");
 		std::ofstream("state.json") << previous;
 		runtime.Shutdown();

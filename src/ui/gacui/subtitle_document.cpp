@@ -23,6 +23,7 @@
 #include <libaegisub/file_mapping.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
+#include <libaegisub/path.h>
 #include <libaegisub/vfr.h>
 
 #include <unicode/utf8.h>
@@ -155,6 +156,42 @@ AssFile::CompFunc SortComparator(SubtitleSortKey key) {
 	}
 	throw agi::InvalidInputException("Unknown subtitle sort key");
 }
+
+agi::Path ScriptPaths(agi::fs::path const& filename) {
+	auto paths = config::path ? *config::path : agi::Path();
+	paths.SetToken("?script", filename.empty() ? agi::fs::path() : std::filesystem::absolute(filename).parent_path());
+	return paths;
+}
+
+agi::fs::path ResolveTimelinePath(agi::Path const& paths, std::string const& value) {
+	auto resolved = paths.MakeAbsolute(paths.Decode(value), "?script");
+	return resolved.is_absolute() ? resolved.lexically_normal() : resolved;
+}
+
+std::string StoreTimelinePath(agi::Path const& paths, agi::fs::path const& value) {
+	auto resolved = ResolveTimelinePath(paths, agi::fs::PathToString(value));
+	return agi::fs::PathToGenericString(resolved.is_absolute() ? paths.MakeRelative(resolved, "?script") : resolved);
+}
+
+struct TimelineReferencesUpdate {
+	ProjectProperties& properties;
+	std::string timecodes;
+	std::string keyframes;
+	bool committed = false;
+
+	TimelineReferencesUpdate(ProjectProperties& properties, agi::Path const& paths, TimelineFileReferences const& references)
+		: properties(properties), timecodes(StoreTimelinePath(paths, references.timecodes)), keyframes(StoreTimelinePath(paths, references.keyframes)) {
+		properties.timecodes_file.swap(timecodes);
+		properties.keyframes_file.swap(keyframes);
+	}
+
+	~TimelineReferencesUpdate() {
+		if (!committed) {
+			properties.timecodes_file.swap(timecodes);
+			properties.keyframes_file.swap(keyframes);
+		}
+	}
+};
 
 struct StagingFile {
 	agi::fs::path path;
@@ -1310,6 +1347,20 @@ bool SubtitleDocument::ApplyScriptProperties(SubtitleScriptProperties const& pro
 bool SubtitleDocument::Undo() { return RestoreHistory(false); }
 bool SubtitleDocument::Redo() { return RestoreHistory(true); }
 
+TimelineFileReferences SubtitleDocument::GetTimelineFileReferences() const {
+	if (!file)
+		return {};
+	auto const paths = ScriptPaths(filename);
+	return {.timecodes = ResolveTimelinePath(paths, file->Properties.timecodes_file), .keyframes = ResolveTimelinePath(paths, file->Properties.keyframes_file)};
+}
+
+void SubtitleDocument::SetTimelineFileReferences(TimelineFileReferences const& references) {
+	if (!file)
+		return;
+	TimelineReferencesUpdate update(file->Properties, ScriptPaths(filename), references);
+	update.committed = true;
+}
+
 void SubtitleDocument::Save() {
 	if (!CanSave())
 		throw agi::InvalidInputException("Save As an .ass file is required for this document");
@@ -1332,6 +1383,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	};
 	verify_current_file();
 	RetireFontPreview();
+	TimelineReferencesUpdate references(file->Properties, ScriptPaths(destination), GetTimelineFileReferences());
 	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / ".aegisub-gac-save-%%%%%%%%.ass")};
 	AssWriteOptions options;
 	options.write_project_garbage = true;
@@ -1345,6 +1397,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	auto const written_fingerprint = Fingerprint(staging.path);
 	verify_current_file();
 	agi::fs::Rename(staging.path, destination);
+	references.committed = true;
 	filename.swap(destination);
 	saved_file = written_fingerprint;
 	if (history)

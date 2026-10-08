@@ -92,6 +92,11 @@ enum class ColorSlot { Primary,
 					   Outline,
 					   Shadow };
 
+struct TimelineFileReferences {
+	agi::fs::path timecodes;
+	agi::fs::path keyframes;
+};
+
 using SubtitleScriptProperties = std::vector<std::pair<std::string, std::string>>;
 
 // Owns the ASS document and host-local selection. All edits use the same
@@ -182,6 +187,8 @@ class SubtitleDocument {
 	[[nodiscard]] int AnchorRow() const { return anchor_row; }
 	[[nodiscard]] std::vector<int> const& SelectedRows() const { return selected_rows; }
 	[[nodiscard]] agi::fs::path const& Path() const { return filename; }
+	[[nodiscard]] TimelineFileReferences GetTimelineFileReferences() const;
+	void SetTimelineFileReferences(TimelineFileReferences const& references);
 	[[nodiscard]] bool IsModified() const;
 	[[nodiscard]] bool CanSave() const;
 	[[nodiscard]] bool CanUndo() const;

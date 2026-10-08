@@ -190,6 +190,7 @@ class EditorWindow {
 	};
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
+	std::function<void()> before_save;
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
@@ -539,6 +540,7 @@ class EditorWindow {
 	// The workspace subscribes once; RefreshState and command execution both
 	// re-publish through this callback while it is set.
 	void SetCommandChangedCallback(std::function<void()> callback);
+	void SetBeforeSaveCallback(std::function<void()> callback) { before_save = std::move(callback); }
 
 	[[nodiscard]] std::shared_ptr<agi::hotkey::Hotkey> GetHotkeys() const { return hotkeys; }
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }

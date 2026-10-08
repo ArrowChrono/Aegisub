@@ -75,7 +75,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
 								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend)
-	: window(window), layout(new WorkspaceLayout), document(document), report_error(std::move(report_error)) {
+	: window(window), layout(new WorkspaceLayout), document(document), timeline_interactions(interactions), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	video_content = layout->GetVideoPanelView().content;
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
@@ -148,6 +148,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		return state.summary.timecodes.IsLoaded() ? &state.summary.timecodes : nullptr;
 	});
+	editor->SetBeforeSaveCallback([this] {
+		if (timeline_pending)
+			return;
+		auto const& state = video->Snapshot();
+		this->document.SetTimelineFileReferences({.timecodes = state.timecodes_file, .keyframes = state.keyframes_file});
+	});
 	video->SetBeforeTimecodesChangeCallback([this] {
 		preserved_timing_range = editor->GetTimingRange();
 		timecodes_changing = true;
@@ -169,6 +175,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		RefreshMediaVisibility();
 		if (video_size_pending)
 			RefreshVideoSize();
+		if (timeline_pending)
+			QueueAssociatedTimelineFiles();
 	});
 	video->SetViewportSizeChangedCallback([this] {
 		requested_video_size = video->GetRequestedViewportSize();
@@ -191,6 +199,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
 		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));
 	UpdateSubtitles();
+	connections.emplace_back(document.AddContentChangedListener([this] { ScheduleAssociatedTimelineFiles(); }));
+	ScheduleAssociatedTimelineFiles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
@@ -214,6 +224,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	timeline_activation.Deactivate();
+	editor->SetBeforeSaveCallback({});
 	for (auto const& disconnect : window_disconnect)
 		disconnect();
 	detached_keyboard.reset();
@@ -258,6 +270,66 @@ WorkspaceWindow::~WorkspaceWindow() {
 	}
 	detached_video.reset();
 	editor.reset();
+}
+
+void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
+	if (timeline_document == document.ReadOnlyFile())
+		return;
+	timeline_document = document.ReadOnlyFile();
+	++timeline_document_generation;
+	timeline_pending = true;
+	QueueAssociatedTimelineFiles();
+}
+
+void WorkspaceWindow::QueueAssociatedTimelineFiles() {
+	if (timeline_queued || video->Snapshot().opening)
+		return;
+	timeline_queued = true;
+	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
+		timeline_queued = false;
+		if (timeline_pending && !video->Snapshot().opening)
+			LoadAssociatedTimelineFiles();
+	});
+}
+
+void WorkspaceWindow::LoadAssociatedTimelineFiles() {
+	timeline_pending = false;
+	auto const weak = timeline_activation.GetLifetime();
+	auto const generation = timeline_document_generation;
+	auto const mode = config::GetIntOptionOrDefault("App/Auto/Load Linked Files", 2);
+	if (mode == 0)
+		return;
+	auto const wanted = document.GetTimelineFileReferences();
+	auto const& current = video->Snapshot();
+	bool const change_timecodes = wanted.timecodes != current.timecodes_file;
+	bool const change_keyframes = wanted.keyframes != current.keyframes_file;
+	if (!change_timecodes && !change_keyframes)
+		return;
+	if (mode == 2) {
+		std::string message = "Do you want to load/unload the associated files?\n";
+		if (change_timecodes)
+			message += wanted.timecodes.empty() ? "\nUnload timecodes" : "\nLoad timecodes file: " + agi::fs::PathToString(wanted.timecodes);
+		if (change_keyframes)
+			message += wanted.keyframes.empty() ? "\nUnload keyframes" : "\nLoad keyframes file: " + agi::fs::PathToString(wanted.keyframes);
+		if (timeline_interactions->Request({.title = "(Un)Load files?", .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+			return;
+	}
+	if (weak.expired() || generation != timeline_document_generation)
+		return;
+	if (change_timecodes) {
+		if (wanted.timecodes.empty())
+			video->CloseTimecodes();
+		else
+			video->LoadTimecodes(wanted.timecodes);
+	}
+	if (weak.expired() || generation != timeline_document_generation)
+		return;
+	if (change_keyframes) {
+		if (wanted.keyframes.empty())
+			video->CloseKeyframes();
+		else
+			video->LoadKeyframes(wanted.keyframes);
+	}
 }
 
 void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {

@@ -86,8 +86,50 @@ Media Commands, Workspace and Editor. The required complete C++ gate has 2,825
 cases: 2,789 passed and 36 existing prerequisite-dependent skips. Separate
 clang-tidy introduces no new owned modernize/performance findings.
 
-Keyframe generation, Recent-menu population, subtitle linked-file persistence /
-automatic reload, other DPI and accessibility remain outside this six-command
-slice. Failure/supersession and in-flight delivery gates are covered by existing
+Keyframe generation, other DPI and accessibility remain outside this slice.
+Failure/supersession and in-flight delivery gates are covered by existing
 session/playback scenarios; the new file scene does not independently prove
 retiming during an already-running native decode or arbitrary callback races.
+
+## Recent menus and ASS associations
+
+Timecodes and Keyframes Recent menus use a shared XML item template and separate
+observable collections. Opening a submenu reads the current MRU order, respects
+`Limits/MRU` (0–16), and displays numbered basenames or a disabled `Empty` item.
+Choosing a recent entry loads its captured path directly, without a filepicker.
+Entries retain the existing modal and video-opening guards.
+
+The workspace reads `Timecodes File` and `Keyframes File` from the current ASS.
+Relative references resolve against the subtitle directory. `App/Auto/Load Linked
+Files` uses the wx Never / Always / Ask policy; Ask uses the existing message
+service with the `(Un)Load files?` question. Empty references can unload external
+timelines. Failed loads report their original error and retain accepted runtime
+state; loading associations does not create subtitle history.
+
+Save synchronizes accepted external references. Save As rebases the two ASS
+fields against the destination directory, with rollback on save failure and no
+global `?script` token mutation. When a video replacement is still opening,
+association handling waits for its terminal state, and saving while waiting
+preserves the document references. This prevents provider acceptance from
+silently overwriting an earlier associated timeline load.
+
+The linked-timeline HTTP scenario uses the stock filepicker, native submenu
+hover and item clicks, and the production VFR provider. A bounded,
+cancellation-aware fixture gate holds provider acceptance while a linked ASS
+is opened and saved to another directory; release then verifies both effective
+timelines and a second Save As. Checks inspect the two reference fields and
+representative timestamps/keyframes, not file hashes or whole-file comparisons.
+Audio/video ASS association loading is not part of this timeline-only port.
+
+Fresh linked-timeline evidence:
+`build-gacui/artifacts/gacui-automation-timeline-links-http-65734a85624149baa5f004c78ad1bac2`.
+The scene passes three representative assertion groups with normal owner exit.
+Root reviewed the original Empty, populated Recent and stock Ask captures:
+disabled-state contrast is distinct, labels fit, and both association lines and
+Yes/No buttons remain visible. The long artifact paths widen the stock message
+window but do not clip its content on this test desktop.
+
+Eight related native scenarios pass (the previous seven plus linked timelines).
+The complete C++ gate remains 2,789 passed with 36 existing conditional skips.
+The current scene does not independently cover alternate DPI, inaccessible save
+destinations, or cancellation/failure of the gated video replacement.

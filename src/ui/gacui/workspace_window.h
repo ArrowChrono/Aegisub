@@ -26,6 +26,12 @@ class WorkspaceWindow {
 	vl::presentation::controls::GuiWindow& window;
 	WorkspaceLayout *layout;
 	SubtitleDocument& document;
+	std::shared_ptr<agi::InteractionSink> timeline_interactions;
+	agi::ui::UiActivationScope timeline_activation;
+	AssFile const *timeline_document = nullptr;
+	std::uint64_t timeline_document_generation = 0;
+	bool timeline_pending = false;
+	bool timeline_queued = false;
 	std::function<void(std::exception_ptr)> report_error;
 	vl::presentation::controls::GuiCustomControl *video_content;
 	std::unique_ptr<vl::presentation::controls::GuiWindow> detached_video;
@@ -55,6 +61,9 @@ class WorkspaceWindow {
 	std::optional<std::pair<std::int64_t, std::int64_t>> preserved_timing_range;
 
 	void UpdateSubtitles();
+	void ScheduleAssociatedTimelineFiles();
+	void QueueAssociatedTimelineFiles();
+	void LoadAssociatedTimelineFiles();
 	void SeekActiveLine();
 	void RefreshMediaVisibility();
 	void RefreshAudioMarkers();
