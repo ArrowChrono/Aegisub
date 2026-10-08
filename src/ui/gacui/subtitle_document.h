@@ -2,6 +2,7 @@
 
 #include "paste_over_policy.h"
 #include "font_face_dialog_types.h"
+#include "font_portability_audit.h"
 #include "font_family_selection_model.h"
 #include "presentation/presentation_contract.h"
 #include "subtitle_clipboard.h"
@@ -253,6 +254,7 @@ class SubtitleDocument {
 	ShiftTimesResult ShiftTimes(ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps);
 	bool ProcessTiming(TimingProcessorSettings const& settings, TimingProcessorReference const& reference, presentation::Revision expected_revision);
 	bool ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision);
+	FontPortabilityAuditApplyResult ApplyFontPortabilityAudit(FontPortabilityAuditPlan const& plan, std::span<std::size_t const> names, std::span<std::size_t const> variants, FontPortabilityAuditOptions options, FontVariantAuditProfileProvider const& profile_provider, presentation::Revision expected_revision);
 	bool ApplyKaraokeCopier(std::vector<std::pair<int, std::string>> const& edits, presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCleanPreview() const;
 	bool CleanStyleManagerStyles(presentation::Revision expected_revision);

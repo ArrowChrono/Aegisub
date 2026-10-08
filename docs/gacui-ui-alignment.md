@@ -3356,8 +3356,14 @@ pass 3/3. The complete local C++ gate is 2,825 cases, 2,789 passed and 36
 existing skips. See docs/gacui-karaoke-copier-boundary-review.md for reproducible
 artifacts, exact behavior coverage and remaining limits.
 
-Preferences, About, Log Viewer and Export have independent source candidates;
-they are not yet central build/native/visual accepted. Preferences will expose
-only the nine approved effective options, with Restore Defaults scoped to those
-options. Font audit/name-normalization migration is being prepared in parallel
-using one wx-equivalent dialog and the existing shared analysis rules.
+Preferences, About and Log Viewer are integrated and independently verified.
+Preferences exposes the nine approved effective options and disabled previews;
+Restore Defaults remains scoped to the live options. Font portability audit and
+name/variant normalization now use one wx-equivalent dialog and the existing
+shared analysis rules. Its isolated native scenario verifies real process-private
+fonts, revision-checked Apply, stale-plan rescan, complete literal document
+preservation and multilevel Undo/Redo. The main XML layout uses a full-width
+single-column grid with an independent header layout, and details start at the
+first line. See docs/gacui-font-audit-native.md for reproducible evidence and
+coverage limits. Export remains an unaccepted source candidate; its partial
+native results must not be interpreted as complete migration or visual parity.

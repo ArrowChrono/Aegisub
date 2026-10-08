@@ -9,6 +9,7 @@
 #include "subtitle_properties_dialog.h"
 #include "resample_dialog.h"
 #include "font_collector_dialog.h"
+#include "font_portability_audit_dialog.h"
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
 #include "log_viewer_dialog.h"
@@ -375,6 +376,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
+	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
+	RegisterCommand("tool/font_collector/normalize", nullptr, [this] { ShowFontPortabilityAudit(1); });
+	RegisterCommand("tool/font_variant_audit", nullptr, [this] { ShowFontPortabilityAudit(2); });
 	if (auto *copier_button = mounts.toolbar_buttons[25])
 		BindCommand("tool/time/kanji", copier_button, [this] { ShowKaraokeCopier(); });
 	else
@@ -1198,6 +1202,7 @@ EditorWindow::~EditorWindow() {
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
 	font_collector_dialog.reset();
+	font_portability_audit_dialog.reset();
 	shift_times_dialog.reset();
 	paste_over_dialog.reset();
 	rows_menu->SetSubMenuOpening(false);
@@ -1311,6 +1316,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (auto *timing_button = commands.at("tool/time/postprocess").button)
 		timing_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
+	for (auto const *name : {"tool/font_portability_audit", "tool/font_variant_audit", "tool/font_collector/normalize"})
+		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !HasDraft());
 	commands.at("tool/font_collector").enabled = flag(loaded && !loading);
 	if (auto *collector_button = commands.at("tool/font_collector").button)
 		collector_button->SetEnabled(loaded && !loading && !CommandsBlocked());
@@ -2150,6 +2157,13 @@ void EditorWindow::ShowResample() {
 	});
 	resample_dialog->Show(window);
 }
+void EditorWindow::ShowFontPortabilityAudit(int filter) {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput() || HasDraft())
+		return;
+	font_portability_audit_dialog = std::make_unique<FontPortabilityAuditDialog>(document, static_cast<FontPortabilityAuditFilter>(filter), [this] { return !loader.IsLoading() && document.HasDocument() && !HasUncommittableInput() && !HasDraft(); }, [this] { RefreshState(); });
+	font_portability_audit_dialog->Show(window);
+}
+
 void EditorWindow::ShowFontCollector() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
 		return;
@@ -2727,7 +2741,7 @@ bool EditorWindow::CommandsBlocked() const {
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (preferences_dialog && preferences_dialog->IsOpen()) || (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
-		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
+		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (font_portability_audit_dialog && font_portability_audit_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,

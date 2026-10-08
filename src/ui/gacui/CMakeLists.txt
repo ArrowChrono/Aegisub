@@ -49,6 +49,8 @@ add_library(aegisub_gacui_host STATIC
     progress_dialog.cpp
     font_check.cpp
     font_collector_dialog.cpp
+    font_portability_audit_dialog.cpp
+    subtitle_document_font_audit.cpp
     video_session.cpp
     audio_session.cpp
     audio_content.cpp
@@ -388,3 +390,11 @@ set_target_properties(aegisub_gacui_log_layout PROPERTIES CXX_CLANG_TIDY "" CXX_
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_log_layout)
 target_sources(aegisub_gacui_host PRIVATE log_viewer_dialog.cpp)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_log_layout>)
+
+add_library(aegisub_gacui_font_audit_layout OBJECT)
+target_link_libraries(aegisub_gacui_font_audit_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_font_audit_layout resources/font_portability_audit.xml AegisubFontPortabilityAudit)
+target_compile_options(aegisub_gacui_font_audit_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_font_audit_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_audit_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_audit_layout>)
