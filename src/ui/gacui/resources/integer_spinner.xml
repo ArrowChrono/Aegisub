@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Xml name="Metadata"><ResourceMetadata Name="AegisubIntegerSpinner" Version="1.0" /></Xml>
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubIntegerSpinner</Text>
+      <Text name="CppResource">AegisubIntegerSpinnerResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Controls">
+    <Instance name="IntegerSpinnerResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::NumericSpinner">
+        <ref.Members><![CDATA[
+          prop Minimum : double = -2147483648.0 {}
+          prop Maximum : double = 2147483647.0 {}
+          prop DefaultValue : double = 0.0 {}
+          prop EmptyDefaultValue : double? = null {}
+          prop StepValue : double = 1.0 {}
+          prop DecimalPlaces : int = 0 {}
+          @cpp:Private
+          var parseText : (func (string, int) : (double?)) = func(text : string, places : int) : (double?) { return null; };
+          @cpp:Private
+          var formatValue : (func (double, int) : (string)) = func(value : double, places : int) : string { return ""; };
+          func GetParseText() : (func (string, int) : (double?)) { return parseText; }
+          func SetParseText(value : (func (string, int) : (double?))) : void
+          {
+            parseText = value;
+            ParseTextChanged();
+          }
+          event ParseTextChanged();
+          prop ParseText : (func (string, int) : (double?)) {GetParseText, SetParseText : ParseTextChanged}
+          func GetFormatValue() : (func (double, int) : (string)) { return formatValue; }
+          func SetFormatValue(value : (func (double, int) : (string))) : void
+          {
+            formatValue = value;
+            FormatValueChanged();
+          }
+          event FormatValueChanged();
+          prop FormatValue : (func (double, int) : (string)) {GetFormatValue, SetFormatValue : FormatValueChanged}
+          func GetParsedValue() : double?
+          {
+            return ParseText(self.Text, DecimalPlaces);
+          }
+          prop ParsedValue : double? {GetParsedValue}
+          func ParameterValid(value : double) : bool
+          {
+            var text = FormatValue(value, DecimalPlaces);
+            if (text == "") { return false; }
+            var parsed = ParseText(text, DecimalPlaces);
+            return parsed is not null and (cast double parsed) == value;
+          }
+          func ConfigurationValid() : bool
+          {
+            return Minimum <= Maximum and StepValue > 0.0 and
+              ParameterValid(Minimum) and ParameterValid(Maximum) and ParameterValid(StepValue);
+          }
+          func GetValid() : bool
+          {
+            var value = ParsedValue;
+            return ConfigurationValid() and value is not null and
+              (cast double value) >= Minimum and (cast double value) <= Maximum;
+          }
+          prop Valid : bool {GetValid}
+          func ValueInRange(value : double) : bool
+          {
+            return ConfigurationValid() and ParameterValid(value) and value >= Minimum and value <= Maximum;
+          }
+          func ResetToDefault() : void
+          {
+            if (ValueInRange(DefaultValue)) { self.Text = FormatValue(DefaultValue, DecimalPlaces); }
+          }
+          func CommitEmpty() : void
+          {
+            if (self.Text == "" and EmptyDefaultValue is not null)
+            {
+              var value = cast double EmptyDefaultValue;
+              if (ValueInRange(value)) { self.Text = FormatValue(value, DecimalPlaces); }
+            }
+          }
+          func StepText(increase : bool) : string
+          {
+            if (not Valid) { return ""; }
+            var value = cast double ParsedValue;
+            var candidate = increase ? value + StepValue : value - StepValue;
+            var text = FormatValue(candidate, DecimalPlaces);
+            if (text == "") { return ""; }
+            var parsed = ParseText(text, DecimalPlaces);
+            if (parsed is null) { return ""; }
+            var normalized = cast double parsed;
+            if (normalized < Minimum or normalized > Maximum) { return ""; }
+            if ((increase and normalized <= value) or (not increase and normalized >= value)) { return ""; }
+            return text;
+          }
+          func CanStep(increase : bool) : bool { return StepText(increase) != ""; }
+          func Step(increase : bool) : void
+          {
+            var text = StepText(increase);
+            if (text != "") { self.Text = text; }
+          }
+          func GetTextEditor() : GuiSinglelineTextBox* { return editor; }
+          func GetIncreaseButton() : GuiButton* { return increaseButton; }
+          func GetDecreaseButton() : GuiButton* { return decreaseButton; }
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
+          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+          <ez:Layout Padding="0" Border="false">
+            <ez:Column CellOption="composeType:Percentage percentage:1.0">
+              <ez:Row CellSpan="2">
+                <SinglelineTextBox ref.Name="editor" Text-bind="self.Text" Font-bind="self.Font" AcceptTabInput="false">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:64 y:26">
+                    <ev.keyDown-eval><![CDATA[
+                      {
+                        if (not arguments.ctrl and not arguments.shift and not arguments.alt and not arguments.osSuper and
+                            (arguments.code == VKEY::KEY_UP or arguments.code == VKEY::KEY_DOWN))
+                        {
+                          self.Step(arguments.code == VKEY::KEY_UP);
+                          arguments.handled = true;
+                        }
+                        else if (not arguments.ctrl and not arguments.shift and not arguments.alt and not arguments.osSuper and
+                                 arguments.code == VKEY::KEY_RETURN)
+                        {
+                          self.CommitEmpty();
+                        }
+                      }
+                    ]]></ev.keyDown-eval>
+                    <ev.lostFocus-eval><![CDATA[{ self.CommitEmpty(); }]]></ev.lostFocus-eval>
+                  </att.BoundsComposition-set>
+                  <ev.TextChanged-eval><![CDATA[{ self.Text = editor.Text; }]]></ev.TextChanged-eval>
+                </SinglelineTextBox>
+              </ez:Row>
+            </ez:Column>
+            <ez:Column CellOption="composeType:Absolute absolute:22">
+              <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                <Button ref.Name="increaseButton" Text="▲" Font="size:6" Enabled-bind="self.observe as _ (_.CanStep(true) on _.TextChanged, _.MinimumChanged, _.MaximumChanged, _.StepValueChanged, _.DecimalPlacesChanged, _.ParseTextChanged, _.FormatValueChanged)">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                  <ev.Clicked-eval><![CDATA[{ self.Step(true); }]]></ev.Clicked-eval>
+                </Button>
+              </ez:Row>
+              <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                <Button ref.Name="decreaseButton" Text="▼" Font="size:6" Enabled-bind="self.observe as _ (_.CanStep(false) on _.TextChanged, _.MinimumChanged, _.MaximumChanged, _.StepValueChanged, _.DecimalPlacesChanged, _.ParseTextChanged, _.FormatValueChanged)">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                  <ev.Clicked-eval><![CDATA[{ self.Step(false); }]]></ev.Clicked-eval>
+                </Button>
+              </ez:Row>
+            </ez:Column>
+          </ez:Layout>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

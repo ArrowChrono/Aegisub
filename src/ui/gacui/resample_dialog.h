@@ -18,7 +18,7 @@ class ResampleDialog {
 	vl::presentation::controls::GuiWindow *owner = nullptr;
 	vl::presentation::compositions::GuiGraphicsComposition *previous_focus = nullptr;
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 8> numbers{};
-	std::array<vl::presentation::controls::GuiButton *, 8> up{}, down{};
+	std::array<vl::presentation::controls::GuiControl *, 8> spinners{};
 	std::array<vl::presentation::controls::GuiComboBoxListControl *, 2> matrices{};
 	std::array<vl::presentation::controls::GuiSelectableButton *, 4> modes{};
 	vl::presentation::controls::GuiSelectableButton *symmetrical = nullptr;
@@ -37,7 +37,6 @@ class ResampleDialog {
 	}
 	bool ReadNumbers();
 	void Refresh();
-	void Step(std::size_t index, int direction);
 	void SourceFromScript();
 	void DestinationFromVideo();
 	void Accept();

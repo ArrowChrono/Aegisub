@@ -1,11 +1,11 @@
 #include "resample_dialog.h"
+#include "numeric_spinner.h"
 #include "AegisubResample.h"
 #include "ass_style.h"
 
 #include <GacUI.Windows.h>
 #undef GetMessage
 #include <shellapi.h>
-#include <algorithm>
 #include <charconv>
 #include <limits>
 
@@ -37,12 +37,11 @@ class ResampleWindow final : public generated::ResampleWindow {
 	EXPOSE(destX)
 	EXPOSE(destY)
 	EXPOSE(marginLeft)
-	EXPOSE(marginRight) EXPOSE(marginTop) EXPOSE(marginBottom)
-		EXPOSE(up0) EXPOSE(up1) EXPOSE(up2) EXPOSE(up3) EXPOSE(up4) EXPOSE(up5) EXPOSE(up6) EXPOSE(up7)
-			EXPOSE(down0) EXPOSE(down1) EXPOSE(down2) EXPOSE(down3) EXPOSE(down4) EXPOSE(down5) EXPOSE(down6) EXPOSE(down7)
-				EXPOSE(sourceMatrix) EXPOSE(destMatrix) EXPOSE(sourceMatrixItems) EXPOSE(destMatrixItems)
-					EXPOSE(stretch) EXPOSE(addBorder) EXPOSE(removeBorder) EXPOSE(manual) EXPOSE(symmetrical)
-						EXPOSE(fromScript) EXPOSE(fromVideo) EXPOSE(accept) EXPOSE(cancel) EXPOSE(help)
+	EXPOSE(marginRight)
+	EXPOSE(marginTop) EXPOSE(marginBottom)
+		EXPOSE(sourceMatrix) EXPOSE(destMatrix) EXPOSE(sourceMatrixItems) EXPOSE(destMatrixItems)
+			EXPOSE(stretch) EXPOSE(addBorder) EXPOSE(removeBorder) EXPOSE(manual) EXPOSE(symmetrical)
+				EXPOSE(fromScript) EXPOSE(fromVideo) EXPOSE(accept) EXPOSE(cancel) EXPOSE(help)
 #undef EXPOSE
 };
 WString Wide(std::string const& text) { return u8tow(U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size()))); }
@@ -64,28 +63,39 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 	: reference(reference), completed(std::move(completed)) {
 	InitializeResampleSettings(settings, reference);
 	auto layout = std::make_unique<ResampleWindow>();
-	numbers = {layout->sourceX, layout->sourceY, layout->destX, layout->destY, layout->marginLeft, layout->marginRight, layout->marginTop, layout->marginBottom};
-	up = {layout->up0, layout->up1, layout->up2, layout->up3, layout->up4, layout->up5, layout->up6, layout->up7};
-	down = {layout->down0, layout->down1, layout->down2, layout->down3, layout->down4, layout->down5, layout->down6, layout->down7};
+	std::array fields{layout->sourceX, layout->sourceY, layout->destX, layout->destY, layout->marginLeft, layout->marginRight, layout->marginTop, layout->marginBottom};
+	for (std::size_t i = 0; i < fields.size(); ++i) {
+		ConfigureNumericSpinner(*fields[i]);
+		spinners[i] = fields[i];
+		numbers[i] = fields[i]->GetTextEditor();
+		fields[i]->SetMinimum(i < 4 ? 1 : AssStyle::MinMargin);
+		fields[i]->SetMaximum(i < 4 ? std::numeric_limits<int>::max() : AssStyle::MaxMargin);
+		controls.emplace("up" + std::to_string(i), fields[i]->GetIncreaseButton());
+		controls.emplace("down" + std::to_string(i), fields[i]->GetDecreaseButton());
+	}
 	matrices = {layout->sourceMatrix, layout->destMatrix};
 	modes = {layout->stretch, layout->addBorder, layout->removeBorder, layout->manual};
 	symmetrical = layout->symmetrical;
 #define MAP(name) controls.emplace(#name, layout->name);
-	MAP(sourceX)
-	MAP(sourceY)
-	MAP(destX)
-	MAP(destY)
-	MAP(marginLeft) MAP(marginRight) MAP(marginTop) MAP(marginBottom)
-		MAP(sourceMatrix) MAP(destMatrix) MAP(stretch) MAP(addBorder) MAP(removeBorder) MAP(manual) MAP(symmetrical)
-			MAP(fromScript) MAP(fromVideo) MAP(accept) MAP(cancel) MAP(help)
+	controls.emplace("sourceX", numbers[0]);
+	controls.emplace("sourceY", numbers[1]);
+	controls.emplace("destX", numbers[2]);
+	controls.emplace("destY", numbers[3]);
+	controls.emplace("marginLeft", numbers[4]);
+	controls.emplace("marginRight", numbers[5]);
+	controls.emplace("marginTop", numbers[6]);
+	controls.emplace("marginBottom", numbers[7]);
+	MAP(sourceMatrix)
+	MAP(destMatrix) MAP(stretch) MAP(addBorder) MAP(removeBorder) MAP(manual) MAP(symmetrical)
+		MAP(fromScript) MAP(fromVideo) MAP(accept) MAP(cancel) MAP(help)
 #undef MAP
-				for (std::size_t i = 0; i < numbers.size(); ++i) {
-		controls.emplace("up" + std::to_string(i), up[i]);
-		controls.emplace("down" + std::to_string(i), down[i]);
-		numbers[i]->SetText(itow(i == 0 ? settings.source_x : i == 1 ? settings.source_y
-														  : i == 2   ? settings.dest_x
-														  : i == 3   ? settings.dest_y
-																	 : settings.margin[i - 4]));
+			for (std::size_t i = 0; i < numbers.size(); ++i) {
+		int const seed = i == 0 ? settings.source_x : i == 1 ? settings.source_y
+												  : i == 2   ? settings.dest_x
+												  : i == 3   ? settings.dest_y
+															 : settings.margin[i - 4];
+		fields[i]->SetDefaultValue(seed);
+		numbers[i]->SetText(itow(seed));
 		Listen(numbers[i]->TextChanged, [this, i](auto *, auto&) {
 			if (syncing)
 				return;
@@ -95,16 +105,6 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 				syncing = false;
 			}
 			Refresh();
-		});
-		Listen(up[i]->Clicked, [this, i](auto *, auto&) { Step(i, 1); });
-		Listen(down[i]->Clicked, [this, i](auto *, auto&) { Step(i, -1); });
-		Listen(numbers[i]->GetFocusableComposition()->GetEventReceiver()->keyDown, [this, i](auto *, GuiKeyEventArgs& args) {
-			if (args.ctrl || args.alt || args.shift || args.osSuper)
-				return;
-			if (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN) {
-				args.handled = true;
-				Step(i, args.code == VKEY::KEY_UP ? 1 : -1);
-			}
 		});
 	}
 	std::array<GuiTextList *, 2> lists{layout->sourceMatrixItems, layout->destMatrixItems};
@@ -192,21 +192,9 @@ void ResampleDialog::Refresh() {
 	symmetrical->SetEnabled(state.symmetrical_enabled);
 	std::array enabled{state.margin_left_enabled, state.margin_right_enabled, state.margin_top_enabled, state.margin_bottom_enabled};
 	for (std::size_t i = 0; i < enabled.size(); ++i) {
+		spinners[i + 4]->SetEnabled(enabled[i]);
 		numbers[i + 4]->SetEnabled(enabled[i]);
-		up[i + 4]->SetEnabled(enabled[i]);
-		down[i + 4]->SetEnabled(enabled[i]);
 	}
-}
-void ResampleDialog::Step(std::size_t index, int direction) {
-	if (!numbers[index]->GetEnabled())
-		return;
-	int const minimum = index < 4 ? 1 : AssStyle::MinMargin;
-	int const maximum = index < 4 ? std::numeric_limits<int>::max() : AssStyle::MaxMargin;
-	auto value = Number(numbers[index], minimum, maximum);
-	if (!value)
-		return;
-	auto stepped = std::clamp(static_cast<std::int64_t>(*value) + direction, static_cast<std::int64_t>(minimum), static_cast<std::int64_t>(maximum));
-	numbers[index]->SetText(itow(static_cast<int>(stepped)));
 }
 void ResampleDialog::SourceFromScript() {
 	syncing = true;

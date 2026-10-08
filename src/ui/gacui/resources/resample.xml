@@ -10,8 +10,8 @@
   </Folder>
   <Folder name="Dialogs">
     <Instance name="ResampleResource">
-      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ResampleWindow">
-        <Window Text="Resample Resolution" Font="size:12" ClientSize="x:440 y:500" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+      <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ResampleWindow">
+        <Window ref.Name="self" Text="Resample Resolution" Font="size:12" ClientSize="x:440 y:500" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set PreferredMinSize="x:440 y:0" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
@@ -28,29 +28,9 @@
                             <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Layout Padding="0" Border="false">
-                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                      <ez:Row CellSpan="2">
-                                        <SinglelineTextBox ref.Name="sourceX" AcceptTabInput="false" Font="size:12">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
-                                        </SinglelineTextBox>
-                                      </ez:Row>
-                                    </ez:Column>
-                                    <ez:Column CellOption="composeType:Absolute absolute:22">
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="up0" Text="▲">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="down0" Text="▼">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                    </ez:Column>
-                                  </ez:Layout>
+                                  <common:NumericSpinner ref.Name="sourceX" Font="size:12" StepValue="1">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:118 y:26" />
+                                  </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
                                   <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
@@ -62,29 +42,9 @@
                                   </ez:Layout>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Layout Padding="0" Border="false">
-                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                      <ez:Row CellSpan="2">
-                                        <SinglelineTextBox ref.Name="sourceY" AcceptTabInput="false" Font="size:12">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
-                                        </SinglelineTextBox>
-                                      </ez:Row>
-                                    </ez:Column>
-                                    <ez:Column CellOption="composeType:Absolute absolute:22">
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="up1" Text="▲">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="down1" Text="▼">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                    </ez:Column>
-                                  </ez:Layout>
+                                  <common:NumericSpinner ref.Name="sourceY" Font="size:12" StepValue="1">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:118 y:26" />
+                                  </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
                                   <Button ref.Name="fromScript" Text="From script" Font="size:12">
@@ -133,29 +93,9 @@
                             <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Layout Padding="0" Border="false">
-                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                      <ez:Row CellSpan="2">
-                                        <SinglelineTextBox ref.Name="destX" AcceptTabInput="false" Font="size:12">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
-                                        </SinglelineTextBox>
-                                      </ez:Row>
-                                    </ez:Column>
-                                    <ez:Column CellOption="composeType:Absolute absolute:22">
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="up2" Text="▲">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="down2" Text="▼">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                    </ez:Column>
-                                  </ez:Layout>
+                                  <common:NumericSpinner ref.Name="destX" Font="size:12" StepValue="1">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:118 y:26" />
+                                  </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
                                   <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
@@ -167,29 +107,9 @@
                                   </ez:Layout>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Layout Padding="0" Border="false">
-                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                      <ez:Row CellSpan="2">
-                                        <SinglelineTextBox ref.Name="destY" AcceptTabInput="false" Font="size:12">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:26" />
-                                        </SinglelineTextBox>
-                                      </ez:Row>
-                                    </ez:Column>
-                                    <ez:Column CellOption="composeType:Absolute absolute:22">
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="up3" Text="▲">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                      <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                        <Button ref.Name="down3" Text="▼">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                          <att.Font>size:6</att.Font>
-                                        </Button>
-                                      </ez:Row>
-                                    </ez:Column>
-                                  </ez:Layout>
+                                  <common:NumericSpinner ref.Name="destY" Font="size:12" StepValue="1">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:118 y:26" />
+                                  </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
                                   <Button ref.Name="fromVideo" Text="From video" Font="size:12">
@@ -276,57 +196,17 @@
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout Padding="0" Border="false">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <ez:Row CellSpan="2">
-                                  <SinglelineTextBox ref.Name="marginTop" AcceptTabInput="false" Font="size:12">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
-                                  </SinglelineTextBox>
-                                </ez:Row>
-                              </ez:Column>
-                              <ez:Column CellOption="composeType:Absolute absolute:22">
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="up6" Text="▲">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="down6" Text="▼">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                              </ez:Column>
-                            </ez:Layout>
+                            <common:NumericSpinner ref.Name="marginTop" Font="size:12" StepValue="1">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:102 y:26" />
+                            </common:NumericSpinner>
                           </ez:Column>
                           <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout Padding="0" Border="false">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <ez:Row CellSpan="2">
-                                  <SinglelineTextBox ref.Name="marginLeft" AcceptTabInput="false" Font="size:12">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
-                                  </SinglelineTextBox>
-                                </ez:Row>
-                              </ez:Column>
-                              <ez:Column CellOption="composeType:Absolute absolute:22">
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="up4" Text="▲">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="down4" Text="▼">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                              </ez:Column>
-                            </ez:Layout>
+                            <common:NumericSpinner ref.Name="marginLeft" Font="size:12" StepValue="1">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:102 y:26" />
+                            </common:NumericSpinner>
                           </ez:Column>
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
                             <CheckBox ref.Name="symmetrical" Text="Symmetrical" Font="size:12">
@@ -334,57 +214,17 @@
                             </CheckBox>
                           </ez:Column>
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout Padding="0" Border="false">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <ez:Row CellSpan="2">
-                                  <SinglelineTextBox ref.Name="marginRight" AcceptTabInput="false" Font="size:12">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
-                                  </SinglelineTextBox>
-                                </ez:Row>
-                              </ez:Column>
-                              <ez:Column CellOption="composeType:Absolute absolute:22">
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="up5" Text="▲">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="down5" Text="▼">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                              </ez:Column>
-                            </ez:Layout>
+                            <common:NumericSpinner ref.Name="marginRight" Font="size:12" StepValue="1">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:102 y:26" />
+                            </common:NumericSpinner>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout Padding="0" Border="false">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <ez:Row CellSpan="2">
-                                  <SinglelineTextBox ref.Name="marginBottom" AcceptTabInput="false" Font="size:12">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:26" />
-                                  </SinglelineTextBox>
-                                </ez:Row>
-                              </ez:Column>
-                              <ez:Column CellOption="composeType:Absolute absolute:22">
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="up7" Text="▲">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                  <Button ref.Name="down7" Text="▼">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                    <att.Font>size:6</att.Font>
-                                  </Button>
-                                </ez:Row>
-                              </ez:Column>
-                            </ez:Layout>
+                            <common:NumericSpinner ref.Name="marginBottom" Font="size:12" StepValue="1">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:102 y:26" />
+                            </common:NumericSpinner>
                           </ez:Column>
                           <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                         </ez:Row>
