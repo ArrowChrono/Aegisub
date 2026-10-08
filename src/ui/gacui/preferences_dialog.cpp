@@ -1,0 +1,465 @@
+#include "preferences_dialog.h"
+#include "numeric_spinner.h"
+#include "AegisubPreferences.h"
+#include "font_picker_dialog.h"
+#include "options.h"
+#include "preferences_placeholders.h"
+#include "ui_services.h"
+#include <libaegisub/exception.h>
+#include <GacUI.Windows.h>
+#undef GetMessage
+#include <shellapi.h>
+#include <exception>
+#include <map>
+namespace aegisub::gacui {
+namespace {
+using namespace vl;
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+class PreferencesWindow final : public generated::PreferencesWindow {
+	public:
+#define EXPOSE(name) using generated::PreferencesWindow::name;
+	EXPOSE(pages)
+	EXPOSE(generalPage)
+	EXPOSE(interfacePage)
+	EXPOSE(recentGroup)
+	EXPOSE(fontNamesGroup)
+	EXPOSE(editGroup)
+	EXPOSE(counterGroup)
+	EXPOSE(localized)
+	EXPOSE(contains)
+	EXPOSE(expand)
+	EXPOSE(compact)
+	EXPOSE(ignoreWhitespace)
+	EXPOSE(ignorePunctuation)
+	EXPOSE(fontFace)
+	EXPOSE(fontSize)
+	EXPOSE(findHistory)
+	EXPOSE(chooseFont)
+	EXPOSE(validation)
+	EXPOSE(accept)
+	EXPOSE(cancel)
+	EXPOSE(apply)
+	EXPOSE(restore)
+	EXPOSE(help)
+	EXPOSE(previewValue000)
+	EXPOSE(previewValue001)
+	EXPOSE(previewValue002)
+	EXPOSE(previewValue003)
+	EXPOSE(previewValue004)
+	EXPOSE(previewValue005)
+	EXPOSE(previewValue006)
+	EXPOSE(previewValue007)
+	EXPOSE(previewValue008)
+	EXPOSE(previewValue009)
+	EXPOSE(previewValue010)
+	EXPOSE(previewValue011)
+	EXPOSE(previewValue012)
+	EXPOSE(previewValue013)
+	EXPOSE(previewValue014)
+	EXPOSE(previewValue015)
+	EXPOSE(previewValue016)
+	EXPOSE(previewValue017)
+	EXPOSE(previewValue018)
+	EXPOSE(previewValue019)
+	EXPOSE(previewValue020)
+	EXPOSE(previewValue021)
+	EXPOSE(previewValue022)
+	EXPOSE(previewValue023)
+	EXPOSE(previewValue024)
+	EXPOSE(previewValue025)
+	EXPOSE(previewValue026)
+	EXPOSE(previewValue027)
+	EXPOSE(previewValue028)
+	EXPOSE(previewValue029)
+	EXPOSE(previewValue030)
+	EXPOSE(previewValue031)
+	EXPOSE(previewValue032)
+	EXPOSE(previewValue033)
+	EXPOSE(previewValue034)
+	EXPOSE(previewValue035)
+	EXPOSE(previewValue036)
+	EXPOSE(previewValue037)
+	EXPOSE(previewValue038)
+	EXPOSE(previewValue039)
+	EXPOSE(previewValue040)
+	EXPOSE(previewValue041)
+	EXPOSE(previewValue042)
+	EXPOSE(previewValue043)
+	EXPOSE(previewValue044)
+	EXPOSE(previewValue045)
+	EXPOSE(previewValue046)
+	EXPOSE(previewValue047)
+	EXPOSE(previewValue048)
+	EXPOSE(previewValue049)
+	EXPOSE(previewValue050)
+	EXPOSE(previewValue051)
+	EXPOSE(previewValue052)
+	EXPOSE(previewValue053)
+	EXPOSE(previewValue054)
+	EXPOSE(previewValue055)
+	EXPOSE(previewValue056)
+	EXPOSE(previewValue057)
+	EXPOSE(previewValue058)
+	EXPOSE(previewValue059)
+	EXPOSE(previewValue060)
+	EXPOSE(previewValue061)
+	EXPOSE(previewValue062)
+	EXPOSE(previewValue063)
+	EXPOSE(previewValue064)
+	EXPOSE(previewValue065)
+	EXPOSE(previewValue066)
+	EXPOSE(previewValue067)
+	EXPOSE(previewValue068)
+	EXPOSE(previewValue069)
+	EXPOSE(previewValue070)
+	EXPOSE(previewValue071)
+	EXPOSE(previewValue072)
+	EXPOSE(previewValue073)
+	EXPOSE(previewValue074)
+	EXPOSE(previewValue075)
+	EXPOSE(previewValue076)
+	EXPOSE(previewValue077)
+	EXPOSE(previewValue078)
+	EXPOSE(previewValue079)
+	EXPOSE(previewValue080)
+	EXPOSE(previewValue081)
+	EXPOSE(previewValue082)
+	EXPOSE(previewValue083)
+	EXPOSE(previewValue084)
+	EXPOSE(previewValue085)
+	EXPOSE(previewValue086)
+	EXPOSE(previewValue087)
+	EXPOSE(previewValue088)
+	EXPOSE(previewValue089)
+	EXPOSE(previewValue090)
+	EXPOSE(previewValue091)
+	EXPOSE(previewValue092)
+	EXPOSE(previewValue093)
+	EXPOSE(previewValue094)
+	EXPOSE(previewValue095)
+	EXPOSE(previewValue096)
+	EXPOSE(previewValue097)
+	EXPOSE(previewValue098)
+	EXPOSE(previewValue099)
+	EXPOSE(previewValue100)
+	EXPOSE(previewValue101)
+	EXPOSE(previewValue102)
+	EXPOSE(previewValue103)
+	EXPOSE(previewValue104)
+	EXPOSE(previewValue105)
+	EXPOSE(previewValue106)
+	EXPOSE(previewValue107)
+	EXPOSE(previewValue108)
+	EXPOSE(previewValue109)
+	EXPOSE(previewValue110)
+	EXPOSE(previewValue111)
+	EXPOSE(previewValue112)
+	EXPOSE(previewValue113)
+	EXPOSE(previewValue114)
+	EXPOSE(previewValue115)
+	EXPOSE(previewValue116)
+	EXPOSE(previewValue117)
+	EXPOSE(previewValue118)
+	EXPOSE(previewValue119)
+	EXPOSE(previewValue120)
+	EXPOSE(previewValue121)
+	EXPOSE(previewValue122)
+	EXPOSE(previewValue123)
+	EXPOSE(previewValue124)
+	EXPOSE(previewValue125)
+	EXPOSE(previewValue126)
+	EXPOSE(previewValue127)
+	EXPOSE(previewValue128)
+	EXPOSE(previewValue129)
+	EXPOSE(previewValue130)
+	EXPOSE(previewValue131)
+	EXPOSE(previewValue132)
+	EXPOSE(previewValue133)
+	EXPOSE(previewValue134)
+	EXPOSE(previewValue135)
+	EXPOSE(previewValue136)
+	EXPOSE(previewValue137)
+	EXPOSE(previewValue138)
+	EXPOSE(previewValue139)
+	EXPOSE(previewValue140)
+	EXPOSE(previewValue141)
+	EXPOSE(previewValue142)
+	EXPOSE(previewValue143)
+	EXPOSE(previewValue144)
+	EXPOSE(previewValue145)
+	EXPOSE(previewValue146)
+	EXPOSE(previewValue147)
+	EXPOSE(previewValue148)
+	EXPOSE(previewValue149)
+	EXPOSE(previewValue150)
+	EXPOSE(previewValue151)
+	EXPOSE(previewValue152)
+	EXPOSE(previewValue153)
+	EXPOSE(previewValue154)
+	EXPOSE(previewValue155)
+	EXPOSE(previewValue156)
+	EXPOSE(previewValue157)
+	EXPOSE(previewValue158)
+	EXPOSE(previewValue159)
+	EXPOSE(previewValue160)
+	EXPOSE(previewValue161)
+	EXPOSE(previewValue162)
+	EXPOSE(previewValue163)
+	EXPOSE(previewValue164)
+	EXPOSE(previewValue165)
+	EXPOSE(previewValue166)
+	EXPOSE(previewValue167)
+	EXPOSE(previewValue168)
+	EXPOSE(previewValue169)
+	EXPOSE(previewValue170)
+	EXPOSE(previewValue171)
+	EXPOSE(previewValue172)
+	EXPOSE(previewValue173)
+	EXPOSE(previewValue174)
+	EXPOSE(previewValue175)
+	EXPOSE(previewValue176)
+	EXPOSE(previewValue177)
+	EXPOSE(previewValue178)
+	EXPOSE(previewValue179)
+	EXPOSE(previewValue180)
+	EXPOSE(previewValue181)
+	EXPOSE(previewValue182)
+	EXPOSE(previewValue183)
+	EXPOSE(previewValue184)
+	EXPOSE(previewValue185)
+	EXPOSE(previewValue186)
+	EXPOSE(previewValue187)
+	EXPOSE(previewValue188)
+	EXPOSE(previewValue189)
+	EXPOSE(previewValue190)
+	EXPOSE(previewValue191)
+	EXPOSE(previewValue192)
+	EXPOSE(previewValue193)
+	EXPOSE(previewValue194)
+	EXPOSE(previewValue195)
+	EXPOSE(previewValue196)
+	EXPOSE(previewValue197)
+	EXPOSE(previewValue198)
+	EXPOSE(previewValue199)
+	EXPOSE(previewValue200)
+	EXPOSE(previewValue201)
+	EXPOSE(previewValue202)
+	EXPOSE(previewValue203)
+	EXPOSE(previewValue204)
+	EXPOSE(previewValue205)
+	EXPOSE(previewValue206)
+	EXPOSE(previewValue207)
+	EXPOSE(previewValue208)
+	EXPOSE(previewValue209)
+	EXPOSE(previewValue210)
+	EXPOSE(previewValue211)
+	EXPOSE(previewValue212)
+	EXPOSE(previewValue213)
+	EXPOSE(previewValue214)
+	EXPOSE(previewValue215)
+	EXPOSE(generalScroll)
+	EXPOSE(defaultStylesScroll)
+	EXPOSE(discordScroll)
+	EXPOSE(audioScroll)
+	EXPOSE(videoScroll)
+	EXPOSE(visualToolsScroll)
+	EXPOSE(interfaceScroll)
+	EXPOSE(colorsScroll)
+	EXPOSE(commandsBarScroll)
+	EXPOSE(hotkeysScroll)
+	EXPOSE(backupScroll)
+	EXPOSE(automationScroll)
+	EXPOSE(advancedScroll)
+	EXPOSE(advancedAudioScroll)
+	EXPOSE(advancedVideoScroll)
+#undef EXPOSE
+};
+WString Wide(std::string const& text) {
+	return u8tow(U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size())));
+}
+std::string Narrow(WString const& text) {
+	auto bytes = wtou8(text);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+}
+PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(std::move(changed)) {
+	auto layout = std::make_unique<PreferencesWindow>();
+	ConfigureNumericSpinner(*layout->fontSize);
+	ConfigureNumericSpinner(*layout->findHistory);
+	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
+	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
+	for (auto *check : {layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation})
+		Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
+	for (auto *text : {layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor()})
+		Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
+	Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(); });
+	Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
+	Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
+	Listen(layout->restore->Clicked, [this](auto *, auto&) { RestoreDefaults(); });
+	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Close(); });
+	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Options/", nullptr, nullptr, SW_SHOWNORMAL); });
+	window = std::move(layout);
+	Listen(window->WindowClosed, [this](auto *, auto&) { open = false; });
+	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
+		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+			args.handled = true;
+			Close();
+		}
+	});
+}
+PreferencesDialog::~PreferencesDialog() {
+	activation.Deactivate();
+	font_picker.reset();
+	if (window->GetOpening())
+		window->Close();
+	for (auto& detach : disconnect)
+		detach();
+}
+GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	std::map<std::string, GuiControl *> const controls{
+		{"pages", layout->pages}, {"previewValue000", layout->previewValue000}, {"previewValue001", layout->previewValue001}, {"previewValue002", layout->previewValue002}, {"previewValue003", layout->previewValue003}, {"previewValue004", layout->previewValue004}, {"previewValue005", layout->previewValue005}, {"previewValue006", layout->previewValue006}, {"previewValue007", layout->previewValue007}, {"previewValue008", layout->previewValue008}, {"previewValue009", layout->previewValue009}, {"previewValue010", layout->previewValue010}, {"previewValue011", layout->previewValue011}, {"previewValue012", layout->previewValue012}, {"previewValue013", layout->previewValue013}, {"previewValue014", layout->previewValue014}, {"previewValue015", layout->previewValue015}, {"previewValue016", layout->previewValue016}, {"previewValue017", layout->previewValue017}, {"previewValue018", layout->previewValue018}, {"previewValue019", layout->previewValue019}, {"previewValue020", layout->previewValue020}, {"previewValue021", layout->previewValue021}, {"previewValue022", layout->previewValue022}, {"previewValue023", layout->previewValue023}, {"previewValue024", layout->previewValue024}, {"previewValue025", layout->previewValue025}, {"previewValue026", layout->previewValue026}, {"previewValue027", layout->previewValue027}, {"previewValue028", layout->previewValue028}, {"previewValue029", layout->previewValue029}, {"previewValue030", layout->previewValue030}, {"previewValue031", layout->previewValue031}, {"previewValue032", layout->previewValue032}, {"previewValue033", layout->previewValue033}, {"previewValue034", layout->previewValue034}, {"previewValue035", layout->previewValue035}, {"previewValue036", layout->previewValue036}, {"previewValue037", layout->previewValue037}, {"previewValue038", layout->previewValue038}, {"previewValue039", layout->previewValue039}, {"previewValue040", layout->previewValue040}, {"previewValue041", layout->previewValue041}, {"previewValue042", layout->previewValue042}, {"previewValue043", layout->previewValue043}, {"previewValue044", layout->previewValue044}, {"previewValue045", layout->previewValue045}, {"previewValue046", layout->previewValue046}, {"previewValue047", layout->previewValue047}, {"previewValue048", layout->previewValue048}, {"previewValue049", layout->previewValue049}, {"previewValue050", layout->previewValue050}, {"previewValue051", layout->previewValue051}, {"previewValue052", layout->previewValue052}, {"previewValue053", layout->previewValue053}, {"previewValue054", layout->previewValue054}, {"previewValue055", layout->previewValue055}, {"previewValue056", layout->previewValue056}, {"previewValue057", layout->previewValue057}, {"previewValue058", layout->previewValue058}, {"previewValue059", layout->previewValue059}, {"previewValue060", layout->previewValue060}, {"previewValue061", layout->previewValue061}, {"previewValue062", layout->previewValue062}, {"previewValue063", layout->previewValue063}, {"previewValue064", layout->previewValue064}, {"previewValue065", layout->previewValue065}, {"previewValue066", layout->previewValue066}, {"previewValue067", layout->previewValue067}, {"previewValue068", layout->previewValue068}, {"previewValue069", layout->previewValue069}, {"previewValue070", layout->previewValue070}, {"previewValue071", layout->previewValue071}, {"previewValue072", layout->previewValue072}, {"previewValue073", layout->previewValue073}, {"previewValue074", layout->previewValue074}, {"previewValue075", layout->previewValue075}, {"previewValue076", layout->previewValue076}, {"previewValue077", layout->previewValue077}, {"previewValue078", layout->previewValue078}, {"previewValue079", layout->previewValue079}, {"previewValue080", layout->previewValue080}, {"previewValue081", layout->previewValue081}, {"previewValue082", layout->previewValue082}, {"previewValue083", layout->previewValue083}, {"previewValue084", layout->previewValue084}, {"previewValue085", layout->previewValue085}, {"previewValue086", layout->previewValue086}, {"previewValue087", layout->previewValue087}, {"previewValue088", layout->previewValue088}, {"previewValue089", layout->previewValue089}, {"previewValue090", layout->previewValue090}, {"previewValue091", layout->previewValue091}, {"previewValue092", layout->previewValue092}, {"previewValue093", layout->previewValue093}, {"previewValue094", layout->previewValue094}, {"previewValue095", layout->previewValue095}, {"previewValue096", layout->previewValue096}, {"previewValue097", layout->previewValue097}, {"previewValue098", layout->previewValue098}, {"previewValue099", layout->previewValue099}, {"previewValue100", layout->previewValue100}, {"previewValue101", layout->previewValue101}, {"previewValue102", layout->previewValue102}, {"previewValue103", layout->previewValue103}, {"previewValue104", layout->previewValue104}, {"previewValue105", layout->previewValue105}, {"previewValue106", layout->previewValue106}, {"previewValue107", layout->previewValue107}, {"previewValue108", layout->previewValue108}, {"previewValue109", layout->previewValue109}, {"previewValue110", layout->previewValue110}, {"previewValue111", layout->previewValue111}, {"previewValue112", layout->previewValue112}, {"previewValue113", layout->previewValue113}, {"previewValue114", layout->previewValue114}, {"previewValue115", layout->previewValue115}, {"previewValue116", layout->previewValue116}, {"previewValue117", layout->previewValue117}, {"previewValue118", layout->previewValue118}, {"previewValue119", layout->previewValue119}, {"previewValue120", layout->previewValue120}, {"previewValue121", layout->previewValue121}, {"previewValue122", layout->previewValue122}, {"previewValue123", layout->previewValue123}, {"previewValue124", layout->previewValue124}, {"previewValue125", layout->previewValue125}, {"previewValue126", layout->previewValue126}, {"previewValue127", layout->previewValue127}, {"previewValue128", layout->previewValue128}, {"previewValue129", layout->previewValue129}, {"previewValue130", layout->previewValue130}, {"previewValue131", layout->previewValue131}, {"previewValue132", layout->previewValue132}, {"previewValue133", layout->previewValue133}, {"previewValue134", layout->previewValue134}, {"previewValue135", layout->previewValue135}, {"previewValue136", layout->previewValue136}, {"previewValue137", layout->previewValue137}, {"previewValue138", layout->previewValue138}, {"previewValue139", layout->previewValue139}, {"previewValue140", layout->previewValue140}, {"previewValue141", layout->previewValue141}, {"previewValue142", layout->previewValue142}, {"previewValue143", layout->previewValue143}, {"previewValue144", layout->previewValue144}, {"previewValue145", layout->previewValue145}, {"previewValue146", layout->previewValue146}, {"previewValue147", layout->previewValue147}, {"previewValue148", layout->previewValue148}, {"previewValue149", layout->previewValue149}, {"previewValue150", layout->previewValue150}, {"previewValue151", layout->previewValue151}, {"previewValue152", layout->previewValue152}, {"previewValue153", layout->previewValue153}, {"previewValue154", layout->previewValue154}, {"previewValue155", layout->previewValue155}, {"previewValue156", layout->previewValue156}, {"previewValue157", layout->previewValue157}, {"previewValue158", layout->previewValue158}, {"previewValue159", layout->previewValue159}, {"previewValue160", layout->previewValue160}, {"previewValue161", layout->previewValue161}, {"previewValue162", layout->previewValue162}, {"previewValue163", layout->previewValue163}, {"previewValue164", layout->previewValue164}, {"previewValue165", layout->previewValue165}, {"previewValue166", layout->previewValue166}, {"previewValue167", layout->previewValue167}, {"previewValue168", layout->previewValue168}, {"previewValue169", layout->previewValue169}, {"previewValue170", layout->previewValue170}, {"previewValue171", layout->previewValue171}, {"previewValue172", layout->previewValue172}, {"previewValue173", layout->previewValue173}, {"previewValue174", layout->previewValue174}, {"previewValue175", layout->previewValue175}, {"previewValue176", layout->previewValue176}, {"previewValue177", layout->previewValue177}, {"previewValue178", layout->previewValue178}, {"previewValue179", layout->previewValue179}, {"previewValue180", layout->previewValue180}, {"previewValue181", layout->previewValue181}, {"previewValue182", layout->previewValue182}, {"previewValue183", layout->previewValue183}, {"previewValue184", layout->previewValue184}, {"previewValue185", layout->previewValue185}, {"previewValue186", layout->previewValue186}, {"previewValue187", layout->previewValue187}, {"previewValue188", layout->previewValue188}, {"previewValue189", layout->previewValue189}, {"previewValue190", layout->previewValue190}, {"previewValue191", layout->previewValue191}, {"previewValue192", layout->previewValue192}, {"previewValue193", layout->previewValue193}, {"previewValue194", layout->previewValue194}, {"previewValue195", layout->previewValue195}, {"previewValue196", layout->previewValue196}, {"previewValue197", layout->previewValue197}, {"previewValue198", layout->previewValue198}, {"previewValue199", layout->previewValue199}, {"previewValue200", layout->previewValue200}, {"previewValue201", layout->previewValue201}, {"previewValue202", layout->previewValue202}, {"previewValue203", layout->previewValue203}, {"previewValue204", layout->previewValue204}, {"previewValue205", layout->previewValue205}, {"previewValue206", layout->previewValue206}, {"previewValue207", layout->previewValue207}, {"previewValue208", layout->previewValue208}, {"previewValue209", layout->previewValue209}, {"previewValue210", layout->previewValue210}, {"previewValue211", layout->previewValue211}, {"previewValue212", layout->previewValue212}, {"previewValue213", layout->previewValue213}, {"previewValue214", layout->previewValue214}, {"previewValue215", layout->previewValue215}, {"page:general", layout->generalScroll}, {"page:defaultStyles", layout->defaultStylesScroll}, {"page:discord", layout->discordScroll}, {"page:audio", layout->audioScroll}, {"page:video", layout->videoScroll}, {"page:visualTools", layout->visualToolsScroll}, {"page:interface", layout->interfaceScroll}, {"page:colors", layout->colorsScroll}, {"page:commandsBar", layout->commandsBarScroll}, {"page:hotkeys", layout->hotkeysScroll}, {"page:backup", layout->backupScroll}, {"page:automation", layout->automationScroll}, {"page:advanced", layout->advancedScroll}, {"page:advancedAudio", layout->advancedAudioScroll}, {"page:advancedVideo", layout->advancedVideoScroll}, {"recentGroup", layout->recentGroup}, {"fontNamesGroup", layout->fontNamesGroup}, {"editGroup", layout->editGroup}, {"counterGroup", layout->counterGroup}, {"localized", layout->localized}, {"contains", layout->contains}, {"expand", layout->expand}, {"compact", layout->compact}, {"ignoreWhitespace", layout->ignoreWhitespace}, {"ignorePunctuation", layout->ignorePunctuation}, {"fontFace", layout->fontFace}, {"fontSize", layout->fontSize->GetTextEditor()}, {"findHistory", layout->findHistory->GetTextEditor()}, {"historyUp", layout->findHistory->GetIncreaseButton()}, {"historyDown", layout->findHistory->GetDecreaseButton()}, {"fontUp", layout->fontSize->GetIncreaseButton()}, {"fontDown", layout->fontSize->GetDecreaseButton()}, {"chooseFont", layout->chooseFont}, {"validation", layout->validation}, {"accept", layout->accept}, {"cancel", layout->cancel}, {"apply", layout->apply}, {"restore", layout->restore}, {"help", layout->help}};
+	return controls.at(name);
+}
+GuiTreeView *PreferencesDialog::GetPageTree() const {
+	return static_cast<PreferencesWindow *>(window.get())->pages;
+}
+int PreferencesDialog::SelectedPage() const {
+	return static_cast<PreferencesWindow *>(window.get())->GetSelectedPage();
+}
+
+GuiGraphicsComposition *PreferencesDialog::GetComposition(std::string const& name) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	std::map<std::string, GuiGraphicsComposition *> const compositions{
+		{"generalPage", layout->generalPage}, {"interfacePage", layout->interfacePage}, {"recentGroup", layout->recentGroup->GetBoundsComposition()}, {"fontNamesGroup", layout->fontNamesGroup->GetBoundsComposition()}, {"editGroup", layout->editGroup->GetBoundsComposition()}, {"counterGroup", layout->counterGroup->GetBoundsComposition()}};
+	return compositions.at(name);
+}
+std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto size = layout->fontSize->GetParsedValue();
+	auto history = layout->findHistory->GetParsedValue();
+	if (!layout->fontSize->GetValid() || !layout->findHistory->GetValid())
+		return {};
+	return PreferencesOptions{
+		.flags = {layout->localized->GetSelected(), layout->contains->GetSelected(), layout->expand->GetSelected(), layout->compact->GetSelected(), layout->ignoreWhitespace->GetSelected(), layout->ignorePunctuation->GetSelected()},
+		.font_face = Narrow(layout->fontFace->GetText()),
+		.font_size = static_cast<int>(size.Value()),
+		.find_history = static_cast<int>(history.Value())};
+}
+void PreferencesDialog::Load() {
+	baseline = ReadPreferencesOptions();
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto preview = vl::reflection::description::IValueList::Create();
+	for (auto const& field : ReadPreferencesPlaceholderSnapshot(*config::opt))
+		preview->Add(vl::reflection::description::BoxValue(Wide(field.value)));
+	layout->SetPreviewValues(preview);
+	syncing = true;
+	layout->SetLocalized(baseline.flags[0]);
+	layout->SetContains(baseline.flags[1]);
+	layout->SetExpand(baseline.flags[2]);
+	layout->SetCompact(baseline.flags[3]);
+	layout->SetIgnoreWhitespace(baseline.flags[4]);
+	layout->SetIgnorePunctuation(baseline.flags[5]);
+	layout->SetFontFace(Wide(baseline.font_face));
+	layout->SetFontSize(itow(baseline.font_size));
+	layout->SetFindHistory(itow(baseline.find_history));
+	syncing = false;
+	Refresh();
+}
+void PreferencesDialog::Refresh() {
+	if (syncing)
+		return;
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	syncing = true;
+	layout->SetLocalized(layout->localized->GetSelected());
+	layout->SetContains(layout->contains->GetSelected());
+	layout->SetExpand(layout->expand->GetSelected());
+	layout->SetCompact(layout->compact->GetSelected());
+	layout->SetIgnoreWhitespace(layout->ignoreWhitespace->GetSelected());
+	layout->SetIgnorePunctuation(layout->ignorePunctuation->GetSelected());
+	layout->SetFontFace(layout->fontFace->GetText());
+	layout->SetFontSize(layout->fontSize->GetText());
+	layout->SetFindHistory(layout->findHistory->GetText());
+	syncing = false;
+	auto options = ReadForm();
+	layout->SetFontSizeValid(layout->fontSize->GetValid());
+	layout->SetValid(options.has_value());
+	layout->SetChanged(options && *options != baseline);
+}
+void PreferencesDialog::Apply(bool close) {
+	auto options = ReadForm();
+	if (!open || !options)
+		return;
+	try {
+		WritePreferencesOptions(*options);
+		baseline = *options;
+		Refresh();
+		if (changed)
+			changed();
+		if (close)
+			Close();
+	}
+	catch (agi::Exception const& error) {
+		notifications->ShowError("Preferences", error.GetMessage());
+	}
+	catch (std::exception const& error) {
+		notifications->ShowError("Preferences", error.what());
+	}
+}
+void PreferencesDialog::PickFont() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto size = layout->fontSize->GetParsedValue();
+	if (!open || !layout->fontSize->GetValid())
+		return;
+	font_picker = std::make_unique<FontPickerDialog>(Narrow(layout->fontFace->GetText()), static_cast<int>(size.Value()), [this, weak = activation.GetLifetime()](auto result) {
+		if (weak.expired() || !open || !result)
+			return;
+		auto *layout = static_cast<PreferencesWindow *>(window.get());
+		layout->fontFace->SetText(Wide(result->first));
+		layout->fontSize->SetText(itow(result->second));
+	});
+	font_picker->Show(*window);
+}
+void PreferencesDialog::RestoreDefaults() {
+	if (!open)
+		return;
+	try {
+		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for the settings on these two pages? Other settings and keyboard shortcuts will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+			return;
+		ResetPreferencesOptions();
+		if (changed)
+			changed();
+		reopen = true;
+		Close();
+	}
+	catch (agi::Exception const& error) {
+		notifications->ShowError("Preferences", error.GetMessage());
+	}
+	catch (std::exception const& error) {
+		notifications->ShowError("Preferences", error.what());
+	}
+}
+void PreferencesDialog::Close() {
+	if (open)
+		window->Close();
+}
+void PreferencesDialog::Show(GuiWindow& owner) {
+	if (open)
+		return;
+	Load();
+	this->owner = &owner;
+	++show_generation;
+	open = true;
+	window->MoveToScreenCenter();
+	window->ShowModal(&owner, [this, weak = activation.GetLifetime()] {
+		if (weak.expired())
+			return;
+		open = false;
+		if (reopen)
+			agi::ui::MainAsyncIfAlive(weak, [this] { reopen = false; Show(*this->owner); });
+	});
+}
+}

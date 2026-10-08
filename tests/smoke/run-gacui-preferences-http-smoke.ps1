@@ -1,0 +1,846 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Executable,
+    [Parameter(Mandatory)] [string] $ArtifactsRoot,
+    [switch] $CaptureDialogs,
+    [ValidateRange(1024, 65535)] [int] $Port = 8903,
+    [switch] $Worker,
+    [string] $RunDirectory
+)
+$ErrorActionPreference = 'Stop'
+$Transport = 'http'
+$Scenario = 'preferences'
+$repo = (Get-Location).Path
+if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
+$executablePath = (Resolve-Path -LiteralPath $Executable).Path
+$artifactsPath = [IO.Path]::GetFullPath($ArtifactsRoot, $repo)
+if (!$Worker) {
+    $prefix = 'gacui-preferences-'
+    $RunDirectory = Join-Path $artifactsPath ($prefix + $Transport + '-' + [Guid]::NewGuid().ToString('N'))
+    foreach ($name in @('', 'profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
+        New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path $PSHOME 'pwsh.exe'
+    $start.WorkingDirectory = $repo
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $PSCommandPath,
+            '-Executable', $executablePath, '-ArtifactsRoot', $artifactsPath,
+            '-Port', [string]$Port, '-RunDirectory', $RunDirectory, '-Worker')) {
+        $start.ArgumentList.Add($argument)
+    }
+    if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
+    foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
+            @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
+        $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
+    }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $timedOut = $false
+    $exitCode = -1
+    $started = $false
+    try {
+        if (!$process.Start()) { throw 'Could not start the automation supervisor worker.' }
+        $started = $true
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(120000)) {
+            $timedOut = $true
+            $process.Kill($true)
+            if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
+        }
+        $exitCode = $process.ExitCode
+        if (!$stdout.Wait(1000) -or !$stderr.Wait(1000)) { throw 'Collecting automation output exceeded its deadline.' }
+        [IO.File]::WriteAllText((Join-Path $RunDirectory 'stdout.log'), $stdout.Result)
+        [IO.File]::WriteAllText((Join-Path $RunDirectory 'stderr.log'), $stderr.Result)
+    } finally {
+        if ($started -and !$process.HasExited) { $process.Kill($true); $null = $process.WaitForExit(3000) }
+        $process.Dispose()
+        [ordered]@{
+            status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
+            transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
+            timeout_seconds = 120; request_timeout_seconds = 5
+            elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
+            isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
+    }
+    Write-Output ('Automation artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
+    if ($timedOut -or $exitCode -ne 0) { throw 'Automation trial failed; inspect fixture-result.txt, result.json and stderr.log.' }
+    return
+}
+$outputPath = [IO.Path]::GetFullPath($RunDirectory, $repo)
+if (!$outputPath.StartsWith($artifactsPath.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,
+        [StringComparison]::OrdinalIgnoreCase)) { throw 'Worker outputs must stay inside the requested artifacts directory.' }
+$source = Get-Content -LiteralPath 'tools/gui-resize-probe.ps1' -Raw
+$definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
+if ($definitions.Count -ne 1) { throw 'Existing private-desktop helper could not be located unambiguously.' }
+$desktopCode = $definitions[0].Groups['code'].Value
+$preferencesDesktop = @'
+    uint preferencesThread;
+    string preferencesDesktopName;
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetUserObjectInformationW(IntPtr handle, int index, [Out] char[] value, uint length, out uint needed);
+    static string DesktopName(IntPtr handle, string phase) {
+        if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), phase + ": desktop handle is null");
+        uint needed;
+        bool queried = GetUserObjectInformationW(handle, 2, null, 0, out needed);
+        int error = Marshal.GetLastWin32Error();
+        if ((!queried && error != 122) || needed == 0 || needed % 2 != 0)
+            throw new Win32Exception(error, phase + ": sizing desktop identity failed; handle=" + handle.ToInt64() + "; needed=" + needed + "; error=" + error);
+        var value = new char[checked((int)(needed / 2))];
+        if (!GetUserObjectInformationW(handle, 2, value, checked((uint)value.Length * 2), out needed)) {
+            error = Marshal.GetLastWin32Error();
+            throw new Win32Exception(error, phase + ": reading desktop identity failed; handle=" + handle.ToInt64() + "; needed=" + needed + "; error=" + error);
+        }
+        int end = Array.IndexOf(value, '\0');
+        if (end <= 0) throw new InvalidOperationException(phase + ": desktop identity is empty or unterminated");
+        return new string(value, 0, end);
+    }
+    public void SelectPreferences() {
+        IntPtr found = IntPtr.Zero;
+        uint foundThread = 0;
+        int matches = 0;
+        string expectedDesktop = DesktopName(desktop.DangerousGetHandle(), "Owned supervisor desktop");
+        EnumWindowProc callback = (window, argument) => {
+            uint processId;
+            uint threadId = GetWindowThreadProcessId(window, out processId);
+            var text = new char[256];
+            if (processId == Process.Id && IsWindowVisible(window) != 0
+                && new string(text, 0, GetWindowTextW(window, text, text.Length)) == "Preferences") {
+                found = window;
+                foundThread = threadId;
+                matches++;
+            }
+            return 1;
+        };
+        if (EnumDesktopWindows(desktop, callback, IntPtr.Zero) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Owned preferences enumeration failed");
+        GC.KeepAlive(callback);
+        if (matches != 1) throw new InvalidOperationException("Owned Preferences window is not unique");
+        resizeWindow = found;
+        preferencesThread = foundThread;
+        preferencesDesktopName = expectedDesktop;
+        ValidatePreferencesMembership();
+    }
+    void ValidatePreferencesMembership() {
+        if (preferencesThread == 0 || resizeWindow == IntPtr.Zero)
+            throw new InvalidOperationException("Preferences native identity has not been selected");
+        if (DesktopName(desktop.DangerousGetHandle(), "Owned desktop revalidation") != preferencesDesktopName)
+            throw new InvalidOperationException("Owned Preferences desktop identity changed");
+        int matches = 0;
+        bool sameIdentity = false;
+        EnumWindowProc callback = (window, argument) => {
+            uint processId;
+            uint threadId = GetWindowThreadProcessId(window, out processId);
+            var text = new char[256];
+            if (processId == Process.Id && IsWindowVisible(window) != 0
+                && new string(text, 0, GetWindowTextW(window, text, text.Length)) == "Preferences") {
+                matches++;
+                if (window == resizeWindow && threadId == preferencesThread) sameIdentity = true;
+            }
+            return 1;
+        };
+        if (EnumDesktopWindows(desktop, callback, IntPtr.Zero) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Revalidating owned Preferences desktop membership failed");
+        GC.KeepAlive(callback);
+        if (matches != 1 || !sameIdentity)
+            throw new InvalidOperationException("Preferences HWND/PID/thread identity or owned desktop membership changed");
+    }
+'@
+$desktopCode = $desktopCode.Replace('    public void SelectDetachedVideo() {', $preferencesDesktop + "`n    public void SelectDetachedVideo() {")
+foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Resize(int width, int height) {')) {
+    if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
+    $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
+}
+Add-Type -TypeDefinition $desktopCode
+Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destination (Join-Path $outputPath 'input.ass')
+New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
+Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-config.json.in' -Destination (Join-Path $outputPath 'profile/user/config.json')
+Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in' -Destination (Join-Path $outputPath 'profile/user/hotkey.json')
+[IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "http $Port")
+$session = $null
+$handler = [Net.Http.HttpClientHandler]::new()
+$handler.UseProxy = $false
+$client = [Net.Http.HttpClient]::new($handler)
+$client.Timeout = [TimeSpan]::FromSeconds(5)
+$base = "http://localhost:$Port/Automation/AegisubColourFixture"
+$script:requestNumber = 0
+$watch = [Diagnostics.Stopwatch]::StartNew()
+$result = [ordered]@{ status = 'failed'; transport = $Transport; scenario = $Scenario; assertions = @(); normal_exit = $false }
+
+function Read-SharedText([string] $Path) {
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+function Check-Process {
+    if ($watch.Elapsed.TotalSeconds -ge 110) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($session.Process.HasExited) {
+        [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
+        $failure = Join-Path $outputPath 'fixture-result.txt'
+        if (Test-Path -LiteralPath $failure) { throw (Read-SharedText $failure) }
+        throw 'Automation fixture exited before completing the scenario.'
+    }
+}
+function Wait-State([scriptblock] $Predicate) {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Check-Process
+        $published = Get-ChildItem -LiteralPath $outputPath -Filter 'state-*.json' -File |
+            Sort-Object Name -Descending | Select-Object -First 1
+        if ($published) {
+            $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
+            if (& $Predicate $state) { return $state }
+        }
+        Start-Sleep -Milliseconds 16
+    } while ($deadline.Elapsed.TotalSeconds -lt 5)
+    throw 'Observed fixture state did not reach the required condition within five seconds.'
+}
+function Request([string] $Operation, [string] $WindowId = '', [string] $Command = '') {
+    Check-Process
+    $script:requestNumber++
+    $number = $script:requestNumber
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    if ($Operation -eq 'Controls') { $response = $client.GetAsync("$base/Controls").GetAwaiter().GetResult() }
+    else {
+        $suffix = $(if ($WindowId) { "/$WindowId" } else { '' })
+        $content = [Net.Http.ByteArrayContent]::new([Text.Encoding]::UTF8.GetBytes($Command))
+        $content.Headers.TryAddWithoutValidation('Content-Type', 'application/json; charset=utf8') | Out-Null
+        try { $response = $client.PostAsync("$base/IO$suffix", $content).GetAwaiter().GetResult() }
+        finally { $content.Dispose() }
+    }
+    try {
+        if (!$response.IsSuccessStatusCode) { throw "Automation HTTP returned $([int]$response.StatusCode)." }
+        $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        $body = [Text.Encoding]::UTF8.GetString($bytes)
+    } finally { $response.Dispose() }
+    [IO.File]::WriteAllText((Join-Path $outputPath "request-$number-response.txt"), $body)
+    [ordered]@{ sequence = $number; transport = $Transport; operation = $Operation; window_id = $WindowId;
+        command = $Command; elapsed_ms = $deadline.Elapsed.TotalMilliseconds; response_file = "request-$number-response.txt" } |
+        ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $outputPath 'requests.jsonl') -Encoding utf8NoBOM
+    if ($Operation -eq 'IO' -and $body -cne 'Queued') { throw "Native automation IO rejected the command: $body" }
+    return $body
+}
+function Window-Id($ExpectedBounds, [string] $WindowTitle) {
+    $tree = (Request 'Controls') | ConvertFrom-Json
+    if ($tree.WindowManagement -ne 'MultiWindow') { throw 'Expected the actual native multi-window control tree.' }
+    $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
+    $matches = @($windows | Where-Object { $_.title -ceq $WindowTitle })
+    if ($matches.Count -eq 0) { return $null }
+    if ($matches.Count -ne 1 -or !$matches[0].windowId -or !$matches[0].composition) { throw 'Actual tree did not uniquely expose the requested native window.' }
+    if ($ExpectedBounds) {
+        $pending = [Collections.Generic.Stack[object]]::new()
+        $pending.Push($matches[0].composition)
+        $found = $false
+        while ($pending.Count) {
+            $node = $pending.Pop()
+            $b = $node.bounds
+            if ($b.x1 -eq $ExpectedBounds.x1 -and $b.y1 -eq $ExpectedBounds.y1 -and
+                $b.x2 -eq $ExpectedBounds.x2 -and $b.y2 -eq $ExpectedBounds.y2) { $found = $true; break }
+            foreach ($child in $node.children) { $pending.Push($child) }
+        }
+        if (!$found) { return $null }
+    }
+    return [string]$matches[0].windowId
+}
+function Resolve-Target([string] $Name) {
+    $resolved = @{}
+    $null = Wait-State {
+        param($s)
+        if (!$s.geometry_ready -or $null -eq $s.targets.$Name) { return $false }
+        $target = $s.targets.$Name
+        $id = Window-Id $target.bounds $target.window_title
+        if (!$id) { return $false }
+        $resolved.target = $target
+        $resolved.id = $id
+        return $true
+    }
+    return $resolved
+}
+function Click([string] $Name) {
+    if (Scroll-Target $Name) { $null = Ensure-Target $Name }
+    $resolved = Resolve-Target $Name
+    $target = $resolved.target
+    $null = Request 'IO' $resolved.id "!LeftClick:$($target.center[0]),$($target.center[1])"
+}
+function Key([string] $Name, [string] $Key) {
+    if (Scroll-Target $Name) { $null = Ensure-Target $Name }
+    $resolved = Resolve-Target $Name
+    $null = Request 'IO' $resolved.id "!KeyPress:$Key"
+}
+function Text([string] $Name, [string] $Value) {
+    Click $Name
+    Key $Name 'Ctrl+A'
+    $resolved = Resolve-Target $Name
+    if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
+}
+function Scroll-Target([string] $Name) {
+    return $Name -like 'previewValue*' -or $Name -in @('localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','ignoreWhitespace','ignorePunctuation')
+}
+function Ensure-Target([string] $Name) {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    $state = Wait-State {param($s) $s.open -and $s.layout_ready -and $null -ne $s.targets.$Name}
+    while (!(Contains-Bounds $state.layout.viewport.bounds $state.targets.$Name.bounds)) {
+        if ($deadline.Elapsed.TotalSeconds -ge 5) { throw 'Native page scrolling did not expose the requested control within five seconds.' }
+        $b=$state.targets.$Name.bounds; $v=$state.layout.viewport.bounds
+        $direction = $(if ($b.x1 -lt $v.x1) {'Left'} elseif ($b.x2 -gt $v.x2) {'Right'} elseif ($b.y1 -lt $v.y1) {'Up'} else {'Down'})
+        $beforeX=$state.layout.scroll_x; $beforeY=$state.layout.scroll_y
+        $viewport = Resolve-Target 'viewport'
+        $null = Request 'IO' $viewport.id "!MouseMove:$($viewport.target.center[0]),$($viewport.target.center[1])"
+        $null = Request 'IO' $viewport.id "!MouseWheel${direction}:3"
+        $state = Wait-State {param($s) $s.layout_ready -and ($s.layout.scroll_x -ne $beforeX -or $s.layout.scroll_y -ne $beforeY)}
+    }
+    return $state
+}
+function Same-Options($State, [bool[]] $Flags, [string] $Face, [int] $Size, [int] $History) {
+    if (($State.options.flags -join ',') -cne ($Flags -join ',') -or $State.options.font_face -cne $Face -or
+        $State.options.font_size -ne $Size -or $State.options.find_history -ne $History -or $State.sentinel -ne 137) {
+        throw 'Complete nine-option literal oracle or unrelated sentinel differs.'
+    }
+    if ($State.unported.bool -ne $true -or $State.unported.int -ne 137 -or $State.unported.double -ne 0.375 -or
+        $State.unported.string -cne 'preview-cache' -or ($State.unported.color -join ',') -cne '17,34,51,0') { throw 'Independent unported bool/int/double/string/color sentinels changed.' }
+}
+function Same-Document($State, $Events) {
+    if (($State.events -join "`n") -cne ($Events -join "`n") -or $State.modified -or $State.can_undo -or $State.can_redo -or $State.draft) {
+        throw 'Preferences changed complete ASS events, pristine history or draft state.'
+    }
+}
+function Same-Draft($State, $Baseline, $Events) {
+    if (($State.events -join "`n") -cne ($Events -join "`n") -or $State.modified -or $State.can_undo -or $State.can_redo -or !$State.draft -or
+        ($State.owner_fields | ConvertTo-Json -Compress) -cne ($Baseline.owner_fields | ConvertTo-Json -Compress) -or
+        ($State.body_caret -join ',') -cne ($Baseline.body_caret -join ',') -or ($State.selection -join ',') -cne ($Baseline.selection -join ',') -or
+        $State.revision -ne $Baseline.revision -or $State.active -ne $Baseline.active -or $State.anchor -ne $Baseline.anchor) {
+        throw 'Preferences altered staged timing/metadata, native body caret, document selection, complete ASS events, revision or pristine history.'
+    }
+}
+function Disk-Defaults {
+    $raw = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $config = $raw | ConvertFrom-Json
+    if ($config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
+        $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
+        $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
+        $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
+        $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Wheel Default to Zoom' -ne $true -or
+        $config.Audio.Cache.HD.Location -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
+        $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
+    return $raw
+}
+function Without-LiveOptions([string] $Raw) {
+    $config=$Raw | ConvertFrom-Json -AsHashtable
+    foreach ($key in @('Prefer Localized Family Names','Use Contains Matching','Auto Expand List On Input','Compact Vertical Font List')) { $null=$config.Subtitle.Font.Remove($key) }
+    foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
+    foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
+    $null=$config.Limits.Remove('Find Replace')
+    return $config | ConvertTo-Json -Depth 100 -Compress
+}
+function Open-Preferences {
+    Click 'open'
+    $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
+    Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
+    return $state
+}
+function Contains-Bounds($Outer, $Inner) {
+    return $Inner.x2 -gt $Inner.x1 -and $Inner.y2 -gt $Inner.y1 -and
+        $Inner.x1 -ge $Outer.x1 -and $Inner.y1 -ge $Outer.y1 -and $Inner.x2 -le $Outer.x2 -and $Inner.y2 -le $Outer.y2
+}
+function Check-Layout($State, [int] $Page) {
+    if (!$State.layout_ready) { throw 'Layout oracle requires two consecutive positive stable native geometry frames.' }
+    $l = $State.layout
+    $title = @('General', 'Interface')[$Page]
+    $tag = $(if ($Page -eq 1) {6} else {0})
+    if ($l.selected_page -ne $tag -or $l.tree_tag -ne $tag -or $l.tree_text -cne $title -or
+        $l.generalPage.visible -ne ($Page -eq 0) -or $l.interfacePage.visible -ne ($Page -eq 1)) {
+        throw 'Actual tree selection and mutually exclusive page visibility disagree.'
+    }
+    $client = @{x1=0; y1=0; x2=$l.client_width; y2=$l.client_height}
+    $pageBounds = $(if ($Page -eq 0) {$l.generalPage.bounds} else {$l.interfacePage.bounds})
+    if (!(Contains-Bounds $client $l.pages.bounds) -or !(Contains-Bounds $client $l.viewport.bounds) -or $l.pages.bounds.x2 -gt $l.viewport.bounds.x1) {
+        throw 'Tree and selected page are clipped or overlap.'
+    }
+    $groups = $(if ($Page -eq 0) {@('recentGroup','fontNamesGroup')} else {@('editGroup','counterGroup')})
+    $titles = @{recentGroup='Recently Used Lists'; fontNamesGroup='ASS Font Names'; editGroup='Edit Box'; counterGroup='Character Counter'}
+    $members = @{recentGroup=@('findHistory','historyUp','historyDown'); fontNamesGroup=@('localized','contains','expand','compact'); editGroup=@('fontFace','fontSize','fontUp','fontDown','chooseFont'); counterGroup=@('ignoreWhitespace','ignorePunctuation')}
+    $previousBottom = $pageBounds.y1
+    foreach ($group in $groups) {
+        if (!$l.$group.visible -or $l."${group}_title" -cne $titles[$group] -or !(Contains-Bounds $pageBounds $l.$group.bounds) -or $l.$group.bounds.y1 -lt $previousBottom) {
+            throw "Actual $group title, visibility, containment or group ordering differs."
+        }
+        $previousBottom = $l.$group.bounds.y2
+        foreach ($control in $members[$group]) {
+            if (!$l.$control.visible -or !(Contains-Bounds $l.$group.bounds $l.$control.bounds)) { throw "Actual $control is hidden or clipped outside $group." }
+        }
+    }
+    foreach ($group in @('recentGroup','fontNamesGroup','editGroup','counterGroup') | Where-Object {$_ -notin $groups}) {
+        if ($l.$group.visible) { throw 'An unselected page group remains visible.' }
+    }
+    if ($Page -eq 0) {
+        Check-Spin-Geometry $l 'findHistory' 'historyUp' 'historyDown'
+        foreach ($pair in @(@('localized','contains'), @('expand','compact'))) {
+            $left = $l.($pair[0]).bounds; $right = $l.($pair[1]).bounds
+            if ($left.x2 -gt $right.x1 -or [Math]::Max($left.y1,$right.y1) -ge [Math]::Min($left.y2,$right.y2)) {
+                throw 'ASS Font Names checkbox columns overlap or do not share their wx row.'
+            }
+        }
+        if ([Math]::Max($l.localized.bounds.y2,$l.contains.bounds.y2) -gt [Math]::Min($l.expand.bounds.y1,$l.compact.bounds.y1)) {
+            throw 'ASS Font Names two wx rows overlap or are out of order.'
+        }
+    } else {
+        Check-Spin-Geometry $l 'fontSize' 'fontUp' 'fontDown'
+        if ($l.ignoreWhitespace.bounds.x2 -gt $l.ignorePunctuation.bounds.x1 -or
+            [Math]::Max($l.ignoreWhitespace.bounds.y1,$l.ignorePunctuation.bounds.y1) -ge [Math]::Min($l.ignoreWhitespace.bounds.y2,$l.ignorePunctuation.bounds.y2)) {
+            throw 'Character Counter caption checkboxes overlap or do not share their row.'
+        }
+        if ($l.fontFace.bounds.x2 -gt $l.chooseFont.bounds.x1 -or
+            [Math]::Max($l.fontFace.bounds.y1,$l.chooseFont.bounds.y1) -ge [Math]::Min($l.fontFace.bounds.y2,$l.chooseFont.bounds.y2) -or
+            $l.fontSize.bounds.y1 -lt [Math]::Max($l.fontFace.bounds.y2,$l.chooseFont.bounds.y2)) {
+            throw 'Traditional font face/Choose row or following font size row overlaps.'
+        }
+    }
+    $previousRight = 0
+    foreach ($button in @('restore','accept','cancel','apply','help')) {
+        $b = $l.$button
+        if (!$b.visible -or !(Contains-Bounds $client $b.bounds) -or $b.bounds.y1 -lt $l.viewport.bounds.y2 -or $b.bounds.x1 -lt $previousRight) {
+            throw 'Footer buttons are clipped, overlap the page or have incorrect ordering.'
+        }
+        $previousRight = $b.bounds.x2
+    }
+}
+function Check-Spin-Geometry($Layout, [string] $Field, [string] $Up, [string] $Down) {
+    $f=$Layout.$Field.bounds; $u=$Layout.$Up.bounds; $d=$Layout.$Down.bounds
+    if ($f.x2 -gt $u.x1 -or $u.x1 -ne $d.x1 -or $u.x2 -ne $d.x2 -or $u.y2 -gt $d.y1 -or
+        $u.y1 -lt $f.y1 -or $d.y2 -gt $f.y2) {
+        throw 'Integer textbox and its two-button column overlap, are misaligned or inflate the textbox row height.'
+    }
+}
+function Select-Page([int] $Page) {
+    Click (@('general','interface')[$Page])
+    $tag = $(if ($Page -eq 1) {6} else {0})
+    $state = Wait-State {param($s) $s.layout_ready -and $s.layout.selected_page -eq $tag -and $s.layout.tree_tag -eq $tag}
+    Check-Layout $state $Page
+    return $state
+}
+function Check-Readonly($State) {
+    $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
+    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 216 -or @($State.previews | Where-Object enabled).Count) { throw 'Complete 15-page tree or 216 disabled actual preview fields differs.' }
+    for ($index=0; $index -lt 15; $index++) {
+        $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
+        if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
+    }
+    $expected=@{'Audio/Wheel Default to Zoom'='true'; 'Audio/Lead/IN'='137'; 'Colour/Subtitle Grid/Active Border'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Audio/Cache/HD/Location'='preview-cache'}
+    foreach ($key in $expected.Keys) {
+        $field=@($State.previews | Where-Object key -ceq $key)
+        if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
+    }
+    if (@($State.previews | Where-Object value -ceq 'Unavailable — model not connected').Count -ne 4) { throw 'Unconnected Discord/Commands Bar/Hotkeys models must remain unavailable, not fake editable data.' }
+}
+function Select-Preview([string] $Id, [int] $Tag, [string] $Label) {
+    Click "page:$Id"
+    $state=Wait-State {param($s) $s.layout_ready -and $s.layout.selected_page -eq $Tag -and $s.layout.tree_tag -eq $Tag}
+    if ($state.layout.tree_text -cne $Label) { throw 'Actual readonly tree selection has the wrong stable-tag caption.' }
+    Check-Readonly $state
+    return $state
+}
+function Attempt-Readonly([string] $Id, [int] $Tag, [string] $Label, [string] $Option) {
+    $state=Select-Preview $Id $Tag $Label
+    $field=@($state.previews | Where-Object key -ceq $Option)[0]
+    $state=Ensure-Target $field.name
+    $before=$state.preference_chars
+    $beforePreview=$state.previews | ConvertTo-Json -Depth 5 -Compress
+    Click $field.name
+    $resolved=Resolve-Target $field.name
+    $null=Request 'IO' $resolved.id '!Type:BLOCKED'
+    $state=Wait-State {param($s) $s.preference_chars -ge ($before+7)}
+    Check-Readonly $state
+    if (($state.previews | ConvertTo-Json -Depth 5 -Compress) -cne $beforePreview) { throw 'Native readonly typing changed the complete 216-field UI snapshot.' }
+    if (@($state.previews | Where-Object name -ceq $field.name)[0].value -cne $field.value) { throw 'Native typing edited a disabled unported preview field.' }
+    return $state
+}
+function Capture-Layout($State) {
+    $State = Wait-State {param($s) $s.open -and $s.layout_ready}
+    $before = $State.captureDone
+    Key 'pages' 'F10'
+    return Wait-State {param($s) $s.captureDone -eq ($before+1)}
+}
+function Spin-Key([string] $Field, [string] $Direction, [string] $Expected) {
+    Click $Field
+    $before = Wait-State {param($s) $s.open -and $s.layout_ready}
+    $counter = $(if ($Field -ceq 'findHistory') {'history_key_ups'} else {'font_key_ups'})
+    $ups = $before.fields.$counter
+    $resolved = Resolve-Target $Field
+    $null = Request 'IO' $resolved.id "!KeyDown:$Direction"
+    $null = Wait-State {param($s) $s.fields.$Field -ceq $Expected}
+    $null = Request 'IO' $resolved.id "!KeyUp:$Direction"
+    $state = Wait-State {param($s) $s.fields.$counter -eq ($ups+1)}
+    if ($state.fields.$Field -cne $Expected) { throw 'Integer Up/Down key-up applied a second step or changed the bounded value.' }
+    return $state
+}
+function Parameter-Key([string] $Field, [string] $Direction, [string] $Expected) {
+    Click $Field
+    $before=Wait-State {param($s) $null -ne $s.parameters.$Field}
+    $ups=$before.parameters.$Field.key_ups
+    $resolved=Resolve-Target $Field
+    $null=Request 'IO' $resolved.id "!KeyDown:$Direction"
+    $null=Wait-State {param($s) $s.parameters.$Field.text -ceq $Expected}
+    $null=Request 'IO' $resolved.id "!KeyUp:$Direction"
+    $state=Wait-State {param($s) $s.parameters.$Field.key_ups -eq ($ups+1)}
+    if ($state.parameters.$Field.text -cne $Expected) { throw 'Shared parameter spinner key-up repeated the configured step or changed its bounded value.' }
+    return $state
+}
+try {
+    $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
+    Same-Options $initial @($true,$true,$true,$false,$true,$true) '' 10 16
+    if ($initial.options_menu_caption -cne 'Options...') { throw 'Actual View app/options leaf must retain the wx Options... caption.' }
+    if ($initial.loaded) { throw 'Empty owner must not need a subtitle document for Preferences.' }
+    if ($initial.parameters.parameter.text -cne '-5' -or $initial.parameters.parameter.default -ne -5 -or $initial.parameters.parameter.step -ne 3 -or
+        $initial.parameters.parameter.empty_default -ne -2 -or $initial.parameters.nullable.text -cne '2' -or $initial.parameters.nullable.step -ne 2 -or $null -ne $initial.parameters.nullable.empty_default) { throw 'Shared integer spinner native parameter samples did not initialize from independent negative/default/step/nullable literals.' }
+    $parameterConfig=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Click 'parameterUp'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-2'}
+    $s=Parameter-Key 'parameter' 'Up' '1'
+    $s=Parameter-Key 'parameter' 'Down' '-2'
+    Click 'parameterDown'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-5'}
+    Text 'parameter' '13'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '13' -and !$s.parameters.parameter.up -and $s.parameters.parameter.down}
+    $s=Parameter-Key 'parameter' 'Up' '13'
+    Text 'parameter' '-11'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-11' -and !$s.parameters.parameter.down -and $s.parameters.parameter.up}
+    Click 'parameterUp'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-8'}
+    Text 'parameter' '12'; $s=Wait-State {param($s) $s.parameters.parameter.valid -and !$s.parameters.parameter.up}
+    $s=Parameter-Key 'parameter' 'Up' '12'
+    Text 'parameter' '-10'; $s=Wait-State {param($s) $s.parameters.parameter.valid -and !$s.parameters.parameter.down}
+    $s=Parameter-Key 'parameter' 'Down' '-10'
+    Text 'parameter' '14'; Key 'parameter' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '14' -and !$s.parameters.parameter.valid -and !$s.parameters.parameter.up -and !$s.parameters.parameter.down}
+    Text 'parameter' 'bad'; Key 'parameter' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.parameter.text -ceq 'bad' -and !$s.parameters.parameter.valid}
+    Click 'parameterReset'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-5' -and $s.parameters.parameter.valid}
+    Text 'parameter' ''; Key 'parameter' 'Enter'
+    $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-2' -and $s.parameters.parameter.valid}
+    Text 'parameter' ''; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-2' -and $s.parameters.parameter.valid}
+    Click 'nullableDown'; $s=Wait-State {param($s) $s.parameters.nullable.text -ceq '0'}
+    $s=Parameter-Key 'nullable' 'Down' '-2'
+    Text 'nullable' ''; Key 'nullable' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.nullable.text -ceq '' -and !$s.parameters.nullable.valid -and !$s.parameters.nullable.up -and !$s.parameters.nullable.down}
+    Text 'nullable' '2147483648'; Key 'nullable' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.nullable.text -ceq '2147483648' -and !$s.parameters.nullable.valid}
+    Click 'nullableReset'; $s=Wait-State {param($s) $s.parameters.nullable.text -ceq '2' -and $s.parameters.nullable.valid}
+    Click 'parameterReset'; $s=Wait-State {param($s) $s.parameters.parameter.text -ceq '-5'}
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Same-Document $s @()
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $parameterConfig) { throw 'Independent shared spinner parameter controls changed persistent Preferences options.' }
+    $s.parameters | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'integer-spinner-parameters.json') -Encoding utf8NoBOM
+    $result.assertions += 'Real shared integer spinner controls exercise Step=3/2 across negative and positive values, negative Default/reset, nullable and configured EmptyDefault via Enter/blur, min/max and non-aligned near-boundaries, invalid/overflow text without clamp and no key-up repeat; Preferences options/store and empty document remain unchanged'
+    if ($initial.parameters.decimal.text -cne '-0.20' -or $initial.parameters.decimal.places -ne 2 -or $initial.parameters.decimal.step -ne 0.1 -or
+        $initial.parameters.milli.text -cne '-0.005' -or $initial.parameters.milli.places -ne 3 -or $initial.parameters.milli.step -ne 0.005 -or
+        !$initial.parameters.decimal.configuration_valid -or !$initial.parameters.milli.configuration_valid) { throw 'Actual decimal parameter controls did not initialize exact independent precision/step/default literals.' }
+    Text 'decimal' '0.20'; Click 'decimalCap'
+    $s=Wait-State {param($s) $s.parameters.decimal.maximum -eq 0.3 -and $s.parameters.decimal.up}
+    $s=Parameter-Key 'decimal' 'Up' '0.30'
+    if ($s.parameters.decimal.up -or !$s.parameters.decimal.valid) { throw '0.2 + 0.1 must reach the real 0.3 maximum without a binary tail or disabled-before-boundary defect.' }
+    $s=Parameter-Key 'decimal' 'Down' '0.20'
+    Click 'decimalWide'; $s=Wait-State {param($s) $s.parameters.decimal.maximum -eq 1}
+    Text 'decimal' '0.95'; $s=Wait-State {param($s) $s.parameters.decimal.valid -and !$s.parameters.decimal.up}
+    $s=Parameter-Key 'decimal' 'Up' '0.95'
+    Text 'decimal' '-0.95'; $s=Wait-State {param($s) $s.parameters.decimal.valid -and !$s.parameters.decimal.down}
+    $s=Parameter-Key 'decimal' 'Down' '-0.95'
+    Click 'decimalUp'; $s=Wait-State {param($s) $s.parameters.decimal.text -ceq '-0.85'}
+    Text 'decimal' '0.123'; Key 'decimal' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.decimal.text -ceq '0.123' -and !$s.parameters.decimal.valid -and !$s.parameters.decimal.up -and !$s.parameters.decimal.down}
+    Text 'decimal' 'NaN'; Key 'decimal' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.decimal.text -ceq 'NaN' -and !$s.parameters.decimal.valid}
+    Click 'decimalReset'; $s=Wait-State {param($s) $s.parameters.decimal.text -ceq '-0.20' -and $s.parameters.decimal.valid}
+    Text 'decimal' ''; Key 'decimal' 'Enter'
+    $s=Wait-State {param($s) $s.parameters.decimal.text -ceq '0.25' -and $s.parameters.decimal.valid}
+    Text 'decimal' ''; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.decimal.text -ceq '0.25' -and $s.parameters.decimal.valid}
+    Click 'milliUp'; $s=Wait-State {param($s) $s.parameters.milli.text -ceq '0.000'}
+    $s=Parameter-Key 'milli' 'Up' '0.005'
+    $s=Parameter-Key 'milli' 'Down' '0.000'
+    Text 'milli' '0.030'; $s=Wait-State {param($s) $s.parameters.milli.valid -and !$s.parameters.milli.up}
+    $s=Parameter-Key 'milli' 'Up' '0.030'
+    Text 'milli' '-0.020'; $s=Wait-State {param($s) $s.parameters.milli.valid -and !$s.parameters.milli.down}
+    Text 'milli' '0.028'; $s=Wait-State {param($s) $s.parameters.milli.valid -and !$s.parameters.milli.up}
+    $s=Parameter-Key 'milli' 'Up' '0.028'
+    Text 'milli' '0.0123'; Key 'milli' 'Enter'; Click 'parameterFocus'
+    $s=Wait-State {param($s) $s.parameters.milli.text -ceq '0.0123' -and !$s.parameters.milli.valid}
+    Text 'milli' '0.01'; Click 'milli2dp'
+    $s=Wait-State {param($s) $s.parameters.milli.places -eq 2 -and !$s.parameters.milli.configuration_valid -and !$s.parameters.milli.valid -and !$s.parameters.milli.up -and !$s.parameters.milli.down}
+    Click 'milliReset'; $s=Wait-State {param($s) $s.parameters.milli.text -ceq '0.01' -and !$s.parameters.milli.configuration_valid}
+    Click 'milliMaxPlaces'; $s=Wait-State {param($s) $s.parameters.milli.places -eq 1074 -and $s.parameters.milli.configuration_valid -and $s.parameters.milli.text -ceq '0.01'}
+    Click 'milliInvalid'; $s=Wait-State {param($s) $s.parameters.milli.places -eq 1075 -and !$s.parameters.milli.configuration_valid -and $s.parameters.milli.text -ceq '0.01'}
+    Click 'milliNegative'; $s=Wait-State {param($s) $s.parameters.milli.places -eq -1 -and !$s.parameters.milli.configuration_valid -and $s.parameters.milli.text -ceq '0.01'}
+    Click 'milli3dp'; $s=Wait-State {param($s) $s.parameters.milli.places -eq 3 -and $s.parameters.milli.configuration_valid -and $s.parameters.milli.valid -and $s.parameters.milli.text -ceq '0.01'}
+    Click 'milliReset'; $s=Wait-State {param($s) $s.parameters.milli.text -ceq '-0.005'}
+    Click 'decimalReset'; $s=Wait-State {param($s) $s.parameters.decimal.text -ceq '-0.20'}
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Same-Document $s @()
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $parameterConfig) { throw 'Decimal parameter controls changed persistent Preferences options.' }
+    $s.parameters | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'numeric-spinner-parameters.json') -Encoding utf8NoBOM
+    $result.assertions += 'Real NumericSpinner 2/3 decimal samples step 0.1/0.005 with exact fixed text, reach max 0.3 from 0.2 without binary tails, enforce negative/nonaligned bounds and fraction limits without rewrite, honor decimal Default/EmptyDefault, reject precision-incompatible configuration without silent rounding and validate public places 1074 vs invalid 1075/-1; key-up never repeats and options/store remain unchanged'
+    if ($CaptureDialogs) {
+        $before = $s.captureDone
+        Key 'parameterFocus' 'F10'
+        $s = Wait-State {param($s) $s.captureDone -eq ($before + 1)}
+    }
+    Click 'viewMenu'
+    $null = Wait-State { param($s) $null -ne $s.targets.optionsMenu }
+    Click 'optionsMenu'
+    $s = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled }
+    Check-Layout $s 0
+    $s = Capture-Layout $s
+    $initialWidth = $s.layout.client_width; $initialHeight = $s.layout.client_height
+    $session.SelectPreferences()
+    $window = $session.Windows()[0].Bounds
+    $width = $window.Right - $window.Left; $height = $window.Bottom - $window.Top
+    $session.Resize(($width+160), ($height+120))
+    $expanded = Wait-State {param($s) $s.layout_ready -and $s.layout.client_width -gt $initialWidth -and $s.layout.client_height -gt $initialHeight}
+    Check-Layout $expanded 0
+    $s = Select-Page 1
+    $s = Ensure-Target 'fontFace'
+    $s = Capture-Layout $s
+    $session.Resize($width, ([Math]::Max(1, $height-120)))
+    $s = Wait-State {param($s) $s.layout_ready -and $s.layout.client_width -lt $expanded.layout.client_width -and $s.layout.client_height -lt $expanded.layout.client_height}
+    Check-Layout $s 1
+    $s = Ensure-Target 'ignoreWhitespace'
+    $s = Capture-Layout $s
+    Click 'interface'
+    Key 'pages' 'Home'
+    $s = Wait-State {param($s) $s.layout_ready -and $s.layout.selected_page -eq 0 -and $s.layout.tree_tag -eq 0}
+    Check-Layout $s 0
+    $s = Capture-Layout $s
+    $result.assertions += 'Actual realized General/Interface tree leaves and native Home selection switch mutually exclusive pages; four literal wx categories, traditional font face/Choose row, following font size row and same-row Character Counter caption checkboxes and complete footer remain contained and ordered at expanded and compact native sizes; four layout captures retained'
+    Click 'localized'; Click 'contains'; Text 'findHistory' '7'
+    $s = Wait-State { param($s) $s.fields.findHistory -ceq '7' -and !$s.fields.localized -and !$s.fields.contains -and $s.fields.apply_enabled }
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Click 'cancel'; $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
+    Key 'open' 'Ctrl+Shift+P'
+    $s = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled }
+    if (!$s.fields.localized -or !$s.fields.contains -or $s.fields.findHistory -cne '16' -or $s.fields.apply_enabled) { throw 'Cancel/reopen failed to discard staged General values.' }
+    Click 'cancel'; $null = Wait-State { param($s) !$s.open }
+    $result.assertions += 'Without subtitles, actual View/Options menu and global app/options hotkey both open Preferences; Cancel/reopen preserve nine literal values'
+    Click 'load'
+    $s = Wait-State { param($s) $s.file_open -and !$s.file_loading -and $null -ne $s.targets.fileName -and $null -ne $s.targets.fileAccept }
+    $pickerReturned = $s.file_returned
+    $inputPath = [IO.Path]::GetFullPath('input.ass', $outputPath)
+    Text 'fileName' $inputPath
+    $null = Wait-State { param($s) $s.file_text -ceq $inputPath }
+    Click 'fileAccept'
+    $s = Wait-State { param($s) !$s.file_open -and !$s.file_active -and $s.file_returned -eq ($pickerReturned+1) -and $s.loaded -and !$s.loading -and $s.counter -ceq '4' }
+    if (!$s.file_accepted -or ($s.file_names -join ',') -cne 'input.ass' -or $s.owner_fields.body -cne '{\i1}A b, 😀—z!') { throw 'Production subtitle/open did not accept native filename and re-project the literal active row.' }
+    $result.assertions += 'Production subtitle/open uses the observed stock SDK chooser and actual native filename/Open; async adoption re-projects literal loaded body'
+    $events = @(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object { $_ -match '^(Dialogue|Comment):' })
+    Same-Document $s $events
+    $s = Open-Preferences
+    Check-Readonly $s
+    $readonlyConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Wheel Default to Zoom'
+    $s=Capture-Layout $s
+    $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Subtitle Grid/Active Border'
+    $s=Capture-Layout $s
+    $s=Select-Preview 'advanced' 12 'Advanced'
+    $s=Attempt-Readonly 'advancedAudio' 13 'Audio' 'Audio/Cache/HD/Location'
+    $s=Capture-Layout $s
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Same-Document $s $events
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
+    $s=Select-Page 0
+    $result.assertions += 'Complete stable-tag 15-page native tree and 216 disabled actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Text 'findHistory' '7'; Click 'historyUp'
+    $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
+    Click 'historyDown'; $s = Wait-State {param($s) $s.fields.findHistory -ceq '7'}
+    $s = Spin-Key 'findHistory' 'Up' '8'
+    $s = Spin-Key 'findHistory' 'Down' '7'
+    Text 'findHistory' '0'
+    $s = Wait-State {param($s) $s.fields.findHistory -ceq '0' -and !$s.fields.historyDown_enabled -and $s.fields.historyUp_enabled}
+    $s = Spin-Key 'findHistory' 'Down' '0'
+    Text 'findHistory' '2147483647'
+    $s = Wait-State {param($s) $s.fields.findHistory -ceq '2147483647' -and !$s.fields.historyUp_enabled -and $s.fields.historyDown_enabled}
+    $s = Spin-Key 'findHistory' 'Up' '2147483647'
+    Click 'historyDown'; $s = Wait-State {param($s) $s.fields.findHistory -ceq '2147483646'}
+    Text 'findHistory' 'bad'
+    $s = Wait-State {param($s) $s.fields.findHistory -ceq 'bad' -and !$s.fields.historyUp_enabled -and !$s.fields.historyDown_enabled -and !$s.fields.accept_enabled}
+    if (!$s.fields.choose_enabled) { throw 'Invalid MRU spinner text must not disable the independent valid font picker seed.' }
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Same-Document $s $events
+    Text 'findHistory' '16'
+    $s = Wait-State {param($s) $s.fields.historyUp_enabled -and $s.fields.historyDown_enabled -and $s.fields.accept_enabled}
+    $s = Select-Page 1
+    Click 'fontUp'; $s = Wait-State {param($s) $s.fields.fontSize -ceq '11'}
+    Click 'fontDown'; $s = Wait-State {param($s) $s.fields.fontSize -ceq '10'}
+    $s = Spin-Key 'fontSize' 'Up' '11'
+    $s = Spin-Key 'fontSize' 'Down' '10'
+    Text 'fontSize' '1'
+    $s = Wait-State {param($s) $s.fields.fontSize -ceq '1' -and !$s.fields.fontDown_enabled -and $s.fields.fontUp_enabled}
+    $s = Spin-Key 'fontSize' 'Down' '1'
+    Text 'fontSize' '10000'
+    $s = Wait-State {param($s) $s.fields.fontSize -ceq '10000' -and !$s.fields.fontUp_enabled -and $s.fields.fontDown_enabled}
+    $s = Spin-Key 'fontSize' 'Up' '10000'
+    Text 'fontSize' 'bad'
+    $s = Wait-State {param($s) $s.fields.fontSize -ceq 'bad' -and !$s.fields.fontUp_enabled -and !$s.fields.fontDown_enabled -and !$s.fields.choose_enabled -and !$s.fields.accept_enabled}
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Same-Document $s $events
+    Text 'fontSize' '10'
+    $s = Wait-State {param($s) $s.fields.fontUp_enabled -and $s.fields.fontDown_enabled -and $s.fields.choose_enabled -and !$s.fields.apply_enabled}
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $spinConfig) { throw 'Staged integer button/key stepping unexpectedly flushed persistent options.' }
+    $s = Select-Page 0
+    $result.assertions += 'Native MRU/font-size arrow buttons and separate key-down/key-up step once, respect zero/one/int32-max/10000 bounds, disable both arrows for invalid text then re-enable on valid input, preserve all nine stored options and complete pristine ASS/history without Flush'
+    Click 'localized'; Click 'contains'; Click 'expand'; Click 'compact'; Text 'findHistory' '5'
+    if ($CaptureDialogs) { $s = Capture-Layout (Wait-State { param($s) $s.open }) }
+    $s = Select-Page 1
+    Text 'fontFace' 'Arial'; Text 'fontSize' '18'; Click 'ignoreWhitespace'; Click 'ignorePunctuation'
+    $s = Wait-State { param($s) $s.fields.fontSize -ceq '18' -and !$s.fields.ignoreWhitespace -and !$s.fields.ignorePunctuation -and $s.fields.apply_enabled }
+    Same-Options $s @($true,$true,$true,$false,$true,$true) '' 10 16
+    Same-Document $s $events
+    if ($s.counter -cne '4') { throw 'Unapplied counter options leaked into the owner.' }
+    if ($CaptureDialogs) { $s = Capture-Layout $s }
+    Click 'apply'
+    $s = Wait-State { param($s) $s.applied -eq 1 -and $s.open -and !$s.fields.apply_enabled -and $s.counter -ceq '9' }
+    Same-Options $s @($false,$false,$false,$true,$false,$false) 'Arial' 18 5
+    Same-Document $s $events
+    if ($s.editor_font_face -cne 'Arial' -or $s.editor_font_size -ne 24) { throw 'Live edit-box font subscriber did not apply 18 points as 24 GacUI pixels.' }
+    Text 'fontSize' '21'; Click 'ignoreWhitespace'
+    $s = Wait-State { param($s) $s.fields.fontSize -ceq '21' -and $s.fields.ignoreWhitespace -and $s.fields.apply_enabled }
+    Key 'fontSize' 'Esc'
+    $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
+    Same-Options $s @($false,$false,$false,$true,$false,$false) 'Arial' 18 5
+    Same-Document $s $events
+    $s = Open-Preferences
+    if ($s.fields.fontSize -cne '18' -or $s.fields.fontFace -cne 'Arial' -or $s.fields.ignoreWhitespace -or $s.fields.findHistory -cne '5') { throw 'Reopen lost applied values or kept edits cancelled after Apply.' }
+    $result.assertions += 'Across General/Interface Apply commits nine options, refreshes live font and Unicode character counter, and Escape discards only subsequent edits'
+    $s = Select-Page 1
+    Text 'fontSize' '1x'
+    $s = Wait-State { param($s) $s.fields.fontSize -ceq '1x' -and !$s.fields.accept_enabled -and !$s.fields.apply_enabled }
+    if ($s.fields.choose_enabled) { throw 'Font picker must be disabled when its font-size seed has an invalid suffix.' }
+    Same-Options $s @($false,$false,$false,$true,$false,$false) 'Arial' 18 5
+    Text 'fontSize' '20'; Click 'ignoreWhitespace'
+    $s = Select-Page 0; $null = Wait-State { param($s) $null -ne $s.targets.findHistory }
+    Text 'findHistory' '-1'
+    $s = Wait-State { param($s) $s.fields.findHistory -ceq '-1' -and !$s.fields.accept_enabled }
+    if (!$s.fields.choose_enabled) { throw 'An invalid MRU limit must not disable the font picker with a valid font-size seed.' }
+    Same-Options $s @($false,$false,$false,$true,$false,$false) 'Arial' 18 5
+    Text 'findHistory' '0'
+    $null = Wait-State { param($s) $s.fields.findHistory -ceq '0' -and $s.fields.accept_enabled }
+    Click 'accept'
+    $s = Wait-State { param($s) !$s.open -and $s.applied -eq 2 -and $s.counter -ceq '7' }
+    Same-Options $s @($false,$false,$false,$true,$true,$false) 'Arial' 20 0
+    Same-Document $s $events
+    if ($s.editor_font_size -ne 27) { throw '20-point font did not update to rounded 27-pixel font.' }
+    $s = Open-Preferences
+    if ($s.fields.fontSize -cne '20' -or $s.fields.findHistory -cne '0' -or !$s.fields.ignoreWhitespace -or $s.fields.apply_enabled) { throw 'OK/reopen did not preserve complete accepted values.' }
+    Click 'cancel'; $null = Wait-State { param($s) !$s.open }
+    $result.assertions += 'Invalid integer suffix and negative MRU are rejected without option writes; OK commits valid zero MRU and 20-point font, persists across reopen'
+    $s = Open-Preferences
+    Click 'contains'; Click 'expand'
+    $s = Select-Page 1
+    Click 'ignoreWhitespace'; Click 'apply'
+    $s = Wait-State { param($s) $s.applied -eq 3 -and $s.counter -ceq '9' -and !$s.fields.apply_enabled }
+    Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 20 0
+    Same-Document $s $events
+    Click 'cancel'; $null = Wait-State { param($s) !$s.open }
+    Click 'body'; Key 'body' 'Ctrl+Home'
+    Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'
+    Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $draftBaseline = Wait-State { param($s) $s.draft -and $s.owner_fields.start -ceq '0:00:01.37' -and $s.owner_fields.end -ceq '0:00:04.29' -and $s.owner_fields.actor -ceq 'Pending Actor Ω' -and $s.owner_fields.effect -ceq 'Pending Effect café' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops' }
+    if (($draftBaseline.body_caret -join ',') -cne '0,0,0,3' -or ($draftBaseline.selection -join ',') -cne '3,0,3' -or $draftBaseline.owner_fields.body -cne '{\i1}A b, 😀—z!') { throw 'Native owner caret/selection did not reach the independently specified draft baseline.' }
+    if (($draftBaseline.events -join "`n") -cne ($events -join "`n") -or $draftBaseline.modified -or $draftBaseline.can_undo -or $draftBaseline.can_redo) { throw 'Native draft preparation changed independent source ASS events or pristine history.' }
+    $s = Open-Preferences
+    Same-Draft $s $draftBaseline $events
+    Text 'fontSize' '19'; Click 'ignoreWhitespace'; Click 'apply'
+    $s = Wait-State { param($s) $s.applied -eq 4 -and $s.counter -ceq '7' -and !$s.fields.apply_enabled }
+    Same-Options $s @($false,$true,$true,$true,$true,$false) 'Arial' 19 0
+    Same-Draft $s $draftBaseline $events
+    Click 'ignoreWhitespace'; Click 'apply'
+    $s = Wait-State { param($s) $s.applied -eq 5 -and $s.counter -ceq '9' -and !$s.fields.apply_enabled }
+    Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 19 0
+    Same-Draft $s $draftBaseline $events
+    Click 'cancel'; $s = Wait-State { param($s) !$s.open }
+    Same-Draft $s $draftBaseline $events
+    $s = Open-Preferences
+    Same-Draft $s $draftBaseline $events
+    $draftSpinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Click 'fontUp'; $s = Wait-State {param($s) $s.fields.fontSize -ceq '20'}
+    Click 'fontDown'; $s = Wait-State {param($s) $s.fields.fontSize -ceq '19'}
+    Same-Draft $s $draftBaseline $events
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $draftSpinConfig) { throw 'Font-size staging flushed options while owner drafts were pending.' }
+    $result.assertions += 'Native staged valid timing, Unicode actor/effect and invalid layer/margin plus exact UTF-16 body selection survive Preferences open, font/counter Apply twice, Cancel and reopen with complete ASS/history/revision unchanged'
+    Text 'fontSize' '10001'
+    $s = Wait-State { param($s) $s.fields.fontSize -ceq '10001' -and !$s.fields.accept_enabled -and !$s.fields.apply_enabled }
+    if ($s.fields.choose_enabled) { throw 'Font picker must be disabled when its font-size seed exceeds 10000.' }
+    Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 19 0
+    Text 'fontSize' '23'; Text 'fontFace' 'Verdana'; Click 'ignorePunctuation'
+    $s = Select-Page 0; $null = Wait-State { param($s) $null -ne $s.targets.findHistory }
+    Text 'findHistory' '11'; Click 'localized'; Click 'contains'
+    Click 'historyUp'; $s = Wait-State {param($s) $s.fields.findHistory -ceq '12'}
+    Click 'historyDown'; $s = Wait-State {param($s) $s.fields.findHistory -ceq '11'}
+    Same-Draft $s $draftBaseline $events
+    $s = Wait-State { param($s) $s.fields.findHistory -ceq '11' -and $s.fields.fontSize -ceq '23' -and $s.fields.apply_enabled }
+    Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 19 0
+    $hotkeyLiteral = Read-SharedText (Join-Path $repo 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in')
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Initial persisted Hotkeys bytes do not match independent source literal.' }
+    $beforeRestoreGeneration = $s.generation
+    $beforeRestoreStore=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
+    Click 'restore'
+    $s = Wait-State { param($s) $s.confirm -and $null -ne $s.targets.confirmNo }
+    Click 'confirmNo'
+    $s = Wait-State { param($s) !$s.confirm -and $s.open -and $s.fields.findHistory -ceq '11' }
+    Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 19 0
+    if ($s.generation -ne $beforeRestoreGeneration -or $s.fields.fontSize -cne '23' -or !$s.fields.apply_enabled) { throw 'Declining restore unexpectedly changed pending edits or reopened dialog.' }
+    Same-Draft $s $draftBaseline $events
+    Click 'restore'
+    $null = Wait-State { param($s) $s.confirm -and $null -ne $s.targets.confirmYes }
+    Click 'confirmYes'
+    $s = Wait-State { param($s) !$s.confirm -and $s.open -and $s.generation -eq ($beforeRestoreGeneration+1) -and !$s.fields.apply_enabled -and $s.counter -ceq '4' }
+    Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
+    Same-Draft $s $draftBaseline $events
+    if ($s.fields.fontSize -cne '10' -or $s.fields.fontFace -cne '' -or $s.fields.findHistory -cne '16' -or !$s.fields.localized -or $s.fields.contains -or $s.fields.expand -or $s.fields.compact -or !$s.fields.ignoreWhitespace -or !$s.fields.ignorePunctuation -or $s.hotkey -cne 'Ctrl-Shift-P') { throw 'Immediate nine-option Restore did not discard pending edits, close/reopen, refresh fields or preserve active Hotkeys.' }
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
+    $immediate = Disk-Defaults
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the nine approved live keys.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
+    Click 'cancel'
+    $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
+    Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
+    Same-Draft $s $draftBaseline $events
+    $s = Open-Preferences
+    Same-Draft $s $draftBaseline $events
+    if ($s.fields.fontSize -cne '10' -or $s.fields.findHistory -cne '16' -or $s.fields.apply_enabled) { throw 'Cancel/reopen undid immediately restored defaults.' }
+    Click 'cancel'; $s = Wait-State { param($s) !$s.open }
+    Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
+    Same-Draft $s $draftBaseline $events
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only nine default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $null = Disk-Defaults
+    Same-Draft $s $draftBaseline $events
+    Key 'body' 'Ctrl+Shift+D'
+    $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
+    Same-Document $s $events
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all nine defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    Click 'finish'
+    $exit = $session.WaitForExit(5000)
+    if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }
+    $fixtureResult = Read-SharedText (Join-Path $outputPath 'fixture-result.txt')
+    if (!$fixtureResult.StartsWith('STATUS passed', [StringComparison]::Ordinal)) { throw $fixtureResult }
+    $config = (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json
+    if ($config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
+        $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
+        $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
+        $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
+        $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
+    if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Final persisted Hotkeys bytes changed.' }
+    $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
+    if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }
+    $result.status = 'passed'; $result.normal_exit = $true
+} catch { $result.error = $_.Exception.ToString(); throw }
+finally {
+    $result.elapsed_ms = $watch.Elapsed.TotalMilliseconds
+    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
+    $client.Dispose()
+    if ($session) { $session.Dispose() }
+}

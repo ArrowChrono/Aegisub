@@ -15,6 +15,7 @@
 #include "timing_processor_dialog.h"
 #include "styling_assistant_dialog.h"
 #include "spell_checker_dialog.h"
+#include "preferences_dialog.h"
 #include "search_replace_dialog.h"
 #include "native_bitmaps.h"
 
@@ -388,6 +389,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("tool/time/postprocess", timing_button, [this] { ShowTimingProcessor(); });
 	else
 		RegisterCommand("tool/time/postprocess", nullptr, [this] { ShowTimingProcessor(); });
+	RegisterCommand("app/options", nullptr, [this] { ShowPreferences(); });
 	RegisterCommand("subtitle/find", nullptr, [this] { ShowSearchReplace(false); });
 	RegisterCommand("edit/find_replace", nullptr, [this] { ShowSearchReplace(true); });
 	RegisterCommand("subtitle/find/next", nullptr, [this] { SearchLast(false); });
@@ -533,9 +535,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (translation_assistant && translation_assistant->IsOpen())
 			RefreshRows(true);
 	}));
-	if (config::opt)
+	if (config::opt) {
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
+		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
+	}
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
 	// only, before text controls, so a physical gesture executes at most once.
 	keyboard = std::make_unique<KeyboardShortcuts>(window, [this](NativeWindowKeyInfo const& info) { return OnKey(info); });
@@ -981,6 +986,10 @@ void EditorWindow::RefreshMetadata() {
 		set_text(margin_editors[index], line ? vl::itow(line->Margin[index]) : vl::WString{});
 	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
 		control->SetEnabled(!loader.IsLoading() && line != nullptr);
+	RefreshCharacterCount();
+}
+
+void EditorWindow::RefreshCharacterCount() {
 	auto const text = ToUtf8(editor->GetText());
 	// The safe config wrappers tolerate a host without an initialized options
 	// store, unlike OPT_GET, which the standalone editor must not require.
@@ -1176,6 +1185,7 @@ EditorWindow::~EditorWindow() {
 	keyboard.reset();
 	translation_assistant.reset();
 	spell_checker_dialog.reset();
+	preferences_dialog.reset();
 	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
 	karaoke_copier_dialog.reset();
@@ -2249,6 +2259,14 @@ void EditorWindow::SearchLast(bool all) {
 		ShowSearchReplace(false);
 }
 
+void EditorWindow::ShowPreferences() {
+	if (CommandsBlocked())
+		return;
+	if (!preferences_dialog)
+		preferences_dialog = std::make_unique<PreferencesDialog>();
+	preferences_dialog->Show(window);
+}
+
 void EditorWindow::ShowSpellChecker() {
 	if (loader.IsLoading() || !document.ActiveLine() || CommandsBlocked() || HasUncommittableInput())
 		return;
@@ -2699,7 +2717,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
-		   (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
+		   (preferences_dialog && preferences_dialog->IsOpen()) || (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
 }
 

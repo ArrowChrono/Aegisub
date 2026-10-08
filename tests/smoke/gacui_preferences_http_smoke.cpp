@@ -1,0 +1,598 @@
+#include "gacui_automation_fixture.h"
+#include "gacui_window_capture.h"
+#include "AegisubIntegerSpinner.h"
+#include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "options.h"
+#include "ui/gacui/editor_window.h"
+#include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_media_commands.h"
+#include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/preferences_placeholders.h"
+#include "ui/gacui/numeric_spinner.h"
+#include "ui/gacui/runtime_host.h"
+#include "ui/gacui/ui_services.h"
+#include <libaegisub/fs.h>
+#include <libaegisub/color.h>
+#include <libaegisub/option_value.h>
+#include <libaegisub/hotkey.h>
+#include <libaegisub/scope_exit.h>
+#include <map>
+#include <array>
+#include <set>
+#include <string_view>
+namespace {
+using namespace vl;
+using namespace vl::presentation;
+using namespace vl::presentation::controls;
+using namespace vl::presentation::compositions;
+using namespace aegisub::gacui;
+using namespace aegisub::gacui::smoke;
+std::string Narrow(WString const& text) {
+	auto bytes = wtou8(text);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+std::string Json(std::string const& text) {
+	std::string result = "\"";
+	for (unsigned char byte : text) {
+		if (byte == '\\' || byte == '"')
+			result += '\\';
+		if (byte == '\n')
+			result += "\\n";
+		else if (byte == '\r')
+			result += "\\r";
+		else if (byte == '\t')
+			result += "\\t";
+		else
+			result += static_cast<char>(byte);
+	}
+	return result + '"';
+}
+class ObservedDialogs final : public FakeDialogService {
+	GuiWindow *CreateOpenFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial) override {
+		file_model = model;
+		file_name = nullptr;
+		file = FakeDialogService::CreateOpenFileDialog(model, initial);
+		file->WindowClosed.AttachLambda([this](auto *, auto&) { file = nullptr; file_name = nullptr; });
+		return file;
+	}
+	GuiWindow *CreateMessageBoxDialog(Ptr<IMessageBoxDialogViewModel> model) override {
+		message = FakeDialogService::CreateMessageBoxDialog(model);
+		yes = nullptr;
+		no = nullptr;
+		std::vector<GuiGraphicsComposition *> pending{message->GetBoundsComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (auto *button = dynamic_cast<GuiButton *>(node->GetAssociatedControl())) {
+				if (button->GetText() == L"Yes")
+					yes = button;
+				if (button->GetText() == L"No")
+					no = button;
+			}
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		message->WindowClosed.AttachLambda([this](auto *, auto&) { message = nullptr; yes = nullptr; no = nullptr; });
+		return message;
+	}
+
+	public:
+	GuiWindow *message = nullptr;
+	GuiWindow *file = nullptr;
+	GuiSinglelineTextBox *file_name = nullptr;
+	Ptr<IFileDialogViewModel> file_model;
+	bool file_active = false, file_accepted = false;
+	int file_returned = 0;
+	std::vector<std::string> file_names;
+	bool ShowFileDialog(INativeWindow *window, collections::List<WString>& selections, vint& filter_index, FileDialogTypes type,
+						WString const& title, WString const& initial_name, WString const& initial_directory,
+						WString const& extension, WString const& wildcard, FileDialogOptions options) override {
+		file_active = true;
+		auto finish = agi::make_scope_exit([this] { file_active = false; });
+		file_accepted = FakeDialogService::ShowFileDialog(window, selections, filter_index, type, title, initial_name, initial_directory, extension, wildcard, options);
+		file_names.clear();
+		for (auto const& name : selections)
+			file_names.push_back(std::filesystem::path(name.Buffer()).filename().string());
+		++file_returned;
+		return file_accepted;
+	}
+	GuiButton *yes = nullptr, *no = nullptr;
+};
+class PreferencesDialogsPlugin : public Object, public IGuiPlugin {
+	public:
+	inline static PreferencesDialogsPlugin *instance = nullptr;
+	ObservedDialogs dialogs;
+	GUI_PLUGIN_NAME(Custom_PreferencesDialogsPlugin) { GUI_PLUGIN_DEPEND(Custom_AutomationFixturePlugin); }
+	void Load(bool, bool) override {
+		instance = this;
+		GetNativeServiceSubstitution()->Substitute(&dialogs, false);
+	}
+	void Unload(bool, bool) override { GetNativeServiceSubstitution()->Unsubstitute(&dialogs); }
+};
+GUI_REGISTER_PLUGIN(PreferencesDialogsPlugin)
+class Fixture final : public INativeControllerListener {
+	std::string error, last_observation, last_layout;
+	MainQueue queue{[this](auto const& failure) { error = FailureText(failure); }};
+	AppRuntime runtime;
+	agi::ui::UiActivationScope activation;
+	SubtitleDocument document;
+	SubtitleLoader loader;
+	GuiWindow owner{theme::ThemeName::Window};
+	std::unique_ptr<WorkspaceWindow> workspace;
+	EditorWindow *editor = nullptr;
+	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
+	PreferencesDialog *preferences = nullptr;
+	std::map<std::string, GuiButton *> commands;
+	std::map<std::string, generated::NumericSpinner *> parameter_spinners;
+	std::map<std::string, GuiControl *> parameter_controls;
+	std::map<std::string, int> parameter_key_ups;
+	bool running = false, observed_preferences = false;
+	int sequence = 0, applied = 0, captures = 0, stable_layout_frames = 0;
+	int history_key_ups = 0, font_key_ups = 0;
+	int preference_chars = 0;
+	void Target(std::ostream& output, char const *name, GuiWindow& host, GuiGraphicsComposition *composition) {
+		auto bounds = composition->GetGlobalBounds();
+		output << Json(name) << R"(:{"window_title":)" << Json(Narrow(host.GetText())) << R"(,"center":[)" << (bounds.x1 + bounds.x2) / 2 << ',' << (bounds.y1 + bounds.y2) / 2
+			   << R"(],"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
+	}
+	void Target(std::ostream& output, char const *name, GuiWindow& host, GuiControl *control) {
+		Target(output, name, host, control->GetBoundsComposition());
+	}
+	bool Geometry(std::ostream& output, GuiGraphicsComposition *composition) {
+		auto bounds = composition->GetGlobalBounds();
+		output << R"({"visible":)" << composition->GetEventuallyVisible() << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
+		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
+	}
+	std::string PreviewName(std::size_t index) {
+		auto number = std::to_string(index);
+		return "previewValue" + std::string(3 - number.size(), '0') + number;
+	}
+	GuiScrollContainer *ActivePage() {
+		auto const& page = PreferencesPreviewPages()[preferences->SelectedPage()];
+		return static_cast<GuiScrollContainer *>(preferences->GetControl(std::string{"page:"} + page.id));
+	}
+	void CaptureKey(GuiWindow& host) {
+		host.GetBoundsComposition()->GetEventReceiver()->keyUp.AttachLambda([this, &host](auto *, GuiKeyEventArgs& args) {
+			if (args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+				args.handled = true;
+				CaptureWindow(host, "preferences-" + std::to_string(++captures) + ".bmp");
+			}
+		});
+	}
+	void Observe() {
+		Require(error.empty(), error.c_str());
+		preferences = editor->GetPreferencesDialog();
+		if (preferences && !observed_preferences) {
+			observed_preferences = true;
+			CaptureKey(*preferences->GetWindow());
+			preferences->GetWindow()->GetBoundsComposition()->GetEventReceiver()->previewCharInput.AttachLambda([this](auto *, GuiCharEventArgs&) { ++preference_chars; });
+			for (auto name : {"apply", "accept"})
+				static_cast<GuiButton *>(preferences->GetControl(name))->BeforeClicked.AttachLambda([this](auto *, auto&) { ++applied; });
+			for (auto name : {"findHistory", "fontSize"}) {
+				auto *counter = name == std::string_view{"findHistory"} ? &history_key_ups : &font_key_ups;
+				preferences->GetControl(name)->GetFocusableComposition()->GetEventReceiver()->keyUp.AttachLambda([counter](auto *, GuiKeyEventArgs& args) {
+					if ((args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN) && !args.ctrl && !args.alt && !args.shift && !args.osSuper)
+						++*counter;
+				});
+			}
+		}
+		bool open = preferences && preferences->GetWindow()->GetOpening();
+		auto& observed = PreferencesDialogsPlugin::instance->dialogs;
+		bool file_open = observed.file && observed.file->GetOpening();
+		auto options = ReadPreferencesOptions();
+		std::ostringstream output;
+		output << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
+			   << R"(,"preference_chars":)" << preference_chars
+			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
+			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading()
+			   << R"(,"modified":)" << document.IsModified() << R"(,"can_undo":)" << document.CanUndo() << R"(,"can_redo":)" << document.CanRedo()
+			   << R"(,"draft":)" << editor->HasDraft() << R"(,"counter":)" << Json(Narrow(editor->GetCharCountLabel()->GetText()))
+			   << R"(,"editor_font_face":)" << Json(Narrow(editor->GetTextEditor()->GetDisplayFont().fontFamily)) << R"(,"editor_font_size":)" << editor->GetTextEditor()->GetDisplayFont().size
+			   << R"(,"sentinel":)" << OPT_GET("Audio/Lead/IN")->GetInt() << R"(,"options":{"flags":[)";
+		for (std::size_t index = 0; index < options.flags.size(); ++index) {
+			if (index)
+				output << ',';
+			output << options.flags[index];
+		}
+		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
+		output << R"(],"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"find_history":)" << options.find_history
+			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Wheel Default to Zoom")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
+			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
+			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
+		bool comma = false;
+		if (document.HasDocument())
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				if (comma)
+					output << ',';
+				comma = true;
+				output << Json(line.GetEntryData());
+			}
+		output << R"(],"file_names":[)";
+		for (std::size_t i = 0; i < observed.file_names.size(); ++i) {
+			if (i)
+				output << ',';
+			output << Json(observed.file_names[i]);
+		}
+		auto begin = editor->GetTextEditor()->GetCaretBegin(), end = editor->GetTextEditor()->GetCaretEnd();
+		auto selection = document.TextSelection();
+		output << R"(],"owner_fields":{"start":)" << Json(Narrow(editor->GetStartEditor()->GetText()))
+			   << R"(,"end":)" << Json(Narrow(editor->GetEndEditor()->GetText()))
+			   << R"(,"actor":)" << Json(Narrow(editor->GetActorEditor()->GetText()))
+			   << R"(,"effect":)" << Json(Narrow(editor->GetEffectEditor()->GetText()))
+			   << R"(,"layer":)" << Json(Narrow(editor->GetLayerEditor()->GetText()))
+			   << R"(,"margin":)" << Json(Narrow(editor->GetMarginEditor(0)->GetText()))
+			   << R"(,"body":)" << Json(Narrow(editor->GetTextEditor()->GetText())) << R"(},"body_caret":[)" << begin.row << ',' << begin.column << ',' << end.row << ',' << end.column
+			   << R"(],"selection":[)" << selection.insertion_point << ',' << selection.selection_start << ',' << selection.selection_end << R"(],"revision":)" << document.Revision() << R"(,"active":)" << document.ActiveRow() << R"(,"anchor":)" << document.AnchorRow();
+		output << R"(,"parameters":{)";
+		bool parameter_comma = false;
+		for (auto const& [name, spinner] : parameter_spinners) {
+			if (parameter_comma)
+				output << ',';
+			parameter_comma = true;
+			output << Json(name) << R"(:{"text":)" << Json(Narrow(spinner->GetText())) << R"(,"valid":)" << spinner->GetValid()
+				   << R"(,"configuration_valid":)" << spinner->ConfigurationValid() << R"(,"places":)" << spinner->GetDecimalPlaces()
+				   << R"(,"minimum":)" << spinner->GetMinimum() << R"(,"maximum":)" << spinner->GetMaximum()
+				   << R"(,"up":)" << spinner->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << spinner->GetDecreaseButton()->GetEnabled()
+				   << R"(,"key_ups":)" << parameter_key_ups[name] << R"(,"default":)" << spinner->GetDefaultValue() << R"(,"step":)" << spinner->GetStepValue()
+				   << R"(,"empty_default":)";
+			auto empty = spinner->GetEmptyDefaultValue();
+			if (empty)
+				output << empty.Value();
+			else
+				output << "null";
+			output << '}';
+		}
+		output << R"(},"fields":{)";
+		if (open) {
+			output << R"("apply_enabled":)" << preferences->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << preferences->GetControl("accept")->GetEnabled() << R"(,"choose_enabled":)" << preferences->GetControl("chooseFont")->GetEnabled();
+			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups;
+			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown"})
+				output << ',' << Json(std::string{name} + "_enabled") << ':' << preferences->GetControl(name)->GetEnabled();
+			for (auto name : {"fontFace", "fontSize", "findHistory"})
+				output << ',' << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
+			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation"})
+				output << ',' << Json(name) << ':' << static_cast<GuiSelectableButton *>(preferences->GetControl(name))->GetSelected();
+		}
+		std::ostringstream layout;
+		layout << std::boolalpha;
+		bool layout_positive = true;
+		if (open) {
+			auto *pages = preferences->GetPageTree();
+			auto selected = pages->GetSelectedItem();
+			auto size = preferences->GetWindow()->GetClientSize();
+			layout << R"("generation":)" << preferences->ShowGeneration() << R"(,"selected_page":)" << preferences->SelectedPage() << R"(,"tree_index":)" << pages->GetSelectedItemIndex()
+				   << R"(,"tree_tag":)" << (selected ? vl::reflection::description::UnboxValue<vint>(selected->tag) : -1)
+				   << R"(,"tree_text":)" << Json(selected ? Narrow(selected->text) : "") << R"(,"client_width":)" << size.x << R"(,"client_height":)" << size.y;
+			auto *active_page = ActivePage();
+			layout << R"(,"scroll_x":)" << active_page->GetViewPosition().x << R"(,"scroll_y":)" << active_page->GetViewPosition().y << R"(,"content_height":)" << active_page->GetContainerComposition()->GetGlobalBounds().Height() << R"(,"viewport":)";
+			layout_positive = Geometry(layout, active_page->GetContainerComposition()->GetParent()) && layout_positive;
+			layout << R"(,"page_visibility":[)";
+			for (std::size_t index = 0; index < PreferencesPreviewPages().size(); ++index) {
+				if (index)
+					layout << ',';
+				layout << preferences->GetControl(std::string{"page:"} + PreferencesPreviewPages()[index].id)->GetBoundsComposition()->GetEventuallyVisible();
+			}
+			layout << ']';
+			layout << R"(,"tree_inventory":[)";
+			for (vint index = 0; index < pages->GetItemProvider()->Count(); ++index) {
+				if (index)
+					layout << ',';
+				auto node = pages->GetNodeItemView()->RequestNode(index);
+				auto data = pages->Nodes()->GetTreeViewData(node.Obj());
+				layout << R"({"tag":)" << vl::reflection::description::UnboxValue<vint>(data->tag) << R"(,"label":)" << Json(Narrow(data->text)) << '}';
+			}
+			layout << ']';
+			for (auto name : {"generalPage", "interfacePage", "recentGroup", "fontNamesGroup", "editGroup", "counterGroup"}) {
+				auto *composition = preferences->GetComposition(name);
+				layout << ',' << Json(name) << ':';
+				layout_positive = Geometry(layout, composition) && layout_positive;
+				if (auto *control = composition->GetAssociatedControl(); control && (name == std::string_view{"recentGroup"} || name == std::string_view{"fontNamesGroup"} || name == std::string_view{"editGroup"} || name == std::string_view{"counterGroup"}))
+					layout << ',' << Json(std::string{name} + "_title") << ':' << Json(Narrow(control->GetText()));
+			}
+			for (auto name : {"pages", "localized", "contains", "expand", "compact", "findHistory", "historyUp", "historyDown", "fontFace", "fontSize", "fontUp", "fontDown", "chooseFont", "ignoreWhitespace", "ignorePunctuation", "restore", "accept", "cancel", "apply", "help"}) {
+				layout << ',' << Json(name) << ':';
+				layout_positive = Geometry(layout, preferences->GetControl(name)->GetBoundsComposition()) && layout_positive;
+				layout << ',' << Json(std::string{name} + "_caption") << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
+			}
+			for (vint index = 0; index < pages->GetItemProvider()->Count(); ++index) {
+				if (auto *style = pages->GetArranger()->GetVisibleStyle(index)) {
+					layout << ',' << Json("treeNode" + std::to_string(index)) << ':';
+					layout_positive = Geometry(layout, pages->GetArranger()->GetCallback()->GetItemBounds(style)) && layout_positive;
+				}
+			}
+		}
+		auto signature = layout.str();
+		if (open && layout_positive && signature == last_layout)
+			stable_layout_frames = 2;
+		else
+			stable_layout_frames = open && layout_positive ? 1 : 0;
+		last_layout = std::move(signature);
+		bool layout_ready = open && stable_layout_frames >= 2;
+		output << R"(},"layout":{)" << last_layout << R"(},"layout_ready":)" << layout_ready << R"(,"options_menu_caption":)" << Json(Narrow(workspace->MediaCommands().GetMenuItem("app/options")->GetText())) << R"(,"geometry_ready":)" << (!open || layout_ready) << R"(,"previews":[)";
+		if (open) {
+			for (std::size_t index = 0; index < PreferencesPlaceholderFields().size(); ++index) {
+				if (index)
+					output << ',';
+				auto const& field = PreferencesPlaceholderFields()[index];
+				auto *control = preferences->GetControl(PreviewName(index));
+				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(Narrow(control->GetText())) << '}';
+			}
+		}
+		output << R"(],"targets":{)";
+		comma = false;
+		for (auto const& [name, control] : commands) {
+			if (comma)
+				output << ',';
+			comma = true;
+			Target(output, name.c_str(), owner, control);
+		}
+		for (auto const& [name, control] : parameter_controls) {
+			output << ',';
+			Target(output, name.c_str(), owner, control);
+		}
+		if (open) {
+			bool general = preferences->SelectedPage() == 0;
+			auto *pages = preferences->GetPageTree();
+			output << ',';
+			Target(output, "viewport", *preferences->GetWindow(), ActivePage()->GetContainerComposition()->GetParent());
+			for (vint index = 0; index < pages->GetItemProvider()->Count(); ++index) {
+				if (auto *style = pages->GetArranger()->GetVisibleStyle(index)) {
+					auto node = pages->GetNodeItemView()->RequestNode(index);
+					auto data = pages->Nodes()->GetTreeViewData(node.Obj());
+					auto tag = vl::reflection::description::UnboxValue<vint>(data->tag);
+					output << ',';
+					auto target_name = std::string{"page:"} + PreferencesPreviewPages()[tag].id;
+					Target(output, target_name.c_str(), *preferences->GetWindow(), pages->GetArranger()->GetCallback()->GetItemBounds(style));
+					if (tag == 0 || tag == 6) {
+						output << ',';
+						Target(output, tag == 0 ? "general" : "interface", *preferences->GetWindow(), pages->GetArranger()->GetCallback()->GetItemBounds(style));
+					}
+				}
+			}
+			for (std::size_t index = 0; index < PreferencesPlaceholderFields().size(); ++index) {
+				auto *control = preferences->GetControl(PreviewName(index));
+				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
+					output << ',';
+					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), control);
+				}
+			}
+			for (auto name : {"pages", "accept", "cancel", "apply", "restore", "help"}) {
+				output << ',';
+				Target(output, name, *preferences->GetWindow(), preferences->GetControl(name));
+			}
+			if (general)
+				for (auto name : {"localized", "contains", "expand", "compact", "findHistory", "historyUp", "historyDown"}) {
+					output << ',';
+					Target(output, name, *preferences->GetWindow(), preferences->GetControl(name));
+				}
+			else
+				for (auto name : {"fontFace", "fontSize", "fontUp", "fontDown", "chooseFont", "ignoreWhitespace", "ignorePunctuation"}) {
+					auto *control = preferences->GetControl(name);
+					if (control->GetBoundsComposition()->GetEventuallyVisible()) {
+						output << ',';
+						Target(output, name, *preferences->GetWindow(), control);
+					}
+				}
+		}
+		for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"body", editor->GetTextEditor()}, {"start", editor->GetStartEditor()}, {"end", editor->GetEndEditor()}, {"actor", editor->GetActorEditor()}, {"effect", editor->GetEffectEditor()}, {"layer", editor->GetLayerEditor()}, {"margin", editor->GetMarginEditor(0)}}) {
+			output << ',';
+			Target(output, name.c_str(), owner, control);
+		}
+		if (file_open && !observed.file_model->GetIsLoadingFiles()) {
+			std::set<GuiControl *> controls;
+			std::vector<GuiGraphicsComposition *> pending{observed.file->GetBoundsComposition()};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (auto *control = node->GetAssociatedControl(); control && control->GetRelatedControlHost() == observed.file)
+					controls.insert(control);
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			GuiSinglelineTextBox *filename = nullptr;
+			for (auto *control : controls) {
+				if (auto *field = dynamic_cast<GuiSinglelineTextBox *>(control)) {
+					Require(!filename, "Ambiguous stock file name field");
+					filename = field;
+					observed.file_name = field;
+					output << ',';
+					Target(output, "fileName", *observed.file, field);
+				}
+				if (auto *button = dynamic_cast<GuiButton *>(control); button && (button->GetText() == L"Open" || button->GetText() == L"&Open")) {
+					output << ',';
+					Target(output, "fileAccept", *observed.file, button);
+				}
+			}
+		}
+		auto *item = workspace->MediaCommands().GetMenuItem("app/options");
+		if (item->GetBoundsComposition()->GetEventuallyVisible()) {
+			auto *host = dynamic_cast<GuiWindow *>(item->GetRelatedControlHost());
+			Require(host, "Preferences menu lacks native popup host");
+			output << ',';
+			Target(output, "optionsMenu", *host, item);
+		}
+		GuiToolstripButton *view_menu = nullptr;
+		std::vector<GuiGraphicsComposition *> nodes{owner.GetBoundsComposition()};
+		while (!nodes.empty()) {
+			auto *node = nodes.back();
+			nodes.pop_back();
+			if (auto *button = dynamic_cast<GuiToolstripButton *>(node->GetAssociatedControl()); button && button->GetText() == L"View") {
+				Require(!view_menu || view_menu == button, "Ambiguous View menu");
+				view_menu = button;
+			}
+			for (auto *child : node->Children())
+				nodes.push_back(child);
+		}
+		if (view_menu) {
+			output << ',';
+			Target(output, "viewMenu", owner, view_menu);
+		}
+		auto& dialogs = PreferencesDialogsPlugin::instance->dialogs;
+		if (dialogs.message && dialogs.yes && dialogs.no) {
+			output << ',';
+			Target(output, "confirmYes", *dialogs.message, dialogs.yes);
+			output << ',';
+			Target(output, "confirmNo", *dialogs.message, dialogs.no);
+		}
+		output << "}}";
+		if (output.str() != last_observation) {
+			last_observation = output.str();
+			PublishObservation(++sequence, last_observation);
+		}
+	}
+
+	public:
+	void GlobalTimer() override {
+		if (!running)
+			return;
+		try {
+			Observe();
+		}
+		catch (...) {
+			error = FailureText(std::current_exception());
+			std::ofstream("fixture-result.txt") << "STATUS failed\n"
+												<< error;
+		}
+	}
+	void Run() {
+		std::filesystem::create_directories("profile/local");
+		AppRuntimeInitOptions options;
+		options.shell_mode = RuntimeShellMode::Gui;
+		options.path_overrides.user_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/user");
+		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/local");
+		options.path_overrides.allow_portable_config = false;
+		options.main_queue_hooks = queue.Hooks();
+		options.ui_timer_host = CreateUiTimerHost([this](auto const& failure) { error = FailureText(failure); });
+		options.initialize_commands = false;
+		options.initialize_ui_locale = false;
+		options.register_automation_script_factory = false;
+		options.warm_subtitles_provider_font_cache = false;
+		options.register_export_filters = false;
+		options.install_png_handler = false;
+		std::string failure;
+		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		OPT_SET("Audio/Wheel Default to Zoom")->SetBool(true);
+		OPT_SET("Colour/Subtitle Grid/Active Border")->SetColor(agi::Color{17, 34, 51});
+		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
+		OPT_SET("Audio/Cache/HD/Location")->SetString("preview-cache");
+		config::opt->Flush();
+		owner.SetText(L"Automation preferences owner");
+		owner.SetClientSize(Size(1280, 900));
+		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
+		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) { error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
+		editor = &workspace->Editor();
+		auto *workspace_bounds = dynamic_cast<GuiBoundsComposition *>(owner.GetContainerComposition()->Children()[0]);
+		Require(workspace_bounds, "Workspace did not publish its root bounds");
+		workspace_bounds->SetAlignmentToParent(Margin(0, 0, 0, 90));
+		int x = 10;
+		for (auto name : {"open", "load", "finish"}) {
+			auto *button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(Wide(name));
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 850), Size(100, 32)));
+			x += 105;
+			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+			commands[name] = button;
+		}
+		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
+		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
+		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
+		struct NumericSample {
+			char const *name;
+			double minimum, maximum, default_value, step;
+			vint decimal_places;
+			Nullable<double> empty_default;
+			int x, y;
+		};
+		for (auto const& sample : std::array{
+				 NumericSample{.name = "parameter", .minimum = -11, .maximum = 13, .default_value = -5, .step = 3, .decimal_places = 0, .empty_default = Nullable<double>{-2}, .x = 325, .y = 850},
+				 NumericSample{.name = "nullable", .minimum = -4, .maximum = 4, .default_value = 2, .step = 2, .decimal_places = 0, .empty_default = {}, .x = 590, .y = 850},
+				 NumericSample{.name = "decimal", .minimum = -1, .maximum = 1, .default_value = -0.2, .step = 0.1, .decimal_places = 2, .empty_default = Nullable<double>{0.25}, .x = 10, .y = 810},
+				 NumericSample{.name = "milli", .minimum = -0.02, .maximum = 0.03, .default_value = -0.005, .step = 0.005, .decimal_places = 3, .empty_default = {}, .x = 275, .y = 810}}) {
+			auto name = sample.name;
+			auto *spinner = new generated::NumericSpinner;
+			ConfigureNumericSpinner(*spinner);
+			spinner->SetMinimum(sample.minimum);
+			spinner->SetMaximum(sample.maximum);
+			spinner->SetDefaultValue(sample.default_value);
+			spinner->SetStepValue(sample.step);
+			spinner->SetDecimalPlaces(sample.decimal_places);
+			spinner->SetEmptyDefaultValue(sample.empty_default);
+			spinner->ResetToDefault();
+			spinner->GetBoundsComposition()->SetExpectedBounds(Rect(Point(sample.x, sample.y), Size(140, 32)));
+			owner.GetContainerComposition()->AddChild(spinner->GetBoundsComposition());
+			parameter_spinners[name] = spinner;
+			parameter_controls[name] = spinner->GetTextEditor();
+			parameter_controls[std::string{name} + "Up"] = spinner->GetIncreaseButton();
+			parameter_controls[std::string{name} + "Down"] = spinner->GetDecreaseButton();
+			spinner->GetTextEditor()->GetFocusableComposition()->GetEventReceiver()->keyUp.AttachLambda([this, name](auto *, GuiKeyEventArgs& args) {
+				if ((args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN) && !args.ctrl && !args.alt && !args.shift && !args.osSuper)
+					++parameter_key_ups[name];
+			});
+			auto *reset = new GuiButton(theme::ThemeName::Button);
+			reset->SetText(Wide(std::string{name} + " reset"));
+			reset->GetBoundsComposition()->SetExpectedBounds(Rect(Point(sample.x + 145, sample.y), Size(115, 32)));
+			owner.GetContainerComposition()->AddChild(reset->GetBoundsComposition());
+			parameter_controls[std::string{name} + "Reset"] = reset;
+			reset->Clicked.AttachLambda([spinner](auto *, auto&) { spinner->ResetToDefault(); });
+		}
+		int configuration_x = 545;
+		auto configuration_button = [this, &configuration_x](char const *name, std::function<void()> const& configure) {
+			auto *button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(Wide(name));
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(configuration_x, 810), Size(100, 32)));
+			configuration_x += 105;
+			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+			parameter_controls[name] = button;
+			button->Clicked.AttachLambda([configure](auto *, auto&) { configure(); });
+		};
+		configuration_button("decimalCap", [this] { parameter_spinners.at("decimal")->SetMaximum(0.3); });
+		configuration_button("decimalWide", [this] { parameter_spinners.at("decimal")->SetMaximum(1.0); });
+		configuration_button("milli2dp", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(2); });
+		configuration_button("milli3dp", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(3); });
+		configuration_button("milliInvalid", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(1075); });
+		configuration_button("milliNegative", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(-1); });
+		configuration_button("milliMaxPlaces", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(1074); });
+		auto *parameter_focus = new GuiButton(theme::ThemeName::Button);
+		parameter_focus->SetText(L"Focus");
+		parameter_focus->GetBoundsComposition()->SetExpectedBounds(Rect(Point(855, 850), Size(80, 32)));
+		owner.GetContainerComposition()->AddChild(parameter_focus->GetBoundsComposition());
+		parameter_controls["parameterFocus"] = parameter_focus;
+		CaptureKey(owner);
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		GetCurrentController()->CallbackService()->InstallListener(this);
+		auto cleanup = agi::make_scope_exit([this] { running=false; GetCurrentController()->CallbackService()->UninstallListener(this); });
+		running = true;
+		GetApplication()->Run(&owner);
+		queue.Flush();
+		Require(error.empty(), error.c_str());
+		std::ofstream("state.json") << last_observation;
+		runtime.Shutdown();
+		std::ofstream("fixture-result.txt") << "STATUS passed\nnormal_exit=true\n";
+	}
+};
+}
+void GuiMain() {
+	try {
+		RequireIsolatedKeyDesktop();
+		auto *plugin = AutomationFixturePlugin::instance;
+		Require(plugin && PreferencesDialogsPlugin::instance && GetCurrentController()->AutomationService() == &plugin->automation && GetCurrentController()->ClipboardService() == &plugin->clipboard, "Owned Preferences automation identity mismatch");
+		std::ifstream settings("transport.txt");
+		std::string mode;
+		int port = 0;
+		settings >> mode >> port;
+		Require(mode == "http", "Preferences requires HTTP");
+		bool started = false;
+		auto stop = agi::make_scope_exit([&] { if(started) windows::StopWindowsHttpAutomationService(); });
+		windows::StartWindowsHttpAutomationService(L"Automation/AegisubColourFixture", port);
+		started = true;
+		Fixture fixture;
+		fixture.Run();
+	}
+	catch (...) {
+		std::ofstream("fixture-result.txt", std::ios::app) << "STATUS failed\n"
+														   << FailureText(std::current_exception()) << '\n';
+	}
+}

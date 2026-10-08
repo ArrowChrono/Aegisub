@@ -161,6 +161,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() const {
 		.bar = mainMenuBar,
 		.top_level = {{"File", fileMenu}, {"Edit", editMenu}, {"Subtitle", subtitleMenu}, {"Timing", timingMenu}, {"Video", videoMenu}, {"Audio", audioMenu}, {"Automation", automationMenu}, {"View", viewMenu}, {"Help", helpMenu}},
 		.editor_items = {
+			{"app/options", appPreferences},
 			{"subtitle/new", fileNew},
 			{"subtitle/open", fileOpen},
 			{"subtitle/save", fileSave},
