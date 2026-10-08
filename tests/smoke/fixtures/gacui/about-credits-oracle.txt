@@ -1,0 +1,50 @@
+Copyright © 2005-2020 Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et al.
+
+Programmers:
+    Alysson Souza e Silva
+    Amar Takhar
+    Charlie Jiang
+    Dan Donovan
+    Daniel Moscoviter
+    David Conrad
+    David Lamparter
+    Eric Batalitzky
+    Evgeniy Stepanov
+    Fredrik Mellbin
+    Grigori Goronzy
+    Karl Blomster
+    Mike Matsnev
+    Moritz Brunner
+    Muhammad Lukman Nasaruddin
+    Niels Martin Hansen
+    Patryk Pomykalski
+    Qirui Wang
+    Ravi Pinjala
+    Rodrigo Braz Monteiro
+    Simone Cociancich
+    Thomas Goyne
+User manual written by:
+    Karl Blomster
+    Niels Martin Hansen
+    Rodrigo Braz Monteiro
+Icons by:
+    Philip Cash
+Additional thanks to:
+    Mentar
+    Sigurd Tao Lyngse
+    Everyone in the Aegisub IRC channel
+    Everyone who ever reported a bug
+
+Aegisub includes portions from the following other projects:
+    wxWidgets - Copyright © Julian Smart, Robert Roebling et al;
+    wxStyledTextCtrl - Copyright © Robin Dunn, Neil Hodgson;
+    Scintilla - Copyright © Neil Hodgson;
+    Boost - Copyright © Beman Dawes, David Abrahams et al;
+    UniversalCharDet - Copyright © Netscape Communications Corp.;
+    ICU - Copyright © International Business Machines Corp.;
+    Lua - Copyright © Lua.org, PUC-Rio;
+    LuaJIT - Copyright © Mike Pall;
+    luabins - Copyright © Alexander Gladysh;
+    libass - Copyright © Evgeniy Stepanov, Grigori Goronzy;
+    Freetype - Copyright © David Turner, Robert Wilhelm, Werner Lemberg;
+    Fontconfig - Copyright © Keith Packard et al;

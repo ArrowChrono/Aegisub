@@ -1833,3 +1833,33 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()
 endif()
+
+if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_executable(gacui-about-http-smoke WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_about_http_smoke.cpp)
+    target_compile_features(gacui-about-http-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-about-http-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-about-http-smoke PRIVATE aegisub_gacui_host)
+    aegisub_stage_libass_runtime(gacui-about-http-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-about-http-smoke)
+    if(BUILD_TESTING)
+        add_test(NAME gacui_about_http_smoke COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-about-http-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-about-http-smoke> -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8898)
+        set_tests_properties(gacui_about_http_smoke PROPERTIES TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;about;automation;process;windows" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()
+
+if(TARGET aegisub_gacui_video_surface AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_executable(gacui-about-workspace-http-smoke WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_about_workspace_http_smoke.cpp)
+    target_compile_features(gacui-about-workspace-http-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-about-workspace-http-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-about-workspace-http-smoke PRIVATE aegisub_gacui_video_surface)
+    aegisub_stage_libass_runtime(gacui-about-workspace-http-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-about-workspace-http-smoke)
+    if(BUILD_TESTING)
+        add_test(NAME gacui_about_workspace_http_smoke COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-about-workspace-http-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-about-workspace-http-smoke> -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8908)
+        set_tests_properties(gacui_about_workspace_http_smoke PROPERTIES TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;about;workspace;automation;process;windows" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()

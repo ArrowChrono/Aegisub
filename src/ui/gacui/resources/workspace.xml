@@ -383,7 +383,7 @@
                       <MenuItemButton ref.Name="helpItem5" Text="Bug Tracker..." Alt="B" Enabled="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="helpItem7" Text="Check for Updates..." Alt="C" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem8" Text="About..." Alt="A" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem8" Text="About..." Alt="A"/>
                       <MenuItemButton ref.Name="helpItem9" Text="Log window" Alt="L" Enabled="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>

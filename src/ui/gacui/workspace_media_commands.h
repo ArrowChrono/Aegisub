@@ -19,6 +19,7 @@ class EditorWindow;
 class AudioWindow;
 class VideoWindow;
 class PlaybackController;
+class AboutDialog;
 
 struct WorkspaceMenuView {
 	vl::presentation::controls::GuiToolstripMenuBar *bar;
@@ -49,6 +50,8 @@ class WorkspaceMediaCommands final {
 	void RefreshState();
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
+	[[nodiscard]] AboutDialog *GetAboutDialog() const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetHelpMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuButton(bool audio) const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetViewMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuItem(std::string const& name) const;

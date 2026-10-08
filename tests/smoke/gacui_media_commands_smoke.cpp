@@ -1208,8 +1208,14 @@ void MediaSmoke::NativeMenus() {
 		auto *item = dynamic_cast<GuiToolstripButton *>(control);
 		if (!item)
 			continue;
-		Require(help_index < help_labels.size() && item->GetText() == help_labels[help_index++] && !item->GetEnabled(),
-				"Help menu omitted, reordered or enabled an unavailable operation");
+		Require(help_index < help_labels.size() && item->GetText() == help_labels[help_index++],
+				"Help menu omitted or reordered an operation");
+		if (item->GetText() == L"About...") {
+			Require(item == Commands().GetMenuItem("app/about") && item->GetEnabled(),
+					"Help About lost its bound, enabled workspace command");
+			continue;
+		}
+		Require(!item->GetEnabled(), "Help menu enabled an unavailable operation");
 		Click(help_io, item->GetBoundsComposition());
 		Require(State() == before_unimplemented && help->GetSubMenuOpening(),
 				"Unavailable Help operation mutated the document or dismissed the popup");
@@ -1618,7 +1624,7 @@ void MediaSmoke::XmlMediaMenus() {
 			}
 		}
 	};
-	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}}) {
+	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}, {"Help", Commands().GetHelpMenuButton()}}) {
 		Click(root);
 		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
 		smoke::CaptureWindow(*root->GetToolstripSubMenu(), std::string("media-menu-") + name + ".bmp");

@@ -1,4 +1,5 @@
 #include "workspace_media_commands.h"
+#include "about_dialog.h"
 
 #include "audio_waveform.h"
 #include "audio_window.h"
@@ -33,6 +34,7 @@ class WorkspaceMediaCommands::Impl final {
 	std::function<void(std::exception_ptr)> report_error;
 	std::function<void(bool, bool)> set_display;
 	std::function<std::pair<bool, bool>()> display_state;
+	std::unique_ptr<AboutDialog> about;
 	GuiToolstripMenuBar *bar;
 	GuiToolstripButton *file_menu;
 	GuiToolstripButton *edit_menu;
@@ -99,7 +101,7 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	void RefreshMenus() {
-		bool const blocked = editor.CommandsBlocked() || video.IsJumpDialogOpen();
+		bool const blocked = editor.CommandsBlocked() || video.IsJumpDialogOpen() || (about && about->IsOpen());
 		for (auto const& [name, command] : commands) {
 			if (command.item) {
 				command.item->SetEnabled(!blocked && command.enabled());
@@ -141,6 +143,10 @@ class WorkspaceMediaCommands::Impl final {
 		}
 
 		editor.SetCommandChangedCallback([this] { RefreshMenus(); });
+		BindItem(menu_view.media_items.at("app/about"), "app/about", [this] {
+			if (!about || !about->IsOpen())
+				about = std::make_unique<AboutDialog>();
+			about->Show(this->window); }, [] { return true; });
 
 		struct DisplayMode {
 			char const *command;
@@ -239,6 +245,7 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	~Impl() {
+		about.reset();
 		video.SetContextCommandCallbacks({}, {});
 		video.GetContextMenu()->Hide();
 		editor.SetCommandChangedCallback({});
@@ -273,7 +280,7 @@ class WorkspaceMediaCommands::Impl final {
 		if (found == commands.end())
 			return false;
 		auto const& command = found->second;
-		if (editor.CommandsBlocked() || video.IsJumpDialogOpen() || (repeat && !command.repeat) || !command.enabled())
+		if (editor.CommandsBlocked() || video.IsJumpDialogOpen() || (about && about->IsOpen()) || (repeat && !command.repeat) || !command.enabled())
 			return true;
 		if (!editor.QueryCommand(name).exists)
 			editor.SetLastCommand(command.caption);
@@ -300,6 +307,8 @@ class WorkspaceMediaCommands::Impl final {
 
 	[[nodiscard]] GuiToolstripButton *GetMenuButton(bool audio) const { return audio ? audio_menu : video_menu; }
 	[[nodiscard]] GuiToolstripButton *GetViewMenuButton() const { return view_menu; }
+	[[nodiscard]] AboutDialog *GetAboutDialog() const { return about.get(); }
+	[[nodiscard]] GuiToolstripButton *GetHelpMenuButton() const { return help_menu; }
 	[[nodiscard]] GuiToolstripButton *GetMenuItem(std::string const& name) const {
 		auto const found = commands.find(name);
 		return found == commands.end() ? nullptr : found->second.item;
@@ -317,6 +326,8 @@ WorkspaceMediaCommands::~WorkspaceMediaCommands() = default;
 void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }
+AboutDialog *WorkspaceMediaCommands::GetAboutDialog() const { return impl->GetAboutDialog(); }
+GuiToolstripButton *WorkspaceMediaCommands::GetHelpMenuButton() const { return impl->GetHelpMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuButton(bool audio) const { return impl->GetMenuButton(audio); }
 GuiToolstripButton *WorkspaceMediaCommands::GetViewMenuButton() const { return impl->GetViewMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuItem(std::string const& name) const { return impl->GetMenuItem(name); }
