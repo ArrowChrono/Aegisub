@@ -97,7 +97,11 @@ if ($Scenario -eq 'resample') {
     Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/resample.ass' -Destination (Join-Path $outputPath 'resample-input.ass')
 }
 if ($Scenario -eq 'style') {
-    Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Destination (Join-Path $outputPath 'style-input.ass')
+    $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
+    $seed = $seed.Replace(
+        'Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1',
+        'Style: Default,Arial,48.25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2.25,0,2,10,10,10,1')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'style-input.ass'), $seed, [Text.UTF8Encoding]::new($false))
 }
 if ($Scenario -eq 'font') {
     $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
@@ -416,6 +420,201 @@ function Font-Scenario {
     $exitState = Wait-State { param($s) !$s.can_undo -and $s.can_redo }
     Font-Assert $exitState $events $false $false $true $false
 }
+function Style-Key([string] $Command) {
+    $id = Window-Id $false
+    $null = Request 'IO' $id $Command
+}
+function Style-Numeric([string] $Name, [string] $Raw) {
+    Type-Target $Name $Raw $false
+    return Wait-State { param($s) $s.numeric.$Name.raw -ceq $Raw }
+}
+function Style-Valid([string] $Name, [string] $Raw) {
+    $state = Style-Numeric $Name $Raw
+    if (!$state.numeric.$Name.valid -or !$state.apply_enabled -or !$state.ok_enabled -or
+        $state.draft.$Name -ne [double]$Raw) {
+        throw "Style numeric field $Name did not accept its exact legal value."
+    }
+    return $state
+}
+function Style-Invalid([string] $Name, [string] $Prefix, [string] $Suffix) {
+    $null = Style-Valid $Name $Prefix
+    $before = Wait-State { param($s) $s.style_open -and $s.apply_enabled -and $s.preview_ready -and
+        $s.numeric.$Name.raw -ceq $Prefix -and $s.draft.$Name -eq [double]$Prefix }
+    Style-Key '!KeyPress:End'
+    Style-Key ("!Type:" + $Suffix)
+    $Raw = $Prefix + $Suffix
+    $invalid = Wait-State { param($s) $s.numeric.$Name.raw -ceq $Raw }
+    if ($invalid.numeric.$Name.valid -or $invalid.apply_enabled -or $invalid.ok_enabled -or
+        $invalid.draft.entry -cne $before.draft.entry -or $invalid.revision -ne $before.revision -or
+        $invalid.document.entry -cne $before.document.entry -or
+        !$invalid.preview_ready -or !$invalid.preview -or !$before.preview -or
+        $invalid.preview.fingerprint -cne $before.preview.fingerprint -or
+        $invalid.preview.nonbackground_pixels -ne $before.preview.nonbackground_pixels -or
+        $invalid.preview.width -ne $before.preview.width -or $invalid.preview.height -ne $before.preview.height) {
+        throw "Invalid raw numeric input $Name=$Raw was rounded, accepted or leaked into draft/document/preview."
+    }
+    return $invalid
+}
+function Style-Empty([string] $Name, [string] $Expected, [bool] $Enter) {
+    $before = Wait-State { param($s) $s.style_open -and $s.apply_enabled }
+    if ($Enter) {
+        $blocker = $(if ($Name -eq 'fontsize') { 'outlineWidth' } else { 'fontsize' })
+        $blockerRaw = $before.numeric.$blocker.raw
+        $null = Style-Invalid $blocker '2.2' '5'
+    }
+    Click-Target $Name $false
+    Style-Key '!KeyPress:Ctrl+A'
+    Style-Key '!KeyPress:Backspace'
+    $empty = Wait-State { param($s) $s.numeric.$Name.raw -ceq '' }
+    if ($empty.numeric.$Name.valid -or $empty.apply_enabled -or $empty.ok_enabled) {
+        throw "Exact empty style field $Name was accepted before Enter or blur."
+    }
+    if ($Enter) {
+        Style-Key '!KeyPress:Enter'
+        $restored = Wait-State { param($s) $s.native_return_keyups -eq ($empty.native_return_keyups + 1) -and $s.numeric.$Name.raw -ceq $Expected }
+        if (!$restored.style_open -or !$restored.numeric.$Name.valid -or $restored.numeric.$blocker.raw -cne '2.25' -or
+            $restored.numeric.$blocker.valid -or $restored.apply_enabled -or $restored.ok_enabled -or
+            $restored.applies -ne $before.applies -or $restored.revision -ne $before.revision -or
+            $restored.document.entry -cne $before.document.entry) {
+            throw "Enter did not commit the focused $Name default while the other invalid field blocked the complete form."
+        }
+        $restored = Style-Valid $blocker $blockerRaw
+    } else {
+        Click-Target 'bold' $false
+        $restored = Wait-State { param($s) $s.numeric.$Name.raw -ceq $Expected }
+        Click-Target 'bold' $false
+        $null = Wait-State { param($s) $s.draft.bold -eq $empty.draft.bold }
+    }
+    if (!$restored.numeric.$Name.valid -or !$restored.apply_enabled -or !$restored.ok_enabled -or
+        $restored.draft.$Name -ne [double]$Expected -or $restored.applies -ne $before.applies -or
+        $restored.revision -ne $before.revision -or $restored.document.entry -cne $before.document.entry) {
+        throw "Style $Name exact-empty default failed or its isolated empty-input scenario applied the dialog."
+    }
+}
+function Style-AssertSeedSwatches($State) {
+    $expected = @(@(255,255,255), @(255,0,0), @(0,0,0), @(0,0,0))
+    if (@($State.swatches).Count -ne 4) { throw 'Actual style seed does not present all four color swatch elements.' }
+    for ($slot = 0; $slot -lt 4; $slot++) {
+        if (@($State.swatches[$slot]).Count -ne 3 -or ($State.swatches[$slot] -join ',') -cne ($expected[$slot] -join ',')) {
+            throw "Actual style swatch $slot does not present its independent literal White/Red/Black/Black seed RGB."
+        }
+    }
+}
+function Style-NumericScenario($Baseline, [int] $Revision) {
+    Click-Target 'open' $false
+    $legacy = Wait-State { param($s) $s.style_open -and $s.generation -eq 1 }
+    if ($legacy.numeric.fontsize.raw -cne '48.25' -or $legacy.numeric.outlineWidth.raw -cne '2.25' -or
+        $legacy.numeric.fontsize.valid -or $legacy.numeric.outlineWidth.valid -or $legacy.apply_enabled -or $legacy.ok_enabled -or
+        $legacy.draft.entry -cne $Baseline.document.entry) {
+        throw 'Legacy high-precision ASS numeric text was rounded or permitted to commit on opening.'
+    }
+    Style-AssertSeedSwatches $legacy
+    Click-Target 'apply' $false
+    Click-Target 'accept' $false
+    Click-Target 'fontsize' $false
+    Style-Key '!KeyPress:Up'
+    $blocked = Wait-State { param($s) $s.numeric_keyups -eq ($legacy.numeric_keyups + 1) }
+    if (!$blocked.style_open -or $blocked.applies -ne 0 -or $blocked.revision -ne $Revision -or
+        $blocked.document.entry -cne $Baseline.document.entry -or $blocked.numeric.fontsize.raw -cne '48.25') {
+        throw 'Invalid legacy numeric input was stepped or committed by Apply/OK.'
+    }
+    $null = Style-Numeric 'fontsize' '48.2'
+    $fixed = Style-Valid 'outlineWidth' '2.2'
+    Style-AssertSeedSwatches $fixed
+    $configuration = @(
+        @('fontsize',0,10000,1,1,48), @('margin0',-10000,10000,0,1,0),
+        @('margin1',-10000,10000,0,1,0), @('margin2',-10000,10000,0,1,0),
+        @('outlineWidth',0,1000,1,0.1,0), @('shadowWidth',0,1000,1,0.1,0),
+        @('scalex',0,10000,1,0.1,100), @('scaley',0,10000,1,0.1,100),
+        @('angle',-360,360,1,0.1,0), @('spacing',0,1000,1,0.1,0))
+    $index = 0
+    foreach ($row in $configuration) {
+        $n = $fixed.numeric.($row[0])
+        if ($n.minimum -ne $row[1] -or $n.maximum -ne $row[2] -or $n.decimal_places -ne $row[3] -or
+            $n.step -ne $row[4] -or $n.default -ne $row[5] -or $n.empty_default -ne $row[5]) {
+            throw "Actual style spinner $($row[0]) configuration differs from its accepted numeric contract."
+        }
+        $bounds = $fixed.targets.($row[0] + 'Spinner').bounds
+        foreach ($targetName in @($row[0], ('numericUp' + $index), ('numericDown' + $index))) {
+            $b = $fixed.targets.$targetName.bounds
+            if ($b.x1 -lt $bounds.x1 -or $b.y1 -lt $bounds.y1 -or $b.x2 -gt $bounds.x2 -or
+                $b.y2 -gt $bounds.y2 -or $b.x2 -le $b.x1 -or $b.y2 -le $b.y1) {
+                throw "Style spinner $($row[0]) real editor/arrow bounds are not contained in its rendered control."
+            }
+        }
+        $up = $fixed.targets.('numericUp' + $index).bounds
+        $down = $fixed.targets.('numericDown' + $index).bounds
+        if ($up.y2 -gt $down.y1) { throw 'Style spinner arrow hit targets overlap.' }
+        $index++
+    }
+    foreach ($pair in @(@('fontsize','48.2'), @('outlineWidth','2.2'), @('shadowWidth','0.0'),
+            @('scalex','100.0'), @('scaley','100.0'), @('angle','0.0'), @('spacing','0.0'))) {
+        $null = Style-Invalid $pair[0] '2.2' '5'
+        $null = Style-Valid $pair[0] $pair[1]
+    }
+    $null = Style-Invalid 'fontsize' '-0' '.1'
+    $zero = Style-Valid 'fontsize' '0.0'
+    Click-Target 'numericDown0' $false
+    Style-Key '!KeyPress:Down'
+    $lower = Wait-State { param($s) $s.numeric_keyups -eq ($zero.numeric_keyups + 1) -and $s.numeric.fontsize.raw -ceq '0.0' }
+    if ($lower.draft.fontsize -ne 0) { throw 'Font lower bound stepped below zero.' }
+    $null = Style-Valid 'fontsize' '48.2'
+    foreach ($pair in @(@('angle','-360.0','numericDown8'), @('angle','360.0','numericUp8'),
+            @('margin0','-10000','numericDown1'), @('margin0','10000','numericUp1'))) {
+        $atBound = Style-Valid $pair[0] $pair[1]
+        Click-Target $pair[2] $false
+        Click-Target $pair[0] $false
+        Style-Key '!KeyPress:Up'
+        $ack = Wait-State { param($s) $s.numeric_keyups -eq ($atBound.numeric_keyups + 1) }
+        if ($pair[1] -in @('-360.0','-10000')) {
+            $expected = $(if ($pair[0] -eq 'angle') { '-359.9' } else { '-9999' })
+        } else { $expected = $pair[1] }
+        if ($ack.numeric.($pair[0]).raw -cne $expected) { throw 'Style arrow boundary or one-key step was not exact.' }
+    }
+    $null = Style-Valid 'angle' '0.0'
+    $null = Style-Valid 'margin0' '0'
+    foreach ($parts in @(@('-1000','1'), @('1000','1'), @('-2147','483648'), @('2147','483647'),
+            @('-2147','483649'), @('2147','483648'), @('1','.0'))) {
+        $null = Style-Invalid 'margin1' $parts[0] $parts[1]
+        $null = Style-Valid 'margin1' '0'
+    }
+    foreach ($pair in @(@('fontsize','48.2','49.2',0), @('outlineWidth','2.2','2.3',4), @('scalex','100.0','100.1',6))) {
+        $null = Style-Valid $pair[0] $pair[1]
+        Click-Target ("numericUp" + $pair[3]) $false
+        $null = Wait-State { param($s) $s.numeric.($pair[0]).raw -ceq $pair[2] -and $s.draft.($pair[0]) -eq [double]$pair[2] }
+        Click-Target ("numericDown" + $pair[3]) $false
+        $null = Wait-State { param($s) $s.numeric.($pair[0]).raw -ceq $pair[1] }
+        Click-Target $pair[0] $false
+        Style-Key '!KeyDown:Up'
+        $down = Wait-State { param($s) $s.numeric.($pair[0]).raw -ceq $pair[2] }
+        Style-Key '!KeyUp:Up'
+        $up = Wait-State { param($s) $s.numeric_keyups -eq ($down.numeric_keyups + 1) }
+        if ($up.numeric.($pair[0]).raw -cne $pair[2]) { throw 'KeyUp stepped a style spinner twice or emitted floating-point tail digits.' }
+        Style-Key '!KeyPress:Down'
+        $back = Wait-State { param($s) $s.numeric_keyups -eq ($up.numeric_keyups + 1) }
+        if ($back.numeric.($pair[0]).raw -cne $pair[1]) { throw 'Native Down did not produce exactly one inverse style step.' }
+    }
+    foreach ($pair in @(@('fontsize','48.0',$true), @('scalex','100.0',$true), @('scaley','100.0',$false),
+            @('outlineWidth','0.0',$false), @('shadowWidth','0.0',$true), @('spacing','0.0',$false),
+            @('angle','0.0',$true), @('margin0','0',$false), @('margin1','0',$true), @('margin2','0',$false))) {
+        Style-Empty $pair[0] $pair[1] $pair[2]
+    }
+    $beforeCancel = Wait-State { param($s) $s.apply_enabled }
+    if ($beforeCancel.document.entry -cne $Baseline.document.entry -or $beforeCancel.revision -ne $Revision -or
+        $beforeCancel.applies -ne 0 -or $beforeCancel.can_undo -or !$beforeCancel.events_unchanged) {
+        throw 'Native numeric draft editing mutated the real document or history before Apply.'
+    }
+    Click-Target 'cancel' $false
+    $cancelled = Wait-State { param($s) !$s.style_open -and $s.completions -eq 1 }
+    if ($cancelled.document.entry -cne $Baseline.document.entry -or $cancelled.revision -ne $Revision -or
+        $cancelled.can_undo -or $cancelled.can_redo -or $cancelled.modified -or !$cancelled.events_unchanged) {
+        throw 'Cancel committed unaccepted numeric values or changed complete document/history state.'
+    }
+    $result.assertions += 'Legacy raw precision blocks Apply/OK until repaired; ten real numeric configurations/geometry and literal White/Red/Black/Black swatch presentation survive invalid and repaired states'
+    $result.assertions += 'Seven one-decimal fields reject raw overprecision without draft/document/preview mutation; margins reject fractional/domain/int overflow text'
+    $result.assertions += 'Native arrows and unmodified Up/Down make single fixed-format steps with KeyUp acknowledgements and inclusive angle/margin/font boundaries'
+    $result.assertions += 'Exact empty numeric input commits field-specific defaults only on Enter/blur; pre-Apply Cancel preserves full baseline/history'
+}
 function Style-Scenario {
     $baseline = Wait-State { param($s) !$s.style_open -and !$s.open }
     $revision = $baseline.revision
@@ -427,8 +626,12 @@ function Style-Scenario {
     $fields[2] = '44.5'; $fields[3] = '&H40332211'; $fields[7] = '-1'; $fields[9] = '-1'
     $fields[11] = '115'; $fields[16] = '3.5'; $fields[18] = '9'; $fields[19] = '-120'
     $expectedEntry = 'Style: ' + ($fields -join ',')
+    Style-NumericScenario $baseline $revision
     Click-Target 'open' $false
-    $initial = Wait-State { param($s) $s.style_open -and $s.generation -eq 1 -and $s.preview.nonbackground_pixels -gt 100 }
+    $null = Wait-State { param($s) $s.style_open -and $s.generation -eq 2 }
+    $null = Style-Numeric 'fontsize' '48.2'
+    $null = Style-Valid 'outlineWidth' '2.2'
+    $initial = Wait-State { param($s) $s.preview.nonbackground_pixels -gt 100 }
     $initialPreview = $initial.preview.fingerprint
     foreach ($edit in @(@('fontsize','44.5'), @('margin0','-120'), @('outlineWidth','3.5'), @('scalex','115'))) {
         Type-Target $edit[0] $edit[1] $false
@@ -474,7 +677,7 @@ function Style-Scenario {
     Type-Target 'fontsize' '99' $false
     $null = Wait-State { param($s) $s.draft.fontsize -eq 99 }
     Click-Target 'cancel' $false
-    $closed = Wait-State { param($s) !$s.style_open -and $s.completions -eq 1 }
+    $closed = Wait-State { param($s) !$s.style_open -and $s.completions -eq 2 }
     if ($closed.revision -ne ($revision + 1) -or $closed.document.entry -cne $expectedEntry) { throw 'Style Cancel after Apply committed the later unaccepted draft.' }
     Click-Target 'undo' $false
     $undone = Wait-State { param($s) $s.undoes -eq 1 -and $s.revision -eq ($revision + 2) }
@@ -488,11 +691,44 @@ function Style-Scenario {
     }
     $result.assertions += 'Cancel preserves applied style; actual Undo and Redo restore full style/events/checkpoint and revisions'
     Click-Target 'open' $false
-    $reopened = Wait-State { param($s) $s.style_open -and $s.generation -eq 2 -and $s.preview.nonbackground_pixels -gt 100 }
+    $reopened = Wait-State { param($s) $s.style_open -and $s.generation -eq 3 -and $s.preview.nonbackground_pixels -gt 100 }
     if ($reopened.draft.entry -cne $expectedEntry) { throw 'Reopened actual Style dialog did not load the complete committed style.' }
     Click-Target 'cancel' $false
-    $final = Wait-State { param($s) !$s.style_open -and $s.completions -eq 2 }
+    $final = Wait-State { param($s) !$s.style_open -and $s.completions -eq 3 }
     if ($final.document.entry -cne $expectedEntry -or $final.revision -ne ($revision + 3)) { throw 'Reopened Cancel changed committed style or history.' }
+    $fields[2] = '48'
+    $enterExpectedEntry = 'Style: ' + ($fields -join ',')
+    Click-Target 'open' $false
+    $enterOpened = Wait-State { param($s) $s.style_open -and $s.generation -eq 4 -and $s.preview.nonbackground_pixels -gt 100 }
+    if ($enterOpened.draft.entry -cne $expectedEntry) { throw 'Legal Enter scenario did not reopen the complete first applied style.' }
+    Click-Target 'fontsize' $false
+    Style-Key '!KeyPress:Ctrl+A'
+    Style-Key '!KeyPress:Backspace'
+    $enterEmpty = Wait-State { param($s) $s.numeric.fontsize.raw -ceq '' }
+    if ($enterEmpty.numeric.fontsize.valid -or $enterEmpty.apply_enabled -or $enterEmpty.ok_enabled -or
+        $enterEmpty.revision -ne ($revision + 3) -or $enterEmpty.document.entry -cne $expectedEntry) {
+        throw 'Clearing font size committed a default before native Enter.'
+    }
+    Style-Key '!KeyPress:Enter'
+    $enterApplied = Wait-State { param($s) !$s.style_open -and $s.applies -eq 2 -and $s.completions -eq 4 -and $s.revision -eq ($revision + 4) -and $s.native_return_keyups -eq ($enterEmpty.native_return_keyups + 1) }
+    if ($enterApplied.document.entry -cne $enterExpectedEntry -or !$enterApplied.events_unchanged -or
+        !$enterApplied.can_undo -or $enterApplied.can_redo -or !$enterApplied.modified -or $enterApplied.styles_count -ne 2) {
+        throw 'Native Enter did not commit literal font default 48 with the complete remaining style and close as one history entry.'
+    }
+    Click-Target 'undo' $false
+    $enterUndone = Wait-State { param($s) $s.undoes -eq 2 -and $s.revision -eq ($revision + 5) }
+    if ($enterUndone.document.entry -cne $expectedEntry -or !$enterUndone.events_unchanged -or
+        !$enterUndone.modified -or !$enterUndone.can_undo -or !$enterUndone.can_redo -or $enterUndone.styles_count -ne 2) {
+        throw 'Undo of native Enter did not exactly restore the full first applied style with its existing history.'
+    }
+    Click-Target 'redo' $false
+    $enterRedone = Wait-State { param($s) $s.redoes -eq 2 -and $s.revision -eq ($revision + 6) }
+    if ($enterRedone.document.entry -cne $enterExpectedEntry -or !$enterRedone.events_unchanged -or
+        !$enterRedone.modified -or !$enterRedone.can_undo -or $enterRedone.can_redo -or $enterRedone.styles_count -ne 2 -or
+        $enterRedone.applies -ne 2 -or $enterRedone.completions -ne 4 -or $enterRedone.generation -ne 4) {
+        throw 'Redo of native Enter did not exactly restore the complete literal font-default style and six-revision history.'
+    }
+    $result.assertions += 'Native Enter commits focused empty font default 48, accepts the otherwise legal full form, closes once and supports exact Undo/Redo'
 }
 function Manager-DecisionProbe {
     if ($Transport -ne 'http') { throw 'The Manager MessageBox boundary probe requires HTTP, not a direct substitute.' }

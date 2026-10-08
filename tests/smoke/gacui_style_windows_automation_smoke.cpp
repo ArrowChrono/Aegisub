@@ -1,3 +1,4 @@
+#include "AegisubIntegerSpinner.h"
 #include "gacui_automation_fixture.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
@@ -14,6 +15,7 @@
 
 #include <cstdint>
 #include <iomanip>
+#include <iterator>
 #include <system_error>
 #include <vector>
 
@@ -23,6 +25,13 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace aegisub::gacui;
 using namespace aegisub::gacui::smoke;
+
+constexpr char const *numeric_fields[] = {"fontsize", "margin0", "margin1", "margin2", "outlineWidth", "shadowWidth", "scalex", "scaley", "angle", "spacing"};
+
+std::string Narrow(WString const& value) {
+	auto bytes = wtou8(value);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
 
 class Notifications final : public agi::NotificationSink {
 	public:
@@ -35,6 +44,9 @@ class Notifications final : public agi::NotificationSink {
 void Style(std::ostream& output, AssStyle const& style) {
 	output << R"({"fontsize":)" << style.fontsize << R"(,"margin0":)" << style.Margin[0]
 		   << R"(,"outlineWidth":)" << style.outline_w << R"(,"scalex":)" << style.scalex
+		   << R"(,"margin1":)" << style.Margin[1] << R"(,"margin2":)" << style.Margin[2]
+		   << R"(,"shadowWidth":)" << style.shadow_w << R"(,"scaley":)" << style.scaley
+		   << R"(,"angle":)" << style.angle << R"(,"spacing":)" << style.spacing
 		   << R"(,"bold":)" << (style.bold ? "true" : "false") << R"(,"underline":)" << (style.underline ? "true" : "false")
 		   << R"(,"alignment":)" << style.alignment << R"(,"primary":)";
 	WriteColor(output, style.primary);
@@ -42,6 +54,31 @@ void Style(std::ostream& output, AssStyle const& style) {
 	serialized.UpdateData();
 	output << R"(,"entry":)" << std::quoted(serialized.GetEntryData()) << '}';
 }
+
+class NativeReturnObserver final : public INativeWindowListener {
+	INativeWindow *window = nullptr;
+
+	public:
+	int keyups = 0;
+	~NativeReturnObserver() override { Detach(); }
+	void Detach() {
+		if (window) {
+			window->UninstallListener(this);
+			window = nullptr;
+		}
+	}
+	void Attach(INativeWindow *native) {
+		Detach();
+		Require(native != nullptr && native->InstallListener(this), "Could not observe the actual Style native Return completion");
+		window = native;
+	}
+	void Destroying() override { window = nullptr; }
+	void Destroyed() override { window = nullptr; }
+	void KeyUp(NativeWindowKeyInfo const& info) override {
+		if (info.code == VKEY::KEY_RETURN && !info.ctrl && !info.alt && !info.shift && !info.osSuper)
+			++keyups;
+	}
+};
 
 class Fixture {
 	std::string error;
@@ -51,14 +88,15 @@ class Fixture {
 	GuiWindow owner{theme::ThemeName::Window};
 	GuiButton *open = nullptr, *undo = nullptr, *redo = nullptr;
 	std::unique_ptr<StyleEditorDialog> dialog;
+	NativeReturnObserver return_observer;
 	std::shared_ptr<Notifications> notifications = std::make_shared<Notifications>();
 	INativeAutomationService *service;
 	Ptr<INativeDelay> timer;
 	std::vector<std::pair<int, std::string>> baseline_events;
-	std::vector<std::string> baseline_styles, expected_styles;
+	std::vector<std::string> baseline_styles, expected_styles, final_expected_styles;
 	std::string expected_entry, last_snapshot, last_observation, preview_json = "null";
 	Ptr<INativeImage> observed_preview_image;
-	int preview_version = 0;
+	int preview_version = 0, numeric_keyups = 0;
 	std::size_t baseline_revision = 0;
 	int applies = 0, undoes = 0, redoes = 0, completions = 0, generation = 0, request = 1, sequence = 0;
 	bool direct, closing = false;
@@ -165,10 +203,47 @@ class Fixture {
 		Style(output, *committed);
 		output << R"(,"draft":)";
 		Style(output, style_open ? dialog->Draft() : *committed);
+		output << R"(,"numeric_keyups":)" << numeric_keyups << R"(,"native_return_keyups":)" << return_observer.keyups << R"(,"numeric":{)";
+		if (style_open) {
+			bool first = true;
+			for (auto *name : numeric_fields) {
+				auto *spinner = dynamic_cast<generated::NumericSpinner *>(dialog->GetControl(std::string(name) + "Spinner"));
+				Require(spinner != nullptr, "Actual style numeric spinner is missing");
+				if (!first)
+					output << ',';
+				first = false;
+				output << std::quoted(name) << R"(:{"raw":)" << std::quoted(Narrow(spinner->GetText()))
+					   << R"(,"valid":)" << (spinner->GetValid() ? "true" : "false")
+					   << R"(,"minimum":)" << spinner->GetMinimum() << R"(,"maximum":)" << spinner->GetMaximum()
+					   << R"(,"decimal_places":)" << spinner->GetDecimalPlaces() << R"(,"step":)" << spinner->GetStepValue()
+					   << R"(,"default":)" << spinner->GetDefaultValue() << R"(,"empty_default":)";
+				auto empty = spinner->GetEmptyDefaultValue();
+				if (empty)
+					output << empty.Value();
+				else
+					output << "null";
+				output << '}';
+			}
+		}
+		output << R"(},"apply_enabled":)" << (style_open && dialog->GetControl("apply")->GetEnabled() ? "true" : "false")
+			   << R"(,"ok_enabled":)" << (style_open && dialog->GetControl("accept")->GetEnabled() ? "true" : "false");
 		output << R"(,"current":)";
 		WriteColor(output, color_open ? color->GetColor() : style_open ? dialog->Draft().primary
 																	   : committed->primary);
-		output << R"(,"targets":{)";
+		output << R"(,"swatches":[)";
+		if (style_open) {
+			for (int slot = 0; slot < 4; ++slot) {
+				auto *button = dialog->GetControl("color" + std::to_string(slot));
+				Require(button != nullptr, "Actual style color swatch button is missing");
+				auto *fill = dynamic_cast<elements::GuiSolidBackgroundElement *>(button->GetContainerComposition()->GetOwnedElement().Obj());
+				Require(fill != nullptr, "Actual style color swatch has no solid background presentation element");
+				auto color = fill->GetColor();
+				if (slot)
+					output << ',';
+				output << '[' << static_cast<int>(color.r) << ',' << static_cast<int>(color.g) << ',' << static_cast<int>(color.b) << ']';
+			}
+		}
+		output << R"(],"targets":{)";
 		if (color_open) {
 			Target(output, "ass", color->GetValueEditor());
 			output << ',';
@@ -180,11 +255,21 @@ class Fixture {
 		}
 		else if (style_open) {
 			bool first = true;
-			for (auto *name : {"fontsize", "margin0", "outlineWidth", "scalex", "bold", "underline", "align9", "color0", "apply", "cancel"}) {
+			for (auto *name : {"fontsize", "margin0", "margin1", "margin2", "outlineWidth", "shadowWidth", "scalex", "scaley", "angle", "spacing", "bold", "underline", "align9", "color0", "apply", "accept", "cancel"}) {
 				if (!first)
 					output << ',';
 				first = false;
 				Target(output, name, dialog->GetControl(name));
+			}
+			for (std::size_t index = 0; index < std::size(numeric_fields); ++index) {
+				auto spinner_name = std::string(numeric_fields[index]) + "Spinner";
+				output << ',';
+				Target(output, spinner_name.c_str(), dialog->GetControl(spinner_name));
+				for (auto *prefix : {"numericUp", "numericDown"}) {
+					auto name = std::string(prefix) + std::to_string(index);
+					output << ',';
+					Target(output, name.c_str(), dialog->GetControl(name));
+				}
 			}
 		}
 		else {
@@ -312,10 +397,16 @@ class Fixture {
 		expected.UpdateData();
 		expected_entry = expected.GetEntryData();
 		expected_styles = baseline_styles;
+		auto final_expected = expected;
+		final_expected.fontsize = 48;
+		final_expected.UpdateData();
+		final_expected_styles = baseline_styles;
 		std::size_t style_index = 0;
 		for (auto const& style : document.ReadOnlyFile()->Styles) {
-			if (style.name == "Default")
+			if (style.name == "Default") {
 				expected_styles[style_index] = expected_entry;
+				final_expected_styles[style_index] = final_expected.GetEntryData();
+			}
 			++style_index;
 		}
 		baseline_revision = document.Revision();
@@ -329,23 +420,38 @@ class Fixture {
 															   auto seed = document.ActiveStyle();
 															   auto model = Model();
 															   std::ofstream("open-stages.txt", std::ios::app) << "font-model-ready\n";
+															   return_observer.Detach();
 															   dialog = std::make_unique<StyleEditorDialog>(*seed, model, document.ReadOnlyFile()->GetTransientFonts(), [this](AssStyle const& edited) {
 				Require(edited.name == "Default", "Style HTTP fixture must not rename references");
 				Require(document.ApplyStyle("Default", edited, false), "Style Apply did not mutate the actual document");
-				Require(Styles() == expected_styles, "Apply changed a non-target style or did not produce the independently expected complete styles");
+				Require(applies < 2 && Styles() == (applies == 0 ? expected_styles : final_expected_styles), "Apply changed a non-target style or did not produce the independently expected complete styles");
 				++applies;
 				return true; }, [this] { ++completions; }, notifications);
 															   std::ofstream("open-stages.txt", std::ios::app) << "dialog-created\n";
+															   for (auto *name : numeric_fields) {
+																   dialog->GetControl(name)->GetFocusableComposition()->GetEventReceiver()->keyUp.AttachLambda([this](auto *, compositions::GuiKeyEventArgs& args) {
+																	   if (!args.ctrl && !args.alt && !args.shift && !args.osSuper &&
+																		   (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN))
+																		   ++numeric_keyups;
+																   });
+															   }
 															   ++generation;
 															   dialog->Show(owner);
+															   return_observer.Attach(dialog->GetWindow()->GetNativeWindow());
 															   std::ofstream("open-stages.txt", std::ios::app) << "dialog-shown\n";
 														   }); });
 		undo->Clicked.AttachLambda([this](auto *, auto&) { Guard([this] {
-															   Require(document.Undo() && Styles() == baseline_styles && Events() == baseline_events && !document.CanUndo(), "One Undo did not restore complete styles/events/history");
+															   if (undoes == 0)
+																   Require(document.Undo() && Styles() == baseline_styles && Events() == baseline_events && !document.CanUndo(), "One Undo did not restore complete styles/events/history");
+															   else
+																   Require(undoes == 1 && document.Undo() && Styles() == expected_styles && Events() == baseline_events && document.CanUndo() && document.CanRedo(), "Enter Undo did not restore complete first-applied styles/events/history");
 															   ++undoes;
 														   }); });
 		redo->Clicked.AttachLambda([this](auto *, auto&) { Guard([this] {
-															   Require(document.Redo() && Styles() == expected_styles && Events() == baseline_events && !document.CanRedo(), "Redo did not restore independently expected complete style/events/history");
+															   if (redoes == 0)
+																   Require(document.Redo() && Styles() == expected_styles && Events() == baseline_events && !document.CanRedo(), "Redo did not restore independently expected complete style/events/history");
+															   else
+																   Require(redoes == 1 && document.Redo() && Styles() == final_expected_styles && Events() == baseline_events && document.CanUndo() && !document.CanRedo(), "Enter Redo did not restore independently expected complete font-default styles/events/history");
 															   ++redoes;
 														   }); });
 		owner.WindowClosing.AttachLambda([this](auto *, auto& args) {
@@ -362,6 +468,7 @@ class Fixture {
 			try {
 				FlushOwnedWindowTasks(owner);
 				queue.Flush();
+				return_observer.Detach();
 				dialog.reset();
 				queue.Flush();
 				cleanup_done = true;
@@ -379,13 +486,14 @@ class Fixture {
 			timer->Cancel();
 		queue.Flush();
 		Require(error.empty(), error.c_str());
-		Require(closing && applies == 1 && undoes == 1 && redoes == 1 && completions == 2 && document.Revision() == baseline_revision + 3 && Styles() == expected_styles, "Style HTTP scenario did not complete actual Apply/Undo/Redo and normal exit");
+		Require(closing && applies == 2 && undoes == 2 && redoes == 2 && completions == 4 && generation == 4 && document.Revision() == baseline_revision + 6 && Styles() == final_expected_styles, "Style HTTP scenario did not complete actual Apply/Undo/Redo and normal exit");
 		document.SaveAs("style-applied.ass");
+		return_observer.Detach();
 		dialog.reset();
 		queue.Flush();
 		runtime.Shutdown();
 		std::ofstream("state.json", std::ios::binary) << last_observation;
-		std::ofstream("fixture-result.txt") << "STATUS passed\nactual_style_apply=1\nactual_document_undo=1\nactual_document_redo=1\nnormal_exit=true\n";
+		std::ofstream("fixture-result.txt") << "STATUS passed\nactual_style_apply=2\nactual_document_undo=2\nactual_document_redo=2\nnormal_exit=true\n";
 	}
 };
 }

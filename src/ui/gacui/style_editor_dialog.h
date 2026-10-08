@@ -62,8 +62,8 @@ class StyleEditorDialog {
 		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
 	}
 	void LoadControls();
-	void StepNumber(int field, int direction);
 	bool ReadControls();
+	void RefreshColorSwatches();
 	void UpdatePreview();
 	void QueuePreview();
 	void UpdateFamily(bool commit);

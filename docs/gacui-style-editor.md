@@ -13,9 +13,20 @@ vertical margins; numpad alignment; outline width, shadow distance and opaque bo
 X/Y scale, rotation, spacing and encoding. The preview has editable sample text and
 background colour. OK, Cancel, Apply and Help remain separate actions.
 
-Numeric fields retain the wx ranges, steps and empty-field defaults. The GacUI host
-has no native numeric-spin widget, so XML supplies the text entry and paired arrow
-buttons. Up/Down keys use the same steps. Text validation precedes publication.
+Numeric fields reuse the shared XML NumericSpinner, with ten independently configured
+ranges, steps, defaults and empty-input defaults. Font size permits one decimal place
+and steps by 1; outline, shadow, scales, angle and spacing permit one decimal place
+and step by 0.1. Margins remain whole pixels with a step of 1. Mouse arrows and
+unmodified Up/Down share the component's stepping, without clamping or double
+stepping on key release. Enter or focus loss materializes an exactly empty field's
+configured default; invalid nonempty text is not repaired.
+
+The user-selected policy is strict one-decimal precision for floating fields.
+Loading higher-precision or exponent-form values preserves their displayed text,
+but disables Apply/OK until the user supplies legal input. It does not round existing
+styles merely by opening the dialog. Invalid numeric drafts do not update the work
+copy or preview; a legacy-invalid initial form can therefore have no preview until
+corrected. NumericSpinner Valid/ParsedValue are the sole numeric publication authority.
 Section rows derive their minimum size from their children; numeric editors and
 alignment do not stretch vertically into spare space.
 
@@ -150,3 +161,11 @@ live, checking that temporary font tags do not enter committed style history.
 The rapid-reopen cleanup boundary is protected by instance identity; the current
 suite covers ordinary owned close/reopen, not a deterministically forced gap
 between the two deferred completion jobs.
+
+The current strict-precision numeric migration passed nine bounded native HTTP groups,
+including legacy-invalid colour display, real arrow/key stepping, isolated empty-default
+commits, legal Enter acceptance, and exact two-step style Undo/Redo. The current result is
+`build-gacui/artifacts/gacui-automation-style-http-a1fd0129ce4d4b39b4e86054e84ab18c`.
+Saved colour swatches refresh independently of numeric validity; invalid fields do not
+hide existing colour information. The related Style Editor, Style Manager and media-menu
+gates also passed.

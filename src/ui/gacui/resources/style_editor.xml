@@ -10,7 +10,7 @@
   </Folder>
   <Folder name="Dialogs">
     <Instance name="StyleEditorResource">
-      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::StyleEditorWindow">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::StyleEditorWindow" xmlns:common="aegisub::gacui::generated::*">
         <Window Text="Style Editor" ClientSize="x:700 y:420" MaximizedBox="false" MinimizedBox="false" SizeBox="true" Font="size:12">
           <att.BoundsComposition-set PreferredMinSize="x:700 y:420" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
@@ -70,32 +70,12 @@
                               </ComboBox>
                             </ez:Column>
                             <ez:Column>
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="fontsize" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:60 y:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Font size" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp0" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown0" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="fontsize" Font="size:12" Minimum="0" Maximum="10000" DecimalPlaces="1" DefaultValue="48" EmptyDefaultValue-eval="48.0" StepValue="1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:60 y:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Font size" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:Absolute absolute:28">
@@ -268,96 +248,36 @@
                                         <ez:Column>
                                           <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
                                             <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:28">
-                                              <ez:Layout Padding="0" Border="false">
-                                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                                  <ez:Row CellSpan="2">
-                                                    <SinglelineTextBox ref.Name="margin0" AcceptTabInput="false" Font="size:12">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
-                                                      <att.TooltipControl>
-                                                        <Label Text="Distance from left edge, in pixels" Font="size:12" />
-                                                      </att.TooltipControl>
-                                                    </SinglelineTextBox>
-                                                  </ez:Row>
-                                                </ez:Column>
-                                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                    <Button ref.Name="numericUp1" Text="▲">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                      <att.Font>size:6</att.Font>
-                                                    </Button>
-                                                  </ez:Row>
-                                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                    <Button ref.Name="numericDown1" Text="▼">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                      <att.Font>size:6</att.Font>
-                                                    </Button>
-                                                  </ez:Row>
-                                                </ez:Column>
-                                              </ez:Layout>
+                                              <common:NumericSpinner ref.Name="margin0" Font="size:12" Minimum="-10000" Maximum="10000" DecimalPlaces="0" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="1">
+                                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
+                                                <att.TooltipControl>
+                                                  <Label Text="Distance from left edge, in pixels" Font="size:12" />
+                                                </att.TooltipControl>
+                                              </common:NumericSpinner>
                                             </Bounds>
                                           </Bounds>
                                         </ez:Column>
                                         <ez:Column>
                                           <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
                                             <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:28">
-                                              <ez:Layout Padding="0" Border="false">
-                                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                                  <ez:Row CellSpan="2">
-                                                    <SinglelineTextBox ref.Name="margin1" AcceptTabInput="false" Font="size:12">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
-                                                      <att.TooltipControl>
-                                                        <Label Text="Distance from right edge, in pixels" Font="size:12" />
-                                                      </att.TooltipControl>
-                                                    </SinglelineTextBox>
-                                                  </ez:Row>
-                                                </ez:Column>
-                                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                    <Button ref.Name="numericUp2" Text="▲">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                      <att.Font>size:6</att.Font>
-                                                    </Button>
-                                                  </ez:Row>
-                                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                    <Button ref.Name="numericDown2" Text="▼">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                      <att.Font>size:6</att.Font>
-                                                    </Button>
-                                                  </ez:Row>
-                                                </ez:Column>
-                                              </ez:Layout>
+                                              <common:NumericSpinner ref.Name="margin1" Font="size:12" Minimum="-10000" Maximum="10000" DecimalPlaces="0" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="1">
+                                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
+                                                <att.TooltipControl>
+                                                  <Label Text="Distance from right edge, in pixels" Font="size:12" />
+                                                </att.TooltipControl>
+                                              </common:NumericSpinner>
                                             </Bounds>
                                           </Bounds>
                                         </ez:Column>
                                         <ez:Column>
                                           <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
                                             <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:28">
-                                              <ez:Layout Padding="0" Border="false">
-                                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                                  <ez:Row CellSpan="2">
-                                                    <SinglelineTextBox ref.Name="margin2" AcceptTabInput="false" Font="size:12">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
-                                                      <att.TooltipControl>
-                                                        <Label Text="Distance from top/bottom edge, in pixels" Font="size:12" />
-                                                      </att.TooltipControl>
-                                                    </SinglelineTextBox>
-                                                  </ez:Row>
-                                                </ez:Column>
-                                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                    <Button ref.Name="numericUp3" Text="▲">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                      <att.Font>size:6</att.Font>
-                                                    </Button>
-                                                  </ez:Row>
-                                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                    <Button ref.Name="numericDown3" Text="▼">
-                                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                      <att.Font>size:6</att.Font>
-                                                    </Button>
-                                                  </ez:Row>
-                                                </ez:Column>
-                                              </ez:Layout>
+                                              <common:NumericSpinner ref.Name="margin2" Font="size:12" Minimum="-10000" Maximum="10000" DecimalPlaces="0" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="1">
+                                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
+                                                <att.TooltipControl>
+                                                  <Label Text="Distance from top/bottom edge, in pixels" Font="size:12" />
+                                                </att.TooltipControl>
+                                              </common:NumericSpinner>
                                             </Bounds>
                                           </Bounds>
                                         </ez:Column>
@@ -480,32 +400,12 @@
                               </Label>
                             </ez:Column>
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="outlineWidth" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Outline width, in pixels" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp4" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown4" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="outlineWidth" Font="size:12" Minimum="0" Maximum="1000" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Outline width, in pixels" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
                               <Label ref.Name="shadowLabel" Text="Shadow:" Font="size:12">
@@ -513,32 +413,12 @@
                               </Label>
                             </ez:Column>
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="shadowWidth" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Shadow distance, in pixels" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp5" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown5" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="shadowWidth" Font="size:12" Minimum="0" Maximum="1000" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Shadow distance, in pixels" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
                               <CheckBox ref.Name="opaque" Text="Opaque box" Font="size:12">
@@ -566,32 +446,12 @@
                               </Label>
                             </ez:Column>
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="scalex" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Scale X, in percentage" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp6" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown6" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="scalex" Font="size:12" Minimum="0" Maximum="10000" DecimalPlaces="1" DefaultValue="100" EmptyDefaultValue-eval="100.0" StepValue="0.1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Scale X, in percentage" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
                               <Label ref.Name="scaleYLabel" Text="Scale Y%:" Font="size:12">
@@ -599,32 +459,12 @@
                               </Label>
                             </ez:Column>
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="scaley" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Scale Y, in percentage" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp7" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown7" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="scaley" Font="size:12" Minimum="0" Maximum="10000" DecimalPlaces="1" DefaultValue="100" EmptyDefaultValue-eval="100.0" StepValue="0.1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Scale Y, in percentage" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row>
@@ -634,32 +474,12 @@
                               </Label>
                             </ez:Column>
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="angle" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Angle to rotate in Z axis, in degrees" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp8" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown8" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="angle" Font="size:12" Minimum="-360" Maximum="360" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Angle to rotate in Z axis, in degrees" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
                               <Label ref.Name="spacingLabel" Text="Spacing:" Font="size:12">
@@ -667,32 +487,12 @@
                               </Label>
                             </ez:Column>
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <ez:Layout Padding="0" Border="false">
-                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                  <ez:Row CellSpan="2">
-                                    <SinglelineTextBox ref.Name="spacing" AcceptTabInput="false" Font="size:12">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.TooltipControl>
-                                        <Label Text="Character spacing, in pixels" Font="size:12" />
-                                      </att.TooltipControl>
-                                    </SinglelineTextBox>
-                                  </ez:Row>
-                                </ez:Column>
-                                <ez:Column CellOption="composeType:Absolute absolute:20">
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericUp9" Text="▲">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                  <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                    <Button ref.Name="numericDown9" Text="▼">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                      <att.Font>size:6</att.Font>
-                                    </Button>
-                                  </ez:Row>
-                                </ez:Column>
-                              </ez:Layout>
+                              <common:NumericSpinner ref.Name="spacing" Font="size:12" Minimum="0" Maximum="1000" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
+                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                <att.TooltipControl>
+                                  <Label Text="Character spacing, in pixels" Font="size:12" />
+                                </att.TooltipControl>
+                              </common:NumericSpinner>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row>

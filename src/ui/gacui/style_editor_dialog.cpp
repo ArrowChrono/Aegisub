@@ -7,6 +7,7 @@
 #include "font_variant_policy.h"
 #include "font_variant_resolver.h"
 #include "include/aegisub/subtitles_provider.h"
+#include "numeric_spinner.h"
 #include "options.h"
 #include "ui_services.h"
 #include "video_frame.h"
@@ -19,8 +20,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
-#include <cmath>
 #include <cstring>
 #include <format>
 #include <stdexcept>
@@ -162,26 +161,6 @@ class StyleWindow final : public generated::StyleEditorWindow {
 	EXPOSE(cancel);
 	EXPOSE(apply);
 	EXPOSE(help);
-	EXPOSE(numericUp0);
-	EXPOSE(numericDown0);
-	EXPOSE(numericUp1);
-	EXPOSE(numericDown1);
-	EXPOSE(numericUp2);
-	EXPOSE(numericDown2);
-	EXPOSE(numericUp3);
-	EXPOSE(numericDown3);
-	EXPOSE(numericUp4);
-	EXPOSE(numericDown4);
-	EXPOSE(numericUp5);
-	EXPOSE(numericDown5);
-	EXPOSE(numericUp6);
-	EXPOSE(numericDown6);
-	EXPOSE(numericUp7);
-	EXPOSE(numericDown7);
-	EXPOSE(numericUp8);
-	EXPOSE(numericDown8);
-	EXPOSE(numericUp9);
-	EXPOSE(numericDown9);
 #undef EXPOSE
 };
 vl::WString Wide(std::string const& text) {
@@ -212,7 +191,6 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(familyItems);
 	MAP(variant);
 	MAP(variantItems);
-	MAP(fontsize);
 	MAP(bold);
 	MAP(italic);
 	MAP(underline);
@@ -223,9 +201,6 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(color1);
 	MAP(color2);
 	MAP(color3);
-	MAP(margin0);
-	MAP(margin1);
-	MAP(margin2);
 	MAP(align1);
 	MAP(align2);
 	MAP(align3);
@@ -235,13 +210,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(align7);
 	MAP(align8);
 	MAP(align9);
-	MAP(outlineWidth);
-	MAP(shadowWidth);
 	MAP(opaque);
-	MAP(scalex);
-	MAP(scaley);
-	MAP(angle);
-	MAP(spacing);
 	MAP(encoding);
 	MAP(encodingItems);
 	MAP(previewText);
@@ -250,27 +219,17 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(cancel);
 	MAP(apply);
 	MAP(help);
-	MAP(numericUp0);
-	MAP(numericDown0);
-	MAP(numericUp1);
-	MAP(numericDown1);
-	MAP(numericUp2);
-	MAP(numericDown2);
-	MAP(numericUp3);
-	MAP(numericDown3);
-	MAP(numericUp4);
-	MAP(numericDown4);
-	MAP(numericUp5);
-	MAP(numericDown5);
-	MAP(numericUp6);
-	MAP(numericDown6);
-	MAP(numericUp7);
-	MAP(numericDown7);
-	MAP(numericUp8);
-	MAP(numericDown8);
-	MAP(numericUp9);
-	MAP(numericDown9);
 #undef MAP
+	constexpr char const *numeric_fields[] = {"fontsize", "margin0", "margin1", "margin2", "outlineWidth", "shadowWidth", "scalex", "scaley", "angle", "spacing"};
+	auto numeric_spinners = std::array{layout->fontsize, layout->margin0, layout->margin1, layout->margin2, layout->outlineWidth, layout->shadowWidth, layout->scalex, layout->scaley, layout->angle, layout->spacing};
+	for (std::size_t index = 0; index < numeric_spinners.size(); ++index) {
+		auto *spinner = numeric_spinners[index];
+		ConfigureNumericSpinner(*spinner);
+		controls.emplace(numeric_fields[index], spinner->GetTextEditor());
+		controls.emplace(std::string(numeric_fields[index]) + "Spinner", spinner);
+		controls.emplace("numericUp" + std::to_string(index), spinner->GetIncreaseButton());
+		controls.emplace("numericDown" + std::to_string(index), spinner->GetDecreaseButton());
+	}
 	preview_image = vl::Ptr(layout->previewImage);
 	preview_bounds = layout->previewBox;
 	Listen(preview_bounds->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueuePreview(); });
@@ -288,21 +247,6 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	for (auto *encoding : EncodingLabels)
 		dynamic_cast<GuiTextList *>(GetControl("encodingItems"))->GetItems().Add(vl::Ptr(new list::TextItem(encoding)));
 	LoadControls();
-	constexpr char const *numeric_fields[] = {"fontsize", "margin0", "margin1", "margin2", "outlineWidth", "shadowWidth", "scalex", "scaley", "angle", "spacing"};
-	for (int index = 0; index < 10; ++index) {
-		for (int direction : {-1, 1}) {
-			auto *button = dynamic_cast<GuiButton *>(GetControl(std::string(direction == 1 ? "numericUp" : "numericDown") + std::to_string(index)));
-			Listen(button->Clicked, [this, index, direction](GuiGraphicsComposition *, GuiEventArgs&) { StepNumber(index, direction); });
-		}
-		auto *field = Text(*this, numeric_fields[index]);
-		Listen(field->GetFocusableComposition()->GetEventReceiver()->keyDown, [this, index](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-			if (!args.ctrl && !args.alt && !args.shift && (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)) {
-				args.handled = true;
-				StepNumber(index, args.code == VKEY::KEY_UP ? 1 : -1);
-			}
-		});
-		Listen(field->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this, index](GuiGraphicsComposition *, GuiEventArgs&) { StepNumber(index, 0); });
-	}
 	for (auto const& [name, control] : controls) {
 		if (auto *text = dynamic_cast<GuiSinglelineTextBox *>(control)) {
 			Listen(text->TextChanged, [this, name](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -389,6 +333,14 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 				Combo(*this, "familyCombo")->SetSubMenuOpening(false);
 			}
 			else {
+				auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+				for (auto const& entry : controls) {
+					auto *spinner = dynamic_cast<generated::NumericSpinner *>(entry.second);
+					if (spinner && spinner->GetTextEditor()->GetFocusableComposition() == focused) {
+						spinner->CommitEmpty();
+						break;
+					}
+				}
 				UpdateFamily(false);
 				Apply(true);
 			}
@@ -415,27 +367,6 @@ GuiControl *StyleEditorDialog::GetControl(std::string_view name) const {
 	auto item = controls.find(name);
 	return item == controls.end() ? nullptr : item->second;
 }
-void StyleEditorDialog::StepNumber(int field, int direction) {
-	constexpr char const *names[] = {"fontsize", "margin0", "margin1", "margin2", "outlineWidth", "shadowWidth", "scalex", "scaley", "angle", "spacing"};
-	constexpr double defaults[] = {48, 0, 0, 0, 0, 0, 100, 100, 0, 0};
-	constexpr double minima[] = {0, -10000, -10000, -10000, 0, 0, 0, 0, -360, 0};
-	constexpr double maxima[] = {10000, 10000, 10000, 10000, 1000, 1000, 10000, 10000, 360, 1000};
-	if (syncing || field < 0 || field >= 10)
-		return;
-	auto *control = Text(*this, names[field]);
-	auto input = Narrow(control->GetText());
-	double value = defaults[field];
-	if (input.find_first_not_of(" \t\r\n") != std::string::npos) {
-		if (direction == 0)
-			return;
-		auto [end, error] = std::from_chars(input.data(), input.data() + input.size(), value);
-		if (error != std::errc{} || end != input.data() + input.size() || !std::isfinite(value))
-			return;
-	}
-	value = std::clamp(value + direction * (field <= 3 ? 1.0 : 0.1), minima[field], maxima[field]);
-	control->SetText(Wide(Number(value)));
-}
-
 void StyleEditorDialog::LoadControls() {
 	syncing = true;
 	Text(*this, "name")->SetText(Wide(work.name));
@@ -471,36 +402,28 @@ void StyleEditorDialog::LoadControls() {
 }
 
 bool StyleEditorDialog::ReadControls() {
-	auto number = [this](char const *name, double& value, double low, double high, double fallback) {
-		auto input = Narrow(Text(*this, name)->GetText());
-		if (input.find_first_not_of(" \t\r\n") == std::string::npos) {
-			value = fallback;
-			return;
-		}
-		double parsed = 0;
-		auto [end, error] = std::from_chars(input.data(), input.data() + input.size(), parsed);
-		if (error != std::errc{} || end != input.data() + input.size() || !std::isfinite(parsed) || parsed < low || parsed > high)
-			throw std::runtime_error(std::string(name) + ": value outside allowed range");
-		value = parsed;
+	auto number = [this](char const *name, double& value) {
+		auto *spinner = dynamic_cast<generated::NumericSpinner *>(GetControl(std::string(name) + "Spinner"));
+		if (!spinner->GetValid())
+			throw std::runtime_error(std::string(name) + ": value outside allowed range or precision");
+		value = spinner->GetParsedValue().Value();
 	};
 	try {
 		AssStyle draft(work);
 		draft.name = Narrow(Text(*this, "name")->GetText());
 		std::ranges::replace(draft.name, ',', ';');
 		draft.font = Narrow(Text(*this, "family")->GetText());
-		number("fontsize", draft.fontsize, 0, 10000, AssStyle::DefaultFontSize);
-		number("outlineWidth", draft.outline_w, 0, 1000, 0);
-		number("shadowWidth", draft.shadow_w, 0, 1000, 0);
-		number("scalex", draft.scalex, 0, 10000, 100);
-		number("scaley", draft.scaley, 0, 10000, 100);
-		number("spacing", draft.spacing, 0, 1000, 0);
-		number("angle", draft.angle, -360, 360, 0);
+		number("fontsize", draft.fontsize);
+		number("outlineWidth", draft.outline_w);
+		number("shadowWidth", draft.shadow_w);
+		number("scalex", draft.scalex);
+		number("scaley", draft.scaley);
+		number("spacing", draft.spacing);
+		number("angle", draft.angle);
 		for (int i = 0; i < 3; ++i) {
 			double margin = 0;
 			auto field = "margin" + std::to_string(i);
-			number(field.c_str(), margin, AssStyle::MinMargin, AssStyle::MaxMargin, 0);
-			if (std::trunc(margin) != margin)
-				throw std::runtime_error("Margins must be whole pixels");
+			number(field.c_str(), margin);
 			draft.Margin[static_cast<std::size_t>(i)] = static_cast<int>(margin);
 		}
 		draft.bold = Check(*this, "bold")->GetSelected();
@@ -651,8 +574,23 @@ void StyleEditorDialog::QueuePreview() {
 	});
 }
 
+void StyleEditorDialog::RefreshColorSwatches() {
+	auto background = OPT_GET("Colour/Style Editor/Background/Preview")->GetColor();
+	auto colors = std::array{work.primary, work.secondary, work.outline, work.shadow, background};
+	for (std::size_t i = 0; i < colors.size(); ++i) {
+		auto *button = GetControl(i == 4 ? "previewColor" : "color" + std::to_string(i));
+		auto *swatch = button->GetContainerComposition();
+		auto fill = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
+		fill->SetColor(Color(colors[i].r, colors[i].g, colors[i].b));
+		swatch->SetOwnedElement(fill);
+	}
+}
+
 void StyleEditorDialog::UpdatePreview() {
-	if (syncing || !ReadControls())
+	if (syncing)
+		return;
+	RefreshColorSwatches();
+	if (!ReadControls())
 		return;
 	if (!renderer) {
 		try {
@@ -731,14 +669,6 @@ void StyleEditorDialog::UpdatePreview() {
 		std::memcpy(bitmap.data() + sizeof(header), &info, sizeof(info));
 		std::memcpy(bitmap.data() + header.bfOffBits, frame.data.data(), frame.data.size());
 		preview_image->SetImage(GetCurrentController()->ImageService()->CreateImageFromMemory(bitmap.data(), static_cast<vl::vint>(bitmap.size())));
-		auto colors = std::array{work.primary, work.secondary, work.outline, work.shadow, background};
-		for (std::size_t i = 0; i < colors.size(); ++i) {
-			auto *button = GetControl(i == 4 ? "previewColor" : "color" + std::to_string(i));
-			auto *swatch = button->GetContainerComposition();
-			auto fill = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
-			fill->SetColor(Color(colors[i].r, colors[i].g, colors[i].b));
-			swatch->SetOwnedElement(fill);
-		}
 	}
 	catch (...) {
 	}
