@@ -19,24 +19,32 @@ void VideoWindow::OpenTimecodes() {
 		auto path = files->RequestOpenFile(request);
 		if (path.empty())
 			return;
-		if (before_source_change)
-			before_source_change();
-		try {
-			session->LoadTimecodes(path);
-		}
-		catch (agi::fs::FileSystemError const&) {
-			if (config::mru)
-				config::mru->Remove("Timecodes", path);
-			throw;
-		}
-		catch (agi::vfr::Error const& error) {
-			if (config::mru)
-				config::mru->Remove("Timecodes", path);
-			throw std::runtime_error("Failed to parse timecodes file: " + error.GetMessage());
-		}
-		if (config::mru)
-			config::mru->Add("Timecodes", path);
+		LoadTimecodesFile(path);
 	});
+}
+
+void VideoWindow::LoadTimecodes(agi::fs::path const& path) {
+	RunAction([this, &path] { LoadTimecodesFile(path); });
+}
+
+void VideoWindow::LoadTimecodesFile(agi::fs::path const& path) {
+	if (before_source_change)
+		before_source_change();
+	try {
+		session->LoadTimecodes(path);
+	}
+	catch (agi::fs::FileSystemError const&) {
+		if (config::mru)
+			config::mru->Remove("Timecodes", path);
+		throw;
+	}
+	catch (agi::vfr::Error const& error) {
+		if (config::mru)
+			config::mru->Remove("Timecodes", path);
+		throw std::runtime_error("Failed to parse timecodes file: " + error.GetMessage());
+	}
+	if (config::mru)
+		config::mru->Add("Timecodes", path);
 }
 
 void VideoWindow::SaveTimecodes() {
@@ -72,24 +80,32 @@ void VideoWindow::OpenKeyframes() {
 		auto path = files->RequestOpenFile(request);
 		if (path.empty())
 			return;
-		if (before_source_change)
-			before_source_change();
-		try {
-			session->LoadKeyframes(path);
-		}
-		catch (agi::fs::FileSystemError const&) {
-			if (config::mru)
-				config::mru->Remove("Keyframes", path);
-			throw;
-		}
-		catch (agi::keyframe::Error const& error) {
-			if (config::mru)
-				config::mru->Remove("Keyframes", path);
-			throw std::runtime_error("Failed to parse keyframes file: " + error.GetMessage());
-		}
-		if (config::mru)
-			config::mru->Add("Keyframes", path);
+		LoadKeyframesFile(path);
 	});
+}
+
+void VideoWindow::LoadKeyframes(agi::fs::path const& path) {
+	RunAction([this, &path] { LoadKeyframesFile(path); });
+}
+
+void VideoWindow::LoadKeyframesFile(agi::fs::path const& path) {
+	if (before_source_change)
+		before_source_change();
+	try {
+		session->LoadKeyframes(path);
+	}
+	catch (agi::fs::FileSystemError const&) {
+		if (config::mru)
+			config::mru->Remove("Keyframes", path);
+		throw;
+	}
+	catch (agi::keyframe::Error const& error) {
+		if (config::mru)
+			config::mru->Remove("Keyframes", path);
+		throw std::runtime_error("Failed to parse keyframes file: " + error.GetMessage());
+	}
+	if (config::mru)
+		config::mru->Add("Keyframes", path);
 }
 
 void VideoWindow::SaveKeyframes() {

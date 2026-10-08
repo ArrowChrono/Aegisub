@@ -43,7 +43,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	[[nodiscard]] EditorStatusView GetStatusView() const;
 	[[nodiscard]] AudioPanelView GetAudioPanelView() const;
 	[[nodiscard]] VideoPanelView GetVideoPanelView() const;
-	[[nodiscard]] WorkspaceMenuView GetMenuView() const;
+	[[nodiscard]] WorkspaceMenuView GetMenuView();
 	[[nodiscard]] std::map<std::string, vl::presentation::compositions::GuiBoundsComposition *, std::less<>> GetMenuSelectionMarks() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenuBar *GetMenuBar() const { return mainMenuBar; }
 	~WorkspaceLayout();

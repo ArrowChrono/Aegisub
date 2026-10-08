@@ -9,6 +9,52 @@
     </Folder>
   </Folder>
   <Folder name="Workspace">
+    <Script name="RecentMenuViewModel">
+      <Workflow><![CDATA[
+        module recentmenu;
+        using system::*;
+
+        namespace aegisub
+        {
+          namespace gacui
+          {
+            namespace generated
+            {
+              class RecentMenuItem
+              {
+                prop Label : string = "" {}
+                prop Alt : string = "" {}
+                prop Enabled : bool = false {}
+                var action : (func () : void) = func() : void {};
+
+                new(label : string, alt : string, enabled : bool, execute : (func () : void))
+                {
+                  Label = label;
+                  Alt = alt;
+                  Enabled = enabled;
+                  action = execute;
+                }
+
+                func Execute() : void
+                {
+                  if (Enabled) { action(); }
+                }
+              }
+            }
+          }
+        }
+      ]]></Workflow>
+    </Script>
+    <Instance name="RecentMenuItemTemplateResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::RecentMenuItemTemplate">
+        <ref.Parameter Name="ViewModel" Class="aegisub::gacui::generated::RecentMenuItem"/>
+        <ControlTemplate MinSizeLimitation="LimitToElementAndChildren">
+          <MenuItemButton Text-bind="ViewModel.Label" Alt-bind="ViewModel.Alt" Enabled-bind="ViewModel.Enabled" AutoSelection="false" ev.Clicked-eval="ViewModel.Execute();">
+            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+          </MenuItemButton>
+        </ControlTemplate>
+      </Instance>
+    </Instance>
     <Instance name="VideoContextMenuResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoContextMenu">
         <CustomControl>
@@ -35,7 +81,30 @@
     </Instance>
     <Instance name="WorkspaceLayoutResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
-        <CustomControl>
+        <ref.Members><![CDATA[
+          var timecodeRecentItems : observe RecentMenuItem^[] = {};
+          var keyframeRecentItems : observe RecentMenuItem^[] = {};
+
+          func ClearRecentItems(timecodes : bool) : void
+          {
+            if (timecodes) { timecodeRecentItems.Clear(); }
+            else { keyframeRecentItems.Clear(); }
+          }
+
+          func AddRecentItem(timecodes : bool, label : string, alt : string, enabled : bool, action : (func () : void)) : void
+          {
+            var item = new RecentMenuItem^(label, alt, enabled, action);
+            if (timecodes) { timecodeRecentItems.Add(item); }
+            else { keyframeRecentItems.Add(item); }
+          }
+
+          func SetRecentEnabled(enabled : bool) : void
+          {
+            for (item in timecodeRecentItems) { item.Enabled = enabled; }
+            for (item in keyframeRecentItems) { item.Enabled = enabled; }
+          }
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:1000 y:660"/>
           <Table ref.Name="table" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
             <att.Rows>
@@ -158,7 +227,13 @@
                       <MenuItemButton ref.Name="mediaTimecodeClose" Text="Close Timecodes File" Alt="" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="mediaTimecodeRecent" Text="Recent" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaTimecodeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaTimecodeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.timecodeRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <CustomControl Visible-bind="self.timecodeRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
+                            <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
+                              <att.ItemSource-eval>self.timecodeRecentItems</att.ItemSource-eval>
+                              <att.ItemTemplate>aegisub::gacui::generated::RecentMenuItemTemplate</att.ItemTemplate>
+                            </RepeatStack>
+                          </CustomControl>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuSplitter/>
@@ -168,7 +243,13 @@
                       <MenuItemButton ref.Name="mediaKeyframeClose" Text="Close Keyframes" Alt="" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="mediaKeyframeRecent" Text="Recent" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaKeyframeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaKeyframeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.keyframeRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <CustomControl Visible-bind="self.keyframeRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
+                            <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
+                              <att.ItemSource-eval>self.keyframeRecentItems</att.ItemSource-eval>
+                              <att.ItemTemplate>aegisub::gacui::generated::RecentMenuItemTemplate</att.ItemTemplate>
+                            </RepeatStack>
+                          </CustomControl>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuSplitter/>

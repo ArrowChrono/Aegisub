@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace vl::presentation::controls {
 class GuiToolstripMenuBar;
@@ -21,11 +22,21 @@ class VideoWindow;
 class PlaybackController;
 class AboutDialog;
 
+struct WorkspaceRecentItem {
+	std::wstring label;
+	std::wstring alt;
+	bool enabled;
+	std::function<void()> execute;
+};
+
 struct WorkspaceMenuView {
 	vl::presentation::controls::GuiToolstripMenuBar *bar;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> top_level;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> media_items;
+	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> recent_menus;
+	std::function<void(bool, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
+	std::function<void(bool)> set_recent_enabled;
 };
 
 // UI-only routing over the existing media adapters. The window owns the menu
@@ -55,6 +66,7 @@ class WorkspaceMediaCommands final {
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuButton(bool audio) const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetViewMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuItem(std::string const& name) const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRecentMenuButton(bool timecodes) const;
 };
 
 }

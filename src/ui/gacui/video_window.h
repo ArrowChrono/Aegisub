@@ -136,6 +136,8 @@ class VideoWindow {
 		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
 	}
 	void RunAction(std::function<void()> const& action);
+	void LoadTimecodesFile(agi::fs::path const& path);
+	void LoadKeyframesFile(agi::fs::path const& path);
 	void ShowContextMenu(vl::vint x, vl::vint y);
 	void ResetPan();
 	void CopyFrame(bool raw);
@@ -194,10 +196,12 @@ class VideoWindow {
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
 	void OpenTimecodes();
+	void LoadTimecodes(agi::fs::path const& path);
 	void SetBeforeTimecodesChangeCallback(std::function<void()> callback) { before_timecodes_change = std::move(callback); }
 	void SaveTimecodes();
 	void CloseTimecodes();
 	void OpenKeyframes();
+	void LoadKeyframes(agi::fs::path const& path);
 	void SaveKeyframes();
 	void CloseKeyframes();
 	void ShowDetails(vl::presentation::controls::GuiWindow& owner);
