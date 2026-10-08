@@ -155,8 +155,9 @@ observes a null transient-font resource only. Unloaded Workspace defaults and
 MicroDVD prompting are not a direct backend unloaded-FPS traversal test.
 
 Automation export filters are not executed; preserving opaque preference names
-is not execution support. EBU continues to use existing persisted core settings
-without its wx options dialog. Workspace has no independent project-timecodes
+is not execution support. EBU now prompts for settings through its XML form;
+see `docs/gacui-ebu-export-options.md` for behavior and native coverage limits.
+Workspace has no independent project-timecodes
 override loading command; the real-provider VFR case does not cover that missing
 capability. None of these are implied by resource generation, compilation, the
 CFR Reverse tests or the normal VFR test. They remain explicit migration gaps,

@@ -1,6 +1,7 @@
 #include "export_dialog.h"
 #include "AegisubExport.h"
 #include "ass_file.h"
+#include "ebu_export_options_dialog.h"
 #include "keyboard_shortcuts.h"
 #include "single_choice_dialog.h"
 #include "subtitle_format.h"
@@ -106,6 +107,36 @@ class ExportChoiceSink final : public agi::SingleChoiceInteractionSink {
 		return reply->choice;
 	}
 };
+std::optional<EbuExportSettings> RequestEbuSettings(std::stop_token const& stop, agi::ui::WeakLifetime lifetime,
+													std::function<void(std::function<void(std::optional<EbuExportSettings>, std::exception_ptr)>)> show) {
+	struct Reply {
+		std::mutex mutex;
+		std::condition_variable_any changed;
+		bool answered = false;
+		std::optional<EbuExportSettings> settings;
+		std::exception_ptr error;
+	};
+	auto reply = std::make_shared<Reply>();
+	if (stop.stop_requested())
+		return {};
+	agi::ui::MainAsyncIfAlive(std::move(lifetime), [show = std::move(show), reply, stop] {
+		if (stop.stop_requested())
+			return;
+		show([reply](auto settings, std::exception_ptr const& error) {
+			std::scoped_lock lock(reply->mutex);
+			reply->settings = std::move(settings);
+			reply->error = error;
+			reply->answered = true;
+			reply->changed.notify_all();
+		});
+	});
+	std::unique_lock lock(reply->mutex);
+	if (!reply->changed.wait(lock, stop, [&] { return reply->answered; }) || stop.stop_requested())
+		return {};
+	if (reply->error)
+		std::rethrow_exception(reply->error);
+	return std::move(reply->settings);
+}
 }
 ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fps,
 						   std::function<std::shared_ptr<AssFile>()> prepare, std::function<void(ExportSettings const&, bool)> persist, std::function<void()> completed)
@@ -198,6 +229,7 @@ ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fp
 ExportDialog::~ExportDialog() {
 	activation.Deactivate();
 	worker.request_stop();
+	ebu_options.reset();
 	choice.reset();
 	if (worker.joinable())
 		worker.join();
@@ -330,7 +362,7 @@ void ExportDialog::Accept() {
 			try {
 				if (stop.stop_requested())
 					throw agi::UserCancelException("Export cancelled");
-				output = ExportSubtitleSnapshot(*snapshot, path, selected, fps, transform, choices, [&](ExportFilter filter) { applied.push_back(filter); });
+				output = ExportSubtitleSnapshot(*snapshot, path, selected, fps, transform, choices, [&](ExportFilter filter) { applied.push_back(filter); }, [this, weak, stop] { return RequestEbuSettings(stop, weak, [this, stop](auto const& reply) { ShowEbuOptions(stop, reply); }); });
 				cancelled = choices->cancelled.load();
 			}
 			catch (agi::UserCancelException const&) {
@@ -360,6 +392,30 @@ void ExportDialog::Accept() {
 		Refresh();
 	}
 }
+void ExportDialog::ShowEbuOptions(std::stop_token const& stop, std::function<void(std::optional<EbuExportSettings>, std::exception_ptr)> const& reply) {
+	try {
+		child = true;
+		ebu_options = std::make_unique<EbuExportOptionsDialog>(EbuExportSettings("Subtitle Format/EBU STL"), [this, stop, reply](auto settings) {
+			child = false;
+			try {
+				if (stop.stop_requested())
+					settings.reset();
+				if (settings)
+					settings->Save();
+				reply(std::move(settings), {});
+			}
+			catch (...) {
+				reply({}, std::current_exception());
+			}
+		});
+		ebu_options->Show(*window);
+	}
+	catch (...) {
+		ebu_options.reset();
+		child = false;
+		reply({}, std::current_exception());
+	}
+}
 void ExportDialog::Cancel() {
 	if (open && !busy && !child) {
 		outcome = "cancelled";
@@ -369,7 +425,9 @@ void ExportDialog::Cancel() {
 void ExportDialog::Show(GuiWindow& owner) {
 	open = true;
 	window->MoveToScreenCenter();
-	window->ShowModal(&owner, [this] {
+	window->ShowModal(&owner, [this, weak = activation.GetLifetime()] {
+		if (weak.expired())
+			return;
 		open = false;
 		if (!activation.IsActive())
 			return;

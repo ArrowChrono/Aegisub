@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubEbuExportOptions</Text>
+      <Text name="CppResource">AegisubEbuExportOptionsResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="EbuExportOptionsResource">
+      <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::EbuExportOptionsWindow">
+        <ref.Members>
+          <![CDATA[
+            prop TvIndex : int = 0 {}
+            prop EncodingIndex : int = 0 {}
+            prop WrappingIndex : int = 1 {}
+            prop DisplayIndex : int = 0 {}
+            prop OptionsValid : bool = true {}
+            prop ValidationMessage : string = "" {}
+            ]]>
+        </ref.Members>
+        <Window ref.Name="self" Text="Export to EBU STL format" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+          <att.BoundsComposition-set PreferredMinSize="x:780 y:0" MinSizeLimitation="LimitToElementAndChildren" />
+          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+          <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
+            <ez:Layout Padding="8" Border="false">
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <ez:Layout Padding="6" Border="false">
+                    <ez:Top>
+                      <GroupBox Text="TV standard">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                        <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                          <ez:Layout Padding="4" Border="false">
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="tv0" Text="23.976 fps (non-standard, STL24.01)" AutoSelection="false" Selected-bind="self.TvIndex == 0">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="tv1" Text="24 fps (non-standard, STL24.01)" AutoSelection="false" Selected-bind="self.TvIndex == 1">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="tv2" Text="25 fps (STL25.01)" AutoSelection="false" Selected-bind="self.TvIndex == 2">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="tv3" Text="29.97 fps (non-dropframe, STL30.01)" AutoSelection="false" Selected-bind="self.TvIndex == 3">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="tv4" Text="29.97 fps (dropframe, STL30.01)" AutoSelection="false" Selected-bind="self.TvIndex == 4">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="tv5" Text="30 fps (STL30.01)" AutoSelection="false" Selected-bind="self.TvIndex == 5">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                          </ez:Layout>
+                        </Bounds>
+                      </GroupBox>
+                    </ez:Top>
+                    <ez:Top>
+                      <GroupBox Text="Time codes">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                        <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                          <ez:Layout Padding="4" Border="false">
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <ez:Layout Padding="8" Border="false">
+                                  <ez:Row CellOption="composeType:MinSize">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <Label Text="Time code offset:">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                      </Label>
+                                    </ez:Column>
+                                    <ez:Column CellOption="composeType:MinSize">
+                                      <SinglelineTextBox ref.Name="timecode" AcceptTabInput="false">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:142 y:28" />
+                                      </SinglelineTextBox>
+                                    </ez:Column>
+                                  </ez:Row>
+                                </ez:Layout>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <CheckBox ref.Name="inclusive" Text="Out-times are inclusive">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </CheckBox>
+                              </ez:Column>
+                            </ez:Row>
+                          </ez:Layout>
+                        </Bounds>
+                      </GroupBox>
+                    </ez:Top>
+                    <ez:Top>
+                      <GroupBox Text="Display standard">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                        <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                          <ez:Layout Padding="4" Border="false">
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="display0" Text="Open subtitles" AutoSelection="false" Selected-bind="self.DisplayIndex == 0">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="display1" Text="Level-1 teletext" AutoSelection="false" Selected-bind="self.DisplayIndex == 1">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                            <ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                <RadioButton ref.Name="display2" Text="Level-2 teletext" AutoSelection="false" Selected-bind="self.DisplayIndex == 2">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                </RadioButton>
+                              </ez:Column>
+                            </ez:Row>
+                          </ez:Layout>
+                        </Bounds>
+                      </GroupBox>
+                    </ez:Top>
+                  </ez:Layout>
+                </ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <ez:Layout Padding="6" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <GroupBox Text="Text encoding">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                          <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                            <ez:Layout Padding="4" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="encoding0" Text="ISO 6937-2 (Latin/Western Europe)" AutoSelection="false" Selected-bind="self.EncodingIndex == 0">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="encoding1" Text="ISO 8859-5 (Cyrillic)" AutoSelection="false" Selected-bind="self.EncodingIndex == 1">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="encoding2" Text="ISO 8859-6 (Arabic)" AutoSelection="false" Selected-bind="self.EncodingIndex == 2">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="encoding3" Text="ISO 8859-7 (Greek)" AutoSelection="false" Selected-bind="self.EncodingIndex == 3">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="encoding4" Text="ISO 8859-8 (Hebrew)" AutoSelection="false" Selected-bind="self.EncodingIndex == 4">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="encoding5" Text="UTF-8 Unicode (non-standard)" AutoSelection="false" Selected-bind="self.EncodingIndex == 5">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </Bounds>
+                        </GroupBox>
+                      </ez:Column>
+                    </ez:Row>
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <GroupBox Text="Text formatting">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                          <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                            <ez:Layout Padding="4" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <ez:Layout Padding="8" Border="false">
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                        <Label Text="Max. line length:">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                        </Label>
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:MinSize">
+                                        <common:NumericSpinner ref.Name="maxLineLength" Font="size:12" Minimum="10" Maximum="99" DefaultValue="42" EmptyDefaultValue-eval="42.0" StepValue="1" DecimalPlaces="0">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:90 y:28" />
+                                        </common:NumericSpinner>
+                                      </ez:Column>
+                                    </ez:Row>
+                                  </ez:Layout>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="wrap0" Text="Automatically wrap long lines (ASS)" AutoSelection="false" Selected-bind="self.WrappingIndex == 0">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="wrap1" Text="Automatically wrap long lines (Balanced)" AutoSelection="false" Selected-bind="self.WrappingIndex == 1">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="wrap2" Text="Abort if any lines are too long" AutoSelection="false" Selected-bind="self.WrappingIndex == 2">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <RadioButton ref.Name="wrap3" Text="Skip lines that are too long" AutoSelection="false" Selected-bind="self.WrappingIndex == 3">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </RadioButton>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </Bounds>
+                        </GroupBox>
+                      </ez:Column>
+                    </ez:Row>
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <GroupBox Text="Alignment">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+                          <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                            <ez:Layout Padding="4" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                  <CheckBox ref.Name="alignments" Text="Translate alignments">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                                  </CheckBox>
+                                </ez:Column>
+                              </ez:Row>
+                            </ez:Layout>
+                          </Bounds>
+                        </GroupBox>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellSpan="2">
+                  <Label ref.Name="status" Text-bind="self.ValidationMessage">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellSpan="2">
+                  <ez:Layout Padding="6" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <Label Text="EBU STL format writing sponsored by Bandai" Enabled="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                        </Label>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="accept" Text="OK" Enabled-bind="self.OptionsValid">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="cancel" Text="Cancel">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </ez:Column>
+              </ez:Row>
+            </ez:Layout>
+          </Bounds>
+        </Window>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

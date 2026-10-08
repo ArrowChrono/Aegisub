@@ -4,6 +4,7 @@
 #include "ass_fixstyle_core.h"
 #include "export_framerate_file.h"
 #include "subtitle_format.h"
+#include "subtitle_format_ebu3264.h"
 
 #include <libaegisub/charset_conv.h>
 #include <libaegisub/exception.h>
@@ -16,6 +17,17 @@
 #include <utility>
 
 namespace aegisub::gacui {
+namespace {
+class EbuExportWriter final : public Ebu3264SubtitleFormat {
+	std::function<std::optional<EbuExportSettings>()> settings;
+
+	protected:
+	[[nodiscard]] std::optional<EbuExportSettings> GetExportSettings() const override { return settings(); }
+
+	public:
+	explicit EbuExportWriter(std::function<std::optional<EbuExportSettings>()> settings) : settings(std::move(settings)) {}
+};
+}
 std::string ExportFilterName(ExportFilter filter) {
 	return filter == ExportFilter::TransformFramerate ? "Transform Framerate" : "Fix Styles";
 }
@@ -77,7 +89,8 @@ ExportFramerate ResolveExportFramerate(ExportSettings const& settings, agi::vfr:
 	return result;
 }
 ExportOutput ExportSubtitleSnapshot(AssFile snapshot, agi::fs::path const& path, ExportSettings const& settings,
-									agi::vfr::Framerate fps, ExportFramerate const& transform, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::function<void(ExportFilter)> const& applied) {
+									agi::vfr::Framerate fps, ExportFramerate const& transform, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::function<void(ExportFilter)> const& applied,
+									std::function<std::optional<EbuExportSettings>()> const& ebu_settings) {
 	for (auto const& entry : settings.filters) {
 		if (!entry.checked)
 			continue;
@@ -91,6 +104,11 @@ ExportOutput ExportSubtitleSnapshot(AssFile snapshot, agi::fs::path const& path,
 			applied(entry.filter);
 	}
 	auto const *writer = SubtitleFormat::GetWriter(path);
+	std::unique_ptr<EbuExportWriter> ebu_writer;
+	if (ebu_settings && dynamic_cast<Ebu3264SubtitleFormat const *>(writer)) {
+		ebu_writer = std::make_unique<EbuExportWriter>(ebu_settings);
+		writer = ebu_writer.get();
+	}
 	writer->ExportFile(&snapshot, path, fps, settings.encoding, std::move(choices));
 	return {.writer = writer->GetName(), .fps = fps};
 }

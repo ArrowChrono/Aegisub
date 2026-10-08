@@ -14,6 +14,8 @@
 #include <libaegisub/exception.h>
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/export_dialog.h"
+#include "ui/gacui/ebu_export_options_dialog.h"
+#include "AegisubIntegerSpinner.h"
 #include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -168,12 +170,30 @@ class Fixture final : public INativeControllerListener {
 	aegisub::presentation::Revision baseline_revision = 0;
 	int sequence = 0;
 	bool running = false, observing = false;
+	bool teardown_ebu = false;
+	void DisposeWorkspace() {
+		running = false;
+		auto *dialog = workspace ? workspace->Editor().GetExportDialog() : nullptr;
+		teardown_ebu = teardown_ebu || (dialog && dialog->GetEbuOptionsDialog() && dialog->GetEbuOptionsDialog()->IsOpen());
+		EbuExportSettings before("Subtitle Format/EBU STL");
+		workspace.reset();
+		EbuExportSettings after("Subtitle Format/EBU STL");
+		Require(!teardown_ebu || before.max_line_length == after.max_line_length, "Owner teardown saved an unconfirmed EBU length");
+	}
 	std::set<GuiWindow *> capture_hosts;
 	void InstallCapture(GuiWindow& window) {
 		if (!capture_hosts.insert(&window).second)
 			return;
 		auto *events = window.GetBoundsComposition()->GetEventReceiver();
 		auto handler = events->keyUp.AttachLambda([this, &window](auto *, GuiKeyEventArgs& args) {
+			if (args.code == VKEY::KEY_F9 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
+				auto *dialog = workspace->Editor().GetExportDialog();
+				if (dialog && dialog->GetEbuOptionsDialog() && dialog->GetEbuOptionsDialog()->GetWindow() == &window) {
+					args.handled = true;
+					agi::ui::MainAsyncIfAlive(owner_activation.GetLifetime(), [this] { DisposeWorkspace(); owner.Close(); });
+					return;
+				}
+			}
 			if (args.code != VKEY::KEY_F10 || args.ctrl || args.alt || args.shift || args.osSuper || args.handled)
 				return;
 			args.handled = true;
@@ -335,9 +355,31 @@ class Fixture final : public INativeControllerListener {
 		bool message_open = dialogs.message && dialogs.message->GetOpening();
 		auto *choice = dialog ? dialog->GetChoiceDialog() : nullptr;
 		bool choice_open = choice && choice->GetWindow()->GetOpening();
+		auto *ebu = dialog ? dialog->GetEbuOptionsDialog() : nullptr;
+		bool ebu_open = ebu && ebu->GetWindow()->GetOpening();
+		std::vector<std::pair<std::string, GuiControl *>> ebu_controls;
+		if (ebu_open) {
+			for (int i = 0; i < 6; ++i) {
+				ebu_controls.emplace_back("ebuTv" + std::to_string(i), ebu->GetTvStandardControl(static_cast<EbuExportSettings::TvStandard>(i)));
+				ebu_controls.emplace_back("ebuEncoding" + std::to_string(i), ebu->GetTextEncodingControl(static_cast<EbuExportSettings::TextEncoding>(i)));
+			}
+			for (int i = 0; i < 4; ++i)
+				ebu_controls.emplace_back("ebuWrap" + std::to_string(i), ebu->GetWrappingControl(static_cast<EbuExportSettings::LineWrappingMode>(i)));
+			for (int i = 0; i < 3; ++i)
+				ebu_controls.emplace_back("ebuDisplay" + std::to_string(i), ebu->GetDisplayStandardControl(static_cast<EbuExportSettings::DisplayStandard>(i)));
+			ebu_controls.emplace_back("ebuTimecode", ebu->GetTimecodeEditor());
+			ebu_controls.emplace_back("ebuLength", ebu->GetMaxLineLengthSpinner()->GetTextEditor());
+			ebu_controls.emplace_back("ebuIncrease", ebu->GetMaxLineLengthSpinner()->GetIncreaseButton());
+			ebu_controls.emplace_back("ebuDecrease", ebu->GetMaxLineLengthSpinner()->GetDecreaseButton());
+			ebu_controls.emplace_back("ebuInclusive", ebu->GetInclusiveEndTimesControl());
+			ebu_controls.emplace_back("ebuAlignments", ebu->GetTranslateAlignmentsControl());
+			ebu_controls.emplace_back("ebuAccept", ebu->GetButton(EbuExportOptionsAction::Accept));
+			ebu_controls.emplace_back("ebuCancel", ebu->GetButton(EbuExportOptionsAction::Cancel));
+		}
 		auto *encoding_list = form_open ? static_cast<GuiTextList *>(dialog->GetControl("encodings")) : nullptr;
 		auto *encoding_host = Hosted(encoding_list);
 		auto& host = message_open ? *dialogs.message : file_open   ? *dialogs.file_window
+												   : ebu_open      ? *ebu->GetWindow()
 												   : choice_open   ? *choice->GetWindow()
 												   : encoding_host ? *encoding_host
 												   : form_open     ? *dialog->GetWindow()
@@ -355,6 +397,24 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
 		Strings(out, dialogs.captures);
+		EbuExportSettings persisted_ebu("Subtitle Format/EBU STL");
+		out << R"(,"ebu_open":)" << (ebu_open ? "true" : "false") << R"(,"ebu_preferences":[)"
+			<< persisted_ebu.tv_standard << ',' << persisted_ebu.text_encoding << ',' << persisted_ebu.max_line_length << ','
+			<< persisted_ebu.line_wrapping_mode << ',' << persisted_ebu.display_standard << ',' << persisted_ebu.inclusive_end_times << ','
+			<< persisted_ebu.translate_alignments << ',' << static_cast<int>(persisted_ebu.timecode_offset.h) << ','
+			<< static_cast<int>(persisted_ebu.timecode_offset.m) << ',' << static_cast<int>(persisted_ebu.timecode_offset.s) << ','
+			<< static_cast<int>(persisted_ebu.timecode_offset.f) << R"(],"ebu_controls":{)";
+		bool first_ebu = true;
+		for (auto const& [name, control] : ebu_controls) {
+			if (!first_ebu)
+				out << ',';
+			first_ebu = false;
+			out << Json(name) << R"(:{"text":)" << Json(Narrow(control->GetText())) << R"(,"enabled":)" << (control->GetEnabled() ? "true" : "false");
+			if (auto *button = dynamic_cast<GuiSelectableButton *>(control))
+				out << R"(,"selected":)" << (button->GetSelected() ? "true" : "false");
+			out << '}';
+		}
+		out << '}';
 		out << R"(,"draft":)" << (workspace->Editor().HasDraft() ? "true" : "false") << R"(,"export_enabled":)" << (workspace->Editor().QueryCommand("tool/export").enabled ? "true" : "false") << R"(,"start_text":)" << Json(Narrow(workspace->Editor().GetStartEditor()->GetText()));
 		out << R"(,"file_name_text":)" << Json(file_open ? Narrow(FileNameBox()->GetText()) : "") << ',';
 		auto const& video = workspace->Video().Snapshot();
@@ -439,6 +499,10 @@ class Fixture final : public INativeControllerListener {
 			emit("fileSave", WindowButton(host, "Save"));
 			emit("fileOpen", WindowButton(host, "Open"));
 			emit("fileCancel", WindowButton(host, "Cancel"));
+		}
+		else if (ready && ebu_open) {
+			for (auto const& [name, control] : ebu_controls)
+				emit(name.c_str(), control);
 		}
 		else if (ready && choice_open) {
 			emit("choiceAccept", choice->GetAcceptButton());
@@ -532,7 +596,12 @@ class Fixture final : public INativeControllerListener {
 		owner.SetClientSize(Size(1100, 900));
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { errors.push_back(ErrorText(e)); });
 		workspace->SetDisplayMode(false, false);
-		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {running=false;workspace.reset();owner_activation.Deactivate();loader.CancelAndWait();queue.Flush(); });
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
+			DisposeWorkspace();
+			owner_activation.Deactivate();
+			loader.CancelAndWait();
+			queue.Flush();
+		});
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto uninstall = agi::make_scope_exit([this] {running=false;GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;
@@ -542,7 +611,7 @@ class Fixture final : public INativeControllerListener {
 		Require(!document.IsModified() && !document.CanUndo(), "Export changed owner history");
 		std::ofstream("state.json") << previous;
 		runtime.Shutdown();
-		std::ofstream("fixture-result.txt") << "STATUS passed\nscope=export_representative_http\nnormal_exit=true\n";
+		std::ofstream("fixture-result.txt") << "STATUS passed\nscope=export_representative_http\nnormal_exit=true\nowner_ebu_teardown=" << (teardown_ebu ? "true" : "false") << '\n';
 	}
 };
 }

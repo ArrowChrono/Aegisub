@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <stop_token>
 #include <thread>
 
 namespace agi {
@@ -15,10 +16,12 @@ class InteractionSink;
 namespace aegisub::gacui {
 class KeyboardShortcuts;
 class SingleChoiceDialog;
+class EbuExportOptionsDialog;
 class ExportDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::unique_ptr<SingleChoiceDialog> choice;
+	std::unique_ptr<EbuExportOptionsDialog> ebu_options;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::shared_ptr<agi::InteractionSink> interactions;
 	ExportSettings settings;
@@ -43,6 +46,7 @@ class ExportDialog {
 	void Refresh();
 	void Move(int direction);
 	void Accept();
+	void ShowEbuOptions(std::stop_token const& stop, std::function<void(std::optional<EbuExportSettings>, std::exception_ptr)> const& reply);
 	void Cancel();
 	void Error(std::exception_ptr const& error);
 
@@ -56,6 +60,7 @@ class ExportDialog {
 	auto *GetWindow() const { return window.get(); }
 	auto *GetControl(std::string const& name) const { return controls.at(name); }
 	auto *GetChoiceDialog() const { return choice.get(); }
+	auto *GetEbuOptionsDialog() const { return ebu_options.get(); }
 	ExportSettings const& Settings() const { return settings; }
 	std::string const& Outcome() const { return outcome; }
 	auto const& Output() const { return export_output; }

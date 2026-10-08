@@ -1,10 +1,12 @@
 #pragma once
 
+#include "../../ebu_export_settings.h"
 #include <libaegisub/vfr.h>
 #include <libaegisub/fs_fwd.h>
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,5 +44,6 @@ struct ExportOutput {
 	agi::vfr::Framerate fps;
 };
 ExportOutput ExportSubtitleSnapshot(AssFile snapshot, agi::fs::path const& path, ExportSettings const& settings,
-									agi::vfr::Framerate fps, ExportFramerate const& transform, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::function<void(ExportFilter)> const& applied = {});
+									agi::vfr::Framerate fps, ExportFramerate const& transform, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::function<void(ExportFilter)> const& applied = {},
+									std::function<std::optional<EbuExportSettings>()> const& ebu_settings = {});
 }

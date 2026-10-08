@@ -1020,8 +1020,10 @@ try {
     if ($state.cancels -ne 1 -or $state.accepts -ne 1) { throw 'Accept did not commit exactly once.' }
     $result.assertions += 'ASS BGR and independent alpha accept through one completed callback and committed-color update'
     }
-    $id = Window-Id $false
-    $null = Request 'IO' $id '!Exit'
+    if ($Scenario -ne 'export') {
+        $id = Window-Id $false
+        $null = Request 'IO' $id '!Exit'
+    }
     if ($Scenario -eq 'manager' -and !$DecisionProbe) {
         $question = Wait-State { param($s) $s.message_open -and $s.request_active -and $s.message_created -eq 3 -and $s.message_returned -eq 2 -and $s.geometry_ready }
         $before = $script:managerExitState
@@ -1042,6 +1044,8 @@ try {
         $result.assertions += 'Dirty production owner Exit uses actual SDK Save/Discard No; actual exit0 and passed fixture verify complete preserved final history'
     }
     $result.normal_exit = $true
+    if ($Scenario -eq 'export' -and ((Read-SharedText (Join-Path $outputPath 'fixture-result.txt')) -notmatch 'owner_ebu_teardown=true' -or
+        (Test-Path -LiteralPath (Join-Path $outputPath 'ebu-owner-shutdown.stl')))) { throw 'EBU owner shutdown did not tear down the live modal child without producing output.' }
     $result.status = 'passed'
 } catch {
     $result.error = $_.Exception.ToString()

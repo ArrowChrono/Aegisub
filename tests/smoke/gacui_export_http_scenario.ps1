@@ -194,11 +194,111 @@ function Export-PreferenceBoundaries {
     if ($closed.export_encoding -cne 'Unicode (UTF-8)' -or $closed.export_filters -cne 'Transform Framerate|Fix Styles|Automation sentinel') { throw 'Cancel after canceled Save changed final charset/filter preferences.' }
     $result.assertions+='Ordinary Cancel and actual native caption Close persist checked filters only; fresh dialogs restore membership and original charset; changed-charset Save picker Cancel keeps draft open without preferences/history mutation'
 }
+function Export-EbuType([string] $Name, [string] $Text) {
+    Export-Click $Name
+    Export-Key $Name '!KeyPress:Ctrl+A'
+    Export-Key $Name '!KeyPress:Backspace'
+    if ($Text.Length) { Export-Key $Name "!Type:$Text" }
+    return Export-WaitState { param($s) $s.ebu_controls.$Name.text -ceq $Text }
+}
+function Export-EbuCancelBoundary {
+    $before=Export-Open
+    Export-Save 'ebu-cancel.stl'
+    $opened=Export-WaitState { param($s) $s.ebu_open -and $s.geometry_ready -and $s.targets.ebuAccept }
+    if ($opened.owner_enabled -or $opened.export_window_enabled -or !$opened.ebu_controls.ebuAccept.enabled -or
+        $opened.ebu_controls.ebuTimecode.text -cne '00:00:00:00' -or $opened.ebu_controls.ebuLength.text -cne '42') { throw 'EBU modal ownership, seeded offset/length or confirmation state mismatch.' }
+    Export-Capture 'ebuTimecode' 'EBU options initial form'
+    $null=Export-EbuType 'ebuTimecode' '00:00:x0:00'
+    $null=Export-WaitState { param($s) !$s.ebu_controls.ebuAccept.enabled }
+    $null=Export-EbuType 'ebuTimecode' '99:99:99:99'
+    $null=Export-WaitState { param($s) $s.ebu_controls.ebuAccept.enabled }
+    foreach ($invalid in @('9','100','42.5')) {
+        $null=Export-EbuType 'ebuLength' $invalid
+        $null=Export-WaitState { param($s) !$s.ebu_controls.ebuAccept.enabled }
+    }
+    $null=Export-EbuType 'ebuLength' ''
+    $null=Export-WaitState { param($s) $s.ebu_controls.ebuAccept.enabled }
+    $null=Export-EbuType 'ebuLength' '99'
+    foreach ($group in @(@('ebuTv',6),@('ebuEncoding',6),@('ebuWrap',4),@('ebuDisplay',3))) {
+        $prefix=[string]$group[0];$count=[int]$group[1]
+        for ($i=0;$i -lt $count;$i++) {
+            Export-Click "$prefix$i"
+            $null=Export-WaitState {
+                param($s)
+                $selected=@(0..($count-1) | Where-Object { $s.ebu_controls."$prefix$_".selected })
+                return $selected.Count -eq 1 -and $selected[0] -eq $i
+            }
+        }
+    }
+    Export-Click 'ebuInclusive'; Export-Click 'ebuAlignments'
+    Export-Capture 'ebuLength' 'EBU changed choices before cancellation'
+    Export-Click 'ebuCancel'
+    $cancelled=Export-Closed; Export-AssertOwner $cancelled
+    if ($cancelled.outcome -cne 'cancelled' -or $cancelled.ebu_open -or
+        ($cancelled.ebu_preferences -join ',') -cne ($before.ebu_preferences -join ',') -or
+        (Test-Path -LiteralPath (Join-Path $outputPath 'ebu-cancel.stl'))) { throw 'EBU Cancel changed saved settings, produced output or retained a modal owner.' }
+    $result.assertions+='EBU native options: all radio choices are exclusive, strict timecode and NumericSpinner validation, modal ownership and cancellation without preference/output/history changes'
+}
+function Export-EbuAcceptedBoundary {
+    $null=Export-Open
+    Export-Click 'none'
+    Export-Save 'ebu-accepted.stl'
+    $null=Export-WaitState { param($s) $s.ebu_open -and $s.targets.ebuLength }
+    Export-Click 'ebuTv2'; Export-Click 'ebuEncoding5'
+    $null=Export-EbuType 'ebuTimecode' '00:00:10:03'
+    $null=Export-EbuType 'ebuLength' '98'
+    Export-Click 'ebuIncrease'
+    $null=Export-WaitState { param($s) $s.ebu_controls.ebuLength.text -ceq '99' -and !$s.ebu_controls.ebuIncrease.enabled }
+    Export-Click 'ebuDecrease'
+    $null=Export-WaitState { param($s) $s.ebu_controls.ebuLength.text -ceq '98' }
+    $null=Export-EbuType 'ebuLength' '10'
+    $null=Export-WaitState { param($s) !$s.ebu_controls.ebuDecrease.enabled }
+    Export-Key 'ebuLength' '!KeyPress:Up'
+    $null=Export-WaitState { param($s) $s.ebu_controls.ebuLength.text -ceq '11' }
+    $null=Export-EbuType 'ebuLength' ''
+    Export-Capture 'ebuTimecode' 'EBU accepted nonzero offset and clear-to-default length'
+    Export-Click 'ebuAccept'
+    $accepted=Export-Closed; Export-AssertOwner $accepted
+    if ($accepted.outcome -cne 'exported' -or ($accepted.ebu_preferences -join ',') -cne '2,5,42,1,0,1,1,0,0,10,3') { throw 'EBU confirmation did not persist actual choices and clear-to-42 default.' }
+    $bytes=[IO.File]::ReadAllBytes((Join-Path $outputPath 'ebu-accepted.stl'))
+    if ($bytes.Length -lt 1152 -or ($bytes.Length-1024)%128 -ne 0) { throw 'EBU output has no complete TTI block.' }
+    $header=[ordered]@{dfc=[Text.Encoding]::ASCII.GetString($bytes,3,8);cct=[Text.Encoding]::ASCII.GetString($bytes,12,2);mnc=[Text.Encoding]::ASCII.GetString($bytes,251,2);tcp=[Text.Encoding]::ASCII.GetString($bytes,256,8);tcf=[Text.Encoding]::ASCII.GetString($bytes,264,8)}
+    if ($header.dfc -cne 'STL25.01' -or $header.cct -cne 'U8' -or $header.mnc -cne '42' -or $header.tcp -cne '00001003' -or $header.tcf -cne '00001103') { throw 'EBU critical header fields do not reflect confirmed standard, encoding, length or nonzero frame offset.' }
+    $blocks=@()
+    for($pos=1024;$pos -lt $bytes.Length;$pos+=128) {
+        $end=$pos+16;while($end -lt $pos+128 -and $bytes[$end] -ne 0x8f){$end++}
+        $lineEnd=[Array]::IndexOf($bytes,[byte]0x8a,$pos+16,$end-$pos-16)
+        if($lineEnd -lt 0){$lineEnd=$end}
+        $blocks+=@([ordered]@{sn=[int]$bytes[$pos+1]+256*[int]$bytes[$pos+2];tci=($bytes[($pos+5)..($pos+8)] -join ':');tco=($bytes[($pos+9)..($pos+12)] -join ':');text_prefix=[Text.Encoding]::UTF8.GetString($bytes,$pos+16,$lineEnd-$pos-16)})
+    }
+    $first=@($blocks | Where-Object sn -eq 0);$last=@($blocks | Where-Object sn -eq 4)
+    if ($first.Count -ne 1 -or $first[0].tci -cne '0:0:11:3' -or $first[0].tco -cne '0:0:12:2' -or !$first[0].text_prefix.StartsWith('Hello Ω') -or
+        $last.Count -ne 1 -or $last[0].tci -cne '0:0:16:3' -or $last[0].tco -cne '0:0:17:2' -or !$last[0].text_prefix.Contains('Final word') -or
+        @($blocks | Where-Object { $_.text_prefix.Contains('comment café') }).Count) { throw 'EBU first/final cue timing, Unicode text or comment exclusion mismatch.' }
+    [ordered]@{header=$header;selected_cues=@($first[0],$last[0])} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'ebu-critical-fields.json') -Encoding utf8
+    $null=Export-Open
+    Export-Save 'ebu-too-long.stl'
+    $reopened=Export-WaitState { param($s) $s.ebu_open -and $s.targets.ebuAccept }
+    if ($reopened.ebu_controls.ebuTimecode.text -cne '00:00:10:03' -or $reopened.ebu_controls.ebuLength.text -cne '42' -or !$reopened.ebu_controls.ebuTv2.selected -or !$reopened.ebu_controls.ebuEncoding5.selected) { throw 'Fresh EBU dialog did not restore confirmed settings.' }
+    Export-Click 'ebuWrap2'
+    $null=Export-EbuType 'ebuLength' '10'
+    Export-Click 'ebuAccept'
+    $failed=Export-WaitState { param($s) $s.message_open -and $s.targets.message_ok }
+    if ($failed.message_title -cne 'Error exporting subtitles' -or $failed.message_text -cne 'Line over maximum length: Plain 日本語' -or
+        ($failed.ebu_preferences -join ',') -cne '2,5,10,2,0,1,1,0,0,10,3' -or (Test-Path -LiteralPath (Join-Path $outputPath 'ebu-too-long.stl'))) { throw 'EBU conversion failure did not retain confirmed options before output or expose the actual writer error.' }
+    Export-Capture 'message_ok' 'EBU confirmed settings retained after conversion failure'
+    Export-Click 'message_ok'
+    $closed=Export-Closed;Export-AssertOwner $closed
+    $null=Export-Open;Export-Click 'all';Export-Click 'cancel';$null=Export-Closed
+    $result.assertions+='EBU real native confirmation, bounded mouse/keyboard stepping and clear-to42; nonzero frame offset and Unicode critical STL fields; settings restore and persist before actual conversion failure'
+}
 function Export-Scenario {
     if ($Transport -ne 'http') { throw 'Export representative scenario requires actual HTTP.' }
     $result.visual_artifacts=@()
     $script:exportBaseline=Export-WaitState { param($s) !$s.export_open -and $s.geometry_ready -and $s.targets.fileMenu }
     Export-PreferenceBoundaries
+    Export-EbuCancelBoundary
+    Export-EbuAcceptedBoundary
     $initial=Export-Open
     if ($initial.controls.input.text -cne '23.976' -or $initial.controls.variable.enabled -or $initial.controls.fromVideo.enabled) { throw 'Production unloaded Workspace defaults mismatch.' }
     if ($script:exportBaseline.path -cne 'export-input.ass' -or $script:exportBaseline.attachments.Count -ne 1 -or !$script:exportBaseline.attachments[0].Contains('owner-only.bin')) { throw 'Real loaded owner path/attachment fixture absent.' }
@@ -449,4 +549,16 @@ function Export-Scenario {
     Export-AssertOwner $closedVideo
     $result.assertions+='Owned native Video/Open picker with real VFR media/provider: all 64 independent PTS, initial variable mode, From Video, complete ASS frame/tag/tail oracle and owner isolation'
     $result.assertions+='Actual stock SDK Save/Cancel/error message and FPS Choice Cancel; no false success after void writer return or unknown-format exception'
+    $null=Export-Open;Export-Click 'none'
+    Export-Save 'ebu-owner-shutdown.stl'
+    $shutdown=Export-WaitState { param($s) $s.ebu_open -and $s.targets.ebuLength }
+    $null=Export-EbuType 'ebuLength' '88'
+    Export-AssertOwner $shutdown
+    $ownerId=Window-Id $false
+    $null=Request 'IO' $ownerId '!Exit'
+    $null=Export-Resolve 'ebuCancel'
+    $stillOpen=Export-WaitState { param($s) $s.ebu_open -and !$s.owner_enabled }
+    if (($stillOpen.ebu_preferences -join ',') -cne ($shutdown.ebu_preferences -join ',')) { throw 'Blocked modal owner close saved an unconfirmed EBU draft.' }
+    Export-Key 'ebuLength' '!KeyPress:F9'
+    $result.assertions+='EBU modal child blocks ordinary owner close; HTTP fixture lifecycle action disposes the live host, and bounded normal exit verifies stop-aware worker teardown without draft Save or output'
 }

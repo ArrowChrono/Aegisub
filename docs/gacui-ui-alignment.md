@@ -3371,7 +3371,7 @@ output, real format/charset choices, stock Save/overwrite/error transactions,
 and editor draft/history boundaries. Original form/popup/error captures were
 reviewed after restoring one-row filter buttons, inline charset controls and
 wrapped descriptions. See docs/gacui-export.md for reproducible evidence and
-remaining Automation, EBU and additional coverage gaps; this is not complete
+remaining Automation and additional coverage gaps; this is not complete
 wx export parity.
 
 Export's additional native boundary scenario now covers ordinary Cancel and
@@ -3380,5 +3380,15 @@ cancellation, and Reverse VFR with complete independent ASS literals and writer
 timecode state. Twelve assertion groups pass with normal exit; all six fresh
 native captures were reviewed. See docs/gacui-export.md for the reproducible
 artifact and remaining untested boundaries. Shared export/time arithmetic is
-unchanged. The EBU options source candidate remains separate and unaccepted
-until central code generation, host integration and native visual/output gates.
+unchanged.
+
+EBU STL options now use an XML ez-layout modal with the reusable NumericSpinner.
+Native HTTP covers all option groups, validation, stepping and empty-default
+confirmation, Cancel, settings restoration, real Unicode STL output with a
+nonzero frame offset, and settings retained after a real conversion error.
+Output validation focuses on critical header/cue fields rather than hashes or
+whole-file comparisons. Actual form and error captures were reviewed; natural
+left-column group heights keep Display radio spacing uniform. The lifecycle
+scene distinguishes blocked ordinary modal owner Close from fixture-driven host
+disposal, which completes without unconfirmed Save or output. See
+docs/gacui-ebu-export-options.md for reproducible evidence and untested boundaries.
