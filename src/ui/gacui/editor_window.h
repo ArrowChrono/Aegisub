@@ -60,6 +60,7 @@ class AttachmentManagerDialog;
 class SpellCheckerDialog;
 class PreferencesDialog;
 class SearchReplaceDialog;
+class LogViewerDialog;
 class KeyboardShortcuts;
 
 enum class EditorAction : std::uint8_t { Open,
@@ -208,6 +209,7 @@ class EditorWindow {
 	std::function<StylingAssistantMedia()> styling_media;
 	void ShowStylingAssistant();
 	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
+	std::unique_ptr<LogViewerDialog> log_viewer_dialog;
 	void ShowSelectLines();
 	std::unique_ptr<KaraokeCopierDialog> karaoke_copier_dialog;
 	void ShowKaraokeCopier();
@@ -487,6 +489,8 @@ class EditorWindow {
 	[[nodiscard]] StylingAssistantDialog* GetStylingAssistantDialog() const { return styling_assistant_dialog.get(); }
 	[[nodiscard]] AttachmentManagerDialog *GetAttachmentManagerDialog() const { return attachment_manager_dialog.get(); }
 	[[nodiscard]] SearchReplaceDialog *GetSearchReplaceDialog() const { return search_replace_dialog.get(); }
+	void ShowLogViewer();
+	[[nodiscard]] LogViewerDialog *GetLogViewerDialog() const { return log_viewer_dialog.get(); }
 	[[nodiscard]] SelectLinesDialog *GetSelectLinesDialog() const { return select_lines_dialog.get(); }
 	[[nodiscard]] KaraokeCopierDialog *GetKaraokeCopierDialog() const { return karaoke_copier_dialog.get(); }
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }

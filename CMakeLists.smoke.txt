@@ -851,6 +851,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
         target_link_libraries(gacui-shift-times-windows-automation-smoke PRIVATE aegisub_gacui_video_surface)
         aegisub_stage_libass_runtime(gacui-shift-times-windows-automation-smoke)
         aegisub_stage_xaudio2_runtime(gacui-shift-times-windows-automation-smoke)
+        add_executable(gacui-log-viewer-http-smoke WIN32 EXCLUDE_FROM_ALL
+            tests/smoke/gacui_log_viewer_http_smoke.cpp)
+        target_compile_features(gacui-log-viewer-http-smoke PRIVATE cxx_std_20)
+        target_compile_options(gacui-log-viewer-http-smoke PRIVATE /W4 /utf-8)
+        target_link_libraries(gacui-log-viewer-http-smoke PRIVATE aegisub_gacui_host)
+        aegisub_stage_libass_runtime(gacui-log-viewer-http-smoke)
         add_executable(gacui-font-collector-http-smoke WIN32 EXCLUDE_FROM_ALL
             tests/smoke/gacui_font_collector_http_smoke.cpp)
         target_compile_features(gacui-font-collector-http-smoke PRIVATE cxx_std_20)

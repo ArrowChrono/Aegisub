@@ -11,6 +11,7 @@
 #include "font_collector_dialog.h"
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
+#include "log_viewer_dialog.h"
 #include "karaoke_copier_dialog.h"
 #include "timing_processor_dialog.h"
 #include "styling_assistant_dialog.h"
@@ -373,6 +374,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
 	RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
+	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
 	if (auto *copier_button = mounts.toolbar_buttons[25])
 		BindCommand("tool/time/kanji", copier_button, [this] { ShowKaraokeCopier(); });
 	else
@@ -1188,6 +1190,7 @@ EditorWindow::~EditorWindow() {
 	preferences_dialog.reset();
 	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
+	log_viewer_dialog.reset();
 	karaoke_copier_dialog.reset();
 	timing_processor_dialog.reset();
 	attachment_manager_dialog.reset();
@@ -2294,6 +2297,12 @@ void EditorWindow::ShowSpellChecker() {
 			RefreshState();
 		});
 	spell_checker_dialog->Show(window);
+}
+
+void EditorWindow::ShowLogViewer() {
+	if (!log_viewer_dialog || !log_viewer_dialog->IsOpen())
+		log_viewer_dialog = std::make_unique<LogViewerDialog>(report_error);
+	log_viewer_dialog->Show(window);
 }
 
 void EditorWindow::ShowSelectLines() {

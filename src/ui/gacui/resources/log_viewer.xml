@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+ <Folder name="GacGenConfig"><Folder name="Cpp">
+  <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+  <Text name="Name">AegisubLogViewer</Text><Text name="CppResource">AegisubLogViewerResource.cpp</Text>
+ </Folder></Folder>
+ <Folder name="Dialogs"><Instance name="LogViewerResource">
+  <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::LogViewerWindow">
+   <ref.Members><![CDATA[
+prop Status : string = "" {}
+]]></ref.Members>
+   <Window ref.Name="self" Text="Log window" Font="size:12" MaximizedBox="true" MinimizedBox="false" SizeBox="true" ClientSize="x:850 y:440">
+    <att.BoundsComposition-set PreferredMinSize="x:700 y:320"/>
+    <ez:Layout Padding="8" Border="false">
+     <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+      <ez:Layout Padding="6" Border="false">
+       <ez:Row CellOption="composeType:MinSize">
+        <ez:Column CellOption="composeType:MinSize"><Label Text="Level:"/></ez:Column>
+        <ez:Column CellOption="composeType:Absolute absolute:105"><ComboBox ref.Name="levelCombo"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.ListControl><TextList ref.Name="levels" MultiSelect="false"/></att.ListControl></ComboBox></ez:Column>
+        <ez:Column CellOption="composeType:MinSize"><Label Text="Search:"/></ez:Column>
+        <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="search" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:180 y:26"/></SinglelineTextBox></ez:Column>
+        <ez:Column CellOption="composeType:MinSize"><Label Text="Mode:"/></ez:Column>
+        <ez:Column CellOption="composeType:Absolute absolute:95"><ComboBox ref.Name="modeCombo"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.ListControl><TextList ref.Name="modes" MultiSelect="false"/></att.ListControl></ComboBox></ez:Column>
+       </ez:Row>
+      </ez:Layout>
+     </ez:Column></ez:Row>
+     <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1"><CustomControl ref.Name="listMount"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/></CustomControl></ez:Column></ez:Row>
+     <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+      <ez:Layout Padding="5" Border="false"><ez:Row CellOption="composeType:MinSize">
+       <ez:Column CellOption="composeType:Percentage percentage:1"><Label Text-bind="self.Status"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column>
+       <ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="OK"><att.BoundsComposition-set PreferredMinSize="x:75 y:28"/></Button></ez:Column>
+      </ez:Row></ez:Layout>
+     </ez:Column></ez:Row>
+    </ez:Layout>
+   </Window>
+  </Instance>
+ </Instance></Folder>
+</Resource>

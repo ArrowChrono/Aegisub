@@ -722,7 +722,7 @@ void MediaSmoke::EditorMenus() {
 		view_owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(view_owner, "XML editor menu inventory has no generated workspace view");
 	auto const view = view_owner->GetMenuView();
-	Require(view.editor_items.size() == 42 && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options"), "XML editor menu view lost its bound command inventory");
+	Require(view.editor_items.size() == 43 && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("app/log"), "XML editor menu view lost its bound command inventory");
 	for (auto const& [command, item] : view.editor_items)
 		Require(Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
 	std::ofstream layout("editor-menu-layout.tsv");
@@ -1213,6 +1213,11 @@ void MediaSmoke::NativeMenus() {
 		if (item->GetText() == L"About...") {
 			Require(item == Commands().GetMenuItem("app/about") && item->GetEnabled(),
 					"Help About lost its bound, enabled workspace command");
+			continue;
+		}
+		if (item->GetText() == L"Log window") {
+			Require(item == Commands().GetMenuItem("app/log") && item->GetEnabled(),
+					"Help Log window lost its bound, enabled editor command");
 			continue;
 		}
 		Require(!item->GetEnabled(), "Help menu enabled an unavailable operation");
