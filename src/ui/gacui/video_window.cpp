@@ -1129,6 +1129,8 @@ void VideoWindow::SetDetachedViewport(bool detached) {
 		panel.image_scroll->SetExtendToFullHeight(detached);
 	}
 	surface->SetFitViewport(detached);
+	if (detached)
+		zoom_value = docked_zoom;
 	RefreshZoomText();
 	RefreshZoom();
 }

@@ -408,8 +408,13 @@ void WorkspaceWindow::RefreshVideoSize() {
 		auto const restoring = restoring_detached_video;
 		restoring_detached_video = true;
 		auto restore = agi::make_scope_exit([this, restoring] { restoring_detached_video = restoring; });
-		auto const controls = video_content->GetBoundsComposition()->GetCachedMinSize();
-		SizeVideoHost(*detached_video, Size(std::max<vl::vint>(360, size.x + 6), size.y + controls.y), false);
+		for (int pass = 0; pass < 2; ++pass) {
+			detached_video->ForceCalculateSizeImmediately();
+			auto const client = detached_video->GetClientSize();
+			auto const display = video->GetDisplayComposition()->GetGlobalBounds().GetSize();
+			auto const chrome = Size(client.x - display.x, client.y - display.y);
+			SizeVideoHost(*detached_video, Size(std::max<vl::vint>(360, size.x + chrome.x), size.y + chrome.y), false);
+		}
 		detached_video->ForceCalculateSizeImmediately();
 	}
 	else {
