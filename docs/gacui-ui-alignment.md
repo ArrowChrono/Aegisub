@@ -3493,3 +3493,20 @@ See `docs/gacui-native-size-rounding.md` for root cause, introduction history an
 final original-image review. SceneChange generation remains disabled until its
 Gac-owned asynchronous/cancellable job is implemented; exp shared prerequisites
 are imported and verified separately.
+
+
+### exp SceneChange shared prerequisites checkpoint
+
+The exp cache-retention and explicit-publication/error-priority repairs have
+been imported as separate commits. Current Gac/wx affected targets build; the
+complete C++ run reports 2828 cases (2792 passes, 36 conditional skips). Four
+fresh native gates and three representative private-desktop HTTP scenes pass,
+and all eleven new scene captures have primary original-image review. A real
+SceneChange provider run additionally passes nine cancellation/publication
+checks using the reused fixture/runtime. See
+`docs/gacui-scenechange-port-notes.md` for exact logs, artifacts and limits.
+
+Generation remains disabled: backend/token consistency is under independent
+exp-first review, followed by a Gac-owned cancellable job with provider
+retirement, staging/publication and keyframe-owner supersession safeguards.
+Shared prerequisite success is not a completed Gac SceneChange UI port.

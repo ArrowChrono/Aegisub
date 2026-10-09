@@ -2,8 +2,9 @@
 
 The Gac generation menu remains disabled. It must use a cancellable VideoSession
 operation over the existing AsyncVideoProvider, not the wx Project UI class.
-Before that port, two independently reviewed exp defects need resolution.
-The following findings are source/history evidence, not executed fault injection.
+The two original shared defects below have been repaired in exp and imported
+separately. Their root-cause descriptions are historical; the integration
+checkpoint records current executed coverage. Generation itself is not ported.
 
 ## Existing cache deleted on cancelled regeneration
 
@@ -48,9 +49,12 @@ then should be ported to Gac as separate shared fixes.
   cache system. Extract wx-independent helpers only where needed.
 - Keep provider retirement after borrowed work has finished. Cancel, Close,
   replacement and Shutdown must stay responsive.
-- Prevent GUI Details, raw-frame reads and other synchronous provider calls from
-  waiting behind a complete scan. Do not merely expose a Cancel button while the
-  event thread remains blocked elsewhere.
+- Prevent GUI raw-frame reads and capability/token probes from waiting behind a
+  complete scan. `RawFrame` and those probes use the provider worker's Sync;
+  already-armed color picking also reaches raw-frame readback. Disabling only a
+  menu item is insufficient. Details and FrameGeometry currently read accepted
+  immutable metadata directly in Lsmas, rather than queueing a worker Sync;
+  other provider getter contracts require separate consideration.
 - Parse staged output before publication; late UI adoption must check source and
   keyframe ownership so it cannot overwrite a user's manual replacement.
 - Preserve current keyframes and prior cache on cancellation or publication
@@ -60,3 +64,93 @@ Required future evidence includes a real supported backend, cache reuse,
 regeneration cancellation with old cache preservation, publication failure,
 source/manual-keyframe supersession, backend preference change and bounded
 shutdown. A menu binding or successful compilation alone is insufficient.
+
+
+## Shared repair integration checkpoint
+
+The exp-main-checkout repairs were imported without conflicts as independent
+commits:
+
+- `d5e94535e` -> `4996e612e`: regeneration cancellation/failure no longer deletes
+  the old formal cache or its manifest record; invalid-cache loading cleanup
+  remains separate.
+- `8f7f62f47` -> `85f1fec85`: keyframe Save explicitly closes at the publication
+  boundary and cancels only its owned temporary output on failure. Async task
+  errors take priority over runner errors; runner errors take priority over
+  cancellation, preserving the Gac runner contract.
+
+The current Gac worktree rebuilt `AegisubGac`, wx `Aegisub`,
+`scenechange-provider-smoke` and the directly related Gac native targets in
+RelWithDebInfo. Logs are `build-gacui/scenechange-import-final-build.log` and
+`build-dir/scenechange-import-final-build.log`. The full `test-aegisub` execution
+in `build-dir/scenechange-import-build.log` reports 2828 cases: 2792 passed and
+36 conditional skips. Its trailing build error was an incorrectly named smoke
+target, not a unit failure; the correctly named target was subsequently built
+successfully in the final build log.
+
+A fresh run of the actual provider reports nine passing behavioral checks in
+`build-dir/artifacts/scenechange-import-provider-final/result.json`: real
+2000-frame cuts, cancellation at nonzero progress with and without prior cache,
+no partial publication, controlled locked-publication failure, retained old
+cache, owned temporary cleanup, and a separate successful operation after
+unlock. The producer is `build-dir/scenechange-import-provider-checks.ps1`.
+The earlier `scenechange-import-provider` artifact records a missing adjacent
+runtime failure and is not accepted evidence. The successful run reused the
+exp fixture and hard-linked its existing native runtime DLLs into the build
+output, without duplicating large media or rebuilding dependencies. No routine
+executable/source/media hash inventory was produced.
+
+The four fresh registered native gates (Audio, Media Commands, Workspace,
+Video Session) pass in `build-gacui/scenechange-import-native-gates.log`.
+Timeline, Timeline Links and Media Recent are additionally invoked through the
+existing bounded private-desktop HTTP runner with production automation OFF;
+registration under CTest is intentionally disabled in that configuration.
+All three pass with normal exit. Their logs are
+`build-gacui/scenechange-import-*-http.log`, with fresh artifacts:
+
+- `build-gacui/artifacts/gacui-automation-timeline-http-42561649ae94422d889d5878610801e4`
+- `build-gacui/artifacts/gacui-automation-timeline-links-http-d400eb1cabfc4c50b82d073f34496115`
+- `build-gacui/artifacts/gacui-automation-media-recent-http-3e81ab9621d4445fb8a333f9a55b35e4`
+
+The primary reviewer inspected all eleven original captures. Stock picker
+fields/buttons, associated-files Yes/No, disabled Empty, complete Dummy labels,
+numbered basenames and final history are visible. Popup-only captures do not
+establish screen-wide placement; the stock message expands for long resolved
+fixture paths, so this is not a cross-monitor size-fit claim. Each directory
+contains `root-visual-review.json` alongside unmodified producer results.
+These Gac scenes cover retained timeline/media behavior, not SceneChange
+UI generation. The exp session's real wx cancellation/publication scenarios
+are separate evidence and are not represented as Gac UI executions.
+
+Final clang-tidy logs are `build-tidy/scenechange-import-final-*.log` for all
+five changed C++ translation units. Analysis succeeds with no changed-line
+modernize/performance finding. The initial PCH-based analysis could not read
+unbuilt PCH files; final analysis uses a PCH-disabled dedicated compile database,
+without changing either production build cache.
+
+## Next owned-operation boundary
+
+The backend/token contract still needs independent exp-first review: Lsmas
+capability/token probing and generation select the backend separately from
+live preferences. Copying a token into a UI job does not freeze the backend
+used by the scan; a second post-scan token cannot establish it either. Prepare
+an authoritative generation request or an equivalent shared contract rather
+than temporarily changing global preferences.
+
+After that contract is accepted, reuse the SceneChange-specific cache naming
+and advisory manifest helpers without moving wx prompts into Gac. A session
+job must borrow the accepted provider under the existing retirement ordering,
+carry operation identity, source generation and a dedicated keyframe-owner
+revision, and request cancellation on replacement/Close/Shutdown. Manual
+keyframe replacement must supersede late UI adoption even when its path is
+unchanged. Parse owned staging before formal publication; only that staging
+may be removed on cancellation/failure. Formal publication and later UI
+adoption are distinct events. The manifest remains advisory unless its own
+shared contract is deliberately repaired in exp.
+
+Menu availability and progress must come from the session snapshot and XML,
+not blocking provider probes. Guard raw-frame readback at the session boundary
+and disarm existing color picking before a scan. In-flight native decode may
+still delay cooperative cancellation; bounded shutdown must be measured, not
+assumed. The generation entry remains disabled until these boundaries and
+representative native E2E are complete.
