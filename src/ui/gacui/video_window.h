@@ -81,6 +81,7 @@ class VideoWindow {
 	std::function<agi::fs::path()> script_path;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
+	agi::signal::Connection overscan_connection;
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
 	std::unique_ptr<VideoContextMenu> context_menu;
@@ -167,6 +168,7 @@ class VideoWindow {
 	void CommitZoomInput();
 	void JumpToInputFrame(int step);
 	void RefreshAutoscroll();
+	void RefreshOverscanMask();
 	void DismissChoice();
 	void CancelJump();
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,

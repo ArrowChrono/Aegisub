@@ -331,7 +331,13 @@
                           </MenuItemButton>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoOverscan" Text="Show Overscan Mask" Alt="O" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoOverscan" Text="Show Overscan Mask" Alt="O" AutoSelection="false" Enabled="false">
+                        <Bounds ref.Name="mediaVideoOverscanMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoOverscan.Selected">
+                          <SolidLabel Text="✓" Font-bind="mediaVideoOverscan.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[cast Color (mediaVideoOverscan.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
                       <MenuItemButton ref.Name="mediaVideoPanReset" Text="Reset Video Pan" Alt="P" AutoSelection="false" Enabled="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="mediaVideoJump" Text="Jump to..." Alt="J" AutoSelection="false" Enabled="false"/>

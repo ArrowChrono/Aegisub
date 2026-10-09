@@ -626,7 +626,7 @@ void MediaSmoke::CheckMenuSelectionMark(std::string const& command, bool layout)
 		owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(owner, "Menu selection marks have no generated workspace view");
 	auto const marks = owner->GetMenuSelectionMarks();
-	Require(marks.size() == 17, "XML checked menu leaves lost their visible selection mark inventory");
+	Require(marks.size() == 18 && marks.contains("video/show_overscan"), "XML checked menu leaves lost their visible selection mark inventory");
 	auto const found = marks.find(command);
 	if (found == marks.end())
 		return;

@@ -75,6 +75,7 @@ class CompositedVideoSurface final {
 	void SetAspectRatio(double ratio);
 	[[nodiscard]] bool TrySetAspectRatio(double ratio);
 	void SetFitViewport(bool fit);
+	void SetOverscanMask(bool enabled);
 	[[nodiscard]] std::pair<double, double> GetSourceDisplaySize() const;
 	[[nodiscard]] bool TrySetZoom(double zoom, bool scale_with_dpi);
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);

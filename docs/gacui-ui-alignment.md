@@ -3442,3 +3442,17 @@ See `docs/gacui-dummy-video.md`, `docs/gacui-video-aspect.md`,
 `docs/gacui-private-desktop-automation.md` for evidence and limits. SceneChange
 keyframe generation remains disabled pending exp-first shared fixes. Overscan
 and content zoom/pan remain separate migration work.
+
+
+### Overscan checkpoint
+
+The existing Video Overscan entry now toggles the persisted option and its XML
+selection mark. The final display-only pass preserves wx cubic geometry, AR
+threshold and two independently blended layers without stencil infrastructure.
+User frame exports remain video/subtitle-only. The native HTTP workflow and
+original-image review cover paused redraw, both AR branches, actual dual-axis
+scroll, odd detached black bars, redock, playback/seek, source PNG and subtitle
+isolation, and close without residual display. Related native gates and the
+complete C++ gate pass. See `docs/gacui-video-overscan.md` for reproducible evidence
+and explicit DPI/clipboard coverage limits. Content zoom/pan and Reset Pan remain
+the next independent migration: scroll-origin reset is not wx content reset.

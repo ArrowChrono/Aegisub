@@ -249,6 +249,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		this->container.AddChild(pane);
 	}
 	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
+	RefreshOverscanMask();
+	overscan_connection = OPT_SUB("Video/Overscan Mask", &VideoWindow::RefreshOverscanMask, this);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
 												 .on_state_changed = [this](auto const& state) {
 			auto opened = opening && !state.opening && state.last_open.opened;
@@ -423,6 +425,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	overscan_connection.Disconnect();
 	aspect_dialog.reset();
 	dummy_dialog.reset();
 	details_dialog.reset();
@@ -1030,6 +1033,10 @@ void VideoWindow::RefreshZoom() {
 		surface->SetZoom(zoom_value, OPT_GET("Video/Scale with DPI")->GetBool());
 		RefreshViewportSize();
 	});
+}
+
+void VideoWindow::RefreshOverscanMask() {
+	surface->SetOverscanMask(OPT_GET("Video/Overscan Mask")->GetBool());
 }
 
 void VideoWindow::RefreshPresetZoom() {

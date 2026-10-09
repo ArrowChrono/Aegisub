@@ -3,9 +3,11 @@
 #include "composited_gl_surface.h"
 #include "source_frame.h"
 #include "subtitle_overlay.h"
+#include "vector2d.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "legacy_gl_draw.h"
 #include "video_renderer_opengl.h"
 #include "video_render_opengl_proc_loader.h"
 
@@ -13,6 +15,7 @@
 #include <GL/glext.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -36,6 +39,48 @@ T LoadCaptureFunction(char const *name) {
 		throw std::runtime_error(std::string("Video capture requires ") + name);
 	return function;
 }
+
+void DrawOverscanLayer(RenderViewport const& viewport, float horizontal_percent, float vertical_percent,
+					   double scale_x, double scale_y) {
+	auto const scale = Vector2D(static_cast<float>(scale_x), static_cast<float>(scale_y));
+	auto const origin = Vector2D(viewport.x, viewport.y) / scale;
+	auto const extent = Vector2D(viewport.width, viewport.height) / scale;
+	auto const inset = Vector2D(horizontal_percent, vertical_percent) / 2 * extent;
+	std::array<Vector2D, 4> const outer{
+		origin, origin + Vector2D(extent.X(), 0.f), origin + extent, origin + Vector2D(0.f, extent.Y())};
+	std::array<Vector2D, 4> const corners{
+		origin + inset,
+		origin + Vector2D(extent.X() - inset.X(), inset.Y()),
+		origin + extent - inset,
+		origin + Vector2D(inset.X(), extent.Y() - inset.Y())};
+	auto const emit = [scale](Vector2D point) {
+		point = point * scale;
+		glVertex2f(point.X(), point.Y());
+	};
+	for (size_t i = 0; i < corners.size(); ++i) {
+		auto const previous = (i + 3) % corners.size();
+		auto const next = (i + 1) % corners.size();
+		auto const start = (corners[previous] + corners[i] * 4) / 5;
+		auto const end = (corners[next] + corners[i] * 4) / 5;
+		auto const length = static_cast<int>((corners[i] - start).Len() + (end - corners[i]).Len());
+		auto const steps = std::max(1, length / 8);
+		glBegin(GL_TRIANGLE_FAN);
+		emit(outer[i]);
+		for (int step = 0; step <= steps; ++step) {
+			auto const t = step / static_cast<float>(steps);
+			auto const u = 1.f - t;
+			emit(start * u * u * u + 3 * corners[i] * t * u * u +
+				 3 * corners[i] * t * t * u + end * t * t * t);
+		}
+		glEnd();
+		glBegin(GL_QUADS);
+		emit(outer[i]);
+		emit(outer[next]);
+		emit((corners[i] + corners[next] * 4) / 5);
+		emit(end);
+		glEnd();
+	}
+}
 }
 
 class CompositedVideoSurface::Impl final {
@@ -47,9 +92,11 @@ class CompositedVideoSurface::Impl final {
 	double zoom = 0.0;
 	double dpi_scale = 1.0;
 	double monitor_scale = 1.0;
+	double monitor_scale_x = 1.0;
 	GLint maximum_viewport[2]{};
 	bool scale_with_dpi = false;
 	bool fit_viewport = false;
+	bool overscan_mask = false;
 	int source_height = 0;
 	int frame_width = 0;
 	int frame_height = 0;
@@ -91,6 +138,17 @@ class CompositedVideoSurface::Impl final {
 		if (snapshot.frame_number >= 0) {
 			renderer->Render(viewport, target.width, target.height);
 			overlay_renderer->Render(viewport, target.width, target.height);
+			if (overscan_mask) {
+				legacy_gl::ResetCompatibilityState();
+				glViewport(0, 0, target.width, target.height);
+				legacy_gl::SetupBottomLeftOrtho(target.width, target.height);
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				glColor4f(30.f / 255, 70.f / 255, 200.f / 255, .5f);
+				DrawOverscanLayer(viewport, aspect > 1.75 ? .1f : .067f, .05f, monitor_scale_x, monitor_scale);
+				DrawOverscanLayer(viewport, aspect > 1.75 ? .035f : .033f, .035f, monitor_scale_x, monitor_scale);
+				glDisable(GL_BLEND);
+			}
 		}
 	}
 
@@ -100,7 +158,7 @@ class CompositedVideoSurface::Impl final {
 																				 .render = [this](CompositedGlTarget const& target) { Render(target); },
 																				 .release_output = {},
 																				 .release_context = [this](bool) { overlay_renderer.reset(); renderer.reset(); },
-																				 .prepare = [this](CompositedGlLayout const& layout) { monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
+																				 .prepare = [this](CompositedGlLayout const& layout) { monitor_scale_x = layout.scale_x; monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
 																			 },
 														std::move(report_error));
 		surface->WithCurrentContext([this] {
@@ -178,6 +236,12 @@ class CompositedVideoSurface::Impl final {
 
 	void SetFitViewport(bool fit) {
 		fit_viewport = fit;
+		surface->Invalidate();
+	}
+	void SetOverscanMask(bool enabled) {
+		if (overscan_mask == enabled)
+			return;
+		overscan_mask = enabled;
 		surface->Invalidate();
 	}
 	[[nodiscard]] std::pair<double, double> GetSourceDisplaySize() const {
@@ -343,6 +407,7 @@ bool CompositedVideoSurface::TrySetZoom(double zoom, bool scale_with_dpi) { retu
 void CompositedVideoSurface::SetAspectRatio(double ratio) { impl->SetAspectRatio(ratio); }
 bool CompositedVideoSurface::TrySetAspectRatio(double ratio) { return impl->TrySetAspectRatio(ratio); }
 void CompositedVideoSurface::SetFitViewport(bool fit) { impl->SetFitViewport(fit); }
+void CompositedVideoSurface::SetOverscanMask(bool enabled) { impl->SetOverscanMask(enabled); }
 std::pair<double, double> CompositedVideoSurface::GetSourceDisplaySize() const { return impl->GetSourceDisplaySize(); }
 void CompositedVideoSurface::Clear() { impl->Clear(); }
 CompositedVideoSurfaceSnapshot CompositedVideoSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }

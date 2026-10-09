@@ -188,6 +188,8 @@ class Fixture final : public INativeControllerListener {
 	bool timeline_links_mode = false;
 	bool dummy_mode = false;
 	bool aspect_test = false;
+	bool overscan_test = false;
+	std::vector<std::string> surface_captures;
 	std::atomic<bool> video_gate_closed{false};
 	std::atomic<bool> video_gate_waiting{false};
 	void TraceShutdown(char const *stage) {
@@ -208,6 +210,28 @@ class Fixture final : public INativeControllerListener {
 			return;
 		auto *events = window.GetBoundsComposition()->GetEventReceiver();
 		auto handler = events->keyUp.AttachLambda([this, &window](auto *, GuiKeyEventArgs& args) {
+			if (overscan_test && args.code == VKEY::KEY_F8 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
+				args.handled = true;
+				try {
+					auto pixels = workspace->Video().CaptureRgba();
+					auto snapshot = workspace->Video().DebugSurfaceSnapshot();
+					Require(pixels.size() == static_cast<std::size_t>(snapshot.width) * snapshot.height * 4, "Retained diagnostic surface has incomplete RGBA pixels");
+					auto path = "overscan-surface-" + std::to_string(surface_captures.size() + 1) + ".rgba";
+					std::ofstream output(path, std::ios::binary);
+					output.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+					Require(static_cast<bool>(output), "Could not save retained diagnostic surface");
+					surface_captures.push_back(path);
+				}
+				catch (...) {
+					dialogs.capture_error = FailureText(std::current_exception());
+				}
+				return;
+			}
+			if (overscan_test && args.code == VKEY::KEY_F7 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
+				args.handled = true;
+				workspace->Video().GetWindow().SetClientSize(Size(807, 603));
+				return;
+			}
 			if (timeline_links_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8)) {
 				OPT_SET("App/Auto/Load Linked Files")->SetInt(args.code == VKEY::KEY_F7 ? 0 : 1);
 				args.handled = true;
@@ -440,9 +464,13 @@ class Fixture final : public INativeControllerListener {
 			if (recent->GetSubMenuOpening())
 				video_menu_host = recent->GetSubMenu();
 		}
+		auto *zoom_menu = dynamic_cast<GuiMenuButton *>(WindowButton(*video_menu_button->GetSubMenu(), "Set Zoom"));
+		if (overscan_test && zoom_menu && zoom_menu->GetSubMenuOpening())
+			video_menu_host = zoom_menu->GetSubMenu();
 		auto *aspect_menu = workspace->MediaCommands().GetAspectMenuButton();
 		if (aspect_menu->GetSubMenuOpening())
 			video_menu_host = aspect_menu->GetSubMenu();
+		auto *context_host = overscan_test && workspace->Video().GetContextMenu()->GetOpening() ? workspace->Video().GetContextMenu() : nullptr;
 		auto& host = message_open ? *dialogs.message : file_open                                 ? *dialogs.file_window
 												   : dummy_color_open                            ? *dummy_color->GetWindow()
 												   : dummy_open                                  ? *dummy->GetWindow()
@@ -451,6 +479,7 @@ class Fixture final : public INativeControllerListener {
 												   : choice_open                                 ? *choice->GetWindow()
 												   : encoding_host                               ? *encoding_host
 												   : form_open                                   ? *dialog->GetWindow()
+												   : context_host                                ? *context_host
 												   : video_menu_host                             ? *video_menu_host
 												   : aspect_test && workspace->IsVideoDetached() ? workspace->Video().GetWindow()
 																								 : owner;
@@ -504,6 +533,23 @@ class Fixture final : public INativeControllerListener {
 			for (auto [name, command] : {std::pair{"aspectDefault", "video/ar/default"}, {"aspect43", "video/ar/full"}, {"aspect169", "video/ar/wide"}, {"aspect235", "video/ar/cinematic"}, {"aspectCustom", "video/ar/custom"}})
 				out << ',' << Json(name) << ':' << (workspace->MediaCommands().GetMenuItem(command)->GetEnabled() ? "true" : "false");
 			out << '}';
+		}
+		if (overscan_test) {
+			auto surface = workspace->Video().DebugSurfaceSnapshot();
+			auto *item = workspace->MediaCommands().GetMenuItem("video/show_overscan");
+			out << R"(,"overscan_enabled":)" << (OPT_GET("Video/Overscan Mask")->GetBool() ? "true" : "false")
+				<< R"(,"overscan_menu_selected":)" << (item->GetSelected() ? "true" : "false")
+				<< R"(,"overscan_menu_enabled":)" << (item->GetEnabled() ? "true" : "false")
+				<< R"(,"surface_present_count":)" << surface.present_count << R"(,"zoom":)" << workspace->Video().GetZoom()
+				<< R"(,"playback_phase":)" << static_cast<int>(workspace->Playback().Snapshot().phase) << R"(,"surface_captures":)";
+			Strings(out, surface_captures);
+			for (GuiGraphicsComposition *node = workspace->Video().GetDisplayComposition(); node; node = node->GetParent()) {
+				if (auto *scroll = dynamic_cast<GuiScrollContainer *>(node->GetAssociatedControl())) {
+					out << R"(,"video_scroll_position":)" << scroll->GetVerticalScroll()->GetPosition()
+						<< R"(,"video_scroll_horizontal":)" << scroll->GetHorizontalScroll()->GetPosition();
+					break;
+				}
+			}
 		}
 		EbuExportSettings persisted_ebu("Subtitle Format/EBU STL");
 		out << R"(,"ebu_open":)" << (ebu_open ? "true" : "false") << R"(,"ebu_preferences":[)"
@@ -710,7 +756,13 @@ class Fixture final : public INativeControllerListener {
                 if (video_menu_button->GetSubMenuOpening()) {
                     emit("videoAspectMenu", aspect_menu);
                     emit("videoDetach", workspace->MediaCommands().GetMenuItem("video/detach"));
+					if (overscan_test) {
+						emit("videoOverscan", workspace->MediaCommands().GetMenuItem("video/show_overscan"));
+						emit("videoZoomMenu", zoom_menu);
+					}
 				}
+				if (overscan_test && zoom_menu && zoom_menu->GetSubMenuOpening())
+					emit("videoZoom200", workspace->MediaCommands().GetMenuItem("video/zoom/200"));
 				if (aspect_menu->GetSubMenuOpening()) {
 					for (auto [name, command] : {std::pair{"aspectDefault", "video/ar/default"}, {"aspect43", "video/ar/full"}, {"aspect169", "video/ar/wide"}, {"aspect235", "video/ar/cinematic"}, {"aspectCustom", "video/ar/custom"}})
 						emit(name, workspace->MediaCommands().GetMenuItem(command));
@@ -720,6 +772,22 @@ class Fixture final : public INativeControllerListener {
 						out << ',';
 					first = false;
 					Target(out, "videoCanvas", workspace->Video().GetWindow(), workspace->Video().GetDisplayComposition());
+				}
+			}
+			if (overscan_test && workspace->Video().Snapshot().loaded) {
+				emit("videoPlay", workspace->Video().GetButton(VideoAction::Play));
+				emit("videoStop", workspace->Video().GetButton(VideoAction::Stop));
+				emit("videoSeek", workspace->Video().GetSeekBar());
+				for (GuiGraphicsComposition *node = workspace->Video().GetDisplayComposition(); node; node = node->GetParent()) {
+					if (auto *scroll = dynamic_cast<GuiScrollContainer *>(node->GetAssociatedControl())) {
+						emit("videoScroll", scroll->GetVerticalScroll());
+						emit("videoScrollHorizontal", scroll->GetHorizontalScroll());
+						break;
+					}
+				}
+				if (context_host) {
+					emit("videoSaveRendered", workspace->Video().GetContextButton(0));
+					emit("videoSaveRaw", workspace->Video().GetContextButton(2));
 				}
 			}
 			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
@@ -758,7 +826,8 @@ class Fixture final : public INativeControllerListener {
 		std::string mode;
 		mode_file >> mode;
 		timeline_links_mode = mode == "timeline-links";
-		aspect_test = mode == "video-aspect";
+		overscan_test = mode == "video-overscan";
+		aspect_test = mode == "video-aspect" || overscan_test;
 		dummy_mode = mode == "dummy-video" || aspect_test;
 		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");

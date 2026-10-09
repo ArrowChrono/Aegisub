@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -124,7 +124,7 @@ if ($Scenario -eq 'export') {
     $desktopCode = $desktopCode.Replace($entry, $exportNativeClose + "`n" + $entry)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect')) {
+if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect','video-overscan')) {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
 }
 if ($Scenario -in @('timeline','timeline-links')) {
@@ -268,7 +268,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -992,6 +992,7 @@ function Manager-Scenario {
 . (Join-Path $repo 'tests/smoke/gacui_timeline_links_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_dummy_video_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_video_aspect_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_video_overscan_http_scenario.ps1')
 
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
@@ -1007,6 +1008,7 @@ try {
     elseif ($Scenario -eq 'timeline-links') { TimelineLinks-Scenario }
     elseif ($Scenario -eq 'dummy-video') { DummyVideo-Scenario }
     elseif ($Scenario -eq 'video-aspect') { VideoAspect-Scenario }
+    elseif ($Scenario -eq 'video-overscan') { VideoOverscan-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }

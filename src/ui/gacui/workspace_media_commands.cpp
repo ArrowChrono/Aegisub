@@ -308,9 +308,11 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
 		BindItem(menu_view.media_items.at("video/opt/scale_with_dpi"), "video/opt/scale_with_dpi", [] { OPT_SET("Video/Scale with DPI")->SetBool(!OPT_GET("Video/Scale with DPI")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Scale with DPI")->GetBool(); });
 
+		BindItem(menu_view.media_items.at("video/show_overscan"), "video/show_overscan", [] { OPT_SET("Video/Overscan Mask")->SetBool(!OPT_GET("Video/Overscan Mask")->GetBool()); }, [this] { return VideoReady(); }, false, [] { return OPT_GET("Video/Overscan Mask")->GetBool(); });
+
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
-		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Scale with DPI"})
+		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Scale with DPI", "Video/Overscan Mask"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
 		RefreshMenus();
 	}
