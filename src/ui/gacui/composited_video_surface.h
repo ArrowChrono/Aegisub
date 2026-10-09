@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render_types.h"
+#include "video_display_layout.h"
 
 #include <cstdint>
 #include <exception>
@@ -33,6 +34,8 @@ struct CompositedVideoSurfaceSnapshot {
 	int width = 0;
 	int height = 0;
 	RenderViewport viewport;
+	RenderViewport base_viewport;
+	VideoDisplayContentTransform content_transform;
 	// Last successfully uploaded frame, possibly awaiting the next host render.
 	// Hidden surfaces retain uploads. Clear or failed uploads reset this index.
 	int frame_number = -1;
@@ -75,6 +78,9 @@ class CompositedVideoSurface final {
 	void SetAspectRatio(double ratio);
 	[[nodiscard]] bool TrySetAspectRatio(double ratio);
 	void SetFitViewport(bool fit);
+	void ZoomContent(double zoom, double logical_x, double logical_y);
+	void PanContent(double logical_dx, double logical_dy);
+	void ResetContentTransform();
 	void SetOverscanMask(bool enabled);
 	[[nodiscard]] std::pair<double, double> GetSourceDisplaySize() const;
 	[[nodiscard]] bool TrySetZoom(double zoom, bool scale_with_dpi);

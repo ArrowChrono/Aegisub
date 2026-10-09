@@ -3456,3 +3456,20 @@ isolation, and close without residual display. Related native gates and the
 complete C++ gate pass. See `docs/gacui-video-overscan.md` for reproducible evidence
 and explicit DPI/clipboard coverage limits. Content zoom/pan and Reset Pan remain
 the next independent migration: scroll-origin reset is not wx content reset.
+
+
+### Content zoom, pan and Reset Pan checkpoint
+
+The existing scroll-action options now drive native wheel content/window zoom
+and horizontal/vertical pan. Captured middle drag continues across the display
+boundary and ends on release/capture/lifecycle boundaries. Content transform is
+independent of specified zoom and native scroll positions; both Reset Pan entry
+points share the existing command and clear content zoom/pan only. Detached
+middle pan remains available at content zoom one, while fit wheel and actual
+resize reset it, matching wx. Pointer consumers convert GL bottom-origin to
+screen top-origin coordinates; source exports remain independent of the display.
+The representative HTTP scene, native shortcut/context gate, original-image
+review, eleven related gates and complete C++ gate pass. See
+`docs/gacui-video-pan.md` for evidence and explicit untested combinations.
+Shared SceneChange cancellation/publication repairs are proceeding separately
+in the exp main-checkout session, not in this Gac migration commit.

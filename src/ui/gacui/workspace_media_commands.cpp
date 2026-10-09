@@ -281,7 +281,8 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("keyframe/close"), "keyframe/close", [this] { this->video.CloseKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().keyframes_file.empty(); });
 		for (std::size_t index = 0; index < VideoWindow::ContextCommandNames.size(); ++index) {
 			std::string name = VideoWindow::ContextCommandNames[index];
-			BindItem(nullptr, name, [this, name] { this->video.ExecuteContextCommand(name); }, [this, name] { return this->video.ContextCommandEnabled(name); }, false, {}, video.GetContextButton(index)->GetText());
+			auto const menu_item = menu_view.media_items.find(name);
+			BindItem(menu_item == menu_view.media_items.end() ? nullptr : menu_item->second, name, [this, name] { this->video.ExecuteContextCommand(name); }, [this, name] { return this->video.ContextCommandEnabled(name); }, false, {}, video.GetContextButton(index)->GetText());
 		}
 		video.SetContextCommandCallbacks([this](std::string const& name) { return Execute(name, false); },
 										 [this](std::string_view name) {

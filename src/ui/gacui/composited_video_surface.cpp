@@ -97,6 +97,7 @@ class CompositedVideoSurface::Impl final {
 	bool scale_with_dpi = false;
 	bool fit_viewport = false;
 	bool overscan_mask = false;
+	VideoDisplayContentTransform content_transform;
 	int source_height = 0;
 	int frame_width = 0;
 	int frame_height = 0;
@@ -114,27 +115,50 @@ class CompositedVideoSurface::Impl final {
 		return std::pair{std::max(1, static_cast<int>(std::lround(width))), std::max(1, static_cast<int>(std::lround(height)))};
 	}
 
-	void Render(CompositedGlTarget const& target) {
-		auto const aspect = AspectRatio();
-		auto& viewport = snapshot.viewport;
-		viewport = {.x = 0, .y = 0, .width = target.width, .height = target.height};
-		if (!fit_viewport && zoom > 0.0 && aspect > 0.0 && source_height > 0) {
-			auto size = ZoomedSize(zoom, dpi_scale, aspect);
+	[[nodiscard]] VideoDisplayViewportLayout BaseLayout(int width, int height, double value, double scale, double aspect) const {
+		RenderViewport viewport{.x = 0, .y = 0, .width = width, .height = height};
+		if (!fit_viewport && value > 0.0 && aspect > 0.0 && source_height > 0) {
+			auto size = ZoomedSize(value, scale, aspect);
 			if (!size)
-				throw std::runtime_error("Video zoom exceeds the current OpenGL viewport limits");
+				throw std::invalid_argument("Video zoom exceeds the current OpenGL viewport limits");
 			viewport.width = size->first;
 			viewport.height = size->second;
-			viewport.x = (target.width - viewport.width) / 2;
-			viewport.y = (target.height - viewport.height) / 2;
 		}
-		else if (aspect > 0.0) {
-			if (static_cast<double>(target.width) / target.height > aspect)
-				viewport.width = std::max(1, static_cast<int>(std::lround(target.height * aspect)));
+		else if (aspect > 0.0 && height > 0) {
+			if (static_cast<double>(width) / height > aspect)
+				viewport.width = std::max(1, static_cast<int>(std::lround(height * aspect)));
 			else
-				viewport.height = std::max(1, static_cast<int>(std::lround(target.width / aspect)));
-			viewport.x = (target.width - viewport.width) / 2;
-			viewport.y = (target.height - viewport.height) / 2;
+				viewport.height = std::max(1, static_cast<int>(std::lround(width / aspect)));
 		}
+		viewport.x = (width - viewport.width) / 2;
+		viewport.y = (height - viewport.height) / 2;
+		return {.viewport_left = viewport.x, .viewport_width = viewport.width, .viewport_bottom = viewport.y, .viewport_top = height - viewport.y - viewport.height, .viewport_height = viewport.height};
+	}
+
+	[[nodiscard]] bool FitsContent(VideoDisplayViewportLayout const& base, VideoDisplayContentTransform transform) const {
+		if (fit_viewport)
+			transform.zoom = 1.0;
+		auto layout = BuildVideoDisplayContentLayout(base, 0, true, transform);
+		return layout.viewport_width <= maximum_viewport[0] && layout.viewport_height <= maximum_viewport[1];
+	}
+
+	void Render(CompositedGlTarget const& target) {
+		auto const aspect = AspectRatio();
+		if (fit_viewport && (snapshot.width != target.width || snapshot.height != target.height))
+			content_transform = {};
+		snapshot.width = target.width;
+		snapshot.height = target.height;
+		auto const base = BaseLayout(target.width, target.height, zoom, dpi_scale, aspect);
+		if (!fit_viewport && base.viewport_width > 0 && base.viewport_height > 0)
+			content_transform.zoom = std::min({content_transform.zoom,
+											   static_cast<double>(maximum_viewport[0]) / base.viewport_width,
+											   static_cast<double>(maximum_viewport[1]) / base.viewport_height});
+		content_transform = ClampVideoDisplayContentTransform(base, content_transform);
+		auto const layout = BuildVideoDisplayContentLayout(base, target.height, true, content_transform);
+		snapshot.base_viewport = {.x = base.viewport_left, .y = base.viewport_bottom, .width = base.viewport_width, .height = base.viewport_height};
+		snapshot.content_transform = content_transform;
+		auto& viewport = snapshot.viewport;
+		viewport = {.x = layout.viewport_left, .y = layout.viewport_bottom, .width = layout.viewport_width, .height = layout.viewport_height};
 		if (snapshot.frame_number >= 0) {
 			renderer->Render(viewport, target.width, target.height);
 			overlay_renderer->Render(viewport, target.width, target.height);
@@ -206,6 +230,11 @@ class CompositedVideoSurface::Impl final {
 		auto const aspect = AspectRatio();
 		if (value > 0.0 && source_height > 0 && aspect > 0.0 && !ZoomedSize(value, scale, aspect))
 			return false;
+		auto state = surface->DebugSnapshot();
+		if (!FitsContent(BaseLayout(state.width, state.height, value, scale, aspect), content_transform))
+			return false;
+		if (fit_viewport)
+			content_transform = {};
 		zoom = value;
 		scale_with_dpi = use_dpi;
 		dpi_scale = scale;
@@ -224,6 +253,11 @@ class CompositedVideoSurface::Impl final {
 		auto const aspect = value > 0.0 ? value : source_aspect;
 		if (!fit_viewport && zoom > 0.0 && source_height > 0 && aspect > 0.0 && !ZoomedSize(zoom, dpi_scale, aspect))
 			return false;
+		auto state = surface->DebugSnapshot();
+		if (!FitsContent(BaseLayout(state.width, state.height, zoom, dpi_scale, aspect), content_transform))
+			return false;
+		if (fit_viewport)
+			content_transform = {};
 		aspect_override = value;
 		surface->Invalidate();
 		return true;
@@ -234,7 +268,36 @@ class CompositedVideoSurface::Impl final {
 			throw std::invalid_argument("Video aspect ratio exceeds the current viewport limits");
 	}
 
+	void ZoomContent(double value, double logical_x, double logical_y) {
+		if (fit_viewport)
+			return;
+		if (!std::isfinite(value) || !std::isfinite(logical_x) || !std::isfinite(logical_y))
+			throw std::invalid_argument("Invalid video content zoom");
+		auto state = surface->DebugSnapshot();
+		auto base = BaseLayout(state.width, state.height, zoom, dpi_scale, AspectRatio());
+		Vector2D position(static_cast<float>(logical_x * monitor_scale_x), static_cast<float>(logical_y * monitor_scale));
+		auto transform = ZoomVideoDisplayContent(base, content_transform, value,
+												 GetVideoDisplayZoomAnchorPoint(base, content_transform, position), position);
+		if (!FitsContent(base, transform))
+			throw std::invalid_argument("Video content zoom exceeds the current OpenGL viewport limits");
+		content_transform = transform;
+		surface->Invalidate();
+	}
+	void PanContent(double logical_dx, double logical_dy) {
+		if (!std::isfinite(logical_dx) || !std::isfinite(logical_dy))
+			throw std::invalid_argument("Invalid video content pan");
+		auto state = surface->DebugSnapshot();
+		auto base = BaseLayout(state.width, state.height, zoom, dpi_scale, AspectRatio());
+		content_transform = PanVideoDisplayContent(base, content_transform,
+												   Vector2D(static_cast<float>(logical_dx * monitor_scale_x), static_cast<float>(logical_dy * monitor_scale)));
+		surface->Invalidate();
+	}
+	void ResetContentTransform() {
+		content_transform = {};
+		surface->Invalidate();
+	}
 	void SetFitViewport(bool fit) {
+		content_transform = {};
 		fit_viewport = fit;
 		surface->Invalidate();
 	}
@@ -254,6 +317,7 @@ class CompositedVideoSurface::Impl final {
 		surface->Invalidate();
 		surface->WithCurrentContext([this] { renderer->Reset(); overlay_renderer->Reset(); });
 		snapshot.frame_number = -1;
+		content_transform = {};
 		source_aspect = 0;
 		source_height = 0;
 		frame_width = 0;
@@ -263,6 +327,7 @@ class CompositedVideoSurface::Impl final {
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const {
 		auto const state = surface->DebugSnapshot();
 		auto result = snapshot;
+		result.content_transform = content_transform;
 		result.width = state.width;
 		result.height = state.height;
 		result.upload_revision = state.content_revision;
@@ -402,6 +467,9 @@ CompositedVideoSurface::CompositedVideoSurface(GuiWindow& window, GuiBoundsCompo
 CompositedVideoSurface::~CompositedVideoSurface() = default;
 void CompositedVideoSurface::Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) { impl->Present(frame, frame_number, overlay); }
 void CompositedVideoSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }
+void CompositedVideoSurface::ZoomContent(double zoom, double x, double y) { impl->ZoomContent(zoom, x, y); }
+void CompositedVideoSurface::PanContent(double dx, double dy) { impl->PanContent(dx, dy); }
+void CompositedVideoSurface::ResetContentTransform() { impl->ResetContentTransform(); }
 void CompositedVideoSurface::SetZoom(double zoom, bool scale_with_dpi) { impl->SetZoom(zoom, scale_with_dpi); }
 bool CompositedVideoSurface::TrySetZoom(double zoom, bool scale_with_dpi) { return impl->TrySetZoom(zoom, scale_with_dpi); }
 void CompositedVideoSurface::SetAspectRatio(double ratio) { impl->SetAspectRatio(ratio); }

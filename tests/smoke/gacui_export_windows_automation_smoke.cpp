@@ -189,6 +189,7 @@ class Fixture final : public INativeControllerListener {
 	bool dummy_mode = false;
 	bool aspect_test = false;
 	bool overscan_test = false;
+	bool pan_test = false;
 	std::vector<std::string> surface_captures;
 	std::atomic<bool> video_gate_closed{false};
 	std::atomic<bool> video_gate_waiting{false};
@@ -216,7 +217,7 @@ class Fixture final : public INativeControllerListener {
 					auto pixels = workspace->Video().CaptureRgba();
 					auto snapshot = workspace->Video().DebugSurfaceSnapshot();
 					Require(pixels.size() == static_cast<std::size_t>(snapshot.width) * snapshot.height * 4, "Retained diagnostic surface has incomplete RGBA pixels");
-					auto path = "overscan-surface-" + std::to_string(surface_captures.size() + 1) + ".rgba";
+					auto path = std::string(pan_test ? "pan-surface-" : "overscan-surface-") + std::to_string(surface_captures.size() + 1) + ".rgba";
 					std::ofstream output(path, std::ios::binary);
 					output.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
 					Require(static_cast<bool>(output), "Could not save retained diagnostic surface");
@@ -551,6 +552,15 @@ class Fixture final : public INativeControllerListener {
 				}
 			}
 		}
+		if (pan_test) {
+			auto surface = workspace->Video().DebugSurfaceSnapshot();
+			auto const& base = surface.base_viewport;
+			auto const& transform = surface.content_transform;
+			out << R"(,"surface_base_viewport":{"x":)" << base.x << R"(,"y":)" << base.y
+				<< R"(,"width":)" << base.width << R"(,"height":)" << base.height
+				<< R"(},"content_zoom":)" << transform.zoom << R"(,"content_pan_x":)" << transform.pan_x
+				<< R"(,"content_pan_y":)" << transform.pan_y;
+		}
 		EbuExportSettings persisted_ebu("Subtitle Format/EBU STL");
 		out << R"(,"ebu_open":)" << (ebu_open ? "true" : "false") << R"(,"ebu_preferences":[)"
 			<< persisted_ebu.tv_standard << ',' << persisted_ebu.text_encoding << ',' << persisted_ebu.max_line_length << ','
@@ -758,11 +768,16 @@ class Fixture final : public INativeControllerListener {
                     emit("videoDetach", workspace->MediaCommands().GetMenuItem("video/detach"));
 					if (overscan_test) {
 						emit("videoOverscan", workspace->MediaCommands().GetMenuItem("video/show_overscan"));
+						if (pan_test)
+							emit("videoPanReset", workspace->MediaCommands().GetMenuItem("video/pan_reset"));
 						emit("videoZoomMenu", zoom_menu);
 					}
 				}
-				if (overscan_test && zoom_menu && zoom_menu->GetSubMenuOpening())
+				if (overscan_test && zoom_menu && zoom_menu->GetSubMenuOpening()) {
 					emit("videoZoom200", workspace->MediaCommands().GetMenuItem("video/zoom/200"));
+					if (pan_test)
+						emit("videoZoom100", workspace->MediaCommands().GetMenuItem("video/zoom/100"));
+				}
 				if (aspect_menu->GetSubMenuOpening()) {
 					for (auto [name, command] : {std::pair{"aspectDefault", "video/ar/default"}, {"aspect43", "video/ar/full"}, {"aspect169", "video/ar/wide"}, {"aspect235", "video/ar/cinematic"}, {"aspectCustom", "video/ar/custom"}})
 						emit(name, workspace->MediaCommands().GetMenuItem(command));
@@ -788,6 +803,8 @@ class Fixture final : public INativeControllerListener {
 				if (context_host) {
 					emit("videoSaveRendered", workspace->Video().GetContextButton(0));
 					emit("videoSaveRaw", workspace->Video().GetContextButton(2));
+					if (pan_test)
+						emit("videoContextPanReset", workspace->Video().GetContextButton(5));
 				}
 			}
 			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
@@ -826,7 +843,8 @@ class Fixture final : public INativeControllerListener {
 		std::string mode;
 		mode_file >> mode;
 		timeline_links_mode = mode == "timeline-links";
-		overscan_test = mode == "video-overscan";
+		pan_test = mode == "video-pan";
+		overscan_test = mode == "video-overscan" || pan_test;
 		aspect_test = mode == "video-aspect" || overscan_test;
 		dummy_mode = mode == "dummy-video" || aspect_test;
 		timeline_mode = mode == "timeline" || timeline_links_mode;

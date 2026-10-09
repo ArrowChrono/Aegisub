@@ -2053,7 +2053,7 @@ void MediaSmoke::VideoContextMenu() {
 		auto const surface = Video().DebugSurfaceSnapshot();
 		popup_at(point);
 		auto const expected_x = ((static_cast<double>(delivered_context_point.x) * surface.width / area.Width()) - surface.viewport.x) * 1280 / surface.viewport.width;
-		auto const expected_y = ((static_cast<double>(delivered_context_point.y) * surface.height / area.Height()) - surface.viewport.y) * 720 / surface.viewport.height;
+		auto const expected_y = ((static_cast<double>(delivered_context_point.y) * surface.height / area.Height()) - (surface.height - surface.viewport.y - surface.viewport.height)) * 720 / surface.viewport.height;
 		leaf(4);
 		auto reader = local_clipboard->ReadClipboard();
 		Require(reader && reader->ContainsText(), "Context coordinates were not written to fake clipboard");
@@ -2084,9 +2084,20 @@ void MediaSmoke::VideoContextMenu() {
 			vertical->SetPosition(vertical->GetMaxPosition() / 2);
 			window->ForceCalculateSizeImmediately();
 			Require(horizontal->GetPosition() > 0 && vertical->GetPosition() > 0, "Context pan reset fixture remained at origin");
+			auto const scroll_before = Point(horizontal->GetPosition(), vertical->GetPosition());
+			auto const local = center();
+			auto const bounds = Video().GetDisplayComposition()->GetGlobalBounds();
+			smoke::OwnedKeyIo input(Video().GetWindow());
+			input.Run(vl::WString(L"!MouseMove:") + vl::itow(bounds.x1 + local.x) + L"," + vl::itow(bounds.y1 + local.y));
+			input.Run(L"!MouseWheelUp:2,ctrl");
+			input.Run(L"!MouseWheelUp:1,shift");
+			Draw(0);
+			auto const transformed = Video().DebugSurfaceSnapshot().content_transform;
+			Require(transformed.zoom > 1 && (transformed.pan_x != 0 || transformed.pan_y != 0), "Context reset fixture did not transform video content through native input");
 			popup_at(center());
 			leaf(5);
-			Require(horizontal->GetPosition() == 0 && vertical->GetPosition() == 0 && Video().GetZoom() == 3.5, "Native Reset Video Pan did not restore image scroll origin while preserving zoom");
+			auto const reset = Video().DebugSurfaceSnapshot().content_transform;
+			Require(reset.zoom == 1 && reset.pan_x == 0 && reset.pan_y == 0 && horizontal->GetPosition() == scroll_before.x && vertical->GetPosition() == scroll_before.y && Video().GetZoom() == 3.5, "Native Reset Video Pan did not reset content while preserving specified zoom and scroll");
 			smoke::CaptureWindow(*window, "video-context-pan-reset.bmp");
 			Require(Video().SetZoom(.73), "Could not restore context snapshot zoom after pan reset");
 		}
@@ -2102,11 +2113,11 @@ void MediaSmoke::VideoContextMenu() {
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	auto const letterbox_surface = Video().DebugSurfaceSnapshot();
 	auto const letterbox_area = Video().GetDisplayComposition()->GetCachedClientArea();
-	auto const image_top = static_cast<double>(letterbox_surface.viewport.y) * letterbox_area.Height() / letterbox_surface.height;
+	auto const image_top = static_cast<double>(letterbox_surface.height - letterbox_surface.viewport.y - letterbox_surface.viewport.height) * letterbox_area.Height() / letterbox_surface.height;
 	Require(image_top > 8, "Detached context fixture did not produce an actual top letterbox margin");
 	Point const outside(letterbox_area.Width() / 2, static_cast<vl::vint>(image_top) - 5);
 	popup_at(outside);
-	auto const outside_y = (static_cast<double>(delivered_context_point.y) * letterbox_surface.height / letterbox_area.Height() - letterbox_surface.viewport.y) * 720 / letterbox_surface.viewport.height;
+	auto const outside_y = (static_cast<double>(delivered_context_point.y) * letterbox_surface.height / letterbox_area.Height() - (letterbox_surface.height - letterbox_surface.viewport.y - letterbox_surface.viewport.height)) * 720 / letterbox_surface.viewport.height;
 	leaf(4);
 	auto const outside_text = FromGac(local_clipboard->ReadClipboard()->GetText());
 	auto const outside_comma = outside_text.find(',');
@@ -2329,6 +2340,7 @@ void MediaSmoke::VideoContextShortcuts() {
 		host_io.Run(vl::WString(L"!MouseMove:") + vl::itow(point.x) + L"," + vl::itow(point.y));
 		Require(delivered && delivered_mouse == Point(rounded.x - bounds.x1, rounded.y - bounds.y1), "Latest context pointer was not delivered with native DPI rounding");
 	};
+	Point reset_scroll_position;
 	auto pan = [&] {
 		Require(!workspace->IsVideoDetached() && Video().SetZoom(3.5), "Pan shortcut fixture requires an oversized docked image");
 		window->SetClientSize(Size(1100, 900));
@@ -2340,6 +2352,14 @@ void MediaSmoke::VideoContextShortcuts() {
 		}
 		window->ForceCalculateSizeImmediately();
 		settle_layout();
+		reset_scroll_position = Point(panel.image_scroll->GetHorizontalScroll()->GetPosition(), panel.image_scroll->GetVerticalScroll()->GetPosition());
+		auto const point = visible_point(2);
+		Key(vl::WString(L"!MouseMove:") + vl::itow(point.x) + L"," + vl::itow(point.y));
+		Key(L"!MouseWheelUp:2,ctrl");
+		Key(L"!MouseWheelUp:1,shift");
+		Draw(0);
+		auto const transform = Video().DebugSurfaceSnapshot().content_transform;
+		Require(transform.zoom > 1 && (transform.pan_x != 0 || transform.pan_y != 0), "Shortcut pan fixture did not transform content through native input");
 	};
 	auto check_action = [&](std::size_t index, int saves, int writes) {
 		Require(dialogs->saves == saves + (index == 0 || index == 2 ? 1 : 0) && local_clipboard->writes == writes + (index == 1 || index == 3 || index == 4 ? 1 : 0),
@@ -2358,7 +2378,7 @@ void MediaSmoke::VideoContextShortcuts() {
 			auto const surface = Video().DebugSurfaceSnapshot();
 			auto const area = Video().GetDisplayComposition()->GetCachedClientArea();
 			auto const x = (static_cast<double>(delivered_mouse.x) * surface.width / area.Width() - surface.viewport.x) * 64 / surface.viewport.width;
-			auto const y = (static_cast<double>(delivered_mouse.y) * surface.height / area.Height() - surface.viewport.y) * 32 / surface.viewport.height;
+			auto const y = (static_cast<double>(delivered_mouse.y) * surface.height / area.Height() - (surface.height - surface.viewport.y - surface.viewport.height)) * 32 / surface.viewport.height;
 			auto reader = local_clipboard->ReadClipboard();
 			Require(reader && reader->ContainsText(), "Coordinate shortcut did not publish text to local clipboard");
 			auto const text = FromGac(reader->GetText());
@@ -2368,9 +2388,11 @@ void MediaSmoke::VideoContextShortcuts() {
 			Require(comma != std::string::npos && std::abs(std::stod(text.substr(0, comma)) - x) < .01 && std::abs(std::stod(text.substr(comma + 1)) - y) < .01,
 					"Coordinate shortcut retained a stale right-click point instead of latest delivered mouse movement");
 		}
-		if (index == 5)
-			Require(panel.image_scroll->GetHorizontalScroll()->GetPosition() == 0 && panel.image_scroll->GetVerticalScroll()->GetPosition() == 0 && Video().GetZoom() == 3.5,
-					"Pan reset shortcut did not reset actual image scroll origin while preserving zoom");
+		if (index == 5) {
+			auto const transform = Video().DebugSurfaceSnapshot().content_transform;
+			Require(transform.zoom == 1 && transform.pan_x == 0 && transform.pan_y == 0 && panel.image_scroll->GetHorizontalScroll()->GetPosition() == reset_scroll_position.x && panel.image_scroll->GetVerticalScroll()->GetPosition() == reset_scroll_position.y && Video().GetZoom() == 3.5,
+					"Pan reset shortcut did not reset content while preserving specified zoom and actual scroll");
+		}
 		invariant();
 	};
 	Video().SeekForPlayback(1);
@@ -2427,7 +2449,7 @@ void MediaSmoke::VideoContextShortcuts() {
 			auto const scan = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC);
 			SendMessageW(handle, WM_KEYDOWN, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30)));
 			SendMessageW(handle, WM_KEYUP, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30) | (1u << 31)));
-			Require(dialogs->saves == repeated_saves && local_clipboard->writes == repeated_writes && (index != 5 || panel.image_scroll->GetHorizontalScroll()->GetPosition() > 0),
+			Require(dialogs->saves == repeated_saves && local_clipboard->writes == repeated_writes && (index != 5 || Video().DebugSurfaceSnapshot().content_transform.zoom > 1),
 					"Native repeated key or repeated dispatcher command executed nonrepeating context action");
 			invariant();
 		}

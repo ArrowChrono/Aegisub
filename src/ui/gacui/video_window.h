@@ -91,6 +91,7 @@ class VideoWindow {
 	VideoAspectMode aspect_mode = VideoAspectMode::Default;
 	std::uint64_t aspect_generation = 0;
 	std::optional<vl::presentation::Point> mouse_position;
+	std::optional<vl::presentation::Point> pan_drag_position;
 	std::function<bool(std::string const&)> execute_context_command;
 	std::function<bool(std::string_view)> query_context_command;
 	int script_width = 384, script_height = 288;
@@ -148,6 +149,8 @@ class VideoWindow {
 	void LoadKeyframesFile(agi::fs::path const& path);
 	void ShowContextMenu(vl::vint x, vl::vint y);
 	void ResetPan();
+	void EndPanDrag();
+	void HandleWheel(vl::presentation::compositions::GuiMouseEventArgs& args, bool horizontal);
 	void CopyFrame(bool raw);
 	void SaveFrame(bool raw);
 	void CopyCoordinates();

@@ -4,6 +4,7 @@
 #include <ShlObj.h>
 #include "ass_file.h"
 #include "video_snapshot_ops.h"
+#include "video_zoom.h"
 #include "vector2d.h"
 #include <libaegisub/path.h>
 #include <cstring>
@@ -82,7 +83,7 @@ std::optional<std::pair<double, double>> MapDisplayPoint(GuiGraphicsComposition&
 	auto const scale_x = logical_width / surface.width;
 	auto const scale_y = logical_height / surface.height;
 	auto const left = static_cast<double>(surface.viewport.x) * scale_x;
-	auto const top = static_cast<double>(surface.viewport.y) * scale_y;
+	auto const top = static_cast<double>(surface.height - surface.viewport.y - surface.viewport.height) * scale_y;
 	auto const width = static_cast<double>(surface.viewport.width) * scale_x;
 	auto const height = static_cast<double>(surface.viewport.height) * scale_y;
 	auto const x = static_cast<double>(pointer_x);
@@ -145,6 +146,8 @@ class VideoWindow::DpiListener final : public INativeWindowListener {
 		if (!preparing)
 			video.RefreshZoom();
 	}
+	void LostFocus() override { video.EndPanDrag(); }
+	void Destroying() override { video.EndPanDrag(); }
 	void Destroyed() override { native = nullptr; }
 };
 
@@ -264,9 +267,11 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			surface->Present(packet.source_frame, packet.frame_number,
 				packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr);
 			if (auto generation = session->Snapshot().source_generation; generation != aspect_generation) {
-                surface->SetAspectRatio(0.0);
-                aspect_mode = VideoAspectMode::Default;
-                aspect_generation = generation;
+				EndPanDrag();
+				surface->ResetContentTransform();
+				surface->SetAspectRatio(0.0);
+				aspect_mode = VideoAspectMode::Default;
+				aspect_generation = generation;
             }
             ++accepted_frames;
 			video_error.clear();
@@ -335,6 +340,13 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		mouse_position = Point(args.x, args.y);
+		if (args.button == NativeMouseButton::Middle && !args.handled && !color_pick &&
+			Snapshot().loaded && !Snapshot().opening && !IsDialogOpen() && !choice_reply) {
+			pan_drag_position = Point(args.x, args.y);
+			this->window->GetGraphicsHost()->SetFocus(display);
+			args.handled = true;
+			return;
+		}
 		if (args.button == NativeMouseButton::Right) {
 			// A context menu has no meaning behind a waiting pick, and the usual way
 			// out of a mode is the button that would otherwise open one.
@@ -359,14 +371,34 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	});
 	Listen(display->GetEventReceiver()->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		mouse_position = Point(args.x, args.y);
+		if (pan_drag_position) {
+			auto native = this->window->GetNativeWindow();
+			if (!args.middle || !native || !native->IsCapturing() || Snapshot().opening || IsDialogOpen() || color_pick)
+				EndPanDrag();
+			else {
+				auto delta = Point(args.x - pan_drag_position->x, args.y - pan_drag_position->y);
+				pan_drag_position = Point(args.x, args.y);
+				RunAction([this, delta] { surface->PanContent(delta.x, delta.y); });
+				args.handled = true;
+				return;
+			}
+		}
 		// The magnifier is only ever the pick's companion: outside the armed mode the
 		// pointer belongs to the transport controls and nothing is drawn.
 		if (!color_pick)
 			return;
 		RunAction([this, x = args.x, y = args.y] { ShowColorZoom(x, y); });
 	});
-	Listen(display->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { mouse_position = Point(args.x, args.y); });
+	Listen(display->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		mouse_position = Point(args.x, args.y);
+		if (args.button == NativeMouseButton::Middle)
+			EndPanDrag();
+	});
+	Listen(display->GetEventReceiver()->verticalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { HandleWheel(args, false); });
+	Listen(display->GetEventReceiver()->horizontalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { HandleWheel(args, true); });
 	Listen(display->GetEventReceiver()->mouseLeave, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (auto native = this->window->GetNativeWindow(); !native || !native->IsCapturing())
+			EndPanDrag();
 		if (color_pick)
 			color_zoom->Hide();
 	});
@@ -425,6 +457,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	EndPanDrag();
 	overscan_connection.Disconnect();
 	aspect_dialog.reset();
 	dummy_dialog.reset();
@@ -439,6 +472,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
+	EndPanDrag();
 	aspect_dialog.reset();
 	details_dialog.reset();
 	context_menu->GetMenu()->Hide();
@@ -499,10 +533,57 @@ bool VideoWindow::ExecuteContextCommand(std::string_view name) {
 }
 
 void VideoWindow::ResetPan() {
-	if (panel.image_scroll) {
-		panel.image_scroll->GetHorizontalScroll()->SetPosition(0);
-		panel.image_scroll->GetVerticalScroll()->SetPosition(0);
-	}
+	EndPanDrag();
+	surface->ResetContentTransform();
+}
+
+void VideoWindow::EndPanDrag() {
+	if (!pan_drag_position)
+		return;
+	pan_drag_position.reset();
+	if (auto native = window->GetNativeWindow(); native && native->IsCapturing())
+		native->ReleaseCapture();
+}
+
+void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
+	if (args.handled || args.wheel == 0 || color_pick || !Snapshot().loaded || Snapshot().opening || IsDialogOpen() || choice_reply)
+		return;
+	int const steps = static_cast<int>(args.wheel / 120);
+	if (!steps)
+		return;
+	args.handled = true;
+	RunAction([this, &args, horizontal, steps] {
+		if (detached_viewport) {
+			if (!SetZoom(AdvanceDetachedVideoZoomByWheel(zoom_value, steps, 24)))
+				throw std::invalid_argument("Video zoom exceeds the current OpenGL viewport limits");
+			return;
+		}
+		int const action = ResolveVideoDisplayScrollAction(args.ctrl, args.shift,
+														   static_cast<int>(OPT_GET("Video/Scroll Action")->GetInt()),
+														   static_cast<int>(OPT_GET("Video/Ctrl Scroll Action")->GetInt()),
+														   static_cast<int>(OPT_GET("Video/Shift Scroll Action")->GetInt()));
+		int const direction = action == SCALE_VIDEO_REV || action == ZOOM_VIDEO_REV ? -1 : 1;
+		switch (action) {
+			case SCALE_VIDEO_REV:
+			case SCALE_VIDEO:
+				if (!SetZoom(std::max(kVideoZoomStep, zoom_value + direction * kVideoZoomStep * steps)))
+					throw std::invalid_argument("Video zoom exceeds the current OpenGL viewport limits");
+				break;
+			case ZOOM_VIDEO_REV:
+			case ZOOM_VIDEO:
+				surface->ZoomContent(surface->DebugSnapshot().content_transform.zoom * (1 + direction * kVideoZoomStep * steps), args.x, args.y);
+				break;
+			case PAN_VIDEO:
+			case PAN_VIDEO_SWAP: {
+				double const distance = 5.0 * steps;
+				double const x = horizontal ? -distance : 0.0;
+				double const y = horizontal ? 0.0 : distance;
+				surface->PanContent(action == PAN_VIDEO_SWAP ? y : x, action == PAN_VIDEO_SWAP ? x : y);
+				break;
+			}
+			default: break;
+		}
+	});
 }
 
 void VideoWindow::ShowContextMenu(vl::vint x, vl::vint y) {
@@ -562,7 +643,8 @@ void VideoWindow::CopyCoordinates() {
 		if (area.Width() <= 0 || area.Height() <= 0 || surface_state.width <= 0 || surface_state.height <= 0 || surface_state.viewport.width <= 0 || surface_state.viewport.height <= 0)
 			throw std::runtime_error("No video viewport is available");
 		auto x = (static_cast<double>(mouse_position->x) * surface_state.width / area.Width() - surface_state.viewport.x) * script_width / surface_state.viewport.width;
-		auto y = (static_cast<double>(mouse_position->y) * surface_state.height / area.Height() - surface_state.viewport.y) * script_height / surface_state.viewport.height;
+		auto const top = surface_state.height - surface_state.viewport.y - surface_state.viewport.height;
+		auto y = (static_cast<double>(mouse_position->y) * surface_state.height / area.Height() - top) * script_height / surface_state.viewport.height;
 		text = Vector2D(static_cast<float>(x), static_cast<float>(y)).Str();
 	}
 	auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
@@ -657,6 +739,8 @@ void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 }
 
 void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
+	if (!state.loaded || state.opening)
+		EndPanDrag();
 	if (aspect_dialog && (!state.loaded || state.opening || state.source_generation != aspect_generation))
 		aspect_dialog->Cancel();
 
@@ -760,6 +844,7 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Close() {
+	EndPanDrag();
 	details_dialog.reset();
 	CancelJump();
 	context_menu->GetMenu()->Hide();
@@ -855,6 +940,7 @@ void VideoWindow::SetSubtitles(AssFile const *file) {
 }
 
 bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {
+	EndPanDrag();
 	auto const& state = Snapshot();
 	auto const surface = DebugSurfaceSnapshot();
 	// A pick needs more than a loaded video: the frame the user can see has to be
@@ -1135,6 +1221,7 @@ void VideoWindow::RefreshDetachedZoom() {
 }
 
 void VideoWindow::SetDetachedViewport(bool detached) {
+	EndPanDrag();
 	if (detached_viewport == detached)
 		return;
 	if (detached)
