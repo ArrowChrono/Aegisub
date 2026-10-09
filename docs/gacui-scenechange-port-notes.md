@@ -130,14 +130,24 @@ without changing either production build cache.
 
 ## Next owned-operation boundary
 
-The backend/token contract still needs independent exp-first review: Lsmas
-capability/token probing and generation select the backend separately from
-live preferences. Copying a token into a UI job does not freeze the backend
-used by the scan; a second post-scan token cannot establish it either. Prepare
-an authoritative generation request or an equivalent shared contract rather
-than temporarily changing global preferences.
+The backend/token contract has now been strengthened in exp by `dd56f7040`.
+Independent review found the normal wx confirmation is modal and blocks its
+ordinary Preferences route: this is shared-interface strengthening, not a
+reproduced normal wx confirmation race. The old separate token/generation API
+introduced by `0ba38337090cfc9669f2f2af96fe2a425a44c869` relied on host modality.
+`PrepareSceneChangeKeyframes` now returns an optional request carrying the
+selected backend API by value; both the cache token and actual scan use that
+same snapshot. Existing requests ignore subsequent preference changes; new
+requests observe them, without temporarily mutating global options.
 
-After that contract is accepted, reuse the SceneChange-specific cache naming
+The native runtime statically owns the loaded DLLs; requests do not borrow a
+mutable function table, decoder handle or video context. This guarantees the
+current runtime's function-pointer lifetime, not future runtime hot-unloading.
+The receiving provider/video must still remain alive and be the intended source.
+Preparation itself is worker Sync and must stay off menu-enablement callbacks.
+The Gac media-seek provider wrapper forwards the new API as part of integration.
+
+With this contract in place, reuse the SceneChange-specific cache naming
 and advisory manifest helpers without moving wx prompts into Gac. A session
 job must borrow the accepted provider under the existing retirement ordering,
 carry operation identity, source generation and a dedicated keyframe-owner
@@ -154,3 +164,63 @@ and disarm existing color picking before a scan. In-flight native decode may
 still delay cooperative cancellation; bounded shutdown must be measured, not
 assumed. The generation entry remains disabled until these boundaries and
 representative native E2E are complete.
+
+
+## Prepared-request integration verification
+
+The exp `dd56f7040` API strengthening is integrated as `5a69cbeeb`, together
+with the Gac-only media-seek forwarding adapter. The original wx confirmation is not claimed as
+a reproduced preference race. Independent source review covered ABI snapshot
+value semantics, static DLL ownership, Async serialization/error priority and
+all migrated callers; it did not substitute for the following executed gates.
+
+RelWithDebInfo builds of `Aegisub`, `test-aegisub`,
+`scenechange-provider-smoke`, `AegisubGac`, the directly related Gac native
+targets and `gacui-media-seek-smoke` succeed. Logs are
+`build-dir/scenechange-prepared-import-build.log`,
+`build-gacui/scenechange-prepared-import-build.log` and
+`build-gacui/scenechange-prepared-seek-build.log`. The complete C++ run reports
+2829 cases: 2806 passes and 23 conditional skips. The reused Lsmas runtime
+also allows thirteen previously skipped compressed-audio/timeline cases to
+execute; no skip or assertion was relaxed.
+
+The real prepared-switch run uses one Lsmas provider and both real scanner
+DLLs: four complete 2000-frame scans, with the scanner's consumed API logged
+independently of request tokens. Old SCXVID requests execute SCXVID after a
+WWXD preference change; old WWXD requests execute WWXD after a SCXVID change;
+fresh requests observe the current preference. Full vectors agree for each
+backend. Artifacts are `build-dir/artifacts/scenechange-prepared-import`,
+including output vectors, logs, result and private-desktop metadata. Producers
+are `build-dir/scenechange-prepared-provider-inner.ps1` and
+`build-dir/scenechange-prepared-private-command.ps1`. The copied supervisor
+initially duplicated an already-present WaitForExit helper and failed before
+launch; the final producer uses the existing finite wait. No scenario assertion
+was relaxed or retried after failure.
+
+The original generation/cancellation/locked-publication workflow also passes
+all nine behavioral checks in
+`build-dir/artifacts/scenechange-prepared-regression/result.json`, with desktop
+evidence in `build-dir/scenechange-prepared-regression-desktop.json` and producer
+`build-dir/scenechange-prepared-regression-inner.ps1`. Existing media/native
+DLLs are reused; no routine media, executable or source hash inventory is needed.
+
+Five fresh Gac native gates pass: media seek, Audio, Media Commands, Workspace
+and Video Session (`build-gacui/scenechange-prepared-native-gates.log`). The
+media-seek artifact retains the uncommitted forwarding-adapter diff used by
+the build in
+`build-gacui/artifacts/gacui-media-seek-29365d8b9bb645aab47525d1d61f4026/source-diff.patch`.
+Three fresh HTTP scenes pass with normal exit; all eleven original captures
+have primary review and separate `root-visual-review.json` records:
+
+- `build-gacui/artifacts/gacui-automation-timeline-http-2b0adbcca19c425a8b68bebd537b518a`
+- `build-gacui/artifacts/gacui-automation-timeline-links-http-e5190ca1f31d47d39cb4c50f03ed29dc`
+- `build-gacui/artifacts/gacui-automation-media-recent-http-fa462b13714b467aa345a124c9a4ea32`
+
+These cover retained media/timeline interactions, not Gac generation UI. The
+generation entry stays disabled pending the owned-operation boundary above.
+
+All seven changed C++ translation units complete clang-tidy successfully in
+`build-tidy/scenechange-prepared-import-*.log`, with no changed-line
+modernize/performance finding. The dedicated PCH-disabled compile database
+and production caches retain their existing configurations. Production
+`AEGISUB_GACUI_AUTOMATION_TRIAL` remains OFF.

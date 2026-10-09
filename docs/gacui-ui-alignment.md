@@ -3510,3 +3510,21 @@ Generation remains disabled: backend/token consistency is under independent
 exp-first review, followed by a Gac-owned cancellable job with provider
 retirement, staging/publication and keyframe-owner supersession safeguards.
 Shared prerequisite success is not a completed Gac SceneChange UI port.
+
+
+### Prepared SceneChange request checkpoint
+
+The exp backend-request strengthening is integrated as `5a69cbeeb`, including
+the Gac media-seek forwarding adapter. An optional prepared request snapshots
+the backend API by value; its cache token and actual scan share that snapshot.
+This removes dependence on host modality, but is not a reproduced ordinary wx
+confirmation race and does not bind provider/video lifetime.
+
+Current Gac/wx affected targets build. The complete C++ gate passes 2829 cases
+(2806 passes, 23 conditional skips). Real provider evidence covers four full
+dual-backend scans with preference changes and nine retained cancellation/
+publication checks. Five Gac native gates and three fresh HTTP scenes pass;
+all eleven new captures have primary original-image review. Exact evidence
+and remaining owned-job boundaries are recorded in
+`docs/gacui-scenechange-port-notes.md`. Generation remains disabled until the
+Gac cancellable operation, retirement and late-adoption lifecycle is complete.
