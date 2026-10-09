@@ -31,6 +31,7 @@ struct WorkspaceRecentItem {
 
 struct WorkspaceMenuView {
 	vl::presentation::controls::GuiToolstripMenuBar *bar;
+	vl::presentation::controls::GuiToolstripButton *aspect_menu;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> top_level;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> media_items;
@@ -67,6 +68,7 @@ class WorkspaceMediaCommands final {
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetViewMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuItem(std::string const& name) const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRecentMenuButton(bool timecodes) const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetAspectMenuButton() const;
 };
 
 }

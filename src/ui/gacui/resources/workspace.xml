@@ -294,11 +294,41 @@
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaVideoAspectMenu" Text="Override AR" Alt="A">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaVideoAspectDefault" Text="Default" Alt="D" AutoSelection="false" Enabled="false"/>
-                          <MenuItemButton ref.Name="mediaVideoAspectFull" Text="Fullscreen (4:3)" Alt="F" AutoSelection="false" Enabled="false"/>
-                          <MenuItemButton ref.Name="mediaVideoAspectWide" Text="Widescreen (16:9)" Alt="W" AutoSelection="false" Enabled="false"/>
-                          <MenuItemButton ref.Name="mediaVideoAspectCinematic" Text="Cinematic (2.35)" Alt="C" AutoSelection="false" Enabled="false"/>
-                          <MenuItemButton ref.Name="mediaVideoAspectCustom" Text="Custom..." Alt="U" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoAspectDefault" Text="Default" Alt="D" AutoSelection="false">
+                            <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectDefault.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoAspectDefault.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectDefault.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoAspectFull" Text="Fullscreen (4:3)" Alt="F" AutoSelection="false">
+                            <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectFull.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoAspectFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoAspectWide" Text="Widescreen (16:9)" Alt="W" AutoSelection="false">
+                            <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectWide.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoAspectWide.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectWide.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoAspectCinematic" Text="Cinematic (2.35)" Alt="C" AutoSelection="false">
+                            <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectCinematic.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoAspectCinematic.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectCinematic.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoAspectCustom" Text="Custom..." Alt="U" AutoSelection="false">
+                            <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectCustom.Selected">
+                              <SolidLabel Text="●" Font-bind="mediaVideoAspectCustom.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectCustom.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaVideoOverscan" Text="Show Overscan Mask" Alt="O" AutoSelection="false" Enabled="false"/>

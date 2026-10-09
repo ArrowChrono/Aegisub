@@ -45,6 +45,7 @@ class WorkspaceMediaCommands::Impl final {
 	GuiToolstripButton *audio_menu;
 	GuiToolstripButton *video_menu;
 	GuiToolstripButton *view_menu;
+	GuiToolstripButton *aspect_menu;
 	std::map<std::string, GuiToolstripButton *, std::less<>> recent_menus;
 	std::function<void(bool, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
 	std::function<void(bool)> set_recent_enabled;
@@ -156,6 +157,7 @@ class WorkspaceMediaCommands::Impl final {
 			menu->SetEnabled(RecentEnabled());
 		if (set_recent_enabled)
 			set_recent_enabled(RecentEnabled());
+		aspect_menu->SetEnabled(!blocked && video.CanSetAspectRatio());
 		video.RefreshContextCommands();
 	}
 
@@ -186,6 +188,8 @@ class WorkspaceMediaCommands::Impl final {
 		video_menu = menu_view.top_level.at("Video");
 		audio_menu = menu_view.top_level.at("Audio");
 		view_menu = menu_view.top_level.at("View");
+		aspect_menu = menu_view.aspect_menu;
+		Listen(aspect_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
 		for (auto const& [type, menu] : recent_menus)
 			Listen(menu->BeforeSubMenuOpening, [this, type](GuiGraphicsComposition *, GuiEventArgs&) {
 				RefreshMenus();
@@ -296,6 +300,12 @@ class WorkspaceMediaCommands::Impl final {
 		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {
 			BindItem(menu_view.media_items.at(name), name, [this, zoom] { this->playback.Stop(); this->video.SetZoom(zoom); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, [this, zoom] { return this->video.GetZoom() == zoom; });
 		}
+		for (auto [name, mode] : {std::pair{"video/ar/default", VideoAspectMode::Default}, {"video/ar/full", VideoAspectMode::Fullscreen}, {"video/ar/wide", VideoAspectMode::Widescreen}, {"video/ar/cinematic", VideoAspectMode::Cinematic}}) {
+			BindItem(menu_view.media_items.at(name), name, [this, mode] {
+                this->playback.Stop();
+                if (!this->video.SetAspectRatio(mode)) throw std::runtime_error("Video aspect ratio exceeds the current viewport limits"); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this, mode] { return this->video.GetAspectMode() == mode; });
+		}
+		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
 		BindItem(menu_view.media_items.at("video/opt/scale_with_dpi"), "video/opt/scale_with_dpi", [] { OPT_SET("Video/Scale with DPI")->SetBool(!OPT_GET("Video/Scale with DPI")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Scale with DPI")->GetBool(); });
 
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
@@ -380,6 +390,7 @@ class WorkspaceMediaCommands::Impl final {
 		return found == commands.end() ? nullptr : found->second.item;
 	}
 	[[nodiscard]] GuiToolstripButton *GetRecentMenuButton(bool timecodes) const { return recent_menus.at(timecodes ? "Timecodes" : "Keyframes"); }
+	[[nodiscard]] GuiToolstripButton *GetAspectMenuButton() const { return aspect_menu; }
 };
 
 WorkspaceMediaCommands::WorkspaceMediaCommands(GuiWindow& window, WorkspaceMenuView const& menu_view,
@@ -399,4 +410,5 @@ GuiToolstripButton *WorkspaceMediaCommands::GetMenuButton(bool audio) const { re
 GuiToolstripButton *WorkspaceMediaCommands::GetViewMenuButton() const { return impl->GetViewMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuItem(std::string const& name) const { return impl->GetMenuItem(name); }
 GuiToolstripButton *WorkspaceMediaCommands::GetRecentMenuButton(bool timecodes) const { return impl->GetRecentMenuButton(timecodes); }
+GuiToolstripButton *WorkspaceMediaCommands::GetAspectMenuButton() const { return impl->GetAspectMenuButton(); }
 }

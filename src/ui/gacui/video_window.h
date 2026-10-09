@@ -25,6 +25,8 @@ class ResizeRepaint;
 class VideoContextMenu;
 class VideoDetailsDialog;
 class DummyVideoDialog;
+class VideoAspectDialog;
+enum class VideoAspectMode { Default, Fullscreen, Widescreen, Cinematic, Custom };
 struct CompositedVideoFrameImage;
 
 enum class VideoAction { Open,
@@ -84,6 +86,9 @@ class VideoWindow {
 	std::unique_ptr<VideoContextMenu> context_menu;
 	std::unique_ptr<VideoDetailsDialog> details_dialog;
 	std::unique_ptr<DummyVideoDialog> dummy_dialog;
+	std::unique_ptr<VideoAspectDialog> aspect_dialog;
+	VideoAspectMode aspect_mode = VideoAspectMode::Default;
+	std::uint64_t aspect_generation = 0;
 	std::optional<vl::presentation::Point> mouse_position;
 	std::function<bool(std::string const&)> execute_context_command;
 	std::function<bool(std::string_view)> query_context_command;
@@ -198,6 +203,12 @@ class VideoWindow {
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
 	void ShowDummyVideo(vl::presentation::controls::GuiWindow& owner);
+	[[nodiscard]] bool CanSetAspectRatio() const;
+	bool SetAspectRatio(VideoAspectMode mode, double ratio = 0.0);
+	void ShowAspectRatio(vl::presentation::controls::GuiWindow& owner);
+	[[nodiscard]] double GetAspectRatio() const;
+	[[nodiscard]] VideoAspectMode GetAspectMode() const { return aspect_mode; }
+	[[nodiscard]] VideoAspectDialog *GetAspectDialog() const { return aspect_dialog.get(); }
 	[[nodiscard]] bool IsDialogOpen() const;
 	[[nodiscard]] DummyVideoDialog *GetDummyDialog() const { return dummy_dialog.get(); }
 	void OpenTimecodes();

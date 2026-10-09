@@ -4,6 +4,7 @@
 #include <chrono>
 #include <thread>
 #include <stdexcept>
+#include <iomanip>
 #include <libaegisub/background_runner.h>
 #include "include/aegisub/video_provider.h"
 #include "video_provider_manager.h"
@@ -32,6 +33,7 @@
 #include "ui/gacui/video_window.h"
 #include "ui/gacui/video_session.h"
 #include "ui/gacui/dummy_video_dialog.h"
+#include "ui/gacui/video_aspect_dialog.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/playback_controller.h"
@@ -185,8 +187,12 @@ class Fixture final : public INativeControllerListener {
 	bool timeline_mode = false;
 	bool timeline_links_mode = false;
 	bool dummy_mode = false;
+	bool aspect_test = false;
 	std::atomic<bool> video_gate_closed{false};
 	std::atomic<bool> video_gate_waiting{false};
+	void TraceShutdown(char const *stage) {
+		std::ofstream("shutdown-stages.txt", std::ios::app) << stage << '\n';
+	}
 	void DisposeWorkspace() {
 		running = false;
 		auto *dialog = workspace ? workspace->Editor().GetExportDialog() : nullptr;
@@ -390,6 +396,8 @@ class Fixture final : public INativeControllerListener {
 		bool dummy_open = dummy && dummy->GetWindow()->GetOpening();
 		auto *dummy_color = dummy ? dummy->GetColorDialog() : nullptr;
 		bool dummy_color_open = dummy_color && dummy_color->GetWindow()->GetOpening();
+		auto *aspect = workspace->Video().GetAspectDialog();
+		bool aspect_open = aspect && aspect->GetWindow()->GetOpening();
 		std::vector<std::pair<std::string, GuiControl *>> dummy_controls;
 		if (dummy_open) {
 			for (auto [name, field] : {std::pair{"dummyResolution", "resolution"}, {"dummyWidth", "width"}, {"dummyHeight", "height"}, {"dummyFps", "fps"}, {"dummyFrames", "frames"}, {"dummyColor", "color"}, {"dummyPattern", "pattern"}, {"dummyDuration", "duration"}, {"dummyAccept", "accept"}, {"dummyCancel", "cancel"}, {"dummyHelp", "help"}, {"dummyWidthUp", "widthUp"}, {"dummyWidthDown", "widthDown"}, {"dummyFpsUp", "fpsUp"}, {"dummyFpsDown", "fpsDown"}})
@@ -419,6 +427,10 @@ class Fixture final : public INativeControllerListener {
 			ebu_controls.emplace_back("ebuAccept", ebu->GetButton(EbuExportOptionsAction::Accept));
 			ebu_controls.emplace_back("ebuCancel", ebu->GetButton(EbuExportOptionsAction::Cancel));
 		}
+		if (aspect_open) {
+			for (auto [name, field] : {std::pair{"aspectInput", "aspectInput"}, {"aspectAccept", "accept"}, {"aspectCancel", "cancel"}})
+				dummy_controls.emplace_back(name, aspect->GetControl(field));
+		}
 		auto *encoding_list = form_open ? static_cast<GuiTextList *>(dialog->GetControl("encodings")) : nullptr;
 		auto *encoding_host = Hosted(encoding_list);
 		auto *video_menu_button = workspace->MediaCommands().GetMenuButton(false);
@@ -428,21 +440,27 @@ class Fixture final : public INativeControllerListener {
 			if (recent->GetSubMenuOpening())
 				video_menu_host = recent->GetSubMenu();
 		}
-		auto& host = message_open ? *dialogs.message : file_open      ? *dialogs.file_window
-												   : dummy_color_open ? *dummy_color->GetWindow()
-												   : dummy_open       ? *dummy->GetWindow()
-												   : ebu_open         ? *ebu->GetWindow()
-												   : choice_open      ? *choice->GetWindow()
-												   : encoding_host    ? *encoding_host
-												   : form_open        ? *dialog->GetWindow()
-												   : video_menu_host  ? *video_menu_host
-																	  : owner;
+		auto *aspect_menu = workspace->MediaCommands().GetAspectMenuButton();
+		if (aspect_menu->GetSubMenuOpening())
+			video_menu_host = aspect_menu->GetSubMenu();
+		auto& host = message_open ? *dialogs.message : file_open                                 ? *dialogs.file_window
+												   : dummy_color_open                            ? *dummy_color->GetWindow()
+												   : dummy_open                                  ? *dummy->GetWindow()
+												   : aspect_open                                 ? *aspect->GetWindow()
+												   : ebu_open                                    ? *ebu->GetWindow()
+												   : choice_open                                 ? *choice->GetWindow()
+												   : encoding_host                               ? *encoding_host
+												   : form_open                                   ? *dialog->GetWindow()
+												   : video_menu_host                             ? *video_menu_host
+												   : aspect_test && workspace->IsVideoDetached() ? workspace->Video().GetWindow()
+																								 : owner;
 		InstallCapture(host);
 		host.GetBoundsComposition()->ForceCalculateSizeImmediately();
 		auto min = host.GetNativeWindow()->Convert(host.GetBoundsComposition()->GetCachedMinSize());
 		auto client = host.GetNativeWindow()->GetClientSize();
 		bool ready = client.x.value >= min.x.value && client.y.value >= min.y.value;
 		std::ostringstream out;
+		out << std::setprecision(17);
 		out << R"({"export_open":)" << (form_open ? "true" : "false") << R"(,"export_pending":)" << (dialog && dialog->IsOpen() && !form_open ? "true" : "false") << R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false") << R"(,"geometry_ready":)" << (ready ? "true" : "false") << R"(,"file_open":)" << (file_open ? "true" : "false") << R"(,"message_open":)" << (message_open ? "true" : "false") << R"(,"choice_open":)" << (choice_open ? "true" : "false") << R"(,"file_created":)" << dialogs.file_created << R"(,"file_returned":)" << dialogs.file_returned << R"(,"message_created":)" << dialogs.created << R"(,"message_returned":)" << dialogs.returned << R"(,"outcome":)" << Json(dialog ? dialog->Outcome() : "");
 		out << R"(,"message_request_active":)" << (dialogs.request_active ? "true" : "false")
 			<< R"(,"message_title":)" << Json(dialogs.message_model ? Narrow(dialogs.message_model->GetTitle()) : "")
@@ -469,6 +487,22 @@ class Fixture final : public INativeControllerListener {
 					out << R"(,"selected":)" << (button->GetSelected() ? "true" : "false");
 				out << '}';
 			}
+			out << '}';
+		}
+		if (aspect_test) {
+			auto mode = workspace->Video().GetAspectMode();
+			auto mode_text = mode == VideoAspectMode::Default ? "default" : mode == VideoAspectMode::Fullscreen ? "4:3"
+																		: mode == VideoAspectMode::Widescreen   ? "16:9"
+																		: mode == VideoAspectMode::Cinematic    ? "2.35"
+																												: "custom";
+			auto surface = workspace->Video().DebugSurfaceSnapshot();
+			auto const& viewport = surface.viewport;
+			out << R"(,"aspect_open":)" << (aspect && aspect->IsOpen() ? "true" : "false") << R"(,"aspect_mode":)" << Json(mode_text)
+				<< R"(,"aspect_ratio":)" << workspace->Video().GetAspectRatio() << R"(,"detached":)" << (workspace->IsVideoDetached() ? "true" : "false")
+				<< R"(,"surface_width":)" << surface.width << R"(,"surface_height":)" << surface.height
+				<< R"(,"surface_viewport":{"x":)" << viewport.x << R"(,"y":)" << viewport.y << R"(,"width":)" << viewport.width << R"(,"height":)" << viewport.height << R"(},"aspect_menu":{"videoAspectMenu":)" << (aspect_menu->GetEnabled() ? "true" : "false");
+			for (auto [name, command] : {std::pair{"aspectDefault", "video/ar/default"}, {"aspect43", "video/ar/full"}, {"aspect169", "video/ar/wide"}, {"aspect235", "video/ar/cinematic"}, {"aspectCustom", "video/ar/custom"}})
+				out << ',' << Json(name) << ':' << (workspace->MediaCommands().GetMenuItem(command)->GetEnabled() ? "true" : "false");
 			out << '}';
 		}
 		EbuExportSettings persisted_ebu("Subtitle Format/EBU STL");
@@ -619,7 +653,7 @@ class Fixture final : public INativeControllerListener {
 			for (auto const& [name, control] : ebu_controls)
 				emit(name.c_str(), control);
 		}
-		else if (ready && dummy_open) {
+		else if (ready && (dummy_open || aspect_open)) {
 			for (auto const& [name, control] : dummy_controls) emit(name.c_str(), control);
 		}
 		else if (ready && choice_open) {
@@ -672,9 +706,24 @@ class Fixture final : public INativeControllerListener {
 					}
 				}
 			}
+            if (aspect_test) {
+                if (video_menu_button->GetSubMenuOpening()) {
+                    emit("videoAspectMenu", aspect_menu);
+                    emit("videoDetach", workspace->MediaCommands().GetMenuItem("video/detach"));
+				}
+				if (aspect_menu->GetSubMenuOpening()) {
+					for (auto [name, command] : {std::pair{"aspectDefault", "video/ar/default"}, {"aspect43", "video/ar/full"}, {"aspect169", "video/ar/wide"}, {"aspect235", "video/ar/cinematic"}, {"aspectCustom", "video/ar/custom"}})
+						emit(name, workspace->MediaCommands().GetMenuItem(command));
+				}
+				if (workspace->Video().Snapshot().loaded && workspace->IsVideoVisible()) {
+					if (!first)
+						out << ',';
+					first = false;
+					Target(out, "videoCanvas", workspace->Video().GetWindow(), workspace->Video().GetDisplayComposition());
+				}
+			}
 			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
-			if (file && file->GetSubMenuOpening())
-			{
+			if (file && file->GetSubMenuOpening()) {
 				emit("export", WindowButton(*file->GetSubMenu(), "Export..."));
 				emit("openSubtitle", workspace->MediaCommands().GetMenuItem("subtitle/open"));
 				emit("saveSubtitleAs", workspace->MediaCommands().GetMenuItem("subtitle/save/as"));
@@ -709,7 +758,8 @@ class Fixture final : public INativeControllerListener {
 		std::string mode;
 		mode_file >> mode;
 		timeline_links_mode = mode == "timeline-links";
-		dummy_mode = mode == "dummy-video";
+		aspect_test = mode == "video-aspect";
+		dummy_mode = mode == "dummy-video" || aspect_test;
 		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");
@@ -765,20 +815,26 @@ class Fixture final : public INativeControllerListener {
 			} }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, std::move(source_factory));
 		workspace->SetDisplayMode(false, false);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
+			TraceShutdown("owner_ready");
 			DisposeWorkspace();
+			TraceShutdown("workspace_disposed");
 			owner_activation.Deactivate();
 			loader.CancelAndWait();
+			TraceShutdown("loader_joined");
 			queue.Flush();
+			TraceShutdown("queue_drained");
 		});
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto uninstall = agi::make_scope_exit([this] {running=false;GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;
 		GetApplication()->Run(&owner);
+		TraceShutdown("application_returned");
 		queue.Flush();
 		Require(fatal.empty() && (timeline_mode ? errors.size() == (timeline_links_mode ? 1 : 2) : errors.empty()), "Media fixture reported unexpected errors");
 		Require(!document.IsModified() && !document.CanUndo(), "Export changed owner history");
 		std::ofstream("state.json") << previous;
 		runtime.Shutdown();
+		TraceShutdown("runtime_shutdown");
 		std::ofstream("fixture-result.txt") << "STATUS passed\nscope=" << (timeline_mode ? "timeline_files_http" : "export_representative_http") << "\nnormal_exit=true\nowner_ebu_teardown=" << (teardown_ebu ? "true" : "false") << '\n';
 	}
 };
@@ -786,6 +842,12 @@ class Fixture final : public INativeControllerListener {
 void GuiMain() {
 	try {
 		RequireIsolatedKeyDesktop();
+		BOOL receives_input = TRUE;
+		DWORD needed = 0;
+		Require(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_IO, &receives_input, static_cast<DWORD>(sizeof(receives_input)), &needed) != 0,
+				"Cannot record private desktop input state");
+		Require(!receives_input, "Private fixture desktop receives user input");
+		std::ofstream("desktop-isolation.json") << R"({"query":"UOI_IO","receives_input":)" << (receives_input ? "true" : "false") << R"(,"global_input":false})";
 		auto *plugin = AutomationFixturePlugin::instance;
 		Require(plugin && GetCurrentController()->AutomationService() == &plugin->automation, "Owned native automation missing");
 		std::ifstream transport("transport.txt");

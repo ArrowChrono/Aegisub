@@ -3417,3 +3417,28 @@ acceptance saves, missing-file preservation and no subtitle-history changes.
 Eight related native gates and the complete C++ gate pass (36 existing skips).
 Original Empty/Recent/Ask captures were visually reviewed; no hash or whole-file
 comparison was added. See `docs/gacui-timeline-files.md` for evidence and limits.
+
+### Dummy Video and display aspect ratio checkpoint
+
+Use Dummy Video now uses an ez-layout form, the reusable decimal/integer spinner,
+and the accepted RGB-only color editor. Valid acceptance dispatches the existing
+Dummy provider; cancellation preserves options/source/subtitle authority. FPS is
+explicitly limited to six fractional digits by the current filename contract.
+
+Override AR presets and the custom form use accepted display state and the
+shared parser, without changing raw video geometry. A new source resets AR only
+after new frame metadata reaches the surface. Native menu, cancellation, parsing,
+stock errors, detach/dock and source replacement scenes pass. Original menu/form
+and video captures were reviewed; the prompt uses four separate XML labels.
+
+Visual validation also exposed and fixed the existing detached chrome sizing
+feedback, preserving requested video height through AR changes and Flow wrapping.
+Private-desktop automation now queries its own UOI_IO state instead of requiring
+access to the protected input desktop. Fail-closed checks and owned window IDs
+remain in place; no desktop switch or global input is introduced.
+
+See `docs/gacui-dummy-video.md`, `docs/gacui-video-aspect.md`,
+`docs/gacui-detached-video-sizing.md` and
+`docs/gacui-private-desktop-automation.md` for evidence and limits. SceneChange
+keyframe generation remains disabled pending exp-first shared fixes. Overscan
+and content zoom/pan remain separate migration work.

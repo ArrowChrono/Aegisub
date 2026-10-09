@@ -72,6 +72,8 @@ class CompositedVideoSurface final {
 	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay = nullptr);
 	void Clear();
 	void SetZoom(double zoom, bool scale_with_dpi);
+	void SetAspectRatio(double ratio);
+	[[nodiscard]] bool TrySetAspectRatio(double ratio);
 	void SetFitViewport(bool fit);
 	[[nodiscard]] std::pair<double, double> GetSourceDisplaySize() const;
 	[[nodiscard]] bool TrySetZoom(double zoom, bool scale_with_dpi);

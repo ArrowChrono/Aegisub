@@ -13,6 +13,7 @@
 #include "single_choice_dialog.h"
 #include "video_details_dialog.h"
 #include "dummy_video_dialog.h"
+#include "video_aspect_dialog.h"
 #include "video_jump_dialog.h"
 
 #include "composited_video_surface.h"
@@ -260,7 +261,12 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			auto const previous_size = surface->GetSourceDisplaySize();
 			surface->Present(packet.source_frame, packet.frame_number,
 				packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr);
-			++accepted_frames;
+			if (auto generation = session->Snapshot().source_generation; generation != aspect_generation) {
+                surface->SetAspectRatio(0.0);
+                aspect_mode = VideoAspectMode::Default;
+                aspect_generation = generation;
+            }
+            ++accepted_frames;
 			video_error.clear();
 			if (previous_size != surface->GetSourceDisplaySize()) RefreshViewportSize(); },
 												 .on_error = [this](std::string const& message) {
@@ -417,6 +423,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	aspect_dialog.reset();
 	dummy_dialog.reset();
 	details_dialog.reset();
 	jump_dialog.reset();
@@ -429,6 +436,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
+	aspect_dialog.reset();
 	details_dialog.reset();
 	context_menu->GetMenu()->Hide();
 	if (window == &owner)
@@ -646,6 +654,9 @@ void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 }
 
 void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
+	if (aspect_dialog && (!state.loaded || state.opening || state.source_generation != aspect_generation))
+		aspect_dialog->Cancel();
+
 	if (jump_dialog && (!state.loaded || state.opening || state.source_generation != jump_generation))
 		CancelJump();
 	// A pick belongs to the video it was armed against, so a replaced source ends

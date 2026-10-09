@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubVideoAspect</Text><Text name="CppResource">AegisubVideoAspectResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="VideoAspectResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoAspectWindow">
+      <Window Text="Enter aspect ratio" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
+        <att.BoundsComposition-set PreferredMinSize="x:400 y:0" MinSizeLimitation="LimitToElementAndChildren"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
+          <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="6" Border="false">
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                      <Label Text="Enter aspect ratio in either:">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Label>
+                    </ez:Column>
+                  </ez:Row>
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                      <Label Text="  decimal (e.g. 2.35)">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Label>
+                    </ez:Column>
+                  </ez:Row>
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                      <Label Text="  fractional (e.g. 16:9)">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Label>
+                    </ez:Column>
+                  </ez:Row>
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                      <Label Text="  specific resolution (e.g. 853x480)">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Label>
+                    </ez:Column>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <SinglelineTextBox ref.Name="aspectInput" AcceptTabInput="false">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
+                </SinglelineTextBox>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="8" Border="false">
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
+                    <ez:Column CellOption="composeType:MinSize">
+                      <Button ref.Name="accept" Text="OK">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Button>
+                    </ez:Column>
+                    <ez:Column CellOption="composeType:MinSize">
+                      <Button ref.Name="cancel" Text="Cancel">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Button>
+                    </ez:Column>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+          </ez:Layout>
+        </Bounds>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

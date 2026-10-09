@@ -1,5 +1,6 @@
 #include "video_window.h"
 #include "dummy_video_dialog.h"
+#include "video_aspect_dialog.h"
 #include "video_details_dialog.h"
 
 #include "options.h"
@@ -33,6 +34,6 @@ void VideoWindow::ShowDummyVideo(vl::presentation::controls::GuiWindow& owner) {
 }
 
 bool VideoWindow::IsDialogOpen() const {
-	return IsJumpDialogOpen() || (dummy_dialog && dummy_dialog->IsOpen()) || (details_dialog && details_dialog->IsOpen());
+	return (aspect_dialog && aspect_dialog->IsOpen()) || IsJumpDialogOpen() || (dummy_dialog && dummy_dialog->IsOpen()) || (details_dialog && details_dialog->IsOpen());
 }
 }
