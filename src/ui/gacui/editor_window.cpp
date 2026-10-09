@@ -474,6 +474,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("time/snap/scene", button, [this] { SnapTimingToScene(); });
 	else
 		RegisterCommand("time/snap/scene", nullptr, [this] { SnapTimingToScene(); });
+	if (auto *button = mounts.toolbar_buttons[12])
+		BindCommand("time/frame/current", button, [this] { ShiftTimingToCurrentFrame(); });
+	else
+		RegisterCommand("time/frame/current", nullptr, [this] { ShiftTimingToCurrentFrame(); });
 	BindCommand("gacui/tool/check-fonts", GetButton(EditorAction::CheckFonts), [this] { CheckFonts(); });
 	BindCommand("edit/style/bold", GetButton(EditorAction::Bold), [this] { ToggleStyleOverride(StyleOverride::Bold); });
 	BindCommand("edit/style/italic", GetButton(EditorAction::Italic), [this] { ToggleStyleOverride(StyleOverride::Italic); });
@@ -1741,7 +1745,7 @@ void EditorWindow::RefreshVideoCommandState() {
 	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled && !blocked);
 	bool const current_frame_enabled = enabled && !frame->opening && frame->frame != std::numeric_limits<int>::max() && document.ActiveLine();
 	bool const scene_enabled = current_frame_enabled && frame->keyframes && !frame->keyframes->empty() && frame->frame < frame->frame_count;
-	for (auto const& [name, available] : {std::pair{"time/snap/scene", scene_enabled}}) {
+	for (auto const& [name, available] : {std::pair{"time/snap/scene", scene_enabled}, std::pair{"time/frame/current", current_frame_enabled}}) {
 		auto command = commands.find(name);
 		if (command == commands.end())
 			continue;
@@ -1791,6 +1795,20 @@ bool EditorWindow::SnapTimingToScene() {
 	if (HasDraft())
 		CommitTiming();
 	auto const changed = document.SnapTimingToScene(frame->frame, frame->frame_count, *frame->keyframes, *frame->timecodes);
+	if (changed)
+		RefreshRows(false);
+	return changed;
+}
+
+bool EditorWindow::ShiftTimingToCurrentFrame() {
+	if (loader.IsLoading() || !document.HasDocument() || !document.ActiveLine() || CommandsBlocked() || HasUncommittableInput() || document.SelectedRows().empty())
+		return false;
+	auto const frame = displayed_video ? displayed_video() : std::nullopt;
+	if (!frame || frame->opening || frame->frame < 0 || frame->frame == std::numeric_limits<int>::max() || !frame->timecodes || !frame->timecodes->IsLoaded())
+		return false;
+	if (HasDraft())
+		CommitTiming();
+	auto const changed = document.ShiftTimingToCurrentFrame(frame->frame, *frame->timecodes);
 	if (changed)
 		RefreshRows(false);
 	return changed;

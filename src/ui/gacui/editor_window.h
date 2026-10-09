@@ -488,6 +488,7 @@ class EditorWindow {
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
 	bool SnapTimingToScene();
+	bool ShiftTimingToCurrentFrame();
 	void SetTranslationPlayback(TranslationPlayback callbacks) {
 		translation_playback = std::move(callbacks);
 		if (translation_assistant)

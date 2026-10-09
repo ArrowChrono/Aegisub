@@ -1076,6 +1076,39 @@ bool SubtitleDocument::SnapTimingToScene(int frame, int frame_count, std::vector
 	return true;
 }
 
+bool SubtitleDocument::ShiftTimingToCurrentFrame(int frame, agi::vfr::Framerate const& fps) {
+	if (frame < 0 || frame == std::numeric_limits<int>::max() || !fps.IsLoaded())
+		throw agi::InvalidInputException("Shifting subtitle timing requires a valid video frame and timecodes");
+	if (!ActiveLine() || selected_rows.empty())
+		return false;
+	std::vector<AssDialogue> prepared;
+	prepared.reserve(selected_rows.size());
+	std::set<AssDialogue *> selection;
+	for (int row : selected_rows) {
+		prepared.emplace_back(static_cast<AssDialogueBase const&>(*rows[static_cast<std::size_t>(row)]));
+		selection.insert(&prepared.back());
+	}
+	if (!subtitle_timing_ops::ShiftSelectionToStartFrame(selection, ActiveLine(), frame, fps))
+		return false;
+	std::vector<AssDialogue const *> changed;
+	for (std::size_t i = 0; i < selected_rows.size(); ++i) {
+		auto const *line = rows[static_cast<std::size_t>(selected_rows[i])];
+		if (line->Start.GetMillisecond() != prepared[i].Start.GetMillisecond() || line->End.GetMillisecond() != prepared[i].End.GetMillisecond())
+			changed.push_back(line);
+	}
+	if (changed.empty())
+		return false;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	for (std::size_t i = 0; i < selected_rows.size(); ++i) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(selected_rows[i])]);
+		line->Start = prepared[i].Start;
+		line->End = prepared[i].End;
+	}
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "shift to frame");
+	return true;
+}
+
 bool SubtitleDocument::InsertLine(bool before) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active)

@@ -253,6 +253,7 @@ try {
         'PASS WorkspaceNativeTagModesPreserveHistoryAndDraft',
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',
         'PASS WorkspaceNativeSceneTimingPublishesCfrVfrSelectedSetAndHistory',
+        'PASS WorkspaceNativeShiftTimingRetainsCfrVfrFrameOffsetsAndHistory',
         'PASS WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',

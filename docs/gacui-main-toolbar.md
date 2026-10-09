@@ -1,10 +1,10 @@
 # Main toolbar command bindings
 
 The 29 wx main-toolbar commands retain their existing XML order, eight separators,
-icons and tooltip text. 25 of the 29 routes are implemented: 20 Editor commands
+icons and tooltip text. 26 of the 29 routes are implemented: 21 Editor commands
 and five Media commands, including Video Jump. Properties, Attachments, Styling
-Assistant, Preferences, Video Jump and Snap to Scene no longer remain dead
-toolbar entries.
+Assistant, Preferences, Video Jump, Snap to Scene and Shift to Current Frame no
+longer remain dead toolbar entries.
 
 Existing Translation Assistant, Resample, Spell Checker and Shift Times XML menu
 placeholders also route through their existing command registrations. Menu,
@@ -44,8 +44,7 @@ Ctrl+1 and pending timing preservation. Real grid clicks prepare the active line
 and require the edit-box text to match that committed line. Screenshots and
 `main-toolbar-video-navigation.tsv` are produced by the workspace scenario.
 
-Four routes remain disabled: shift-to-current-frame, timing alignment,
-Automation metadata, and ASSDraw.
+Three routes remain disabled: timing alignment, Automation metadata, and ASSDraw.
 The redundant workspace Tools menu has been removed. Editor actions and sort
 controls are owned by the regular File, Edit and Subtitle menus; the standalone
 editor retains its lazy Tools fallback when those controls are not mounted.
@@ -107,3 +106,31 @@ draft and unavailable-source guards. It writes `main-toolbar-scene-timing.tsv`
 and `main-toolbar-scene-*.bmp`. The final native run waits for the Redo subtitle packet and asserts both white
 and green glyph regions before capture. Primary review of current original
 Scene images confirms the preview and grid ranges agree.
+
+## Shift to Current Frame
+
+Shift to Current Frame computes the START-frame delta between the displayed frame
+and the committed active line, then shifts every selected line by that same frame
+delta. Each line's START and END conversions preserve relative frame offsets
+under CFR and irregular VFR timecodes; a shared millisecond delta is not used.
+The document prepares the selected results before mutation, retains active and
+selected rows, and records one timing transaction when values change. Undo/Redo
+restore the shared history. Absent video, source opening, modal ownership, missing
+active/selected rows and invalid timing drafts prevent execution; a valid pending
+timing draft is committed before shifting. Unlike Scene, this command does not
+require keyframes.
+
+The native scenario checks both distinct selected lines, CFR/VFR relative START
+and END frame offsets, single commit publication, storage/grid/edit-box projection,
+Undo/Redo and timing-draft guards. It writes `main-toolbar-shift-timing.tsv` and
+`main-toolbar-shift-*.bmp`. The final run waits for the Redo subtitle packet before capture and verifies
+that only the second line renders at frame 30; primary original-image review
+confirms the expected preview and grid values.
+
+## Timing and menu continuation acceptance
+
+`build-gacui/timing-tools-final-visual-native-ctest.log` records 11/11 native
+passes in RelWithDebInfo. The workspace producer writes Scene/Shift BMPs, TSV
+values and regular-menu restoration evidence on an inactive private desktop.
+The full C++ gate records 2,806 passes and 23 conditional skips in
+`build-dir/timing-tools-cpp-results.xml`. Shared timing algorithms are unchanged.

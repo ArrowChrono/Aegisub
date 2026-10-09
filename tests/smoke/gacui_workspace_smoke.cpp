@@ -1009,7 +1009,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 4 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 3 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -1506,7 +1506,7 @@ class WorkspaceSmoke {
 		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
 		auto const start = workspace->Editor().GetStartEditor()->GetText(), end = workspace->Editor().GetEndEditor()->GetText();
 		auto const draft = workspace->Editor().HasDraft();
-		for (auto index : {11U}) {
+		for (auto index : {11U, 12U}) {
 			auto const& [command, button] = workspace->Editor().GetMainToolbarButtons()[index];
 			Require(!button->GetEnabled() && !workspace->Editor().QueryCommand(command).enabled,
 					"Unavailable timing command remained actionable: " + command);
@@ -1694,6 +1694,83 @@ class WorkspaceSmoke {
 		WaitFrame(accepted, 0);
 		Require(static_cast<bool>(trace) && errors.empty(), "Scene timing failed to write current evidence or raised errors");
 		Pass("WorkspaceNativeSceneTimingPublishesCfrVfrSelectedSetAndHistory");
+	}
+
+	void MainToolbarShiftTiming() {
+		auto& video = workspace->Video();
+		auto& editor = workspace->Editor();
+		auto *button = editor.GetMainToolbarButtons()[12].second;
+		NativeGridSelectRow(0);
+		NativeGridSelectRow(1, true);
+		Require(document.SelectedRows() == std::vector<int>({0, 1}), "Shift timing requires native selection of both distinct lines");
+		auto const original = CommittedTimingRows();
+		int content = 0, commits = 0, commit_type = 0;
+		std::size_t changed_lines = 0;
+		agi::signal::Connection content_connection = document.AddContentChangedListener([&] { ++content; });
+		agi::signal::Connection commit_connection = document.AddCommitDetailsListener([&](AssFileCommitDetails const& details) {
+			++commits;
+			commit_type = details.type;
+			changed_lines = details.changed_lines.size();
+		});
+		std::ofstream trace("main-toolbar-shift-timing.tsv");
+		trace << "mode\tphase\trow\tstart-ms\tend-ms\tstart-frame\tend-frame\tactive\tcontent\tcommits\twhite-pixels\tgreen-pixels\n";
+		for (int mode = 0; mode < 2; ++mode) {
+			if (mode) {
+				WriteToolbarTimingVfr();
+				video.LoadTimecodes("toolbar-timing-vfr.txt");
+			}
+			auto accepted = video.DebugAcceptedFrameCount();
+			video.Seek(30);
+			WaitFrame(accepted, 30);
+			auto const revision = document.Revision();
+			auto const content_before = content, commits_before = commits;
+			Require(button->GetEnabled(), "Displayed video did not enable shift to frame");
+			NativeToolbarClick(button);
+			TimingRows const expected = mode ? TimingRows{{{233, 1220}, {1220, 3031}}} : TimingRows{{{180, 1180}, {1180, 2980}}};
+			auto const actual = CommittedTimingRows();
+			for (int row = 0; row < 2; ++row)
+				trace << mode << "\tcommand-result\t" << row << '\t' << actual[row].first << '\t' << actual[row].second << "\t\t\t" << document.ActiveRow() << '\t' << content << '\t' << commits << "\t\t\n";
+			trace.flush();
+			RequireTimingProjection(expected);
+			Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>({0, 1}) && document.Revision() > revision &&
+						document.CanUndo() && document.IsModified() && content == content_before + 1 && commits == commits_before + 1 && commit_type == AssFile::COMMIT_DIAG_TIME && changed_lines == 2,
+					"Shift toolbar did not commit exactly one transaction while retaining active/selected rows");
+			agi::vfr::Framerate fps = mode ? agi::vfr::Framerate("toolbar-timing-vfr.txt") : agi::vfr::Framerate(25.);
+			for (int row = 0; row < 2; ++row) {
+				auto const start_frame = fps.FrameAtTime(expected[row].first, agi::vfr::START), end_frame = fps.FrameAtTime(expected[row].second, agi::vfr::END);
+				int const delta = mode ? 6 : 5;
+				Require(start_frame - fps.FrameAtTime(original[row].first, agi::vfr::START) == delta &&
+							end_frame - fps.FrameAtTime(original[row].second, agi::vfr::END) == delta,
+						"Shift to current frame lost selected-line START/END relative frame offsets");
+				trace << mode << "\tverified-frame-offsets\t" << row << '\t' << expected[row].first << '\t' << expected[row].second << '\t' << start_frame << '\t' << end_frame << '\t' << document.ActiveRow() << '\t' << content << '\t' << commits << "\t\t\n";
+			}
+			NativeEditorMenuClick("Edit", EditorAction::Undo);
+			RequireTimingProjection(original);
+			auto const accepted_before_redo = video.DebugAcceptedFrameCount();
+			NativeEditorMenuClick("Edit", EditorAction::Redo);
+			RequireTimingProjection(expected);
+			WaitTimingToolbarRedo(accepted_before_redo, 30);
+			auto const [white, green] = TimingToolbarSubtitlePixels();
+			for (int row = 0; row < 2; ++row)
+				trace << mode << "\trendered-redo\t" << row << '\t' << expected[row].first << '\t' << expected[row].second << "\t\t\t" << document.ActiveRow() << '\t' << content << '\t' << commits << '\t' << white << '\t' << green << '\n';
+			trace.flush();
+			Require(white == 0 && green > 100, "Shift Redo did not render only the green active line after the first selected line's shifted end");
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-shift-" + std::to_string(mode) + ".bmp");
+			NativeEditorMenuClick("Edit", EditorAction::Undo);
+			RequireTimingProjection(original);
+		}
+		video.CloseTimecodes();
+		auto draft_frame = video.DebugAcceptedFrameCount();
+		video.Seek(35);
+		WaitFrame(draft_frame, 35);
+		TimingToolbarDraftGuards(12, TimingRows{{{1380, 2700}, {1380, 2700}}});
+		NativeGridSelectRow(0);
+		auto accepted = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(accepted, 0);
+		Require(static_cast<bool>(trace) && errors.empty(), "Shift timing failed to write current evidence or raised errors");
+		Pass("WorkspaceNativeShiftTimingRetainsCfrVfrFrameOffsetsAndHistory");
 	}
 
 	void MainToolbarSave() {
@@ -2721,6 +2798,7 @@ class WorkspaceSmoke {
 				MainToolbarTagDisplay();
 				MainToolbarSnapActions();
 				MainToolbarSceneTiming();
+				MainToolbarShiftTiming();
 				MainMenuRowActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

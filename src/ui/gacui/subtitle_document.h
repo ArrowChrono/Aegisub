@@ -288,6 +288,7 @@ class SubtitleDocument {
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> TimingRange(int row) const;
 	bool SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start);
 	bool SnapTimingToScene(int frame, int frame_count, std::vector<int> const& keyframes, agi::vfr::Framerate const& fps);
+	bool ShiftTimingToCurrentFrame(int frame, agi::vfr::Framerate const& fps);
 	// Structural edits share wx timing and survivor-selection policies. Insert
 	// requires an active row; delete requires a nonempty row selection.
 	bool InsertLine(bool before);
