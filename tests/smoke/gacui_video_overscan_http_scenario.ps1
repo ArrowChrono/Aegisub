@@ -170,7 +170,11 @@ function VideoOverscan-Scenario {
     Timeline-Menu 'videoDetach'
     $null=Export-WaitState { param($s) $s.detached -and $s.targets.videoCanvas }
     Export-Key 'videoCanvas' '!KeyPress:F7'
-    $null=Export-WaitState { param($s) $s.detached -and ($s.surface_width-$s.surface_viewport.width+$s.surface_height-$s.surface_viewport.height)%2 -eq 1 }
+    $null=Export-WaitState { param($s)
+        $s.detached -and ($s.video_native_client -join ',') -ceq '807,605' -and
+        [Math]::Abs($s.surface_width-$s.video_canvas_pixels[0]) -le 1 -and [Math]::Abs($s.surface_height-$s.video_canvas_pixels[1]) -le 1 -and
+        $s.surface_drawn_frame -eq $s.displayed_frame -and ($s.surface_width-$s.surface_viewport.width+$s.surface_height-$s.surface_viewport.height)%2 -eq 1
+    }
     VideoOverscan-Pair 'Odd detached letterbox and rounded curves' 1.76 $true
     Export-Click 'videoSeek';Export-Key 'videoSeek' '!KeyPress:Home'
     foreach($page in 1..10) { Export-Key 'videoSeek' '!KeyPress:PageDown' }

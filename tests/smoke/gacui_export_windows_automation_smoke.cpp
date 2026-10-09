@@ -230,7 +230,7 @@ class Fixture final : public INativeControllerListener {
 			}
 			if (overscan_test && args.code == VKEY::KEY_F7 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
 				args.handled = true;
-				workspace->Video().GetWindow().SetClientSize(Size(807, 603));
+				workspace->Video().GetWindow().GetNativeWindow()->SetClientSize(NativeSize(807, 605));
 				return;
 			}
 			if (timeline_links_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8)) {
@@ -537,6 +537,13 @@ class Fixture final : public INativeControllerListener {
 		}
 		if (overscan_test) {
 			auto surface = workspace->Video().DebugSurfaceSnapshot();
+			auto *video_native = workspace->Video().GetWindow().GetNativeWindow();
+			auto const native_client = video_native->GetClientSize();
+			auto const canvas_bounds = workspace->Video().GetDisplayComposition()->GetGlobalBounds();
+			auto const pixel_lt = video_native->Convert(canvas_bounds.LeftTop());
+			auto const pixel_rb = video_native->Convert(canvas_bounds.RightBottom());
+			out << R"(,"video_native_client":[)" << native_client.x.value << ',' << native_client.y.value << ']'
+				<< R"(,"video_canvas_pixels":[)" << pixel_rb.x.value - pixel_lt.x.value << ',' << pixel_rb.y.value - pixel_lt.y.value << ']';
 			auto *item = workspace->MediaCommands().GetMenuItem("video/show_overscan");
 			out << R"(,"overscan_enabled":)" << (OPT_GET("Video/Overscan Mask")->GetBool() ? "true" : "false")
 				<< R"(,"overscan_menu_selected":)" << (item->GetSelected() ? "true" : "false")

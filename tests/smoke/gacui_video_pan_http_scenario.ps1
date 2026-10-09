@@ -1,5 +1,5 @@
 function VideoPan-State {
-    $s=Export-WaitState { param($s) $s.video_loaded -and !$s.video_opening -and $s.surface_drawn_frame -eq $s.displayed_frame -and $s.playback_phase -eq 0 -and $s.targets.videoCanvas }
+    $s=Export-WaitState { param($s) $s.video_loaded -and !$s.video_opening -and $s.surface_drawn_frame -eq $s.displayed_frame -and $s.playback_phase -eq 0 -and $s.targets.videoCanvas -and [Math]::Abs($s.surface_width-$s.video_canvas_pixels[0]) -le 1 -and [Math]::Abs($s.surface_height-$s.video_canvas_pixels[1]) -le 1 }
     VideoAspect-Source $s
     return $s
 }
@@ -25,10 +25,11 @@ function VideoPan-VisiblePoint($r,[double] $X=.5,[double] $Y=.5) {
     $x1=$left+[int](($right-$left)*$X);$y1=$top+[int](($bottom-$top)*$Y)
     return @($x1,$y1)
 }
-function VideoPan-Wheel([string] $Direction,[int] $Ticks,[string] $Modifiers='', [double] $X=.37,[double] $Y=.43) {
+function VideoPan-Wheel([string] $Direction,[int] $Ticks,[string] $Modifiers='', [double] $X=.37,[double] $Y=.43,[switch] $ObserveAnchor) {
     $r=VideoAspect-Resolve 'videoCanvas';$b=$r.target.bounds
         $point=VideoPan-VisiblePoint $r $X $Y; $x1=$point[0];$y1=$point[1]
     $null=Request 'IO' $r.id "!MouseMove:$x1,$y1"
+    if($ObserveAnchor) { $script:panWheelAnchor=@{before=(VideoPan-State);point=@($x1,$y1);bounds=$b} }
     $command="!MouseWheel${Direction}:$Ticks$Modifiers"
     $reply=Request 'IO' $r.id $command
     if($reply -notmatch 'Queued') { throw "Native HTTP rejected wheel: $reply" }
@@ -145,16 +146,19 @@ function VideoPan-Scenario {
     VideoPan-Wheel 'Up' 1
     $ordinary=Export-WaitState { param($s) $s.zoom -gt $initialCapture.state.zoom -and $s.surface_present_count -gt $initialCapture.state.surface_present_count }
     VideoPan-Same $initialCapture.state $ordinary
-    $anchorBefore=VideoPan-State
-    VideoPan-Wheel 'Up' 3 ',ctrl'
+    $null=VideoPan-Capture 'Specified zoom layout before pointer-anchored content zoom'
+    VideoPan-Wheel 'Up' 3 ',ctrl' -ObserveAnchor
+    $anchorBefore=$script:panWheelAnchor.before
     $zoomed=Export-WaitState { param($s) $s.content_zoom -gt 1 -and $s.surface_present_count -gt $ordinary.surface_present_count }
     if($zoomed.zoom -ne $ordinary.zoom) { throw 'Ctrl wheel changed specified zoom.' }
     $v0=$anchorBefore.surface_viewport;$v1=$zoomed.surface_viewport
-    $px=.37*$anchorBefore.surface_width;$py=.43*$anchorBefore.surface_height
+    $inputBounds=$script:panWheelAnchor.bounds
+    $px=($script:panWheelAnchor.point[0]-$inputBounds.x1)*$anchorBefore.surface_width/($inputBounds.x2-$inputBounds.x1)
+    $py=($script:panWheelAnchor.point[1]-$inputBounds.y1)*$anchorBefore.surface_height/($inputBounds.y2-$inputBounds.y1)
     $sourceBefore=@((($px-$v0.x)/$v0.width),(($py-($anchorBefore.surface_height-$v0.y-$v0.height))/$v0.height))
     $sourceAfter=@((($px-$v1.x)/$v1.width),(($py-($zoomed.surface_height-$v1.y-$v1.height))/$v1.height))
     if([Math]::Abs($sourceBefore[0]-$sourceAfter[0])*640 -gt 2 -or [Math]::Abs($sourceBefore[1]-$sourceAfter[1])*360 -gt 2) { throw 'Ctrl wheel failed to preserve the source anchor under the actual pointer.' }
-    $script:panInputs+=@([ordered]@{gesture='Ctrl wheel source anchor';normalized_pointer=@(.37,.43);source_before=$sourceBefore;source_after=$sourceAfter})
+    $script:panInputs+=@([ordered]@{gesture='Ctrl wheel source anchor';requested_pointer=$script:panWheelAnchor.point;canvas_bounds=$inputBounds;physical_pointer=@($px,$py);before_viewport=$v0;after_viewport=$v1;source_before=$sourceBefore;source_after=$sourceAfter})
     $c=VideoPan-Capture 'Ctrl wheel anchor content zoom while paused';VideoPan-Pixels $c
     VideoPan-Wheel 'Up' 1 ',shift'
     $vertical=Export-WaitState { param($s) $s.content_pan_y -ne $zoomed.content_pan_y }

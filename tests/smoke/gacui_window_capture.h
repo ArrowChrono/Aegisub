@@ -23,7 +23,7 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 	using Microsoft::WRL::ComPtr;
 	RequireIsolatedKeyDesktop();
 	for (int phase = 0; phase < 2; ++phase) {
-		window.ForceCalculateSizeImmediately();
+		window.GetBoundsComposition()->ForceCalculateSizeImmediately();
 		FlushOwnedWindowTasks(window);
 	}
 	auto check = [](HRESULT result) {
@@ -92,7 +92,7 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 		delete observer;
 	});
 	parent->AddChild(observer);
-	window.ForceCalculateSizeImmediately();
+	window.GetBoundsComposition()->ForceCalculateSizeImmediately();
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	if (failure)
 		std::rethrow_exception(failure);

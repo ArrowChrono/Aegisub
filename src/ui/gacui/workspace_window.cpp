@@ -24,6 +24,17 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 
+void CalculateHostLayout(GuiWindow& window) {
+	auto *native = window.GetNativeWindow();
+	if (!native) {
+		window.GetBoundsComposition()->ForceCalculateSizeImmediately();
+		return;
+	}
+	auto const client = native->GetClientSize();
+	window.GetBoundsComposition()->ForceCalculateSizeImmediately();
+	native->SetClientSize(client);
+}
+
 class DetachedVideoWindow final : public generated::DetachedVideoWindow {
 	std::function<void()> moved;
 
@@ -56,7 +67,18 @@ void SizeVideoHost(GuiWindow& host, Size requested, bool grow_only) {
 		!GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor))
 		throw std::runtime_error("Could not determine the video host's available work area");
 	auto const current = host.GetClientSize();
-	auto const desired = native->Convert(grow_only ? Size(std::max(current.x, requested.x), std::max(current.y, requested.y)) : requested);
+	auto const logical = grow_only ? Size(std::max(current.x, requested.x), std::max(current.y, requested.y)) : requested;
+	auto desired = native->Convert(logical);
+	auto const represented = native->Convert(desired);
+	if (represented.x < logical.x)
+		++desired.x.value;
+	if (represented.y < logical.y)
+		++desired.y.value;
+	if (grow_only) {
+		auto const current_native = native->GetClientSize();
+		desired.x.value = std::max(desired.x.value, current_native.x.value);
+		desired.y.value = std::max(desired.y.value, current_native.y.value);
+	}
 	auto const width = std::min<vl::vint>(desired.x.value + (outer.right - outer.left) - client.right, monitor.rcWork.right - monitor.rcWork.left);
 	auto const height = std::min<vl::vint>(desired.y.value + (outer.bottom - outer.top) - client.bottom, monitor.rcWork.bottom - monitor.rcWork.top);
 	auto const x = std::clamp<vl::vint>(outer.left, monitor.rcWork.left, monitor.rcWork.right - width);
@@ -347,7 +369,7 @@ void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {
 	if (video_detached) {
 		if (video) {
 			detached_video->ShowDeactivated();
-			detached_video->ForceCalculateSizeImmediately();
+			CalculateHostLayout(*detached_video);
 		}
 		else {
 			detached_video->GetGraphicsHost()->ClearFocus();
@@ -355,7 +377,7 @@ void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {
 			HideVideoHost(*detached_video);
 		}
 	}
-	window.ForceCalculateSizeImmediately();
+	CalculateHostLayout(window);
 	// Match wx's explicit display-mode change, not ordinary resize/sash events.
 	// Hidden video cannot satisfy the transport's first/final-frame draw gate.
 	auto const phase = playback->Snapshot().phase;
@@ -403,25 +425,25 @@ void WorkspaceWindow::RefreshVideoSize() {
 	auto const size = requested_video_size;
 	if (size.x <= 0 || size.y <= 0)
 		return;
-	video->GetWindow().ForceCalculateSizeImmediately();
+	CalculateHostLayout(video->GetWindow());
 	if (video_detached) {
 		auto const restoring = restoring_detached_video;
 		restoring_detached_video = true;
 		auto restore = agi::make_scope_exit([this, restoring] { restoring_detached_video = restoring; });
 		for (int pass = 0; pass < 2; ++pass) {
-			detached_video->ForceCalculateSizeImmediately();
+			CalculateHostLayout(*detached_video);
 			auto const client = detached_video->GetClientSize();
 			auto const display = video->GetDisplayComposition()->GetGlobalBounds().GetSize();
 			auto const chrome = Size(client.x - display.x, client.y - display.y);
 			SizeVideoHost(*detached_video, Size(std::max<vl::vint>(360, size.x + chrome.x), size.y + chrome.y), false);
 		}
-		detached_video->ForceCalculateSizeImmediately();
+		CalculateHostLayout(*detached_video);
 	}
 	else {
 		SizeVideoHost(window, layout->GetRequestedWorkspaceSize(size), true);
-		window.ForceCalculateSizeImmediately();
+		CalculateHostLayout(window);
 		layout->SetVideoViewportSize(size);
-		window.ForceCalculateSizeImmediately();
+		CalculateHostLayout(window);
 	}
 }
 
@@ -505,14 +527,14 @@ void WorkspaceWindow::ChangeVideoHost(bool detached) {
 		detached_video->SetText(L"Video: " + vl::WString(video->Snapshot().path.filename().c_str()));
 		RestoreDetachedVideoPosition();
 		detached_video->ShowDeactivated();
-		detached_video->ForceCalculateSizeImmediately();
+		CalculateHostLayout(*detached_video);
 		detached_video->GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
 	}
 	else {
 		HideVideoHost(*detached_video);
 		window.GetGraphicsHost()->SetFocus(video->GetDisplayComposition());
 	}
-	window.ForceCalculateSizeImmediately();
+	CalculateHostLayout(window);
 	changing_video_host = false;
 	video_size_pending = true;
 	RefreshVideoSize();
