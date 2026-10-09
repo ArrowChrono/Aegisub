@@ -256,8 +256,19 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	overscan_connection = OPT_SUB("Video/Overscan Mask", &VideoWindow::RefreshOverscanMask, this);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
 												 .on_state_changed = [this](auto const& state) {
-			auto opened = opening && !state.opening && state.last_open.opened;
+			auto const completed = opening && !state.opening;
+			auto const opened = completed && state.last_open.opened;
 			opening = state.opening;
+			if (state.opening)
+				opening_path = state.opening_path;
+			if (config::mru && completed) {
+				if (opened)
+					config::mru->Add("Video", state.path);
+				else if (state.last_open.status == media_open::OpenStatus::FileNotFound || state.last_open.status == media_open::OpenStatus::FileSystemError)
+					config::mru->Remove("Video", opening_path);
+			}
+			if (completed)
+				opening_path.clear();
 			Refresh(state);
 			if (opened && on_opened) on_opened(); },
 												 .on_frame_ready = [this](VideoRenderPacket packet, double) {
@@ -827,6 +838,15 @@ void VideoWindow::Open() {
 	auto path = files->RequestOpenFile(request);
 	if (path.empty())
 		return;
+	auto preferred_provider = OPT_GET("Video/Provider")->GetString();
+	if (providers) {
+		auto index = providers->GetSelectedIndex();
+		preferred_provider = index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index));
+	}
+	Open(std::move(path), std::move(preferred_provider));
+}
+
+void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 	details_dialog.reset();
 	// A second source replaces the image a waiting pick was aimed at.
 	CancelJump();
@@ -835,11 +855,6 @@ void VideoWindow::Open() {
 		before_source_change();
 	video_error.clear();
 	DismissChoice();
-	auto preferred_provider = OPT_GET("Video/Provider")->GetString();
-	if (providers) {
-		auto index = providers->GetSelectedIndex();
-		preferred_provider = index < 0 ? std::string{} : provider_names.at(static_cast<std::size_t>(index));
-	}
 	session->Open(std::move(path), std::move(preferred_provider));
 }
 

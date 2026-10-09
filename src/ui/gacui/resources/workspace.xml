@@ -84,24 +84,32 @@
         <ref.Members><![CDATA[
           var timecodeRecentItems : observe RecentMenuItem^[] = {};
           var keyframeRecentItems : observe RecentMenuItem^[] = {};
+          var audioRecentItems : observe RecentMenuItem^[] = {};
+          var videoRecentItems : observe RecentMenuItem^[] = {};
 
-          func ClearRecentItems(timecodes : bool) : void
+          func ClearRecentItems(category : string) : void
           {
-            if (timecodes) { timecodeRecentItems.Clear(); }
-            else { keyframeRecentItems.Clear(); }
+            if (category == "Timecodes") { timecodeRecentItems.Clear(); }
+            else if (category == "Keyframes") { keyframeRecentItems.Clear(); }
+            else if (category == "Audio") { audioRecentItems.Clear(); }
+            else if (category == "Video") { videoRecentItems.Clear(); }
           }
 
-          func AddRecentItem(timecodes : bool, label : string, alt : string, enabled : bool, action : (func () : void)) : void
+          func AddRecentItem(category : string, label : string, alt : string, enabled : bool, action : (func () : void)) : void
           {
             var item = new RecentMenuItem^(label, alt, enabled, action);
-            if (timecodes) { timecodeRecentItems.Add(item); }
-            else { keyframeRecentItems.Add(item); }
+            if (category == "Timecodes") { timecodeRecentItems.Add(item); }
+            else if (category == "Keyframes") { keyframeRecentItems.Add(item); }
+            else if (category == "Audio") { audioRecentItems.Add(item); }
+            else if (category == "Video") { videoRecentItems.Add(item); }
           }
 
-          func SetRecentEnabled(enabled : bool) : void
+          func SetRecentEnabled(category : string, enabled : bool) : void
           {
-            for (item in timecodeRecentItems) { item.Enabled = enabled; }
-            for (item in keyframeRecentItems) { item.Enabled = enabled; }
+            if (category == "Timecodes") { for (item in timecodeRecentItems) { item.Enabled = enabled; } }
+            else if (category == "Keyframes") { for (item in keyframeRecentItems) { item.Enabled = enabled; } }
+            else if (category == "Audio") { for (item in audioRecentItems) { item.Enabled = enabled; } }
+            else if (category == "Video") { for (item in videoRecentItems) { item.Enabled = enabled; } }
           }
         ]]></ref.Members>
         <CustomControl ref.Name="self">
@@ -216,7 +224,13 @@
                       <MenuItemButton ref.Name="mediaVideoClose" Text="Close Video" Alt="C" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaVideoRecent" Text="Recent" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaVideoRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.videoRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <CustomControl Visible-bind="self.videoRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
+                            <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
+                              <att.ItemSource-eval>self.videoRecentItems</att.ItemSource-eval>
+                              <att.ItemTemplate>aegisub::gacui::generated::RecentMenuItemTemplate</att.ItemTemplate>
+                            </RepeatStack>
+                          </CustomControl>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaVideoDummy" Text="Use Dummy Video..." Alt="U" AutoSelection="false"/>
@@ -350,6 +364,17 @@
                       <MenuItemButton ref.Name="mediaAudioOpen" Text="Open audio..." Alt="O" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioClose" Text="Close audio" Alt="C" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaGacuiAudioCancelOpen" Text="Cancel audio open" Alt="X" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioRecent" Text="Recent" Alt="R">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaAudioRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.audioRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <CustomControl Visible-bind="self.audioRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
+                            <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
+                              <att.ItemSource-eval>self.audioRecentItems</att.ItemSource-eval>
+                              <att.ItemTemplate>aegisub::gacui::generated::RecentMenuItemTemplate</att.ItemTemplate>
+                            </RepeatStack>
+                          </CustomControl>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
                       <MenuItemButton ref.Name="mediaAudioPlayLine" Text="Play current line" Alt="L" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioPlayCurrent" Text="Play frozen range" Alt="U" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioAuditionMenu" Text="Audition">

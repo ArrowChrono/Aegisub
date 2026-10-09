@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -124,7 +124,7 @@ if ($Scenario -eq 'export') {
     $desktopCode = $desktopCode.Replace($entry, $exportNativeClose + "`n" + $entry)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan')) {
+if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent')) {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
 }
 if ($Scenario -in @('timeline','timeline-links')) {
@@ -268,7 +268,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -994,8 +994,10 @@ function Manager-Scenario {
 . (Join-Path $repo 'tests/smoke/gacui_video_aspect_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_video_overscan_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_video_pan_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_media_recent_http_scenario.ps1')
 
 try {
+    if ($Scenario -eq 'media-recent') { MediaRecent-Fixtures }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($Scenario -eq 'font') { Font-Scenario }
     elseif ($Scenario -eq 'manager') {
@@ -1011,6 +1013,7 @@ try {
     elseif ($Scenario -eq 'video-aspect') { VideoAspect-Scenario }
     elseif ($Scenario -eq 'video-overscan') { VideoOverscan-Scenario }
     elseif ($Scenario -eq 'video-pan') { VideoPan-Scenario }
+    elseif ($Scenario -eq 'media-recent') { MediaRecent-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }
@@ -1052,7 +1055,7 @@ try {
         $id = Window-Id $false
         $null = Request 'IO' $id '!Exit'
     }
-    if ($Scenario -eq 'timeline') {
+    if ($Scenario -in @('timeline','media-recent')) {
         $question=Export-WaitState { param($s) $s.message_open -and $s.targets.message_no }
         if($question.message_title -cne 'Unsaved subtitle changes' -or !$question.message_text.Contains('pending audio timing')) { throw 'Pending timing draft did not use the existing owner Save/Discard/Cancel question.' }
         Export-Click 'message_no'

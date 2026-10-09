@@ -36,8 +36,8 @@ struct WorkspaceMenuView {
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> media_items;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> recent_menus;
-	std::function<void(bool, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
-	std::function<void(bool)> set_recent_enabled;
+	std::function<void(std::string const&, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
+	std::function<void(std::string const&, bool)> set_recent_enabled;
 };
 
 // UI-only routing over the existing media adapters. The window owns the menu
@@ -68,6 +68,8 @@ class WorkspaceMediaCommands final {
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetViewMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuItem(std::string const& name) const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRecentMenuButton(bool timecodes) const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRecentMenuButton(std::string const& type) const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetRecentMenuButton(char const *type) const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetAspectMenuButton() const;
 };
 

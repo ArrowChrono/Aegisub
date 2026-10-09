@@ -120,6 +120,8 @@ class AudioWindow {
 	std::function<bool(std::int64_t, std::int64_t)> stage_timing;
 	std::uint64_t waveform_source = 0;
 	std::string waveform_view_error;
+	bool opening = false;
+	agi::fs::path opening_path;
 	bool updating_volume = false;
 	bool updating_scroll = false;
 	std::uint64_t dynamic_playback = 0;
@@ -158,7 +160,7 @@ class AudioWindow {
 	AudioWindow& operator=(AudioWindow const&) = delete;
 
 	void Open();
-	void Open(agi::fs::path path, std::string preferred_provider);
+	void Open(agi::fs::path path, std::string preferred_provider = {});
 	void Close();
 	void CancelOpen();
 	void PlayLine();

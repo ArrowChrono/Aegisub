@@ -6,6 +6,7 @@
 #include "editor_window.h"
 #include "playback_controller.h"
 #include "options.h"
+#include "single_choice_dialog.h"
 #include "video_window.h"
 
 #include <GacUI.h>
@@ -47,8 +48,8 @@ class WorkspaceMediaCommands::Impl final {
 	GuiToolstripButton *view_menu;
 	GuiToolstripButton *aspect_menu;
 	std::map<std::string, GuiToolstripButton *, std::less<>> recent_menus;
-	std::function<void(bool, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
-	std::function<void(bool)> set_recent_enabled;
+	std::function<void(std::string const&, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
+	std::function<void(std::string const&, bool)> set_recent_enabled;
 	struct Command {
 		GuiToolstripButton *item;
 		vl::WString caption;
@@ -104,17 +105,22 @@ class WorkspaceMediaCommands::Impl final {
 		editor.SetAudioTimingDraft(edit);
 	}
 
-	[[nodiscard]] bool RecentEnabled() const {
-		return !editor.CommandsBlocked() && !video.IsDialogOpen() && !video.Snapshot().opening && !(about && about->IsOpen());
+	[[nodiscard]] bool CommandsBlocked() const {
+		return editor.CommandsBlocked() || video.IsDialogOpen() || (about && about->IsOpen()) ||
+			   (audio.GetChoiceDialog() && audio.GetChoiceDialog()->IsOpen()) ||
+			   (video.GetChoiceDialog() && video.GetChoiceDialog()->IsOpen());
+	}
+
+	[[nodiscard]] bool RecentEnabled(std::string const& type) const {
+		return !CommandsBlocked() && !(type == "Audio" ? audio.Snapshot().opening : video.Snapshot().opening);
 	}
 
 	void RefreshRecentMenu(std::string const& type) {
 		std::vector<WorkspaceRecentItem> items;
 		if (config::mru) {
 			auto const& paths = *config::mru->Get(type.c_str());
-			auto const limit = std::min(paths.size(), static_cast<size_t>(std::clamp(config::GetIntOptionOrDefault("Limits/MRU", 16), 0, 16)));
-			items.reserve(limit);
-			for (size_t index = 0; index < limit; ++index) {
+			items.reserve(paths.size());
+			for (size_t index = 0; index < paths.size(); ++index) {
 				auto const path = paths[index];
 				auto const full_name = path.wstring();
 				auto const name = !full_name.empty() && full_name.front() == L'?' ? full_name : path.filename().wstring();
@@ -124,16 +130,20 @@ class WorkspaceMediaCommands::Impl final {
 				label += name;
 				items.push_back({.label = std::move(label),
 								 .alt = index < 10 ? std::wstring(1, number.front()) : std::wstring{},
-								 .enabled = RecentEnabled(),
-								 .execute = [this, timecodes = type == "Timecodes", path] {
-									 if (!RecentEnabled())
+								 .enabled = RecentEnabled(type),
+								 .execute = [this, type, path] {
+									 if (!RecentEnabled(type))
 										 return;
 									 auto on_error = report_error;
 									 try {
-										 if (timecodes)
+										 if (type == "Timecodes")
 											 video.LoadTimecodes(path);
-										 else
+										 else if (type == "Keyframes")
 											 video.LoadKeyframes(path);
+										 else if (type == "Audio")
+											 audio.Open(path, config::GetStringOptionOrDefault("Audio/Provider", {}));
+										 else if (type == "Video")
+											 video.Open(path, config::GetStringOptionOrDefault("Video/Provider", {}));
 									 }
 									 catch (...) {
 										 if (on_error)
@@ -142,21 +152,22 @@ class WorkspaceMediaCommands::Impl final {
 								 }});
 			}
 		}
-		set_recent_items(type == "Timecodes", items);
+		set_recent_items(type, items);
 	}
 
 	void RefreshMenus() {
-		bool const blocked = editor.CommandsBlocked() || video.IsDialogOpen() || (about && about->IsOpen());
+		bool const blocked = CommandsBlocked();
 		for (auto const& [name, command] : commands) {
 			if (command.item) {
 				command.item->SetEnabled(!blocked && command.enabled());
 				command.item->SetSelected(command.checked && command.checked());
 			}
 		}
-		for (auto const& [type, menu] : recent_menus)
-			menu->SetEnabled(RecentEnabled());
-		if (set_recent_enabled)
-			set_recent_enabled(RecentEnabled());
+		for (auto const& [type, menu] : recent_menus) {
+			menu->SetEnabled(RecentEnabled(type));
+			if (set_recent_enabled)
+				set_recent_enabled(type, RecentEnabled(type));
+		}
 		aspect_menu->SetEnabled(!blocked && video.CanSetAspectRatio());
 		video.RefreshContextCommands();
 	}
@@ -287,7 +298,7 @@ class WorkspaceMediaCommands::Impl final {
 		video.SetContextCommandCallbacks([this](std::string const& name) { return Execute(name, false); },
 										 [this](std::string_view name) {
 											 auto const found = commands.find(name);
-											 return found != commands.end() && !this->editor.CommandsBlocked() && !this->video.IsDialogOpen() && found->second.enabled();
+											 return found != commands.end() && !CommandsBlocked() && found->second.enabled();
 										 });
 		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, L"Cancel Open");
 		BindItem(nullptr, "video/play", [this] {
@@ -343,8 +354,8 @@ class WorkspaceMediaCommands::Impl final {
 		view_menu->SetSubMenuOpening(false);
 		help_menu->SetSubMenuOpening(false);
 		if (set_recent_items) {
-			set_recent_items(true, {});
-			set_recent_items(false, {});
+			for (auto const& [type, menu] : recent_menus)
+				set_recent_items(type, {});
 		}
 
 		for (auto const& detach : disconnect)
@@ -359,7 +370,7 @@ class WorkspaceMediaCommands::Impl final {
 		if (found == commands.end())
 			return false;
 		auto const& command = found->second;
-		if (editor.CommandsBlocked() || video.IsDialogOpen() || (about && about->IsOpen()) || (repeat && !command.repeat) || !command.enabled())
+		if (CommandsBlocked() || (repeat && !command.repeat) || !command.enabled())
 			return true;
 		if (!editor.QueryCommand(name).exists)
 			editor.SetLastCommand(command.caption);
@@ -392,7 +403,7 @@ class WorkspaceMediaCommands::Impl final {
 		auto const found = commands.find(name);
 		return found == commands.end() ? nullptr : found->second.item;
 	}
-	[[nodiscard]] GuiToolstripButton *GetRecentMenuButton(bool timecodes) const { return recent_menus.at(timecodes ? "Timecodes" : "Keyframes"); }
+	[[nodiscard]] GuiToolstripButton *GetRecentMenuButton(std::string const& type) const { return recent_menus.at(type); }
 	[[nodiscard]] GuiToolstripButton *GetAspectMenuButton() const { return aspect_menu; }
 };
 
@@ -412,6 +423,8 @@ GuiToolstripButton *WorkspaceMediaCommands::GetHelpMenuButton() const { return i
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuButton(bool audio) const { return impl->GetMenuButton(audio); }
 GuiToolstripButton *WorkspaceMediaCommands::GetViewMenuButton() const { return impl->GetViewMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuItem(std::string const& name) const { return impl->GetMenuItem(name); }
-GuiToolstripButton *WorkspaceMediaCommands::GetRecentMenuButton(bool timecodes) const { return impl->GetRecentMenuButton(timecodes); }
+GuiToolstripButton *WorkspaceMediaCommands::GetRecentMenuButton(bool timecodes) const { return impl->GetRecentMenuButton(timecodes ? "Timecodes" : "Keyframes"); }
+GuiToolstripButton *WorkspaceMediaCommands::GetRecentMenuButton(std::string const& type) const { return impl->GetRecentMenuButton(type); }
+GuiToolstripButton *WorkspaceMediaCommands::GetRecentMenuButton(char const *type) const { return impl->GetRecentMenuButton(type); }
 GuiToolstripButton *WorkspaceMediaCommands::GetAspectMenuButton() const { return impl->GetAspectMenuButton(); }
 }

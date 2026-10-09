@@ -151,7 +151,33 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		providers->SetSelectedIndex(0);
 	}
 	session = std::make_unique<AudioSession>(AudioSessionCallbacks{
-												 .on_state_changed = [this](auto const& state) { Refresh(state); },
+												 .on_state_changed = [this](auto const& state) {
+			auto const completed = opening && !state.opening;
+			opening = state.opening;
+			if (state.opening)
+				opening_path = state.opening_path;
+			if (completed && config::mru) {
+				if (state.last_open.opened)
+					config::mru->Add("Audio", state.path);
+				else {
+					switch (state.last_open.status) {
+					case media_open::OpenStatus::FileNotFound:
+					case media_open::OpenStatus::NoMedia:
+					case media_open::OpenStatus::NotSupported:
+					case media_open::OpenStatus::FileSystemError:
+					case media_open::OpenStatus::Error:
+						config::mru->Remove("Audio", opening_path);
+						break;
+					case media_open::OpenStatus::NotStarted:
+					case media_open::OpenStatus::Cancelled:
+					case media_open::OpenStatus::Opened:
+						break;
+					}
+				}
+			}
+			if (completed)
+				opening_path.clear();
+			Refresh(state); },
 												 .on_error = [this](std::string const&) { Refresh(session->Snapshot()); },
 												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
 												 .on_waveform_changed = [this](auto const& state) { RefreshWaveform(state); },

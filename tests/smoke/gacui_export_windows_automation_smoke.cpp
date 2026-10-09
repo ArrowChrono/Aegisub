@@ -187,6 +187,7 @@ class Fixture final : public INativeControllerListener {
 	bool timeline_mode = false;
 	bool timeline_links_mode = false;
 	bool dummy_mode = false;
+	bool media_recent_mode = false;
 	bool aspect_test = false;
 	bool overscan_test = false;
 	bool pan_test = false;
@@ -244,6 +245,11 @@ class Fixture final : public INativeControllerListener {
 					video_gate_closed.store(true);
 				else
 					video_gate_closed.store(false);
+				return;
+			}
+			if (media_recent_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && args.code == VKEY::KEY_F6) {
+				config::mru->Add("Video", std::filesystem::current_path() / "missing-video.mkv");
+				args.handled = true;
 				return;
 			}
 			if (args.code == VKEY::KEY_F9 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
@@ -368,6 +374,20 @@ class Fixture final : public INativeControllerListener {
 		}
 		return nullptr;
 	}
+	bool VisibleLabel(GuiWindow& window, std::string const& text) const {
+		if (text.empty())
+			return false;
+		std::vector<GuiGraphicsComposition *> pending{window.GetBoundsComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (auto *label = dynamic_cast<GuiLabel *>(node->GetAssociatedControl()); label && Hosted(label) && Narrow(label->GetText()) == text)
+				return true;
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		return false;
+	}
 	GuiGraphicsComposition *CaptionClose(GuiWindow& window) const {
 		GuiGraphicsComposition *close = nullptr;
 		std::vector<GuiGraphicsComposition *> pending{window.GetBoundsComposition()};
@@ -465,6 +485,16 @@ class Fixture final : public INativeControllerListener {
 			if (recent->GetSubMenuOpening())
 				video_menu_host = recent->GetSubMenu();
 		}
+		if (media_recent_mode) {
+			auto *audio_menu = workspace->MediaCommands().GetMenuButton(true);
+			if (audio_menu->GetSubMenuOpening())
+				video_menu_host = audio_menu->GetSubMenu();
+			for (auto type : {"Audio", "Video"}) {
+				auto *recent = workspace->MediaCommands().GetRecentMenuButton(std::string(type));
+				if (recent->GetSubMenuOpening())
+					video_menu_host = recent->GetSubMenu();
+			}
+		}
 		auto *zoom_menu = dynamic_cast<GuiMenuButton *>(WindowButton(*video_menu_button->GetSubMenu(), "Set Zoom"));
 		if (overscan_test && zoom_menu && zoom_menu->GetSubMenuOpening())
 			video_menu_host = zoom_menu->GetSubMenu();
@@ -498,6 +528,51 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
 		Strings(out, dialogs.captures);
+		if (media_recent_mode) {
+			out << R"(,"audio_menu_open":)" << (workspace->MediaCommands().GetMenuButton(true)->GetSubMenuOpening() ? "true" : "false")
+				<< R"(,"video_menu_open":)" << (workspace->MediaCommands().GetMenuButton(false)->GetSubMenuOpening() ? "true" : "false");
+			auto const& audio = workspace->Audio().Snapshot();
+			auto const& video = workspace->Video().Snapshot();
+			out << R"(,"audio_loaded":)" << (audio.loaded ? "true" : "false") << R"(,"audio_opening":)" << (audio.opening ? "true" : "false")
+				<< R"(,"audio_playing":)" << (audio.playing ? "true" : "false") << R"(,"audio_starting":)" << (audio.starting ? "true" : "false")
+				<< R"(,"audio_stopping":)" << (audio.stopping ? "true" : "false") << R"(,"audio_generation":)" << audio.source_generation
+				<< R"(,"audio_path":)" << Json(agi::fs::PathToString(audio.path)) << R"(,"audio_provider":)" << Json(audio.selected_provider)
+				<< R"(,"audio_sample_rate":)" << audio.sample_rate << R"(,"audio_total_samples":)" << audio.total_samples
+				<< R"(,"audio_open_status":)" << static_cast<int>(audio.last_open.status) << R"(,"audio_open_error":)" << Json(audio.last_open.error)
+				<< R"(,"video_path":)" << Json(agi::fs::PathToString(video.path)) << R"(,"video_open_status":)" << static_cast<int>(video.last_open.status)
+				<< R"(,"video_open_error":)" << Json(video.last_open.error)
+				<< R"(,"audio_error_visible":)" << (VisibleLabel(owner, audio.last_open.error) ? "true" : "false")
+				<< R"(,"video_error_visible":)" << (VisibleLabel(owner, video.last_open.error) ? "true" : "false");
+			for (auto [type, field] : {std::pair{"Audio", "audio_recent"}, {"Video", "video_recent"}}) {
+				out << ',' << Json(field) << ":[";
+				auto const& paths = *config::mru->Get(type);
+				for (std::size_t i = 0; i < paths.size(); ++i) {
+					if (i)
+						out << ',';
+					out << Json(agi::fs::PathToString(paths[i]));
+				}
+				out << "]," << Json(std::string(field) + "_menu") << ":[";
+				auto *recent = workspace->MediaCommands().GetRecentMenuButton(std::string(type));
+				if (recent->GetSubMenuOpening()) {
+					std::vector<GuiGraphicsComposition *> pending{recent->GetSubMenu()->GetBoundsComposition()};
+					std::set<GuiButton *> seen;
+					bool first_item = true;
+					while (!pending.empty()) {
+						auto *node = pending.back();
+						pending.pop_back();
+						if (auto *button = dynamic_cast<GuiButton *>(node->GetAssociatedControl()); button && Hosted(button) && seen.insert(button).second && button->GetText().Length()) {
+							if (!first_item)
+								out << ',';
+							first_item = false;
+							out << R"({"text":)" << Json(Narrow(button->GetText())) << R"(,"enabled":)" << (button->GetEnabled() ? "true" : "false") << '}';
+						}
+						for (auto *child : node->Children())
+							pending.push_back(child);
+					}
+				}
+				out << ']';
+			}
+		}
 		if (dummy_mode) {
 			auto color = OPT_GET("Colour/Video Dummy/Last Colour")->GetColor();
 			auto draft_color = dummy ? dummy->GetColor() : color;
@@ -814,6 +889,27 @@ class Fixture final : public INativeControllerListener {
 						emit("videoContextPanReset", workspace->Video().GetContextButton(5));
 				}
 			}
+			if (media_recent_mode) {
+				auto *audio_menu = workspace->MediaCommands().GetMenuButton(true);
+				emit("audioMenu", audio_menu);
+				if (audio_menu->GetSubMenuOpening()) {
+					emit("audioOpen", workspace->MediaCommands().GetMenuItem("audio/open"));
+					emit("audioClose", workspace->MediaCommands().GetMenuItem("audio/close"));
+				}
+				for (auto [type, prefix] : {std::pair{"Audio", "audioRecent"}, {"Video", "videoRecent"}}) {
+					auto *recent = workspace->MediaCommands().GetRecentMenuButton(std::string(type));
+					emit(prefix, recent);
+					if (recent->GetSubMenuOpening()) {
+						emit((std::string(prefix) + "Empty").c_str(), WindowButton(*recent->GetSubMenu(), "Empty"));
+						auto const& paths = *config::mru->Get(type);
+						for (std::size_t i = 0; i < paths.size(); ++i) {
+							auto full = agi::fs::PathToString(paths[i]);
+							auto label = std::to_string(i + 1) + " " + (full.starts_with('?') ? full : agi::fs::PathToString(paths[i].filename()));
+							emit((std::string(prefix) + std::to_string(i)).c_str(), WindowButton(*recent->GetSubMenu(), label.c_str()));
+						}
+					}
+				}
+			}
 			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
 			if (file && file->GetSubMenuOpening()) {
 				emit("export", WindowButton(*file->GetSubMenu(), "Export..."));
@@ -853,7 +949,8 @@ class Fixture final : public INativeControllerListener {
 		pan_test = mode == "video-pan";
 		overscan_test = mode == "video-overscan" || pan_test;
 		aspect_test = mode == "video-aspect" || overscan_test;
-		dummy_mode = mode == "dummy-video" || aspect_test;
+		media_recent_mode = mode == "media-recent";
+		dummy_mode = mode == "dummy-video" || aspect_test || media_recent_mode;
 		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");

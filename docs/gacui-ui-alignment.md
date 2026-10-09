@@ -3473,3 +3473,23 @@ review, eleven related gates and complete C++ gate pass. See
 `docs/gacui-video-pan.md` for evidence and explicit untested combinations.
 Shared SceneChange cancellation/publication repairs are proceeding separately
 in the exp main-checkout session, not in this Gac migration commit.
+
+
+### Audio/Video Recent and native-size checkpoint
+
+Audio and Video Recent now use the existing XML observable menu template and
+shared MRU owner. Actual menu actions reopen without a picker, promote accepted
+opens, preserve history on Close/cancellation and remove failed attempted paths
+according to wx category rules. Default Gac media factories reuse the readable
+path preflight before decoder selection; shared provider algorithms are unchanged.
+See `docs/gacui-media-recent.md` for the representative native workflow, original
+popup review, final 15-target gate and complete C++ evidence.
+
+Fractional-DPI layout/capture no longer round-trips native client sizes through
+integer logical units. Explicit video-host sizing rounds up only undersized axes
+and retains the monitor clamp. Fresh physical geometry barriers strengthen the
+Overscan and pan scenes without relaxing viewport, color or anchor assertions.
+See `docs/gacui-native-size-rounding.md` for root cause, introduction history and
+final original-image review. SceneChange generation remains disabled until its
+Gac-owned asynchronous/cancellable job is implemented; exp shared prerequisites
+are imported and verified separately.

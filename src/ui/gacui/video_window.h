@@ -127,6 +127,7 @@ class VideoWindow {
 	int color_zoom_read_attempt = -1;
 	bool updating_seek = false;
 	bool opening = false;
+	agi::fs::path opening_path;
 	std::function<void()> on_opened;
 	std::function<void()> on_state_changed;
 	std::function<void(int)> on_seek;
@@ -207,6 +208,7 @@ class VideoWindow {
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
+	void Open(agi::fs::path path, std::string preferred_provider = {});
 	void ShowDummyVideo(vl::presentation::controls::GuiWindow& owner);
 	[[nodiscard]] bool CanSetAspectRatio() const;
 	bool SetAspectRatio(VideoAspectMode mode, double ratio = 0.0);
