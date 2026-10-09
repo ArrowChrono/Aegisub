@@ -7,16 +7,22 @@
 #include "ui_dispatch.h"
 #include "video_provider_manager.h"
 #include "video_session_ops.h"
+#include "scenechange_keyframe_cache.h"
 
 #include <libaegisub/access.h>
 #include <libaegisub/background_runner.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/keyframe.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/log.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/path.h>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <filesystem>
 #include <mutex>
 #include <stdexcept>
 #include <stop_token>
@@ -119,12 +125,37 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		int width = 0;
 		int height = 0;
 		int frame_count = 0;
+		bool scenechange_available = false;
 	};
 	struct RendererOperation {
 		AsyncVideoProvider *provider = nullptr;
 		std::uint64_t generation = 0;
 		std::shared_ptr<AssFile> subtitles;
 		std::stop_source cancellation;
+	};
+
+	struct SceneChangeOperation {
+		enum class Publication : std::uint8_t { Working,
+												Cancelled,
+												Publishing };
+		AsyncVideoProvider *provider = nullptr;
+		agi::fs::path path;
+		std::uint64_t generation = 0;
+		std::uint64_t keyframe_revision = 0;
+		bool reuse_cache = false;
+		std::stop_source cancellation;
+		std::atomic<Publication> publication = Publication::Working;
+		std::mutex confirmation_mutex;
+		std::condition_variable_any confirmation_changed;
+		std::optional<bool> confirmation;
+		std::mutex progress_mutex;
+		VideoOpenProgress progress;
+		bool progress_queued = false;
+		void Cancel() {
+			auto expected = Publication::Working;
+			if (publication.compare_exchange_strong(expected, Publication::Cancelled))
+				cancellation.request_stop();
+		}
 	};
 
 	VideoSessionCallbacks callbacks;
@@ -138,6 +169,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t next_generation = 0;
 	std::uint64_t accepted_generation = 0;
 	std::uint64_t next_frame_revision = 0;
+	std::uint64_t keyframe_revision = 0;
+	std::shared_ptr<SceneChangeOperation> current_scenechange;
 	std::optional<VideoRenderDeliveryVersion> accepted_frame_version;
 	bool shut_down = false;
 	std::shared_ptr<AssFile> subtitles;
@@ -150,6 +183,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::condition_variable_any work_changed;
 	std::shared_ptr<OpenOperation> pending_open;
 	std::shared_ptr<RendererOperation> pending_renderer;
+	std::shared_ptr<SceneChangeOperation> pending_scenechange;
 	std::vector<std::unique_ptr<AsyncVideoProvider>> retired_providers;
 	std::jthread worker;
 
@@ -171,14 +205,18 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			for (;;) {
 				std::shared_ptr<OpenOperation> operation;
 				std::shared_ptr<RendererOperation> renderer;
+				std::shared_ptr<SceneChangeOperation> scenechange;
 				std::vector<std::unique_ptr<AsyncVideoProvider>> retiring;
 				{
 					std::unique_lock lock(work_mutex);
-					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || !retired_providers.empty(); });
+					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || pending_scenechange || !retired_providers.empty(); });
 					retiring.swap(retired_providers);
 					operation = std::move(pending_open);
 					renderer = std::move(pending_renderer);
+					scenechange = std::move(pending_scenechange);
 				}
+				if (!stop.stop_requested() && scenechange)
+					RunSceneChange(scenechange);
 				// The target of a queued renderer operation can also be retiring.
 				// Keep retired providers alive until this worker has skipped or
 				// finished their cancelled renderer work.
@@ -220,6 +258,186 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				owner->Notify();
 			}
 		});
+	}
+
+	void PublishSceneChangeProgress(std::shared_ptr<SceneChangeOperation> const& operation, VideoOpenProgress progress) {
+		{
+			std::scoped_lock lock(operation->progress_mutex);
+			operation->progress = std::move(progress);
+			if (operation->progress_queued)
+				return;
+			operation->progress_queued = true;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation] {
+			VideoOpenProgress progress;
+			{
+				std::scoped_lock lock(operation->progress_mutex);
+				progress = operation->progress;
+				operation->progress_queued = false;
+			}
+			if (auto owner = weak.lock(); owner && owner->current_scenechange == operation && !operation->cancellation.stop_requested()) {
+				owner->snapshot.scenechange_progress = std::move(progress);
+				owner->Notify();
+			}
+		});
+	}
+
+	bool ConfirmSceneChange(std::shared_ptr<SceneChangeOperation> const& operation, bool cache_exists) {
+		if (!callbacks.on_scenechange_confirmation)
+			return false;
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, cache_exists] {
+			auto owner = weak.lock();
+			if (!owner || owner->shut_down || owner->current_scenechange != operation || operation->cancellation.stop_requested())
+				return;
+			owner->callbacks.on_scenechange_confirmation(cache_exists, [operation](bool accepted) {
+				std::scoped_lock lock(operation->confirmation_mutex);
+				if (!operation->confirmation.has_value()) {
+					operation->confirmation = accepted;
+					operation->confirmation_changed.notify_all();
+				}
+			});
+		});
+		std::unique_lock lock(operation->confirmation_mutex);
+		if (!operation->confirmation_changed.wait(lock, operation->cancellation.get_token(), [&] { return operation->confirmation.has_value(); }))
+			return false;
+		return !operation->cancellation.stop_requested() && *operation->confirmation;
+	}
+
+	void RunSceneChange(std::shared_ptr<SceneChangeOperation> const& operation) {
+		SceneChangeOutcome outcome = SceneChangeOutcome::Cancelled;
+		std::string error;
+		agi::fs::path cache_path;
+		std::vector<int> keyframes;
+		try {
+#ifdef WITH_SCENECHANGE
+			auto const stop = operation->cancellation.get_token();
+			if (stop.stop_requested())
+				throw agi::UserCancelException("Keyframe generation cancelled");
+			auto request = operation->provider->PrepareSceneChangeKeyframes();
+			if (!request)
+				throw std::runtime_error("This video cannot generate SceneChange keyframes");
+			cache_path = scenechange::cache::GetFilename(operation->path, request->GetCacheToken());
+			bool cache_exists = agi::fs::FileExists(cache_path);
+			if (operation->reuse_cache && cache_exists) {
+				try {
+					keyframes = agi::keyframe::Load(cache_path);
+					outcome = SceneChangeOutcome::CacheLoaded;
+				}
+				catch (agi::Exception const&) {
+					scenechange::cache::RemoveInvalid(cache_path);
+					cache_exists = false;
+				}
+				catch (std::exception const&) {
+					scenechange::cache::RemoveInvalid(cache_path);
+					cache_exists = false;
+				}
+			}
+			if (outcome != SceneChangeOutcome::CacheLoaded) {
+				PublishSceneChangeProgress(operation, {.title = "Generating keyframes", .message = "Waiting for confirmation"});
+				if (!ConfirmSceneChange(operation, cache_exists))
+					throw agi::UserCancelException("Keyframe generation cancelled");
+				auto staging_model = cache_path;
+				staging_model += ".stage-%%%%%%%%-%%%%%%%%";
+				auto const staging = agi::fs::UniquePath(staging_model);
+				auto cleanup = agi::make_scope_exit([&] {
+					std::error_code ignored;
+					std::filesystem::remove(staging, ignored);
+				});
+				OpenProgressRunner runner(stop, [this, operation](VideoOpenProgress progress) { PublishSceneChangeProgress(operation, std::move(progress)); });
+				operation->provider->GenerateSceneChangeKeyframes(*request, staging, &runner);
+				keyframes = agi::keyframe::Load(staging);
+				auto expected = SceneChangeOperation::Publication::Working;
+				if (!operation->publication.compare_exchange_strong(expected, SceneChangeOperation::Publication::Publishing))
+					throw agi::UserCancelException("Keyframe generation cancelled");
+				agi::fs::Rename(staging, cache_path);
+				outcome = SceneChangeOutcome::Generated;
+			}
+			if (stop.stop_requested() && outcome != SceneChangeOutcome::Generated)
+				throw agi::UserCancelException("Keyframe generation cancelled");
+			try {
+				agi::fs::Touch(cache_path);
+				scenechange::cache::Record(cache_path, operation->path);
+				scenechange::cache::Clean();
+			}
+			catch (agi::Exception const& advisory) {
+				LOG_W("gacui/scenechange") << advisory.GetMessage();
+			}
+			catch (std::exception const& advisory) {
+				LOG_W("gacui/scenechange") << advisory.what();
+			}
+#else
+			throw std::runtime_error("SceneChange support is unavailable");
+#endif
+		}
+		catch (agi::UserCancelException const&) {
+			outcome = SceneChangeOutcome::Cancelled;
+		}
+		catch (agi::Exception const& failure) {
+			error = failure.GetMessage();
+			outcome = SceneChangeOutcome::Failed;
+		}
+		catch (std::exception const& failure) {
+			error = failure.what();
+			outcome = SceneChangeOutcome::Failed;
+		}
+		catch (...) {
+			error = "Unknown SceneChange generation error";
+			outcome = SceneChangeOutcome::Failed;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, outcome, error = std::move(error), cache_path = std::move(cache_path), keyframes = std::move(keyframes)]() mutable {
+			auto owner = weak.lock();
+			if (!owner || owner->shut_down || owner->current_scenechange != operation)
+				return;
+			owner->current_scenechange.reset();
+			owner->snapshot.scenechange_pending = false;
+			owner->snapshot.scenechange_progress = {};
+			if (outcome == SceneChangeOutcome::CacheLoaded && operation->cancellation.stop_requested())
+				outcome = SceneChangeOutcome::Cancelled;
+			owner->snapshot.scenechange_outcome = outcome;
+			owner->snapshot.scenechange_error = std::move(error);
+			if (!operation->cancellation.stop_requested() && owner->accepted_generation == operation->generation && owner->provider.get() == operation->provider && owner->keyframe_revision == operation->keyframe_revision && (outcome == SceneChangeOutcome::Generated || outcome == SceneChangeOutcome::CacheLoaded)) {
+				owner->snapshot.summary.keyframes = std::move(keyframes);
+				owner->snapshot.keyframes_file = std::move(cache_path);
+				++owner->keyframe_revision;
+				++owner->snapshot.timing_revision;
+			}
+			owner->Notify();
+		});
+	}
+
+	void GenerateSceneChangeKeyframes(bool reuse_cache) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		if (!provider || snapshot.opening || !snapshot.scenechange_available)
+			return;
+		if (current_scenechange)
+			current_scenechange->Cancel();
+		CancelPlaybackFrames();
+		auto operation = std::make_shared<SceneChangeOperation>();
+		operation->provider = provider.get();
+		operation->path = snapshot.path;
+		operation->generation = accepted_generation;
+		operation->keyframe_revision = keyframe_revision;
+		operation->reuse_cache = reuse_cache;
+		current_scenechange = operation;
+		snapshot.scenechange_pending = true;
+		snapshot.scenechange_error.clear();
+		snapshot.scenechange_outcome = SceneChangeOutcome::NotStarted;
+		snapshot.scenechange_progress = {.title = "Generating keyframes", .message = "Preparing SceneChange backend"};
+		{
+			std::scoped_lock lock(work_mutex);
+			pending_scenechange = operation;
+		}
+		work_changed.notify_one();
+		Notify();
+	}
+
+	void CancelSceneChangeKeyframes() {
+		if (!current_scenechange)
+			return;
+		current_scenechange->Cancel();
+		snapshot.scenechange_progress.message = "Cancelling keyframe generation";
+		Notify();
 	}
 
 	void ApplySubtitles() {
@@ -416,6 +634,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				if (!completed->summary.timecodes.IsLoaded())
 					throw VideoOpenError("Video provider returned no frame timing information");
 				completed->plan = video_session_ops::PlanPostOpen(completed->summary, false, {}, operation->request.path);
+#ifdef WITH_SCENECHANGE
+				completed->scenechange_available = opened_provider.PrepareSceneChangeKeyframes().has_value();
+#endif
 			}
 		}
 		catch (agi::Exception const& error) {
@@ -439,6 +660,12 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void RetireProvider() {
+		if (current_scenechange)
+			current_scenechange->Cancel();
+		current_scenechange.reset();
+		snapshot.scenechange_pending = false;
+		snapshot.scenechange_available = false;
+		++keyframe_revision;
 		accepted_generation = 0;
 		snapshot.source_generation = 0;
 		snapshot.frame_pending = false;
@@ -485,6 +712,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		accepted_generation = operation->generation;
 		snapshot.source_generation = accepted_generation;
 		snapshot.loaded = true;
+		snapshot.scenechange_available = completed.scenechange_available;
+		snapshot.scenechange_progress = {};
+		snapshot.scenechange_error.clear();
+		snapshot.scenechange_outcome = SceneChangeOutcome::NotStarted;
 		snapshot.path = operation->request.path;
 		snapshot.width = completed.width;
 		snapshot.height = completed.height;
@@ -510,6 +741,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			throw std::logic_error("The video session has shut down");
 		if (current_open)
 			current_open->cancellation.request_stop();
+		if (current_scenechange)
+			current_scenechange->Cancel();
 		auto operation = std::make_shared<OpenOperation>();
 		operation->request.path = std::move(path);
 		operation->request.preferred_provider = std::move(preferred_provider);
@@ -569,6 +802,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
 		auto keyframes = agi::keyframe::Load(path);
+		if (current_scenechange)
+			current_scenechange->Cancel();
+		++keyframe_revision;
 		snapshot.summary.keyframes = std::move(keyframes);
 		snapshot.keyframes_file = std::move(path);
 		++snapshot.timing_revision;
@@ -578,6 +814,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void CloseKeyframes() {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
+		if (current_scenechange)
+			current_scenechange->Cancel();
+		++keyframe_revision;
 		snapshot.summary.keyframes = provider_keyframes;
 		snapshot.keyframes_file.clear();
 		++snapshot.timing_revision;
@@ -614,7 +853,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	// The time comes from the session's own timecodes so the frame and time
 	// handed to the provider cannot disagree with what is on screen.
 	std::shared_ptr<VideoFrame> RawFrame(int frame) {
-		if (!provider || shut_down || frame < 0)
+		if (!provider || shut_down || snapshot.scenechange_pending || frame < 0)
 			return nullptr;
 		return provider->GetFrameBgra(frame, snapshot.summary.timecodes.TimeAtFrame(frame), true);
 	}
@@ -751,6 +990,18 @@ void VideoSession::CloseKeyframes() {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->CloseKeyframes();
+}
+
+void VideoSession::GenerateSceneChangeKeyframes(bool reuse_cache) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->GenerateSceneChangeKeyframes(reuse_cache);
+}
+
+void VideoSession::CancelSceneChangeKeyframes() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CancelSceneChangeKeyframes();
 }
 
 void VideoSession::Seek(int frame) {

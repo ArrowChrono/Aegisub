@@ -1,6 +1,7 @@
 #include "gacui_owned_io.h"
 #include "app_runtime.h"
 #include "include/aegisub/video_provider.h"
+#include "scenechange_keyframe_cache.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/video_session.h"
 #include "ui/gacui/video_window.h"
@@ -10,9 +11,11 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/keyframe.h>
 #include <libaegisub/scope_exit.h>
 
 #include <GacUI.h>
+#include <Windows.h>
 
 #include <algorithm>
 #include <array>
@@ -147,7 +150,7 @@ struct DecodeControl {
 	}
 };
 
-class ScriptedProvider final : public VideoProvider {
+class ScriptedProvider : public VideoProvider {
 	std::shared_ptr<DecodeControl> control;
 	unsigned char identity;
 
@@ -190,6 +193,59 @@ class ScriptedProvider final : public VideoProvider {
 	[[nodiscard]] bool HasAudio() const override { return true; }
 };
 
+#ifdef WITH_SCENECHANGE
+struct SceneChangeControl {
+	std::shared_ptr<Gate> gate;
+	std::atomic<int> prepared = 0;
+	std::atomic<int> scans = 0;
+	std::atomic<bool> alternate_backend = false;
+	std::atomic<bool> cancelled = false;
+	std::atomic<bool> wait_for_cancellation = false;
+	std::thread::id ui_thread = std::this_thread::get_id();
+	std::string generated_token;
+	agi::fs::path generated_path;
+};
+
+class SceneChangeProvider final : public ScriptedProvider {
+	std::shared_ptr<SceneChangeControl> control;
+
+	public:
+	SceneChangeProvider(std::shared_ptr<DecodeControl> decode, std::shared_ptr<SceneChangeControl> control)
+		: ScriptedProvider(std::move(decode)), control(std::move(control)) {}
+	[[nodiscard]] std::optional<scenechange::KeyframeRequest> PrepareSceneChangeKeyframes() const override {
+		Require(std::this_thread::get_id() != control->ui_thread, "SceneChange capability probing blocked the UI thread");
+		++control->prepared;
+		scenechange::Api api;
+		api.backend = control->alternate_backend ? scenechange::Api::Backend::ScxvidProvider : scenechange::Api::Backend::WwxdProvider;
+		return scenechange::KeyframeRequest(api);
+	}
+	void GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request, agi::fs::path const& output, agi::ProgressSink *progress) override {
+		Require(std::this_thread::get_id() != control->ui_thread, "SceneChange scanning blocked the UI thread");
+		control->generated_token = request.GetCacheToken();
+		control->generated_path = output;
+		++control->scans;
+		progress->SetTitle("Controlled scene scan");
+		progress->SetMessage("Scanning eight frames");
+		for (int value = 1; value <= 4096; ++value)
+			progress->SetProgress(value, 4096);
+		if (control->wait_for_cancellation) {
+			auto deadline = Clock::now() + std::chrono::seconds(10);
+			while (!progress->IsCancelled() && Clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Require(progress->IsCancelled(), "The owned scanner did not receive cancellation before its deadline");
+		}
+		if (control->gate)
+			control->gate->Enter();
+		if (progress->IsCancelled()) {
+			control->cancelled = true;
+			throw agi::UserCancelException("controlled SceneChange cancellation");
+		}
+		agi::keyframe::Save(output, {0, 2, 5, 7});
+	}
+};
+
+#endif
+
 struct Observer {
 	std::thread::id ui_thread = std::this_thread::get_id();
 	std::vector<VideoSessionSnapshot> states;
@@ -198,6 +254,8 @@ struct Observer {
 	std::vector<std::string> errors;
 	std::vector<agi::SingleChoiceInteractionRequest> choices;
 	std::function<void(std::optional<int>)> choice_reply;
+	std::vector<bool> scenechange_confirmations;
+	std::function<void(bool)> scenechange_reply;
 
 	void CheckThread() const {
 		Require(std::this_thread::get_id() == ui_thread && agi::dispatch::IsMainThread(),
@@ -211,7 +269,11 @@ struct Observer {
 			.on_choice = [this](agi::SingleChoiceInteractionRequest const& request, std::function<void(std::optional<int>)> reply) {
 				CheckThread();
 				choices.push_back(request);
-				choice_reply = std::move(reply); }};
+				choice_reply = std::move(reply); },
+			.on_scenechange_confirmation = [this](bool cache_exists, std::function<void(bool)> reply) {
+				CheckThread();
+				scenechange_confirmations.push_back(cache_exists);
+				scenechange_reply = std::move(reply); }};
 	}
 };
 
@@ -240,6 +302,14 @@ void Chunk(Bytes& target, std::string_view name, Bytes const& payload) {
 }
 
 void WriteFixtures() {
+#ifdef WITH_SCENECHANGE
+	for (auto const *path : {"scenechange-owned.fake", "scenechange-retire.fake", "scenechange-replacement.fake",
+							 "scenechange-shutdown.fake", "scenechange-scanning.fake", "scenechange-after-scan.fake"}) {
+		std::ofstream source(path, std::ios::binary);
+		source << "Controlled eight-frame SceneChange source\n";
+		Require(static_cast<bool>(source), "Could not write the generated SceneChange source fixture");
+	}
+#endif
 	{
 		std::ofstream out("session.y4m", std::ios::binary);
 		out << "YUV4MPEG2 W8 H4 F25:1 Ip A1:1 C420jpeg\n";
@@ -690,6 +760,206 @@ class SessionSmoke {
 		Pass("VideoSessionHonorsConsumerAcceptanceSeekBoundsAndReentrantClose");
 	}
 
+#ifdef WITH_SCENECHANGE
+	void SceneChangePublicationAndManualOwnership() {
+		using aegisub::gacui::SceneChangeOutcome;
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto control = std::make_shared<SceneChangeControl>();
+		VideoSession session(observer.Callbacks(), [decode, control](auto const&, auto, auto const&) {
+			return std::make_unique<SceneChangeProvider>(decode, control);
+		});
+		session.Open("scenechange-owned.fake");
+		WaitOpened(session, "scenechange-owned.fake");
+		Require(session.Snapshot().scenechange_available && control->prepared == 1,
+				"The accepted provider did not publish its worker-probed SceneChange capability");
+		auto cache = scenechange::cache::GetFilename("scenechange-owned.fake", "wwxd");
+		agi::keyframe::Save(cache, {0, 3, 6});
+		queue.Flush();
+		session.GenerateSceneChangeKeyframes(true);
+		queue.WaitForPost();
+		session.CancelSceneChangeKeyframes();
+		queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+		Require(session.Snapshot().scenechange_outcome == SceneChangeOutcome::Cancelled && control->scans == 0 &&
+					session.Snapshot().keyframes_file.empty() && session.Snapshot().summary.keyframes == std::vector<int>({0, 4}) &&
+					agi::keyframe::Load(cache) == std::vector<int>({0, 3, 6}),
+				"Cancellation lost to queued cache adoption or misreported its final outcome");
+		session.GenerateSceneChangeKeyframes(true);
+		queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+		Require(session.Snapshot().scenechange_outcome == SceneChangeOutcome::CacheLoaded && control->scans == 0 &&
+					session.Snapshot().keyframes_file == cache && session.Snapshot().summary.keyframes == std::vector<int>({0, 3, 6}),
+				"Reusing the formal cache scanned again or did not adopt its parsed keyframes");
+
+		control->gate = std::make_shared<Gate>();
+		auto release = agi::make_scope_exit([&] { if (control->gate) control->gate->Release(); });
+		session.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return observer.scenechange_confirmations.size() == 1; });
+		Require(observer.scenechange_confirmations.back(), "Regeneration did not report its existing formal cache");
+		auto prepared_before_reply = control->prepared.load();
+		control->alternate_backend = true;
+		observer.scenechange_reply(true);
+		control->gate->WaitEntered();
+		Require(control->generated_token == "wwxd" && control->generated_path != cache && control->prepared == prepared_before_reply,
+				"The scan reselected mutable backend state or wrote directly to the formal cache");
+		auto states_before_progress = observer.states.size();
+		queue.Until([&] { return session.Snapshot().scenechange_progress.fraction == 1.0; });
+		Require(observer.states.size() - states_before_progress < 32,
+				"A burst of scanner progress flooded the UI with one callback per update");
+		auto access_started = Clock::now();
+		auto details = session.Details();
+		auto raw = session.RawFrame(2);
+		Require(session.Snapshot().scenechange_pending && details && !raw && Clock::now() - access_started < std::chrono::seconds(1),
+				"Pending scene scanning blocked raw-frame access or hid immutable video details");
+		Require(agi::keyframe::Load(cache) == std::vector<int>({0, 3, 6}), "An unfinished scan overwrote the formal cache");
+		control->gate->Release();
+		queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+		Require(session.Snapshot().scenechange_outcome == SceneChangeOutcome::Generated &&
+					session.Snapshot().summary.keyframes == std::vector<int>({0, 2, 5, 7}) &&
+					agi::keyframe::Load(cache) == session.Snapshot().summary.keyframes && !agi::fs::Exists(control->generated_path),
+				"A completed scan did not publish and adopt its staging file atomically");
+		session.GenerateSceneChangeKeyframes(true);
+		queue.Until([&] { return observer.scenechange_confirmations.size() == 2; });
+		Require(!observer.scenechange_confirmations.back(), "A new request did not observe the changed backend preference");
+		observer.scenechange_reply(true);
+		queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+		auto alternate_cache = scenechange::cache::GetFilename("scenechange-owned.fake", "scxvid");
+		Require(control->generated_token == "scxvid" && session.Snapshot().keyframes_file == alternate_cache,
+				"A new scene scan reused the preceding operation's frozen backend");
+		control->alternate_backend = false;
+		session.LoadKeyframes(cache);
+		Pass("VideoSessionSceneChangeFrozenRequestStagingProgressAndCacheReuse");
+
+		for (bool close : {false, true}) {
+			control->gate = std::make_shared<Gate>();
+			control->cancelled = false;
+			auto confirmations = observer.scenechange_confirmations.size();
+			session.GenerateSceneChangeKeyframes();
+			queue.Until([&] { return observer.scenechange_confirmations.size() > confirmations; });
+			observer.scenechange_reply(true);
+			control->gate->WaitEntered();
+			if (close)
+				session.CloseKeyframes();
+			else {
+				agi::keyframe::Save(cache, {0, 1, 6});
+				session.LoadKeyframes(cache);
+			}
+			control->gate->Release();
+			queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+			queue.Flush();
+			Require(control->cancelled && agi::keyframe::Load(cache) == std::vector<int>({0, 1, 6}) &&
+						session.Snapshot().summary.keyframes == (close ? std::vector<int>({0, 4}) : std::vector<int>({0, 1, 6})) &&
+						(close ? session.Snapshot().keyframes_file.empty() : session.Snapshot().keyframes_file == cache),
+					"An obsolete scan replaced manual same-path reload or closed keyframe ownership");
+		}
+		control->gate.reset();
+		auto locked_cache = CreateFileW(cache.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		Require(locked_cache != INVALID_HANDLE_VALUE, "Could not lock the old formal cache against replacement");
+		auto unlock = agi::make_scope_exit([&] { CloseHandle(locked_cache); });
+		auto confirmations = observer.scenechange_confirmations.size();
+		session.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return observer.scenechange_confirmations.size() > confirmations; });
+		observer.scenechange_reply(true);
+		queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+		Require(session.Snapshot().scenechange_outcome == SceneChangeOutcome::Failed && !session.Snapshot().scenechange_error.empty() &&
+					agi::keyframe::Load(cache) == std::vector<int>({0, 1, 6}) && session.Snapshot().keyframes_file.empty() &&
+					session.Snapshot().summary.keyframes == std::vector<int>({0, 4}) && !agi::fs::Exists(control->generated_path),
+				"Publication failure destroyed the old cache, adopted failed work or leaked staging output");
+		Pass("VideoSessionSceneChangeCancellationManualOwnershipAndPublicationFailurePreserveCache");
+	}
+
+	void SceneChangeConfirmationRetirement() {
+		using aegisub::gacui::SceneChangeOutcome;
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto control = std::make_shared<SceneChangeControl>();
+		VideoSession session(observer.Callbacks(), [decode, control](auto const&, auto, auto const&) {
+			return std::make_unique<SceneChangeProvider>(decode, control);
+		});
+		session.Open("scenechange-retire.fake");
+		WaitOpened(session, "scenechange-retire.fake");
+		auto cache = scenechange::cache::GetFilename("scenechange-retire.fake", "wwxd");
+		agi::keyframe::Save(cache, {0, 3, 7});
+		session.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return observer.scenechange_confirmations.size() == 1; });
+		auto cancelled_reply = observer.scenechange_reply;
+		session.CancelSceneChangeKeyframes();
+		queue.Until([&] { return !session.Snapshot().scenechange_pending; });
+		Require(session.Snapshot().scenechange_outcome == SceneChangeOutcome::Cancelled && control->scans == 0 &&
+					agi::keyframe::Load(cache) == std::vector<int>({0, 3, 7}),
+				"Cancelling an unanswered confirmation scanned or changed the existing cache");
+		cancelled_reply(true);
+		cancelled_reply(false);
+		queue.Flush();
+		session.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return observer.scenechange_confirmations.size() == 2; });
+		auto replaced_reply = observer.scenechange_reply;
+		session.Open("scenechange-replacement.fake");
+		WaitOpened(session, "scenechange-replacement.fake");
+		replaced_reply(true);
+		queue.Flush();
+		Require(control->scans == 0 && session.Snapshot().keyframes_file.empty() &&
+					session.Snapshot().summary.keyframes == std::vector<int>({0, 4}),
+				"Source replacement required an unanswered confirmation or adopted the old source's keys");
+		session.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return observer.scenechange_confirmations.size() == 3; });
+		auto closed_reply = observer.scenechange_reply;
+		session.Close();
+		closed_reply(true);
+		queue.Flush();
+		Require(!session.Snapshot().loaded && !session.Snapshot().scenechange_pending && control->scans == 0,
+				"Closing the source retained an unanswered SceneChange operation");
+		session.Open("scenechange-shutdown.fake");
+		WaitOpened(session, "scenechange-shutdown.fake");
+		session.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return observer.scenechange_confirmations.size() == 4; });
+		auto shutdown_reply = observer.scenechange_reply;
+		auto states = observer.states.size();
+		session.Shutdown();
+		shutdown_reply(true);
+		queue.Flush();
+		Require(!session.Snapshot().loaded && !session.Snapshot().scenechange_pending && control->scans == 0 && observer.states.size() == states,
+				"Shutdown needed a confirmation reply or delivered a late SceneChange callback");
+		Pass("VideoSessionSceneChangeConfirmationCancelReplacementShutdownAndLateReplies");
+
+		Observer scan_observer;
+		auto scan_control = std::make_shared<SceneChangeControl>();
+		scan_control->gate = std::make_shared<Gate>();
+		VideoSession scanning(scan_observer.Callbacks(), [decode, scan_control](auto const&, auto, auto const&) {
+			return std::make_unique<SceneChangeProvider>(decode, scan_control);
+		});
+		auto release_scan = agi::make_scope_exit([&] { if (scan_control->gate) scan_control->gate->Release(); });
+		scanning.Open("scenechange-scanning.fake");
+		WaitOpened(scanning, "scenechange-scanning.fake");
+		auto scan_cache = scenechange::cache::GetFilename("scenechange-scanning.fake", "wwxd");
+		agi::keyframe::Save(scan_cache, {0, 6});
+		scanning.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return scan_observer.scenechange_confirmations.size() == 1; });
+		scan_observer.scenechange_reply(true);
+		scan_control->gate->WaitEntered();
+		scanning.Open("scenechange-after-scan.fake");
+		scan_control->gate->Release();
+		WaitOpened(scanning, "scenechange-after-scan.fake");
+		Require(scan_control->cancelled && agi::keyframe::Load(scan_cache) == std::vector<int>({0, 6}) &&
+					scanning.Snapshot().keyframes_file.empty(),
+				"Replacing a scanning source published its cancelled staging result");
+		scan_control->gate.reset();
+		scan_control->cancelled = false;
+		scan_control->wait_for_cancellation = true;
+		scanning.GenerateSceneChangeKeyframes();
+		queue.Until([&] { return scan_observer.scenechange_confirmations.size() == 2; });
+		scan_observer.scenechange_reply(true);
+		queue.Until([&] { return scanning.Snapshot().scenechange_progress.fraction == 1.0; });
+		auto scan_states = scan_observer.states.size();
+		scanning.Shutdown();
+		queue.Flush();
+		Require(scan_control->cancelled && scan_observer.states.size() == scan_states && !scanning.Snapshot().loaded &&
+					!agi::fs::Exists(scan_control->generated_path),
+				"Shutdown did not cancel/join a running scanner or leaked its staging file");
+		Pass("VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning");
+	}
+
+#endif
+
 	void WindowControlsRealMedia() {
 		using namespace vl::presentation;
 		using namespace vl::presentation::controls;
@@ -844,6 +1114,10 @@ class SessionSmoke {
 		ChoiceCancellationAndLateReply();
 		CloseReopenAndDestruction();
 		ConsumerAcceptanceAndReentry();
+#ifdef WITH_SCENECHANGE
+		SceneChangePublicationAndManualOwnership();
+		SceneChangeConfirmationRetirement();
+#endif
 		WindowControlsRealMedia();
 		report << "STATUS passed\n"
 			   << std::flush;

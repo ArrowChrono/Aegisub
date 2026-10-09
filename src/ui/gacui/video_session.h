@@ -25,9 +25,20 @@ struct VideoOpenProgress {
 	std::optional<double> fraction;
 };
 
+enum class SceneChangeOutcome { NotStarted,
+								Cancelled,
+								Failed,
+								Generated,
+								CacheLoaded };
+
 struct VideoSessionSnapshot {
 	bool loaded = false;
 	bool opening = false;
+	bool scenechange_available = false;
+	bool scenechange_pending = false;
+	VideoOpenProgress scenechange_progress;
+	std::string scenechange_error;
+	SceneChangeOutcome scenechange_outcome = SceneChangeOutcome::NotStarted;
 	std::uint64_t source_generation = 0;
 	// Accepted upload identity, not proof that the host has drawn the frame.
 	std::uint64_t frame_revision = 0;
@@ -65,6 +76,7 @@ struct VideoSessionCallbacks {
 					   std::function<void(std::optional<int>)>)>
 		on_choice;
 	std::function<void()> on_timecodes_changing;
+	std::function<void(bool, std::function<void(bool)>)> on_scenechange_confirmation;
 };
 
 struct VideoSessionDetails {
@@ -107,6 +119,8 @@ class VideoSession {
 	void LoadKeyframes(agi::fs::path path);
 	void SaveKeyframes(agi::fs::path const& path) const;
 	void CloseKeyframes();
+	void GenerateSceneChangeKeyframes(bool reuse_cache = false);
+	void CancelSceneChangeKeyframes();
 	void Seek(int frame);
 	// Playback does not supersede its in-flight decode: intermediate clock
 	// targets coalesce and the latest target is requested after acceptance.
@@ -125,9 +139,8 @@ class VideoSession {
 	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
 	// Sampling a colour out of the video needs the geometry that maps a displayed
 	// point onto storage pixels, and the unsubtitled frame the provider decoded so
-	// a pick never reads a baked-in subtitle. Both block on the provider's worker
-	// and belong on the UI thread, which is where a pick completes. The frame time
-	// is taken from the session's own timecodes.
+	// a pick never reads a baked-in subtitle. The frame time is taken from the
+	// session's own timecodes.
 	[[nodiscard]] std::optional<SourceFrameGeometry> FrameGeometry() const;
 	[[nodiscard]] std::shared_ptr<VideoFrame> RawFrame(int frame);
 };

@@ -3528,3 +3528,24 @@ all eleven new captures have primary original-image review. Exact evidence
 and remaining owned-job boundaries are recorded in
 `docs/gacui-scenechange-port-notes.md`. Generation remains disabled until the
 Gac cancellable operation, retirement and late-adoption lifecycle is complete.
+
+
+### Owned SceneChange session/cache checkpoint
+
+The wx-independent cache naming, advisory manifest and retention helpers now
+live in one shared module without changing their policies. VideoSession owns
+cancellable SceneChange jobs, per-operation prepared requests, stop-aware
+confirmation, coalesced progress and staged/parsed publication. Borrowed work
+finishes before provider retirement; source generation and independent
+keyframe ownership prevent late adoption after manual reload/close or replacement.
+Pending jobs refuse raw-frame Sync while retaining immutable Details access.
+
+Four final native gates pass, including four new complex enabled SceneChange
+workflows within the existing session producer. Current affected Gac/wx targets
+build, the full C++ gate reports 2829 cases (2806 passes, 23 conditional skips),
+and three fresh HTTP regressions pass with primary review of eleven originals.
+See `docs/gacui-scenechange-session.md` for exact evidence, baseline failures,
+publication/cancellation semantics and limits. These new scan workflows use a
+controlled source; they do not certify real-scanner generation UI. The XML
+entry remains disabled until confirmation/progress/transport/color-pick wiring
+and representative real-backend native E2E are complete.

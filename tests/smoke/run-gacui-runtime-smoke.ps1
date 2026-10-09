@@ -6,6 +6,7 @@ param(
     [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
+    [switch] $SceneChange,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
     [string] $RunDirectory
@@ -49,6 +50,7 @@ if (!$Worker) {
         $start.ArgumentList.Add('-FixtureDirectory')
         $start.ArgumentList.Add($FixtureDirectory)
     }
+    if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
     $start.Environment['APPDATA'] = Join-Path $RunDirectory 'profile/AppData/Roaming'
     $start.Environment['LOCALAPPDATA'] = Join-Path $RunDirectory 'profile/AppData/Local'
     $start.Environment['USERPROFILE'] = Join-Path $RunDirectory 'profile'
@@ -455,6 +457,14 @@ try {
         'PASS CompositedSurfaceReleasesBothDestructionOrders',
         'STATUS passed'
     ) }
+    if ($Suite -eq 'video-session' -and $SceneChange) {
+        $expected = @($expected[0..11]) + @(
+            'PASS VideoSessionSceneChangeFrozenRequestStagingProgressAndCacheReuse',
+            'PASS VideoSessionSceneChangeCancellationManualOwnershipAndPublicationFailurePreserveCache',
+            'PASS VideoSessionSceneChangeConfirmationCancelReplacementShutdownAndLateReplies',
+            'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
+        ) + @($expected[12..13])
+    }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
         throw 'The process did not report every expected smoke assertion exactly once in order.'
     }

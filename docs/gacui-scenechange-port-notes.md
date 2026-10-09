@@ -224,3 +224,14 @@ All seven changed C++ translation units complete clang-tidy successfully in
 modernize/performance finding. The dedicated PCH-disabled compile database
 and production caches retain their existing configurations. Production
 `AEGISUB_GACUI_AUTOMATION_TRIAL` remains OFF.
+
+
+## Owned-session implementation checkpoint
+
+The cache-helper extraction and owned cancellable VideoSession boundary are
+now implemented and verified separately in
+`docs/gacui-scenechange-session.md`. The source/manual-owner guards, stop-aware
+confirmation and staged publication requirements above have session-level
+process integration coverage. The remaining work is frontend XML/stock-dialog
+composition and real-scanner native UI E2E; the menu stays disabled. Do not
+interpret the controlled scanner workflows as completed SceneChange GUI port.
