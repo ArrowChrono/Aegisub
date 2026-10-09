@@ -163,6 +163,9 @@ class WorkspaceMediaCommands::Impl final {
 				command.item->SetSelected(command.checked && command.checked());
 			}
 		}
+		for (auto const& [name, button] : editor.GetMainToolbarButtons())
+			if (name == "video/jump")
+				button->SetEnabled(!blocked && commands.at(name).enabled());
 		for (auto const& [type, menu] : recent_menus) {
 			menu->SetEnabled(RecentEnabled(type));
 			if (set_recent_enabled)
@@ -212,6 +215,9 @@ class WorkspaceMediaCommands::Impl final {
 		}
 
 		editor.SetCommandChangedCallback([this] { RefreshMenus(); });
+		for (auto const& [name, button] : editor.GetMainToolbarButtons())
+			if (name == "video/jump")
+				Listen(button->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
 		BindItem(menu_view.media_items.at("app/about"), "app/about", [this] {
 			if (!about || !about->IsOpen())
 				about = std::make_unique<AboutDialog>();

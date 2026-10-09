@@ -374,7 +374,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("tool/translation_assistant", button, [this] { ShowTranslationAssistant(); });
 	else
 		RegisterCommand("tool/translation_assistant", nullptr, [this] { ShowTranslationAssistant(); });
-	RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
+	if (auto *button = mounts.toolbar_buttons[21])
+		BindCommand("tool/style/assistant", button, [this] { ShowStylingAssistant(); });
+	else
+		RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
 	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
@@ -396,13 +399,22 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("tool/time/postprocess", timing_button, [this] { ShowTimingProcessor(); });
 	else
 		RegisterCommand("tool/time/postprocess", nullptr, [this] { ShowTimingProcessor(); });
-	RegisterCommand("app/options", nullptr, [this] { ShowPreferences(); });
+	if (auto *button = mounts.toolbar_buttons[27])
+		BindCommand("app/options", button, [this] { ShowPreferences(); });
+	else
+		RegisterCommand("app/options", nullptr, [this] { ShowPreferences(); });
 	RegisterCommand("subtitle/find", nullptr, [this] { ShowSearchReplace(false); });
 	RegisterCommand("edit/find_replace", nullptr, [this] { ShowSearchReplace(true); });
 	RegisterCommand("subtitle/find/next", nullptr, [this] { SearchLast(false); });
 	RegisterCommand("subtitle/find/all", nullptr, [this] { SearchLast(true); });
-	RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
-	RegisterCommand("subtitle/attachment", nullptr, [this] { ShowAttachmentManager(); });
+	if (auto *button = mounts.toolbar_buttons[15])
+		BindCommand("subtitle/properties", button, [this] { ShowSubtitleProperties(); });
+	else
+		RegisterCommand("subtitle/properties", nullptr, [this] { ShowSubtitleProperties(); });
+	if (auto *button = mounts.toolbar_buttons[16])
+		BindCommand("subtitle/attachment", button, [this] { ShowAttachmentManager(); });
+	else
+		RegisterCommand("subtitle/attachment", nullptr, [this] { ShowAttachmentManager(); });
 	RegisterCommand("tool/export", nullptr, [this] { ShowExport(); });
 	if (auto *resample_button = mounts.toolbar_buttons[23])
 		BindCommand("tool/resampleres", resample_button, [this] { ShowResample(); });
@@ -1305,6 +1317,11 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("tool/translation_assistant").enabled = flag(loaded && !loading && document.ActiveLine());
 	if (auto *button = commands.at("tool/translation_assistant").button)
 		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
+	commands.at("tool/style/assistant").enabled = flag(loaded && !loading);
+	if (auto *button = commands.at("tool/style/assistant").button)
+		button->SetEnabled(loaded && !loading);
+	if (auto *button = commands.at("app/options").button)
+		button->SetEnabled(true);
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
 	commands.at("tool/time/kanji").enabled = flag(row_operations);
 	if (auto *copier_button = commands.at("tool/time/kanji").button)
@@ -1315,6 +1332,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	for (auto const *name : {"subtitle/find", "edit/find_replace", "subtitle/find/next", "subtitle/find/all"})
 		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !incomplete_body);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
+	if (auto *button = commands.at("subtitle/properties").button)
+		button->SetEnabled(loaded && !loading);
 	commands.at("tool/time/postprocess").enabled = flag(row_operations);
 	if (auto *timing_button = commands.at("tool/time/postprocess").button)
 		timing_button->SetEnabled(row_operations && !CommandsBlocked());
@@ -1350,6 +1369,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("edit/line/paste/over").enabled = flag(row_operations && !selected.empty());
 	commands.at("gacui/tool/check-fonts").enabled = flag(row_operations);
 	commands.at("subtitle/attachment").enabled = flag(loaded && !loading && !invalid_timing);
+	if (auto *button = commands.at("subtitle/attachment").button)
+		button->SetEnabled(loaded && !loading && !invalid_timing);
 	commands.at("edit/style/bold").enabled = flag(style_toggle);
 	commands.at("edit/style/italic").enabled = flag(style_toggle);
 	commands.at("edit/style/underline").enabled = flag(style_toggle);
@@ -2295,8 +2316,12 @@ void EditorWindow::SearchLast(bool all) {
 void EditorWindow::ShowPreferences() {
 	if (CommandsBlocked())
 		return;
-	if (!preferences_dialog)
+	if (!preferences_dialog) {
 		preferences_dialog = std::make_unique<PreferencesDialog>();
+		preferences_dialog->GetWindow()->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
+			agi::ui::MainAsyncIfAlive(weak, [this] { NotifyCommandChanged(); });
+		});
+	}
 	preferences_dialog->Show(window);
 }
 

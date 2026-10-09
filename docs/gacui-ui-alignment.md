@@ -3580,3 +3580,26 @@ are covered by a representative real 10000-frame WWXD native HTTP scene, with
 exact independent keyframe/audio projections, normal exit and primary review
 of six originals. See `docs/gacui-scenechange-auto.md` for current evidence,
 shared exp-first ownership repair, regression records and coverage limits.
+
+### Associated media, audio entry points and command/settings acceptance
+
+ASS audio/video references now join the existing linked timeline flow with one
+stock Never/Always/Ask decision, generation-safe async ownership, saved frame/AR/
+zoom, four-reference Save As rebasing, failed-candidate retention and explicit
+close metadata. Ordinary automatic audio follows SceneChange before track choice
+without falsely superseding pending associations. See
+`docs/gacui-associated-media.md` for real10000-frame/multitrack evidence and limits.
+
+The XML Audio menu now binds wx from-video/2h30 blank/noise commands, using existing
+providers and choices. Actual signed PCM and rendered UNORM16 waveform, playback
+Stop on replacement and real-track Cancel/retry are verified without audible
+output. See `docs/gacui-audio-open.md`.
+
+All18 currently registered main29 routes are bound;11 unsupported routes stay
+explicitly disabled. Four existing editor-menu placeholders are connected, and
+Preferences-close command recovery preserves pending metadata. See
+`docs/gacui-main-toolbar.md`. Preferences adds14 effective Audio/Video settings
+while retaining202 readonly previews and exactly23-key default scope; the current
+native form, persistence and preservation acceptance is in
+`docs/gacui-preferences-port.md`. ZIP, Automation host and Tools compatibility-menu
+removal remain separate work; this batch is not total Gac/wx parity sign-off.

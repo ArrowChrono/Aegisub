@@ -2,6 +2,12 @@
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
+#include "ass_file.h"
+#include "ui/gacui/attachment_manager_dialog.h"
+#include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/styling_assistant_dialog.h"
+#include "ui/gacui/subtitle_properties_dialog.h"
+#include "ui/gacui/video_jump_dialog.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/editor_window.h"
@@ -955,7 +961,13 @@ class WorkspaceSmoke {
 			Require(command == expected[index] && button->GetVisible() && button->GetText().Length() == 0 &&
 						button->GetTooltipControl() != nullptr,
 					"The main toolbar lost wx ordering, icon-only shape or hover help");
-			bool const implemented = index == 0 || index == 1 || index == 2 || index == 8 || index == 9 || index == 14;
+			bool const implemented = workspace->Editor().QueryCommand(command).exists || command == "video/jump";
+			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options") {
+				Require(!button->GetEnabled(), "A document or video toolbar command was enabled before its source existed");
+				NativeToolbarClick(button);
+			}
+			if (command == "app/options")
+				Require(button->GetEnabled() && workspace->Editor().QueryCommand(command).enabled, "Preferences must remain available without subtitles");
 			if (index == 14)
 				Require(workspace->Editor().QueryCommand(command).exists && !workspace->Editor().QueryCommand(command).enabled && !button->GetEnabled(), "Styles Manager must be registered but unavailable before a document is loaded");
 			if (!implemented) {
@@ -965,7 +977,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 23 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 11 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -976,6 +988,114 @@ class WorkspaceSmoke {
 					!workspace->Editor().GetButton(EditorAction::SnapEnd)->GetEnabled(),
 				"The native New toolbar command did not publish document and video guard states");
 		Pass("WorkspaceWxMainToolbarInventoryAndDisabledNativeInput");
+	}
+
+	void MainToolbarRegisteredRoutes() {
+		auto& editor = workspace->Editor();
+		auto const& toolbar = editor.GetMainToolbarButtons();
+		auto click = [this](GuiWindow& target, GuiControl *control) {
+			target.ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(target);
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && bounds.Width() > 0 && bounds.Height() > 0,
+					"Registered toolbar route addressed a disabled or empty dialog control");
+			auto handle = windows::GetWindowsForm(target.GetNativeWindow())->GetWindowHandle();
+			aegisub::gacui::smoke::OwnedKeyIo target_io(target);
+			target_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Toolbar dialog close exceeded its finite bound");
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		};
+		auto close = [this](GuiWindow& target) {
+			auto handle = windows::GetWindowsForm(target.GetNativeWindow())->GetWindowHandle();
+			SendMessageW(handle, WM_CLOSE, 0, 0);
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			queue.Flush();
+		};
+		auto parity = [&](std::size_t index) {
+			auto const& [command, button] = toolbar[index];
+			auto *menu = workspace->MediaCommands().GetMenuItem(command);
+			Require(menu && menu->GetEnabled() == button->GetEnabled() &&
+						button->GetEnabled() == editor.QueryCommand(command).enabled,
+					"Registered editor toolbar and menu disagreed with their shared command guard");
+		};
+		for (auto index : {15U, 16U, 21U, 22U, 23U, 26U, 27U})
+			parity(index);
+		auto title = document.ReadOnlyFile()->GetScriptInfo("Title");
+		auto revision = document.Revision();
+		NativeToolbarClick(toolbar[15].second);
+		queue.Flush();
+		auto *properties = editor.GetSubtitlePropertiesDialog();
+		Require(properties && properties->IsOpen() && !window->GetEnabled(), "Properties toolbar did not acquire its modal owner");
+		Require(!workspace->MediaCommands().GetMenuItem("video/jump")->GetEnabled() && !toolbar[3].second->GetEnabled(),
+				"Video jump remained available behind the toolbar Properties modal");
+		properties->GetField(0)->SetText(L"Toolbar route title");
+		aegisub::gacui::smoke::CaptureWindow(*properties->GetWindow(), "main-toolbar-properties.bmp");
+		click(*properties->GetWindow(), properties->GetAcceptButton());
+		queue.Until([&] { return !editor.CommandsBlocked(); });
+		Require(document.Revision() > revision && document.ReadOnlyFile()->GetScriptInfo("Title") == "Toolbar route title",
+				"Native Properties toolbar route did not commit its script-info edit");
+		editor.Undo();
+		Require(document.ReadOnlyFile()->GetScriptInfo("Title") == title, "Toolbar Properties edit was not undoable");
+		auto selected = document.SelectedRows();
+		revision = document.Revision();
+		editor.GetStartEditor()->SetText(L"invalid");
+		parity(16);
+		Require(!toolbar[16].second->GetEnabled(), "Attachment toolbar ignored invalid timing input");
+		NativeToolbarClick(toolbar[16].second);
+		Require(!editor.GetAttachmentManagerDialog() && document.Revision() == revision && document.SelectedRows() == selected,
+				"Disabled Attachment toolbar mutated the draft document");
+		editor.DiscardDraft();
+		parity(16);
+		Require(toolbar[16].second->GetEnabled(), "Attachment toolbar did not recover after discarding invalid timing");
+		NativeToolbarClick(toolbar[16].second);
+		queue.Flush();
+		auto *attachments = editor.GetAttachmentManagerDialog();
+		Require(attachments && attachments->IsOpen(), "Attachment toolbar did not open its implemented manager");
+		aegisub::gacui::smoke::CaptureWindow(*attachments->GetWindow(), "main-toolbar-attachments.bmp");
+		close(*attachments->GetWindow());
+		queue.Until([&] { return !editor.CommandsBlocked(); });
+		NativeToolbarClick(toolbar[21].second);
+		auto *styling = editor.GetStylingAssistantDialog();
+		Require(styling && styling->IsOpen() && window->GetEnabled(), "Styling toolbar did not open its modeless assistant");
+		aegisub::gacui::smoke::CaptureWindow(*styling->GetWindow(), "main-toolbar-styling.bmp");
+		close(*styling->GetWindow());
+		NativeToolbarClick(toolbar[27].second);
+		auto *preferences = editor.GetPreferencesDialog();
+		Require(preferences && preferences->IsOpen(), "Preferences toolbar did not open its implemented dialog");
+		aegisub::gacui::smoke::CaptureWindow(*preferences->GetWindow(), "main-toolbar-preferences.bmp");
+		close(*preferences->GetWindow());
+		queue.Until([&] { return !editor.CommandsBlocked(); });
+		Require(document.Revision() == revision && document.SelectedRows() == selected,
+				"Non-editing toolbar dialogs changed document history or selection");
+		Require(toolbar[3].second->GetEnabled() && workspace->MediaCommands().GetMenuItem("video/jump")->GetEnabled(),
+				"Video Jump did not recover after toolbar modals closed");
+		auto accepted = workspace->Video().DebugAcceptedFrameCount();
+		NativeToolbarClick(toolbar[3].second);
+		auto *jump = workspace->Video().GetJumpDialog();
+		Require(jump && jump->IsOpen(), "Video Jump toolbar did not use the registered media command");
+		jump->GetFrameInput()->SetText(L"10");
+		aegisub::gacui::smoke::CaptureWindow(*jump->GetWindow(), "main-toolbar-jump.bmp");
+		click(*jump->GetWindow(), jump->GetAcceptButton());
+		queue.Until([&] { return !workspace->Video().IsJumpDialogOpen(); });
+		WaitFrame(accepted, 10);
+		Require(document.Revision() == revision && document.SelectedRows() == selected,
+				"Video Jump toolbar changed subtitle data rather than only presentation");
+		accepted = workspace->Video().DebugAcceptedFrameCount();
+		NativeToolbarClick(toolbar[3].second);
+		jump = workspace->Video().GetJumpDialog();
+		Require(jump && jump->IsOpen(), "Video Jump toolbar did not reopen to restore the scene");
+		jump->GetFrameInput()->SetText(L"0");
+		click(*jump->GetWindow(), jump->GetAcceptButton());
+		queue.Until([&] { return !workspace->Video().IsJumpDialogOpen(); });
+		WaitFrame(accepted, 0);
+		Require(document.Revision() == revision && document.SelectedRows() == selected,
+				"Restoring the initial video frame changed subtitle data or selection");
+		for (auto index : {15U, 16U, 21U, 27U})
+			parity(index);
+		Pass("WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects");
 	}
 
 	void StyleManagerEntryRoutes() {
@@ -2086,6 +2206,7 @@ class WorkspaceSmoke {
 				MinimumWindowStatus();
 				MainToolbarInventory();
 				OpenCombinedDocuments();
+				MainToolbarRegisteredRoutes();
 				StyleManagerEntryRoutes();
 				VideoPanelControls();
 				VideoInputInteraction();
