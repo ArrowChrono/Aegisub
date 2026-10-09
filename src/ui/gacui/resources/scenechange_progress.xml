@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubSceneChangeProgress</Text><Text name="CppResource">AegisubSceneChangeProgressResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="SceneChangeProgressResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SceneChangeProgressWindow">
+      <Window Text="Generating keyframes" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
+        <att.BoundsComposition-set PreferredMinSize="x:480 y:0" MinSizeLimitation="LimitToElementAndChildren"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
+          <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="8" Border="false">
+            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
+              <Label ref.Name="message" Text="Generating keyframes...">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
+              </Label>
+            </ez:Column></ez:Row>
+            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
+              <ProgressBar ref.Name="progress" TotalSize="1000" PageSize="0" AutoFocus="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:22"/>
+              </ProgressBar>
+            </ez:Column></ez:Row>
+            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
+              <Label ref.Name="progressLabel" Text="Working...">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24" MinSizeLimitation="LimitToElementAndChildren"/>
+              </Label>
+            </ez:Column></ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                  <ez:Row CellOption="composeType:MinSize">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
+                    <ez:Column CellOption="composeType:Absolute absolute:96">
+                      <Button ref.Name="cancel" Text="Cancel">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
+                      </Button>
+                    </ez:Column>
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+          </ez:Layout>
+        </Bounds>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

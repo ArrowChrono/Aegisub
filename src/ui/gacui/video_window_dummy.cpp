@@ -33,7 +33,4 @@ void VideoWindow::ShowDummyVideo(vl::presentation::controls::GuiWindow& owner) {
 		on_state_changed();
 }
 
-bool VideoWindow::IsDialogOpen() const {
-	return (aspect_dialog && aspect_dialog->IsOpen()) || IsJumpDialogOpen() || (dummy_dialog && dummy_dialog->IsOpen()) || (details_dialog && details_dialog->IsOpen());
-}
 }

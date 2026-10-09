@@ -75,7 +75,7 @@ class WorkspaceMediaCommands::Impl final {
 
 	[[nodiscard]] bool VideoReady() const {
 		auto const& state = video.Snapshot();
-		return state.loaded && !state.opening && !video.HasPresentationFailed();
+		return state.loaded && !state.opening && !state.scenechange_pending && !video.HasPresentationFailed();
 	}
 
 	[[nodiscard]] bool AudioReady() const {
@@ -287,6 +287,7 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("timecode/open"), "timecode/open", [this] { this->video.OpenTimecodes(); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("timecode/save"), "timecode/save", [this] { this->video.SaveTimecodes(); }, [this] { return !this->video.Snapshot().opening && this->video.Snapshot().summary.timecodes.IsLoaded(); });
 		BindItem(menu_view.media_items.at("timecode/close"), "timecode/close", [this] { this->video.CloseTimecodes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().timecodes_file.empty(); });
+		BindItem(menu_view.media_items.at("video/keyframes/generate"), "video/keyframes/generate", [this] { this->playback.Stop(); this->video.GenerateSceneChangeKeyframes(); }, [this] { return VideoReady() && this->video.Snapshot().scenechange_available; });
 		BindItem(menu_view.media_items.at("keyframe/open"), "keyframe/open", [this] { this->video.OpenKeyframes(); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("keyframe/save"), "keyframe/save", [this] { this->video.SaveKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().summary.keyframes.empty(); });
 		BindItem(menu_view.media_items.at("keyframe/close"), "keyframe/close", [this] { this->video.CloseKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().keyframes_file.empty(); });

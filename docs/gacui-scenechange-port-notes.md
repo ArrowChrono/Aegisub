@@ -1,7 +1,9 @@
 # SceneChange keyframe port prerequisites
 
-The Gac generation menu remains disabled. It must use a cancellable VideoSession
-operation over the existing AsyncVideoProvider, not the wx Project UI class.
+The prerequisite review required a cancellable VideoSession operation over the
+existing AsyncVideoProvider, not the wx Project UI class. That boundary and manual
+frontend generation are now integrated; current evidence and remaining automatic
+loading gaps are in `docs/gacui-scenechange-ui.md`.
 The two original shared defects below have been repaired in exp and imported
 separately. Their root-cause descriptions are historical; the integration
 checkpoint records current executed coverage. Generation itself is not ported.
@@ -235,3 +237,14 @@ confirmation and staged publication requirements above have session-level
 process integration coverage. The remaining work is frontend XML/stock-dialog
 composition and real-scanner native UI E2E; the menu stays disabled. Do not
 interpret the controlled scanner workflows as completed SceneChange GUI port.
+
+
+## Manual frontend acceptance checkpoint
+
+The existing generation entry now opens stock confirmation and a passive XML
+progress view driven by the owned session. Real WWXD/10000-frame native HTTP
+evidence covers exact cuts, No, cache-file Open, three cancellation paths, locked
+publication failure and explicit recovery while preserving owner/draft/cache.
+Primary original-image review and fresh native/unit gates pass. See
+`docs/gacui-scenechange-ui.md` for exact records and limits. This is manual
+generation acceptance, not automatic ordinary-video-open cache adoption/prompting.

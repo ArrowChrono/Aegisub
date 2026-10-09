@@ -32,6 +32,11 @@
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/video_window.h"
 #include "ui/gacui/video_session.h"
+#include "ui/gacui/scenechange_progress_dialog.h"
+#include "scenechange_keyframe_cache.h"
+#include <libaegisub/keyframe.h>
+#include <libaegisub/log.h>
+#include <mutex>
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/video_aspect_dialog.h"
 #include "ui/gacui/color_picker_dialog.h"
@@ -169,6 +174,22 @@ std::string ErrorText(std::exception_ptr const& failure) {
 		return FailureText(failure);
 	}
 }
+class SceneChangeScanLog final : public agi::log::Emitter {
+	std::mutex mutex;
+	std::vector<std::string> events;
+
+	public:
+	void log(agi::log::SinkMessage const& value) override {
+		if (std::string_view(value.section) != "provider/lsmasnative/scenechange" || !value.message.starts_with("Scanning scene changes with backend: "))
+			return;
+		std::scoped_lock lock(mutex);
+		events.push_back(value.message);
+	}
+	std::vector<std::string> Events() {
+		std::scoped_lock lock(mutex);
+		return events;
+	}
+};
 class Fixture final : public INativeControllerListener {
 	std::string fatal, previous;
 	MainQueue queue{[this](auto const& e) { fatal = ErrorText(e); }};
@@ -188,6 +209,12 @@ class Fixture final : public INativeControllerListener {
 	bool timeline_links_mode = false;
 	bool dummy_mode = false;
 	bool media_recent_mode = false;
+	bool scenechange_mode = false;
+	SceneChangeScanLog *scenechange_log = nullptr;
+	std::string scenechange_media_path;
+	agi::fs::path scenechange_cache_path;
+	std::uint64_t scenechange_cache_generation = 0;
+	int scenechange_progress_created = 0;
 	bool aspect_test = false;
 	bool overscan_test = false;
 	bool pan_test = false;
@@ -210,6 +237,8 @@ class Fixture final : public INativeControllerListener {
 	void InstallCapture(GuiWindow& window) {
 		if (!capture_hosts.insert(&window).second)
 			return;
+		if (scenechange_mode && Narrow(window.GetText()) == "Generating keyframes")
+			++scenechange_progress_created;
 		auto *events = window.GetBoundsComposition()->GetEventReceiver();
 		auto handler = events->keyUp.AttachLambda([this, &window](auto *, GuiKeyEventArgs& args) {
 			if (overscan_test && args.code == VKEY::KEY_F8 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
@@ -443,6 +472,8 @@ class Fixture final : public INativeControllerListener {
 		bool dummy_color_open = dummy_color && dummy_color->GetWindow()->GetOpening();
 		auto *aspect = workspace->Video().GetAspectDialog();
 		bool aspect_open = aspect && aspect->GetWindow()->GetOpening();
+		auto *scenechange = workspace->Video().GetSceneChangeProgressDialog();
+		bool scenechange_open = scenechange && scenechange->GetWindow()->GetOpening();
 		std::vector<std::pair<std::string, GuiControl *>> dummy_controls;
 		if (dummy_open) {
 			for (auto [name, field] : {std::pair{"dummyResolution", "resolution"}, {"dummyWidth", "width"}, {"dummyHeight", "height"}, {"dummyFps", "fps"}, {"dummyFrames", "frames"}, {"dummyColor", "color"}, {"dummyPattern", "pattern"}, {"dummyDuration", "duration"}, {"dummyAccept", "accept"}, {"dummyCancel", "cancel"}, {"dummyHelp", "help"}, {"dummyWidthUp", "widthUp"}, {"dummyWidthDown", "widthDown"}, {"dummyFpsUp", "fpsUp"}, {"dummyFpsDown", "fpsDown"}})
@@ -510,6 +541,7 @@ class Fixture final : public INativeControllerListener {
 												   : choice_open                                 ? *choice->GetWindow()
 												   : encoding_host                               ? *encoding_host
 												   : form_open                                   ? *dialog->GetWindow()
+												   : scenechange_open                            ? *scenechange->GetWindow()
 												   : context_host                                ? *context_host
 												   : video_menu_host                             ? *video_menu_host
 												   : aspect_test && workspace->IsVideoDetached() ? workspace->Video().GetWindow()
@@ -665,6 +697,57 @@ class Fixture final : public INativeControllerListener {
 		out << R"(,"file_name_text":)" << Json(file_open ? Narrow(FileNameBox()->GetText()) : "") << ',';
 		out << R"("file_directory":)" << Json(file_open && dialogs.file_model->GetSelectedFolder() ? Narrow(dialogs.file_model->GetSelectedFolder()->GetFullPath()) : "") << ',';
 		auto const& video = workspace->Video().Snapshot();
+		if (scenechange_mode) {
+#ifdef WITH_SCENECHANGE
+			if (video.loaded && video.scenechange_available && video.source_generation != scenechange_cache_generation) {
+				scenechange_cache_path = scenechange::cache::GetFilename(video.path, "wwxd");
+				scenechange_cache_generation = video.source_generation;
+			}
+#endif
+			if (!video.loaded || !video.scenechange_available) {
+				scenechange_cache_path.clear();
+				scenechange_cache_generation = 0;
+			}
+			bool cache_exists = !scenechange_cache_path.empty() && agi::fs::FileExists(scenechange_cache_path);
+			std::vector<int> disk_keys;
+			int staging_count = 0;
+			if (cache_exists)
+				disk_keys = agi::keyframe::Load(scenechange_cache_path);
+			if (!scenechange_cache_path.empty()) {
+				auto prefix = agi::fs::PathToString(scenechange_cache_path.filename()) + ".stage-";
+				for (auto const& entry : std::filesystem::directory_iterator(scenechange_cache_path.parent_path()))
+					if (agi::fs::PathToString(entry.path().filename()).starts_with(prefix))
+						++staging_count;
+			}
+			auto *generate = workspace->MediaCommands().GetMenuItem("video/keyframes/generate");
+			out << R"("scenechange_available":)" << (video.scenechange_available ? "true" : "false")
+				<< R"(,"scenechange_menu_enabled":)" << (generate && generate->GetEnabled() ? "true" : "false")
+				<< R"(,"scenechange_pending":)" << (video.scenechange_pending ? "true" : "false")
+				<< R"(,"scenechange_outcome":)" << static_cast<int>(video.scenechange_outcome)
+				<< R"(,"scenechange_error":)" << Json(video.scenechange_error)
+				<< R"(,"scenechange_media_path":)" << Json(scenechange_media_path)
+				<< R"(,"scenechange_cache_path":)" << Json(agi::fs::PathToString(scenechange_cache_path))
+				<< R"(,"scenechange_cache_exists":)" << (cache_exists ? "true" : "false")
+				<< R"(,"scenechange_staging_count":)" << staging_count
+				<< R"(,"scenechange_confirmation_open":)" << (message_open && Narrow(dialogs.message->GetText()) == "Generate keyframes?" ? "true" : "false")
+				<< R"(,"scenechange_progress_open":)" << (scenechange_open ? "true" : "false")
+				<< R"(,"scenechange_progress_created":)" << scenechange_progress_created
+				<< R"(,"scenechange_progress_determinate":)" << (scenechange_open && scenechange->GetProgress()->GetVisible() ? "true" : "false")
+				<< R"(,"scenechange_progress_fraction":)";
+			if (video.scenechange_progress.fraction)
+				out << *video.scenechange_progress.fraction;
+			else
+				out << "null";
+			out << R"(,"scenechange_scanner_events":)";
+			Strings(out, scenechange_log->Events());
+			out << R"(,"scenechange_cache_keys":[)";
+			for (std::size_t i = 0; i < disk_keys.size(); ++i) {
+				if (i)
+					out << ',';
+				out << disk_keys[i];
+			}
+			out << "],";
+		}
 		out << R"("timing_revision":)" << video.timing_revision << R"(,"timecodes_file":)" << Json(agi::fs::PathToString(video.timecodes_file))
 			<< R"(,"keyframes_file":)" << Json(agi::fs::PathToString(video.keyframes_file)) << R"(,"timeline_loaded":)" << (video.summary.timecodes.IsLoaded() ? "true" : "false") << R"(,"keyframes":[)";
 		for (std::size_t i = 0; i < video.summary.keyframes.size(); ++i) {
@@ -706,7 +789,7 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"video_generation":)" << video.source_generation << R"(,"video_vfr":)" << (video.summary.timecodes.IsVFR() ? "true" : "false")
 			<< R"(,"video_fps":)" << (video.summary.timecodes.IsLoaded() ? video.summary.timecodes.FPS() : 0) << R"(,"video_frames":)" << video.frame_count
 			<< R"(,"video_provider":)" << Json(video.selected_provider) << R"(,"video_pts":[)";
-		for (int i = 0; i < video.frame_count; ++i) {
+		for (int i = 0; i < video.frame_count && (!scenechange_mode || i < 8); ++i) {
 			if (i)
 				out << ',';
 			out << video.summary.timecodes.TimeAtFrame(i, agi::vfr::EXACT);
@@ -798,6 +881,15 @@ class Fixture final : public INativeControllerListener {
 			emit("choiceAccept", choice->GetAcceptButton());
 			emit("choiceCancel", choice->GetCancelButton());
 			emit("choices", choice->GetChoices());
+		}
+		else if (ready && scenechange_open) {
+			emit("sceneChangeCancel", scenechange->GetCancelButton());
+			if (auto *close = CaptionClose(*scenechange->GetWindow())) {
+				if (!first)
+					out << ',';
+				first = false;
+				Target(out, "sceneChangeClose", host, close);
+			}
 		}
 		else if (ready && encoding_host) {
 			for (vint i = 0; i < encoding_list->GetItems().Count(); ++i)
@@ -910,6 +1002,8 @@ class Fixture final : public INativeControllerListener {
 					}
 				}
 			}
+			if (scenechange_mode)
+				emit("videoSceneChangeGenerate", workspace->MediaCommands().GetMenuItem("video/keyframes/generate"));
 			emit("frameMode", workspace->Editor().GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
 			if (file && file->GetSubMenuOpening()) {
 				emit("export", WindowButton(*file->GetSubMenu(), "Export..."));
@@ -950,7 +1044,13 @@ class Fixture final : public INativeControllerListener {
 		overscan_test = mode == "video-overscan" || pan_test;
 		aspect_test = mode == "video-aspect" || overscan_test;
 		media_recent_mode = mode == "media-recent";
-		dummy_mode = mode == "dummy-video" || aspect_test || media_recent_mode;
+		scenechange_mode = mode == "scenechange";
+		if (scenechange_mode) {
+			std::ifstream input("scenechange-video.txt");
+			std::getline(input, scenechange_media_path);
+			Require(!scenechange_media_path.empty(), "SceneChange fixture media path is missing");
+		}
+		dummy_mode = mode == "dummy-video" || aspect_test || media_recent_mode || scenechange_mode;
 		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");
@@ -969,6 +1069,13 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		if (scenechange_mode) {
+			OPT_SET("Video/Provider")->SetString("LsmasNative");
+			OPT_SET("Provider/SceneChange/Backend")->SetString("wwxd");
+			auto observer = std::make_unique<SceneChangeScanLog>();
+			scenechange_log = observer.get();
+			agi::log::log->Subscribe(std::move(observer));
+		}
 		document.Load("export-input.ass");
 		document.SelectMouse(1);
 		document.SelectMouse(3, {.ctrl = true});

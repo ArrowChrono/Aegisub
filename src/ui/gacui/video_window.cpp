@@ -16,6 +16,7 @@
 #include "dummy_video_dialog.h"
 #include "video_aspect_dialog.h"
 #include "video_jump_dialog.h"
+#include "scenechange_progress_dialog.h"
 
 #include "composited_video_surface.h"
 #include "options.h"
@@ -50,6 +51,26 @@ using namespace vl::presentation::compositions;
 
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
+
+std::string WrapSceneChangeError(std::string const& text) {
+	std::string wrapped;
+	wrapped.reserve(text.size());
+	std::size_t column = 0;
+	for (auto byte : text) {
+		if (byte == '\n' || byte == '\r') {
+			column = 0;
+		}
+		else if ((static_cast<unsigned char>(byte) & 0xc0) != 0x80) {
+			if (column == 72) {
+				wrapped += '\n';
+				column = 0;
+			}
+			++column;
+		}
+		wrapped += byte;
+	}
+	return wrapped;
 }
 
 std::optional<double> ParseZoom(vl::WString const& input) {
@@ -292,6 +313,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			Refresh(session->Snapshot()); },
 												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
 												 .on_timecodes_changing = [this] { if (before_timecodes_change) before_timecodes_change(); },
+												 .on_scenechange_confirmation = [this](bool cache_exists, auto const& reply) { RequestSceneChangeConfirmation(cache_exists, reply); },
 											 },
 											 std::move(source_factory));
 	repaint = std::make_unique<ResizeRepaint>(window, this->report_error);
@@ -430,8 +452,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	listen_button(VideoAction::Next, [this] { Seek(Snapshot().requested_frame + 1); });
 	listen_button(VideoAction::Close, [this] { Close(); });
 	listen_button(VideoAction::CancelOpen, [this] { CancelOpen(); });
-	listen_button(VideoAction::Play, [this] { if (on_play) on_play(); });
-	listen_button(VideoAction::PlayLine, [this] { if (on_play_line) on_play_line(); });
+	listen_button(VideoAction::Play, [this] { if (on_play && !Snapshot().scenechange_pending) on_play(); });
+	listen_button(VideoAction::PlayLine, [this] { if (on_play_line && !Snapshot().scenechange_pending) on_play_line(); });
 	listen_button(VideoAction::Stop, [this] { if (on_stop) on_stop(); });
 	listen_button(VideoAction::ChooseTrack, [this] {
 		if (!choice_reply || tracks->GetSelectedIndex() < 0)
@@ -468,6 +490,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	scenechange_activation.Deactivate();
+	scenechange_dialog.reset();
 	EndPanDrag();
 	overscan_connection.Disconnect();
 	aspect_dialog.reset();
@@ -520,7 +544,7 @@ void VideoWindow::RefreshContextCommands() {
 bool VideoWindow::ContextCommandEnabled(std::string_view name) const {
 	auto const& state = Snapshot();
 	return std::ranges::find(ContextCommandNames, name) != ContextCommandNames.end() &&
-		   state.loaded && !state.opening && state.displayed_frame >= 0 && !HasPresentationFailed();
+		   state.loaded && !state.opening && !state.scenechange_pending && state.displayed_frame >= 0 && !HasPresentationFailed();
 }
 
 bool VideoWindow::ExecuteContextCommand(std::string_view name) {
@@ -607,6 +631,8 @@ void VideoWindow::ShowContextMenu(vl::vint x, vl::vint y) {
 }
 
 CompositedVideoFrameImage VideoWindow::CaptureFrameRgba(bool raw) {
+	if (Snapshot().scenechange_pending)
+		throw std::runtime_error("Keyframe generation is in progress");
 	if (!Snapshot().loaded)
 		throw std::runtime_error("No video is loaded");
 	if (!raw)
@@ -732,6 +758,92 @@ void VideoWindow::DismissChoice() {
 	activity->SetVisible(!panel.display);
 }
 
+void VideoWindow::GenerateSceneChangeKeyframes(bool reuse_cache) {
+	auto const& state = Snapshot();
+	if (!state.loaded || state.opening || !state.scenechange_available || state.scenechange_pending || IsDialogOpen())
+		return;
+	if (on_stop)
+		on_stop();
+	CancelColorPick();
+	EndPanDrag();
+	++scenechange_generation;
+	scenechange_error_reported = false;
+	scenechange_cancelling = false;
+	scenechange_dialog.reset();
+	session->GenerateSceneChangeKeyframes(reuse_cache);
+}
+
+void VideoWindow::CancelSceneChangeKeyframes() {
+	if (!Snapshot().scenechange_pending || scenechange_cancelling)
+		return;
+	scenechange_cancelling = true;
+	session->CancelSceneChangeKeyframes();
+}
+
+void VideoWindow::RequestSceneChangeConfirmation(bool cache_exists, std::function<void(bool)> const& reply) {
+	auto const weak = scenechange_activation.GetLifetime();
+	auto const generation = scenechange_generation;
+	auto const source_generation = Snapshot().source_generation;
+	auto interactions = CreateInteractionSink(*window, weak);
+	auto on_error = report_error;
+	scenechange_confirmation = true;
+	if (on_state_changed)
+		on_state_changed();
+	bool accepted = false;
+	try {
+		accepted = interactions->Request({.title = "Generate keyframes?",
+										  .message =
+											  cache_exists
+												  ? "A cached SceneChange keyframe file already exists for this video.\n\nRegenerating it may use a lot of CPU and take a long time. Regenerate it now?"
+												  : "No cached SceneChange keyframe file was found for this video.\n\nGenerating it may use a lot of CPU and take a long time. Generate it now?",
+										  .buttons = agi::InteractionButtons::YesNo,
+										  .icon = agi::InteractionIcon::Question}) == agi::InteractionResult::Yes;
+	}
+	catch (...) {
+		auto error = std::current_exception();
+		reply(false);
+		if (!weak.expired()) {
+			scenechange_confirmation = false;
+			if (on_state_changed)
+				on_state_changed();
+		}
+		if (on_error)
+			on_error(error);
+		return;
+	}
+	if (weak.expired()) {
+		reply(false);
+		return;
+	}
+	scenechange_confirmation = false;
+	if (generation != scenechange_generation || source_generation != Snapshot().source_generation || !Snapshot().scenechange_pending)
+		accepted = false;
+	if (accepted) {
+		try {
+			scenechange_dialog = std::make_unique<SceneChangeProgressDialog>([this] { CancelSceneChangeKeyframes(); });
+			scenechange_dialog->Update(Snapshot().scenechange_progress);
+			scenechange_dialog->Show(*window);
+		}
+		catch (...) {
+			auto error = std::current_exception();
+			scenechange_dialog.reset();
+			reply(false);
+			if (on_error)
+				on_error(error);
+			return;
+		}
+	}
+	reply(accepted);
+	if (on_state_changed)
+		on_state_changed();
+}
+
+bool VideoWindow::IsDialogOpen() const {
+	return scenechange_confirmation || Snapshot().scenechange_pending ||
+		   (aspect_dialog && aspect_dialog->IsOpen()) || IsJumpDialogOpen() ||
+		   (dummy_dialog && dummy_dialog->IsOpen()) || (details_dialog && details_dialog->IsOpen());
+}
+
 void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 								std::function<void(std::optional<int>)> reply) {
 	DismissChoice();
@@ -750,6 +862,14 @@ void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& reque
 }
 
 void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
+	if (!state.scenechange_pending) {
+		if (scenechange_dialog)
+			scenechange_dialog->Close();
+		scenechange_cancelling = false;
+	}
+	else if (scenechange_dialog) {
+		scenechange_dialog->Update(state.scenechange_progress, scenechange_cancelling);
+	}
 	if (!state.loaded || state.opening)
 		EndPanDrag();
 	if (aspect_dialog && (!state.loaded || state.opening || state.source_generation != aspect_generation))
@@ -766,12 +886,12 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	RefreshColorZoomFrame();
 	if (!state.opening)
 		DismissChoice();
-	GetButton(VideoAction::Previous)->SetEnabled(state.loaded && state.requested_frame > 0);
-	GetButton(VideoAction::Next)->SetEnabled(state.loaded && state.requested_frame + 1 < state.frame_count);
+	GetButton(VideoAction::Previous)->SetEnabled(state.loaded && !state.scenechange_pending && state.requested_frame > 0);
+	GetButton(VideoAction::Next)->SetEnabled(state.loaded && !state.scenechange_pending && state.requested_frame + 1 < state.frame_count);
 	GetButton(VideoAction::Close)->SetEnabled(state.loaded || state.opening);
 	GetButton(VideoAction::CancelOpen)->SetEnabled(state.opening);
 	RefreshTransport();
-	seek->SetEnabled(state.loaded && state.frame_count > 1);
+	seek->SetEnabled(state.loaded && !state.scenechange_pending && state.frame_count > 1);
 	updating_seek = true;
 	auto reset = agi::make_scope_exit([&] { updating_seek = false; });
 	seek->SetTotalSize(std::max(1, state.frame_count - 1));
@@ -826,8 +946,16 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 											 8, 114));
 	}
 	RefreshTimeFields();
+	updating_seek = false;
+	reset.release();
+	auto error = !state.scenechange_pending && !scenechange_error_reported ? state.scenechange_error : std::string{};
+	if (!error.empty())
+		scenechange_error_reported = true;
+	auto notifications = error.empty() ? std::shared_ptr<agi::NotificationSink>{} : CreateNotificationSink(*window, scenechange_activation.GetLifetime());
 	if (on_state_changed)
 		on_state_changed();
+	if (!error.empty())
+		notifications->ShowError("Error generating keyframes", WrapSceneChangeError(error));
 }
 
 void VideoWindow::Open() {
@@ -847,6 +975,9 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
+	++scenechange_generation;
+	if (scenechange_dialog)
+		scenechange_dialog->Close();
 	details_dialog.reset();
 	// A second source replaces the image a waiting pick was aimed at.
 	CancelJump();
@@ -859,6 +990,9 @@ void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 }
 
 void VideoWindow::Close() {
+	++scenechange_generation;
+	if (scenechange_dialog)
+		scenechange_dialog->Close();
 	EndPanDrag();
 	details_dialog.reset();
 	CancelJump();
@@ -901,7 +1035,7 @@ void VideoWindow::CancelJump() {
 
 void VideoWindow::ShowJumpTo(GuiWindow& owner) {
 	auto const& state = Snapshot();
-	if (!state.loaded || state.opening || !state.summary.timecodes.IsLoaded() || IsJumpDialogOpen())
+	if (!state.loaded || state.opening || state.scenechange_pending || !state.summary.timecodes.IsLoaded() || IsJumpDialogOpen())
 		return;
 	CancelColorPick();
 	jump_generation = state.source_generation;
@@ -924,6 +1058,8 @@ void VideoWindow::ShowJumpTo(GuiWindow& owner) {
 }
 
 void VideoWindow::Seek(int frame) {
+	if (Snapshot().scenechange_pending)
+		return;
 	video_error.clear();
 	if (on_seek)
 		on_seek(frame);
@@ -932,11 +1068,16 @@ void VideoWindow::Seek(int frame) {
 }
 
 void VideoWindow::SeekForPlayback(int frame) {
+	if (Snapshot().scenechange_pending)
+		return;
 	video_error.clear();
 	session->Seek(frame);
 }
 
-void VideoWindow::RequestPlaybackFrame(int frame) { session->RequestPlaybackFrame(frame); }
+void VideoWindow::RequestPlaybackFrame(int frame) {
+	if (!Snapshot().scenechange_pending)
+		session->RequestPlaybackFrame(frame);
+}
 void VideoWindow::CancelPlaybackFrames() { session->CancelPlaybackFrames(); }
 
 VideoSessionSnapshot const& VideoWindow::Snapshot() const { return session->Snapshot(); }
@@ -960,7 +1101,7 @@ bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {
 	auto const surface = DebugSurfaceSnapshot();
 	// A pick needs more than a loaded video: the frame the user can see has to be
 	// the frame that gets read, and the letterbox it was drawn in has to be known.
-	if (!on_result || !state.loaded || state.opening || state.displayed_frame < 0 || !session->FrameGeometry() ||
+	if (!on_result || !state.loaded || state.opening || state.scenechange_pending || state.displayed_frame < 0 || !session->FrameGeometry() ||
 		surface.frame_number != state.displayed_frame)
 		return false;
 	// Replacing a waiting pick ends the old one as cancelled, so its owner can hand
@@ -998,7 +1139,7 @@ void VideoWindow::RefreshColorZoomFrame() {
 	if (!color_pick)
 		return;
 	auto const& state = Snapshot();
-	if (!state.loaded || state.displayed_frame < 0)
+	if (!state.loaded || state.scenechange_pending || state.displayed_frame < 0)
 		return;
 	// A playing video is not worth a synchronous readback per presented frame: the
 	// grid stays on the frame it holds and the badge says it is frozen.
@@ -1288,10 +1429,10 @@ void VideoWindow::RefreshTimeFields() {
 	if (!panel.display)
 		return;
 	auto const& state = Snapshot();
-	panel.frame_number->SetEnabled(state.loaded && !state.opening);
-	panel.frame_up->SetEnabled(state.loaded && !state.opening);
-	panel.frame_down->SetEnabled(state.loaded && !state.opening);
-	panel.zoom->SetEnabled(state.loaded && !state.opening);
+	panel.frame_number->SetEnabled(state.loaded && !state.opening && !state.scenechange_pending);
+	panel.frame_up->SetEnabled(state.loaded && !state.opening && !state.scenechange_pending);
+	panel.frame_down->SetEnabled(state.loaded && !state.opening && !state.scenechange_pending);
+	panel.zoom->SetEnabled(state.loaded && !state.opening && !state.scenechange_pending);
 	panel.frame_time->SetEnabled(state.loaded);
 	panel.relative_time->SetEnabled(state.loaded);
 	bool focused = false;
@@ -1339,8 +1480,8 @@ void VideoWindow::RefreshTransport() {
 	GetButton(VideoAction::Play)->SetVisible(static_cast<bool>(on_play));
 	GetButton(VideoAction::PlayLine)->SetVisible(static_cast<bool>(on_play_line));
 	GetButton(VideoAction::Stop)->SetVisible(static_cast<bool>(on_stop));
-	GetButton(VideoAction::Play)->SetEnabled(on_play && state.loaded && !state.opening);
-	GetButton(VideoAction::PlayLine)->SetEnabled(on_play_line && state.loaded && !state.opening && playback_has_range);
+	GetButton(VideoAction::Play)->SetEnabled(on_play && state.loaded && !state.opening && !state.scenechange_pending);
+	GetButton(VideoAction::PlayLine)->SetEnabled(on_play_line && state.loaded && !state.opening && !state.scenechange_pending && playback_has_range);
 	GetButton(VideoAction::Stop)->SetEnabled(on_stop && playback_active);
 	transport_status->SetVisible(!panel.display && (on_play || on_play_line || on_stop));
 }

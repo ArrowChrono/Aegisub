@@ -18,6 +18,7 @@
 namespace aegisub::gacui {
 
 class SingleChoiceDialog;
+class SceneChangeProgressDialog;
 class VideoJumpDialog;
 class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
@@ -85,6 +86,12 @@ class VideoWindow {
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
 	std::unique_ptr<VideoContextMenu> context_menu;
+	agi::ui::UiActivationScope scenechange_activation;
+	std::unique_ptr<SceneChangeProgressDialog> scenechange_dialog;
+	std::uint64_t scenechange_generation = 0;
+	bool scenechange_confirmation = false;
+	bool scenechange_cancelling = false;
+	bool scenechange_error_reported = false;
 	std::unique_ptr<VideoDetailsDialog> details_dialog;
 	std::unique_ptr<DummyVideoDialog> dummy_dialog;
 	std::unique_ptr<VideoAspectDialog> aspect_dialog;
@@ -175,6 +182,7 @@ class VideoWindow {
 	void RefreshOverscanMask();
 	void DismissChoice();
 	void CancelJump();
+	void RequestSceneChangeConfirmation(bool cache_exists, std::function<void(bool)> const& reply);
 	void RequestChoice(agi::SingleChoiceInteractionRequest const& request,
 					   std::function<void(std::optional<int>)> reply);
 	// A pick ends exactly once, whether the sample landed, the user backed out or
@@ -227,6 +235,9 @@ class VideoWindow {
 	void LoadKeyframes(agi::fs::path const& path);
 	void SaveKeyframes();
 	void CloseKeyframes();
+	void GenerateSceneChangeKeyframes(bool reuse_cache = false);
+	void CancelSceneChangeKeyframes();
+	[[nodiscard]] SceneChangeProgressDialog *GetSceneChangeProgressDialog() const { return scenechange_dialog.get(); }
 	void ShowDetails(vl::presentation::controls::GuiWindow& owner);
 	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
 	[[nodiscard]] VideoDetailsDialog *GetDetailsDialog() const { return details_dialog.get(); }

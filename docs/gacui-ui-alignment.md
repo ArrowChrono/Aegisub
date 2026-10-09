@@ -3549,3 +3549,23 @@ publication/cancellation semantics and limits. These new scan workflows use a
 controlled source; they do not certify real-scanner generation UI. The XML
 entry remains disabled until confirmation/progress/transport/color-pick wiring
 and representative real-backend native E2E are complete.
+
+
+### Manual SceneChange frontend checkpoint
+
+The existing generation menu is enabled only for an eligible ready source.
+Stock wx-worded confirmation feeds the owned session; the passive ez:Layout
+view projects progress and a centered96logical Cancel without a second worker
+or generic BackgroundTask loop. Button/Escape/native-caption cancellation and
+stock failure after modal restoration are verified with real WWXD/10000frames.
+Busy raw export, color picking, seek/context/transport are guarded, and generation
+disarms an existing pick. Complete errors wrap without dropping UTF8 detail.
+
+The final representative scene validates all twenty expected cuts, six consumed
+backend events, retained old-cache bytes/keyframes and source/owner/draft state,
+then normal exit. Eight related native targets pass; complete C++ results are
+2829cases (2806passes,23conditional skips). Primary reviewed six SceneChange and
+eleven related original images; production automation is restored OFF. See
+`docs/gacui-scenechange-ui.md` for exact artifacts, rejected earlier forms and
+input/coverage limits. Automatic video-open cache adoption/no-cache prompting
+is still a gap; cache-file Open is not represented as automatic reuse.

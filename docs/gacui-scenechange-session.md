@@ -1,8 +1,9 @@
 # GacUI owned SceneChange session operation
 
-This checkpoint implements the session/cache boundary only. The existing XML
-Generate entry remains disabled; no generation menu, progress dialog, automatic
-open prompt or armed-color-pick teardown is claimed complete.
+This checkpoint records the session/cache boundary before frontend integration.
+The manual generation menu, XML progress and color-pick teardown are now covered
+by `docs/gacui-scenechange-ui.md`; automatic open prompting/adoption remains a
+separate gap. The session-only evidence below is not presented as UI acceptance.
 
 ## Shared cache boundary
 
