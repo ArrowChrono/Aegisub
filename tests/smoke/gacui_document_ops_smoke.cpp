@@ -1356,6 +1356,7 @@ void DocumentOpsSmoke::Run() {
 	Require(runtime.Initialize(std::move(options), error), "Document runtime initialization failed: " + error);
 	OPT_SET("Timing/Default Duration")->SetInt(1000);
 	OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(0);
+	OPT_SET("App/Auto/Load Linked Files")->SetInt(0);
 	RowOrderFixtures();
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
