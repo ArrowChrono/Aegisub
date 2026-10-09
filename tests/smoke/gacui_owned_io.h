@@ -28,22 +28,15 @@ inline void RequireIsolatedKeyDesktop() {
 			throw std::runtime_error("Cannot verify keyboard smoke desktop isolation");
 		return std::wstring(value.data());
 	};
-	auto current = name(GetThreadDesktop(GetCurrentThreadId()));
+	auto own = GetThreadDesktop(GetCurrentThreadId());
+	auto current = name(own);
 	if (!current.starts_with(L"AegisubResizeProbe_"))
 		throw std::runtime_error("Native key IO requires the supervisor's isolated desktop");
-	auto input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
-	if (!input)
+	BOOL receives_input = TRUE;
+	DWORD needed = 0;
+	if (!GetUserObjectInformationW(own, UOI_IO, &receives_input, static_cast<DWORD>(sizeof(receives_input)), &needed))
 		throw std::runtime_error("Cannot verify the keyboard smoke is off the input desktop");
-	std::wstring active;
-	try {
-		active = name(input);
-	}
-	catch (...) {
-		CloseDesktop(input);
-		throw;
-	}
-	CloseDesktop(input);
-	if (current == active)
+	if (receives_input)
 		throw std::runtime_error("Refusing native key IO on the active input desktop");
 }
 
