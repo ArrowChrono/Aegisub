@@ -5,6 +5,9 @@
 namespace aegisub::gacui {
 struct PreferencesOptions {
 	std::array<bool, 6> flags{};
+	std::array<bool, 6> media_flags{};
+	std::array<std::int64_t, 7> media_values{};
+	std::string screenshot_path;
 	std::string font_face;
 	std::int64_t font_size = 10;
 	std::int64_t find_history = 16;

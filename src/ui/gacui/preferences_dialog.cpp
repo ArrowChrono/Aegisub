@@ -289,12 +289,20 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 	auto layout = std::make_unique<PreferencesWindow>();
 	ConfigureNumericSpinner(*layout->fontSize);
 	ConfigureNumericSpinner(*layout->findHistory);
+	ConfigureNumericSpinner(*layout->previewValue031);
+	ConfigureNumericSpinner(*layout->previewValue032);
+	ConfigureNumericSpinner(*layout->previewValue034);
+
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
-	for (auto *check : {layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation})
+	for (auto *check : {layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
 		Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *text : {layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor()})
+	for (auto *text : {layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
+	Listen(layout->previewValue053->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	Listen(layout->previewValue055->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	Listen(layout->previewValue056->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(); });
 	Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
 	Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
@@ -343,8 +351,25 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 	auto history = layout->findHistory->GetParsedValue();
 	if (!layout->fontSize->GetValid() || !layout->findHistory->GetValid())
 		return {};
+	if (!layout->previewValue031->GetValid())
+		return {};
+	if (!layout->previewValue032->GetValid())
+		return {};
+	if (!layout->previewValue034->GetValid())
+		return {};
+	if (layout->previewValue053->GetSelectedIndex() < 0)
+		return {};
+	if (layout->previewValue054->GetSelectedIndex() < 0)
+		return {};
+	if (layout->previewValue055->GetSelectedIndex() < 0)
+		return {};
+	if (layout->previewValue056->GetSelectedIndex() < 0)
+		return {};
 	return PreferencesOptions{
 		.flags = {layout->localized->GetSelected(), layout->contains->GetSelected(), layout->expand->GetSelected(), layout->compact->GetSelected(), layout->ignoreWhitespace->GetSelected(), layout->ignorePunctuation->GetSelected()},
+		.media_flags = {layout->previewValue018->GetSelected(), layout->previewValue020->GetSelected(), layout->previewValue021->GetSelected(), layout->previewValue023->GetSelected(), layout->previewValue040->GetSelected(), layout->previewValue051->GetSelected()},
+		.media_values = {static_cast<std::int64_t>(layout->previewValue031->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue032->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue034->GetParsedValue().Value()), layout->previewValue053->GetSelectedIndex(), layout->previewValue054->GetSelectedIndex(), layout->previewValue055->GetSelectedIndex(), layout->previewValue056->GetSelectedIndex()},
+		.screenshot_path = Narrow(layout->previewValue058->GetText()),
 		.font_face = Narrow(layout->fontFace->GetText()),
 		.font_size = static_cast<int>(size.Value()),
 		.find_history = static_cast<int>(history.Value())};
@@ -363,6 +388,20 @@ void PreferencesDialog::Load() {
 	layout->SetCompact(baseline.flags[3]);
 	layout->SetIgnoreWhitespace(baseline.flags[4]);
 	layout->SetIgnorePunctuation(baseline.flags[5]);
+	layout->SetWheelZoom(baseline.media_flags[0]);
+	layout->SetSnapMarkers(baseline.media_flags[1]);
+	layout->SetAudioFocus(baseline.media_flags[2]);
+	layout->SetDragTiming(baseline.media_flags[3]);
+	layout->SetVideoPosition(baseline.media_flags[4]);
+	layout->SetSubtitleSync(baseline.media_flags[5]);
+	layout->SetDragSensitivity(itow(baseline.media_values[0]));
+	layout->SetDragDeadZone(itow(baseline.media_values[1]));
+	layout->SetSnapDistance(itow(baseline.media_values[2]));
+	layout->SetVideoScroll(baseline.media_values[3]);
+	layout->SetVideoCtrlScroll(baseline.media_values[4]);
+	layout->SetVideoShiftScroll(baseline.media_values[5]);
+	layout->SetDefaultZoom(baseline.media_values[6]);
+	layout->SetScreenshotPath(Wide(baseline.screenshot_path));
 	layout->SetFontFace(Wide(baseline.font_face));
 	layout->SetFontSize(itow(baseline.font_size));
 	layout->SetFindHistory(itow(baseline.find_history));
@@ -380,6 +419,20 @@ void PreferencesDialog::Refresh() {
 	layout->SetCompact(layout->compact->GetSelected());
 	layout->SetIgnoreWhitespace(layout->ignoreWhitespace->GetSelected());
 	layout->SetIgnorePunctuation(layout->ignorePunctuation->GetSelected());
+	layout->SetWheelZoom(layout->previewValue018->GetSelected());
+	layout->SetSnapMarkers(layout->previewValue020->GetSelected());
+	layout->SetAudioFocus(layout->previewValue021->GetSelected());
+	layout->SetDragTiming(layout->previewValue023->GetSelected());
+	layout->SetVideoPosition(layout->previewValue040->GetSelected());
+	layout->SetSubtitleSync(layout->previewValue051->GetSelected());
+	layout->SetDragSensitivity(layout->previewValue031->GetText());
+	layout->SetDragDeadZone(layout->previewValue032->GetText());
+	layout->SetSnapDistance(layout->previewValue034->GetText());
+	layout->SetVideoScroll(layout->previewValue053->GetSelectedIndex());
+	layout->SetVideoCtrlScroll(layout->previewValue054->GetSelectedIndex());
+	layout->SetVideoShiftScroll(layout->previewValue055->GetSelectedIndex());
+	layout->SetDefaultZoom(layout->previewValue056->GetSelectedIndex());
+	layout->SetScreenshotPath(layout->previewValue058->GetText());
 	layout->SetFontFace(layout->fontFace->GetText());
 	layout->SetFontSize(layout->fontSize->GetText());
 	layout->SetFindHistory(layout->findHistory->GetText());
@@ -427,7 +480,7 @@ void PreferencesDialog::RestoreDefaults() {
 	if (!open)
 		return;
 	try {
-		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for the settings on these two pages? Other settings and keyboard shortcuts will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for the editable settings in General, Interface, Audio and Video? Read-only settings and keyboard shortcuts will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 			return;
 		ResetPreferencesOptions();
 		if (changed)

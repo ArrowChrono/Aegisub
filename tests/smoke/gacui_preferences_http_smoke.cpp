@@ -50,6 +50,13 @@ std::string Json(std::string const& text) {
 	}
 	return result + '"';
 }
+std::string ControlValue(GuiControl *control) {
+	if (auto *choice = dynamic_cast<GuiComboBoxListControl *>(control))
+		return std::to_string(choice->GetSelectedIndex());
+	if (auto *check = dynamic_cast<GuiSelectableButton *>(control))
+		return check->GetSelected() ? "true" : "false";
+	return Narrow(control->GetText());
+}
 class ObservedDialogs final : public FakeDialogService {
 	GuiWindow *CreateOpenFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial) override {
 		file_model = model;
@@ -197,9 +204,22 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			output << options.flags[index];
 		}
+		output << R"(],"media_flags":[)";
+		for (std::size_t index = 0; index < options.media_flags.size(); ++index) {
+			if (index)
+				output << ',';
+			output << options.media_flags[index];
+		}
+		output << R"(],"media_values":[)";
+		for (std::size_t index = 0; index < options.media_values.size(); ++index) {
+			if (index)
+				output << ',';
+			output << options.media_values[index];
+		}
+		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(],"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"find_history":)" << options.find_history
-			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Wheel Default to Zoom")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"find_history":)" << options.find_history
+			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
 		bool comma = false;
@@ -318,7 +338,7 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 				auto const& field = PreferencesPlaceholderFields()[index];
 				auto *control = preferences->GetControl(PreviewName(index));
-				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(Narrow(control->GetText())) << '}';
+				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control)) << '}';
 			}
 		}
 		output << R"(],"targets":{)";
@@ -356,7 +376,8 @@ class Fixture final : public INativeControllerListener {
 				auto *control = preferences->GetControl(PreviewName(index));
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
-					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), control);
+					auto *spinner = dynamic_cast<generated::NumericSpinner *>(control);
+					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
 			for (auto name : {"pages", "accept", "cancel", "apply", "restore", "help"}) {
@@ -474,7 +495,7 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
-		OPT_SET("Audio/Wheel Default to Zoom")->SetBool(true);
+		OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(true);
 		OPT_SET("Colour/Subtitle Grid/Active Border")->SetColor(agi::Color{17, 34, 51});
 		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
 		OPT_SET("Audio/Cache/HD/Location")->SetString("preview-cache");

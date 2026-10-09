@@ -299,6 +299,21 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
+$script:mediaNames=@('previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058')
+function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
+    if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
+        ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
+        throw 'Complete applied media preference values differ from independent literal oracle.'
+    }
+}
+function Media-Choice([string] $Name, [int] $Index) {
+    Click $Name
+    Key $Name 'Home'
+    for ($step=0; $step -lt $Index; $step++) { Key $Name 'Down' }
+    Key $Name 'Enter'
+    $null=Wait-State {param($s) @($s.previews | Where-Object name -ceq $Name)[0].value -ceq [string]$Index}
+}
+function Media-Defaults($State) { Same-Media $State @($false,$true,$false,$true,$true,$true) @(8,5,8,0,2,4,7) '?video' }
 function Same-Options($State, [bool[]] $Flags, [string] $Face, [int] $Size, [int] $History) {
     if (($State.options.flags -join ',') -cne ($Flags -join ',') -or $State.options.font_face -cne $Face -or
         $State.options.font_size -ne $Size -or $State.options.find_history -ne $History -or $State.sentinel -ne 137) {
@@ -327,9 +342,14 @@ function Disk-Defaults {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Wheel Default to Zoom' -ne $true -or
+        $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Lock Scroll on Cursor' -ne $true -or
         $config.Audio.Cache.HD.Location -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
         $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
+    if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
+        $config.Audio.'Drag Timing' -ne $true -or $config.Audio.Display.Draw.'Video Position' -ne $true -or $config.Video.'Subtitle Sync' -ne $true -or
+        $config.Audio.'Start Drag Sensitivity' -ne 8 -or $config.Audio.'Drag Dead Zone' -ne 5 -or $config.Audio.Snap.Distance -ne 8 -or
+        $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
+        $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
     return $raw
 }
 function Without-LiveOptions([string] $Raw) {
@@ -338,12 +358,22 @@ function Without-LiveOptions([string] $Raw) {
     foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
     foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
     $null=$config.Limits.Remove('Find Replace')
+    foreach ($key in @('Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
+    $null=$config.Audio.Snap.Remove('Enable'); $null=$config.Audio.Snap.Remove('Distance')
+    $null=$config.Audio.Auto.Remove('Focus')
+    $null=$config.Audio.Display.Draw.Remove('Video Position')
+    foreach ($key in @('Subtitle Sync','Scroll Action','Ctrl Scroll Action','Shift Scroll Action','Default Zoom')) { $null=$config.Video.Remove($key) }
+    $null=$config.Path.Remove('Screenshot')
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
     Click 'open'
     $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
-    Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
+    if ($state.layout.selected_page -in @(0,6)) {
+        Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
+    } else {
+        Check-Readonly $state
+    }
     return $state
 }
 function Contains-Bounds($Outer, $Inner) {
@@ -428,12 +458,12 @@ function Select-Page([int] $Page) {
 }
 function Check-Readonly($State) {
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
-    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 216 -or @($State.previews | Where-Object enabled).Count) { throw 'Complete 15-page tree or 216 disabled actual preview fields differs.' }
+    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 216 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($script:mediaNames -join ',')) { throw 'Complete 15-page tree or 202 disabled and 14 editable actual fields differs.' }
     for ($index=0; $index -lt 15; $index++) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
     }
-    $expected=@{'Audio/Wheel Default to Zoom'='true'; 'Audio/Lead/IN'='137'; 'Colour/Subtitle Grid/Active Border'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Audio/Cache/HD/Location'='preview-cache'}
+    $expected=@{'Audio/Lock Scroll on Cursor'='true'; 'Audio/Lead/IN'='137'; 'Colour/Subtitle Grid/Active Border'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Audio/Cache/HD/Location'='preview-cache'}
     foreach ($key in $expected.Keys) {
         $field=@($State.previews | Where-Object key -ceq $key)
         if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
@@ -638,8 +668,53 @@ try {
     Same-Document $s $events
     $s = Open-Preferences
     Check-Readonly $s
+    Media-Defaults $s
+    $mediaStore=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
+    $s=Select-Preview 'audio' 3 'Audio'
+    Click 'previewValue018'; Click 'previewValue021'; Click 'previewValue040'
+    Text 'previewValue031' '16'
+    $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+    Media-Defaults $s
+    Text 'previewValue031' '12'; Text 'previewValue032' '0'; Text 'previewValue034' '25'
+    if ($CaptureDialogs) { $s=Capture-Layout (Wait-State {param($s) $s.open -and $s.layout_ready}) }
+    $s=Select-Preview 'video' 4 'Video'
+    Click 'previewValue051'
+    Text 'previewValue058' 'snapshots/nested'
+    $s=Wait-State {param($s) $s.fields.apply_enabled}
+    $s=Capture-Layout $s
+    Click 'cancel'
+    $s=Wait-State {param($s) !$s.open}
+    Media-Defaults $s; Same-Document $s $events
+    $s=Open-Preferences
+    $s=Select-Preview 'audio' 3 'Audio'
+    Click 'previewValue018'; Click 'previewValue021'; Click 'previewValue040'
+    Text 'previewValue031' '12'; Text 'previewValue032' '0'; Text 'previewValue034' '25'
+    $s=Select-Preview 'video' 4 'Video'
+    Click 'previewValue051'; Text 'previewValue058' 'snapshots/nested'
+    Media-Choice 'previewValue053' 3; Media-Choice 'previewValue054' 5; Media-Choice 'previewValue055' 6; Media-Choice 'previewValue056' 11
+    if ($CaptureDialogs) { $s=Capture-Layout (Wait-State {param($s) $s.open -and $s.layout_ready}) }
+    Click 'apply'
+    $s=Wait-State {param($s) !$s.fields.apply_enabled}
+    Same-Media $s @($true,$true,$true,$true,$false,$false) @(12,0,25,3,5,6,11) 'snapshots/nested'
+    Same-Document $s $events
+    if ((Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))) -cne $mediaStore) { throw 'Media Apply changed an option outside the exact editable scope.' }
+    Click 'cancel'; $s=Wait-State {param($s) !$s.open}
+    $s=Open-Preferences
+    Same-Media $s @($true,$true,$true,$true,$false,$false) @(12,0,25,3,5,6,11) 'snapshots/nested'
+    $s=Select-Preview 'audio' 3 'Audio'
+    Click 'previewValue018'; Click 'previewValue021'; Click 'previewValue040'
+    Text 'previewValue031' '8'; Text 'previewValue032' '5'; Text 'previewValue034' '8'
+    $s=Select-Preview 'video' 4 'Video'
+    Click 'previewValue051'; Text 'previewValue058' '?video'
+    Media-Choice 'previewValue053' 0; Media-Choice 'previewValue054' 2; Media-Choice 'previewValue055' 4; Media-Choice 'previewValue056' 7
+    Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled}
+    Media-Defaults $s
+    $s=Select-Page 0
+    $result.assertions += 'Fourteen exact editable media fields: native cross-page edits, invalid numeric rejection, Cancel discard, Apply persistence, reopen, custom screenshot path and complete unrelated-store/document preservation; media dialog capture retained'
+    if ($s.applied -ne 2) { throw 'Media preference phase did not perform exactly its two acknowledged Apply actions.' }
+    $script:fontApplyBaseline = $s.applied
     $readonlyConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
-    $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Wheel Default to Zoom'
+    $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Lock Scroll on Cursor'
     $s=Capture-Layout $s
     $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Subtitle Grid/Active Border'
     $s=Capture-Layout $s
@@ -650,7 +725,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and 216 disabled actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and 202 disabled and 14 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
@@ -701,7 +776,7 @@ try {
     if ($s.counter -cne '4') { throw 'Unapplied counter options leaked into the owner.' }
     if ($CaptureDialogs) { $s = Capture-Layout $s }
     Click 'apply'
-    $s = Wait-State { param($s) $s.applied -eq 1 -and $s.open -and !$s.fields.apply_enabled -and $s.counter -ceq '9' }
+    $s = Wait-State { param($s) $s.applied -eq ($script:fontApplyBaseline + 1) -and $s.open -and !$s.fields.apply_enabled -and $s.counter -ceq '9' }
     Same-Options $s @($false,$false,$false,$true,$false,$false) 'Arial' 18 5
     Same-Document $s $events
     if ($s.editor_font_face -cne 'Arial' -or $s.editor_font_size -ne 24) { throw 'Live edit-box font subscriber did not apply 18 points as 24 GacUI pixels.' }
@@ -728,7 +803,7 @@ try {
     Text 'findHistory' '0'
     $null = Wait-State { param($s) $s.fields.findHistory -ceq '0' -and $s.fields.accept_enabled }
     Click 'accept'
-    $s = Wait-State { param($s) !$s.open -and $s.applied -eq 2 -and $s.counter -ceq '7' }
+    $s = Wait-State { param($s) !$s.open -and $s.applied -eq ($script:fontApplyBaseline + 2) -and $s.counter -ceq '7' }
     Same-Options $s @($false,$false,$false,$true,$true,$false) 'Arial' 20 0
     Same-Document $s $events
     if ($s.editor_font_size -ne 27) { throw '20-point font did not update to rounded 27-pixel font.' }
@@ -740,7 +815,7 @@ try {
     Click 'contains'; Click 'expand'
     $s = Select-Page 1
     Click 'ignoreWhitespace'; Click 'apply'
-    $s = Wait-State { param($s) $s.applied -eq 3 -and $s.counter -ceq '9' -and !$s.fields.apply_enabled }
+    $s = Wait-State { param($s) $s.applied -eq ($script:fontApplyBaseline + 3) -and $s.counter -ceq '9' -and !$s.fields.apply_enabled }
     Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 20 0
     Same-Document $s $events
     Click 'cancel'; $null = Wait-State { param($s) !$s.open }
@@ -754,11 +829,11 @@ try {
     $s = Open-Preferences
     Same-Draft $s $draftBaseline $events
     Text 'fontSize' '19'; Click 'ignoreWhitespace'; Click 'apply'
-    $s = Wait-State { param($s) $s.applied -eq 4 -and $s.counter -ceq '7' -and !$s.fields.apply_enabled }
+    $s = Wait-State { param($s) $s.applied -eq ($script:fontApplyBaseline + 4) -and $s.counter -ceq '7' -and !$s.fields.apply_enabled }
     Same-Options $s @($false,$true,$true,$true,$true,$false) 'Arial' 19 0
     Same-Draft $s $draftBaseline $events
     Click 'ignoreWhitespace'; Click 'apply'
-    $s = Wait-State { param($s) $s.applied -eq 5 -and $s.counter -ceq '9' -and !$s.fields.apply_enabled }
+    $s = Wait-State { param($s) $s.applied -eq ($script:fontApplyBaseline + 5) -and $s.counter -ceq '9' -and !$s.fields.apply_enabled }
     Same-Options $s @($false,$true,$true,$true,$false,$false) 'Arial' 19 0
     Same-Draft $s $draftBaseline $events
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
@@ -771,6 +846,16 @@ try {
     Same-Draft $s $draftBaseline $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $draftSpinConfig) { throw 'Font-size staging flushed options while owner drafts were pending.' }
     $result.assertions += 'Native staged valid timing, Unicode actor/effect and invalid layer/margin plus exact UTF-16 body selection survive Preferences open, font/counter Apply twice, Cancel and reopen with complete ASS/history/revision unchanged'
+    $s=Select-Preview 'audio' 3 'Audio'
+    foreach ($name in @('previewValue018','previewValue020','previewValue021','previewValue023','previewValue040')) { Click $name }
+    Text 'previewValue031' '15'; Text 'previewValue032' '50'; Text 'previewValue034' '0'
+    $s=Select-Preview 'video' 4 'Video'
+    Click 'previewValue051'; Text 'previewValue058' 'restore/nested'
+    Media-Choice 'previewValue053' 1; Media-Choice 'previewValue054' 3; Media-Choice 'previewValue055' 5; Media-Choice 'previewValue056' 23
+    Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled}
+    Same-Media $s @($true,$false,$true,$false,$false,$false) @(15,50,0,1,3,5,23) 'restore/nested'
+    Same-Draft $s $draftBaseline $events
+    $s=Select-Page 1
     Text 'fontSize' '10001'
     $s = Wait-State { param($s) $s.fields.fontSize -ceq '10001' -and !$s.fields.accept_enabled -and !$s.fields.apply_enabled }
     if ($s.fields.choose_enabled) { throw 'Font picker must be disabled when its font-size seed exceeds 10000.' }
@@ -802,8 +887,9 @@ try {
     Same-Draft $s $draftBaseline $events
     if ($s.fields.fontSize -cne '10' -or $s.fields.fontFace -cne '' -or $s.fields.findHistory -cne '16' -or !$s.fields.localized -or $s.fields.contains -or $s.fields.expand -or $s.fields.compact -or !$s.fields.ignoreWhitespace -or !$s.fields.ignorePunctuation -or $s.hotkey -cne 'Ctrl-Shift-P') { throw 'Immediate nine-option Restore did not discard pending edits, close/reopen, refresh fields or preserve active Hotkeys.' }
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
+    Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the nine approved live keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 23 approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -815,13 +901,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only nine default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 23 default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all nine defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 23 defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }

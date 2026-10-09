@@ -9,11 +9,22 @@ constexpr std::array<char const *, 6> flag_options{
 	"Subtitle/Font/Compact Vertical Font List",
 	"Subtitle/Character Counter/Ignore Whitespace",
 	"Subtitle/Character Counter/Ignore Punctuation"};
+constexpr std::array<char const *, 6> media_flag_options{
+	"Audio/Wheel Default to Zoom", "Audio/Snap/Enable", "Audio/Auto/Focus",
+	"Audio/Drag Timing", "Audio/Display/Draw/Video Position", "Video/Subtitle Sync"};
+constexpr std::array<char const *, 7> media_value_options{
+	"Audio/Start Drag Sensitivity", "Audio/Drag Dead Zone", "Audio/Snap/Distance",
+	"Video/Scroll Action", "Video/Ctrl Scroll Action", "Video/Shift Scroll Action", "Video/Default Zoom"};
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
 		result.flags[index] = OPT_GET(flag_options[index])->GetBool();
+	for (std::size_t index = 0; index < media_flag_options.size(); ++index)
+		result.media_flags[index] = OPT_GET(media_flag_options[index])->GetBool();
+	for (std::size_t index = 0; index < media_value_options.size(); ++index)
+		result.media_values[index] = OPT_GET(media_value_options[index])->GetInt();
+	result.screenshot_path = OPT_GET("Path/Screenshot")->GetString();
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
 	result.find_history = OPT_GET("Limits/Find Replace")->GetInt();
@@ -22,6 +33,11 @@ PreferencesOptions ReadPreferencesOptions() {
 void ResetPreferencesOptions() {
 	for (auto const *option : flag_options)
 		OPT_SET(option)->Reset();
+	for (auto const *option : media_flag_options)
+		OPT_SET(option)->Reset();
+	for (auto const *option : media_value_options)
+		OPT_SET(option)->Reset();
+	OPT_SET("Path/Screenshot")->Reset();
 	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Limits/Find Replace"})
 		OPT_SET(option)->Reset();
 	config::opt->Flush();
@@ -30,6 +46,14 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
 		if (OPT_GET(flag_options[index])->GetBool() != options.flags[index])
 			OPT_SET(flag_options[index])->SetBool(options.flags[index]);
+	for (std::size_t index = 0; index < media_flag_options.size(); ++index)
+		if (OPT_GET(media_flag_options[index])->GetBool() != options.media_flags[index])
+			OPT_SET(media_flag_options[index])->SetBool(options.media_flags[index]);
+	for (std::size_t index = 0; index < media_value_options.size(); ++index)
+		if (OPT_GET(media_value_options[index])->GetInt() != options.media_values[index])
+			OPT_SET(media_value_options[index])->SetInt(options.media_values[index]);
+	if (OPT_GET("Path/Screenshot")->GetString() != options.screenshot_path)
+		OPT_SET("Path/Screenshot")->SetString(options.screenshot_path);
 	if (OPT_GET("Subtitle/Edit Box/Font Face")->GetString() != options.font_face)
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString(options.font_face);
 	if (OPT_GET("Subtitle/Edit Box/Font Size")->GetInt() != options.font_size)

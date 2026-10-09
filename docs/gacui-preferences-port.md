@@ -242,3 +242,38 @@ requests/control trees, state snapshots, isolated config and Hotkeys, final ASS,
 results, and screenshots as reproducible artifacts. The final report must name
 the target/configuration and artifacts actually run, and distinguish uncovered
 behaviors from successful checks.
+
+## Effective media options acceptance
+
+Fourteen consumer-backed Audio/Video options are now editable in the existing
+XML/ez forms: wheel zoom, snap, hover focus, drag timing, video-position drawing,
+subtitle sync; drag sensitivity1..15, dead zone0..50, snap distance0..25; three
+seven-choice wheel actions, 24-choice default zoom, and genuine screenshot path.
+The three numeric fields reuse NumericSpinner. Default zoom is explicitly scoped
+to new windows; this increment does not add a live zoom subscription or enable
+SceneChange backend/Skia-only preview fields. The remaining 202 preview fields
+stay readonly and outside saving/default reset. Editable/default scope is exactly
+23 options including the preceding nine.
+
+Native acceptance uses the existing `gacui-preferences-http-smoke` target and
+HTTP producer. Current artifact:
+`build-gacui/artifacts/gacui-preferences-http-5d1dc25453794d8fbd01f8b3e0c8e46c`.
+It passes with normal exit in109.5seconds under the unchanged120-second supervisor,
+with native cross-page edits, invalid range rejection, Cancel, Apply/reopen,
+all four dropdowns, custom paths, exact persisted23-option defaults and complete
+owner/history/selection/pending-invalid-metadata/UTF16-caret preservation.
+All13 original captures received primary review, including the new numeric Audio
+rows and selected150percent Video zoom; fixed footer, scroll edges, paired arrows,
+readable labels and dropdown containment were checked. Closed long choices use
+normal ellipsis; this is not an all-DPI/monitor or full wx pixel-identity claim.
+
+Failed runs remain failures: retained Video page was checked as General; a generic
+selectable-button cast hid ComboBox indexes; PowerShell's case-insensitive loop
+variable replaced the requested choice index; old Apply counters ignored the two
+new media actions. Their final oracles remain exact and phase-relative. A genuine
+close-recovery regression was also caught: full editor refresh replaced pending
+metadata on Cancel. Final toolbar recovery notifies command state only, without
+rewriting inputs. Existing metadata preservation assertions were not relaxed.
+
+Current build/native/full-C++/static-analysis evidence is shared with
+`docs/gacui-associated-media.md`; production automation is restored OFF.

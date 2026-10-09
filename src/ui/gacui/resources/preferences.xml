@@ -39,6 +39,21 @@ prop FontFace : string = "" {}
 prop FontSize : string = "" {}
 prop FindHistory : string = "" {}
 
+prop WheelZoom : bool = false {}
+prop SnapMarkers : bool = false {}
+prop AudioFocus : bool = false {}
+prop DragTiming : bool = false {}
+prop VideoPosition : bool = false {}
+prop SubtitleSync : bool = false {}
+prop DragSensitivity : string = "" {}
+prop DragDeadZone : string = "" {}
+prop SnapDistance : string = "" {}
+prop VideoScroll : int = 0 {}
+prop VideoCtrlScroll : int = 0 {}
+prop VideoShiftScroll : int = 0 {}
+prop DefaultZoom : int = 0 {}
+prop ScreenshotPath : string = "" {}
+
 prop PreviewValues : string[] = {} {}
 ]]></ref.Members>
         <ref.Ctor><![CDATA[pages.SetSelected(0, true);]]></ref.Ctor>
@@ -462,16 +477,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel018" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Default mouse wheel to zoom">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel018" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Default mouse wheel to zoom"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue018" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 18 ? self.PreviewValues[18] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue018" Selected-bind="self.WheelZoom">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -490,30 +501,22 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel020" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Snap markers by default">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel020" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Snap markers by default"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue020" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 20 ? self.PreviewValues[20] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue020" Selected-bind="self.SnapMarkers">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel021" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Auto-focus on mouse over">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel021" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Auto-focus on mouse over"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue021" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 21 ? self.PreviewValues[21] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue021" Selected-bind="self.AudioFocus">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -532,16 +535,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel023" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Left-click-drag moves end marker">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel023" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Left-click-drag moves end marker"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue023" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 23 ? self.PreviewValues[23] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue023" Selected-bind="self.DragTiming">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -644,30 +643,22 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel031" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Marker drag-start sensitivity (px)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel031" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Marker drag-start sensitivity (px)"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue031" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 31 ? self.PreviewValues[31] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue031" Text-bind="self.DragSensitivity" Minimum="1" Maximum="15" DefaultValue="8" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel032" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Marker drag dead zone (px)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel032" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Marker drag dead zone (px)"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue032" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 32 ? self.PreviewValues[32] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue032" Text-bind="self.DragDeadZone" Minimum="0" Maximum="50" DefaultValue="5" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -686,16 +677,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel034" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Maximum snap distance (px)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel034" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Maximum snap distance (px)"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue034" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 34 ? self.PreviewValues[34] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue034" Text-bind="self.SnapDistance" Minimum="0" Maximum="25" DefaultValue="8" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -779,16 +766,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel040" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Video position">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel040" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Video position"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue040" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 40 ? self.PreviewValues[40] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue040" Selected-bind="self.VideoPosition">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -956,16 +939,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel051" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Seek video to line start on selection change">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel051" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Seek video to line start on selection change"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue051" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 51 ? self.PreviewValues[51] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue051" Selected-bind="self.SubtitleSync">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -984,58 +963,111 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel053" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Scrolling on the video display">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel053" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Scrolling on the video display"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue053" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 53 ? self.PreviewValues[53] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue053" SelectedIndex-bind="self.VideoScroll">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList>
+                                              <att.Items>
+                                                <TextItem Text="Resizes the video box" />
+                                                <TextItem Text="Resizes the video box (reversed)" />
+                                                <TextItem Text="Zooms the video" />
+                                                <TextItem Text="Zooms the video (reversed)" />
+                                                <TextItem Text="Pans the video" />
+                                                <TextItem Text="Pans the video (X/Y swapped)" />
+                                                <TextItem Text="Does nothing" />
+                                              </att.Items>
+                                            </TextList>
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel054" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Ctrl+Scrolling on the video display">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel054" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Ctrl+Scrolling on the video display"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue054" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 54 ? self.PreviewValues[54] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue054" SelectedIndex-bind="self.VideoCtrlScroll">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList>
+                                              <att.Items>
+                                                <TextItem Text="Resizes the video box" />
+                                                <TextItem Text="Resizes the video box (reversed)" />
+                                                <TextItem Text="Zooms the video" />
+                                                <TextItem Text="Zooms the video (reversed)" />
+                                                <TextItem Text="Pans the video" />
+                                                <TextItem Text="Pans the video (X/Y swapped)" />
+                                                <TextItem Text="Does nothing" />
+                                              </att.Items>
+                                            </TextList>
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel055" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Shift+Scrolling on the video display">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel055" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Shift+Scrolling on the video display"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue055" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 55 ? self.PreviewValues[55] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue055" SelectedIndex-bind="self.VideoShiftScroll">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList>
+                                              <att.Items>
+                                                <TextItem Text="Resizes the video box" />
+                                                <TextItem Text="Resizes the video box (reversed)" />
+                                                <TextItem Text="Zooms the video" />
+                                                <TextItem Text="Zooms the video (reversed)" />
+                                                <TextItem Text="Pans the video" />
+                                                <TextItem Text="Pans the video (X/Y swapped)" />
+                                                <TextItem Text="Does nothing" />
+                                              </att.Items>
+                                            </TextList>
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel056" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Default Zoom">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel056" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Default zoom (new windows)"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue056" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 56 ? self.PreviewValues[56] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue056" SelectedIndex-bind="self.DefaultZoom">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList>
+                                              <att.Items>
+                                                <TextItem Text="12.5%" />
+                                                <TextItem Text="25%" />
+                                                <TextItem Text="37.5%" />
+                                                <TextItem Text="50%" />
+                                                <TextItem Text="62.5%" />
+                                                <TextItem Text="75%" />
+                                                <TextItem Text="87.5%" />
+                                                <TextItem Text="100%" />
+                                                <TextItem Text="112.5%" />
+                                                <TextItem Text="125%" />
+                                                <TextItem Text="137.5%" />
+                                                <TextItem Text="150%" />
+                                                <TextItem Text="162.5%" />
+                                                <TextItem Text="175%" />
+                                                <TextItem Text="187.5%" />
+                                                <TextItem Text="200%" />
+                                                <TextItem Text="212.5%" />
+                                                <TextItem Text="225%" />
+                                                <TextItem Text="237.5%" />
+                                                <TextItem Text="250%" />
+                                                <TextItem Text="262.5%" />
+                                                <TextItem Text="275%" />
+                                                <TextItem Text="287.5%" />
+                                                <TextItem Text="300%" />
+                                              </att.Items>
+                                            </TextList>
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -1054,14 +1086,10 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel058" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Screenshot save path">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel058" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Screenshot save path"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue058" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 58 ? self.PreviewValues[58] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue058" Text-bind="self.ScreenshotPath">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3743,7 +3771,7 @@ prop PreviewValues : string[] = {} {}
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <Label ref.Name="validation" Text="Font size must be 1–10000; history limit must be a non-negative integer." Visible-bind="not self.Valid" />
+                <Label ref.Name="validation" Text="Enter valid integers for font size, history and audio marker settings; select a video action and zoom." Visible-bind="not self.Valid" />
               </ez:Column>
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">
