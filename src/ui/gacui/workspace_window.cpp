@@ -148,11 +148,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto details = video->Details();
 		return state.loaded && details ? std::optional(VideoResolution{.source_generation = state.source_generation, .width = state.width, .height = state.height, .source_matrix = details->source_matrix}) : std::nullopt;
 	});
+	editor->SetStopVideoCallback([this] { playback->Stop(); });
 	editor->SetDisplayedVideoCallback([this]() -> std::optional<DisplayedVideoFrame> {
 		auto const& state = video->Snapshot();
 		if (!state.loaded || state.displayed_frame < 0)
 			return std::nullopt;
-		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes};
+		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes, .opening = state.opening};
 	});
 	editor->SetTimingProcessorReferenceCallback([this] {
 		auto const& state = video->Snapshot();
@@ -279,6 +280,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	audio->SetCommandCallback({});
 	media_commands.reset();
 	connections.clear();
+	editor->SetStopVideoCallback({});
 	editor->SetTimingStateChangedCallback({});
 	audio->SetTimingCallbacks({}, {});
 	audio->SetTimingEditCallback({});

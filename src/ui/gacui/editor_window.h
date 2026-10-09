@@ -108,6 +108,7 @@ enum class EditorAction : std::uint8_t { Open,
 struct DisplayedVideoFrame {
 	int frame;
 	agi::vfr::Framerate const *timecodes;
+	bool opening = false;
 };
 
 struct VideoResolution {
@@ -217,6 +218,7 @@ class EditorWindow {
 	std::unique_ptr<SelectLinesDialog> select_lines_dialog;
 	std::unique_ptr<LogViewerDialog> log_viewer_dialog;
 	void ShowSelectLines();
+	void SelectVisibleLines();
 	std::unique_ptr<KaraokeCopierDialog> karaoke_copier_dialog;
 	void ShowKaraokeCopier();
 	std::unique_ptr<TimingProcessorDialog> timing_processor_dialog;
@@ -291,6 +293,7 @@ class EditorWindow {
 	std::vector<std::string> style_names;
 	bool updating_metadata = false;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
+	std::function<void()> stop_video;
 	std::function<void(vl::vint)> editor_height_request;
 	std::function<void()> timing_state_changed;
 	SubtitleGrid *grid = nullptr;
@@ -510,6 +513,7 @@ class EditorWindow {
 	[[nodiscard]] FontPortabilityAuditDialog *GetFontPortabilityAuditDialog() const { return font_portability_audit_dialog.get(); }
 	[[nodiscard]] ShiftTimesDialog *GetShiftTimesDialog() const { return shift_times_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
+	void SetStopVideoCallback(std::function<void()> callback) { stop_video = std::move(callback); }
 	// Mounts the video pane's pick operations for a double-clicked colour button.
 	// The standalone edit box has none, and its buttons say so instead of going
 	// quiet. Arming returns false when the pane cannot sample; cancelling gives up a

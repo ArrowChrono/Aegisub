@@ -996,7 +996,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 7 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 6 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -1300,6 +1300,65 @@ class WorkspaceSmoke {
 				"Video toolbar navigation did not restore source timing, zoom and original overlay pixels");
 		Require(static_cast<bool>(trace), "Could not write video toolbar navigation evidence");
 		Pass("WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft");
+	}
+
+	void MainToolbarVisibleSelection() {
+		auto& editor = workspace->Editor();
+		auto& video = workspace->Video();
+		auto const& toolbar = editor.GetMainToolbarButtons();
+		auto const revision = document.Revision();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		Require(document.RowCount() == 2, "Select Visible fixture must contain its two representative lines");
+		auto lines = [&] {
+			auto const& events = document.ReadOnlyFile()->Events;
+			return std::array{events.front().GetEntryData(), events.back().GetEntryData()};
+		};
+		auto const original_lines = lines();
+		int content_changes = 0, commits = 0;
+		agi::signal::Connection content_connection = document.AddContentChangedListener([&] { ++content_changes; });
+		agi::signal::Connection commit_connection = document.AddCommitDetailsListener([&](AssFileCommitDetails const&) { ++commits; });
+		std::ofstream trace("main-toolbar-visible-selection.tsv");
+		trace << "phase\tui-revision\tcontent-changes\tcommits\n";
+		auto record = [&](char const *phase) { trace << phase << '\t' << document.Revision() << '\t' << content_changes << '\t' << commits << '\n'; };
+		record("initial");
+		auto before = video.DebugAcceptedFrameCount();
+		video.Seek(25);
+		WaitFrame(before, 25);
+		Require(toolbar[10].second->GetEnabled(), "Displayed video did not enable Select Visible toolbar");
+		NativeToolbarClick(toolbar[10].second);
+		Require(document.SelectedRows() == std::vector<int>{1} && document.ActiveRow() == 1 &&
+					FromGac(editor.GetTextEditor()->GetText()) == document.ActiveText(),
+				"Native Select Visible did not select, activate and project the first committed visible line into the edit box");
+		record("first-visible");
+		auto const selected_revision = document.Revision();
+		Require(editor.SetTimingDraft(1200, 2500), "Could not stage Select Visible timing guard");
+		auto const start = editor.GetStartEditor()->GetText(), end = editor.GetEndEditor()->GetText();
+		Require(!toolbar[10].second->GetEnabled(), "Select Visible stayed enabled with an unapplied timing draft");
+		NativeToolbarClick(toolbar[10].second);
+		Require(editor.HasDraft() && editor.GetStartEditor()->GetText() == start && editor.GetEndEditor()->GetText() == end &&
+					document.SelectedRows() == std::vector<int>{1} && document.ActiveRow() == 1 && document.Revision() == selected_revision,
+				"Disabled Select Visible discarded timing draft or changed row authority");
+		editor.DiscardDraft();
+		before = video.DebugAcceptedFrameCount();
+		video.Seek(74);
+		WaitFrame(before, 74);
+		NativeToolbarClick(toolbar[10].second);
+		Require(document.SelectedRows().empty() && document.ActiveRow() == 1,
+				"Empty Select Visible did not clear selection while retaining the active line");
+		record("empty-visible");
+		Require(lines() == original_lines && content_changes == 0 && commits == 0 && document.Revision() > revision &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+				"Select Visible changed subtitle contents/history or failed to invalidate its selection projection: revision=" +
+					std::to_string(revision) + "->" + std::to_string(document.Revision()) + ", content=" + std::to_string(content_changes) +
+					", commits=" + std::to_string(commits) + ", modified=" + std::to_string(modified) + "->" + std::to_string(document.IsModified()) +
+					", undo=" + std::to_string(undo) + "->" + std::to_string(document.CanUndo()) +
+					", redo=" + std::to_string(redo) + "->" + std::to_string(document.CanRedo()));
+		NativeGridSelectRow(0);
+		before = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(before, 0);
+		Require(Capture() == initial_pixels && static_cast<bool>(trace), "Select Visible scene did not restore its original pixels or write evidence");
+		Pass("WorkspaceNativeVisibleSelectionPreservesHistoryAndDraft");
 	}
 
 	void MainToolbarSnapActions() {
@@ -2345,6 +2404,7 @@ class WorkspaceSmoke {
 				VideoInputInteraction();
 				NativeTrackChoiceInteraction();
 				MainToolbarVideoNavigation();
+				MainToolbarVisibleSelection();
 				MainToolbarSnapActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

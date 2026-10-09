@@ -249,6 +249,7 @@ try {
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
         'PASS WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft',
+        'PASS WorkspaceNativeVisibleSelectionPreservesHistoryAndDraft',
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',

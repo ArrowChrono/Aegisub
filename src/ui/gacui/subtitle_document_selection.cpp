@@ -1,6 +1,7 @@
 #include "subtitle_document.h"
 #include "ass_dialogue.h"
 #include "subtitle_matcher.h"
+#include <libaegisub/vfr.h>
 #include <algorithm>
 #include <iterator>
 #include <functional>
@@ -41,5 +42,22 @@ std::size_t SubtitleDocument::SelectLines(SearchReplaceSettings const& settings,
 																									 : selected_rows.size() - result.size();
 	ApplySelection(plan);
 	return count;
+}
+
+void SubtitleDocument::SelectVisibleLines(int frame, agi::vfr::Framerate const& fps) {
+	subtitle_grid_selection_policy::SelectionPlan plan;
+	plan.handled = plan.set_selection = true;
+	plan.active_row = active_row;
+	plan.anchor_row = anchor_row;
+	for (int row = 0; row < RowCount(); ++row) {
+		auto const *line = rows[row];
+		if (fps.FrameAtTime(line->Start, agi::vfr::START) <= frame && fps.FrameAtTime(line->End, agi::vfr::END) >= frame)
+			plan.selected_rows.push_back(row);
+	}
+	if (!plan.selected_rows.empty()) {
+		plan.set_active = true;
+		plan.active_row = plan.anchor_row = plan.selected_rows.front();
+	}
+	ApplySelection(plan);
 }
 }

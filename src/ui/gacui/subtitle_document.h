@@ -310,6 +310,7 @@ class SubtitleDocument {
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	std::size_t SelectLines(SearchReplaceSettings const& settings, bool invert, bool dialogue, bool comments, SelectLinesAction action);
+	void SelectVisibleLines(int frame, agi::vfr::Framerate const& fps);
 	[[nodiscard]] AssDialogue const *SpellCheckLine(int row) const;
 	bool ApplySpellCheckReplacement(presentation::Revision expected_revision, int expected_line_id,
 		std::string const& expected_text, std::size_t start, std::size_t length, std::string const& replacement,

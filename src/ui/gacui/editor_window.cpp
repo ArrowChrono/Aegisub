@@ -379,6 +379,16 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	else
 		RegisterCommand("tool/style/assistant", nullptr, [this] { ShowStylingAssistant(); });
 	RegisterCommand("tool/line/select", nullptr, [this] { ShowSelectLines(); });
+	if (auto *button = mounts.toolbar_buttons[10])
+		BindCommand("subtitle/select/visible", button, [this] { SelectVisibleLines(); });
+	else
+		RegisterCommand("subtitle/select/visible", nullptr, [this] { SelectVisibleLines(); });
+	commands.at("subtitle/select/visible").enabled = [this] {
+		auto frame = displayed_video ? displayed_video() : std::nullopt;
+		return this->document.HasDocument() && !this->loader.IsLoading() && !HasUncommittableInput() && !HasDraft() &&
+			   frame && !frame->opening && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
+	};
+	SetCommandDisplayName("subtitle/select/visible", L"Select Visible");
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
 	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
 	RegisterCommand("tool/font_collector/normalize", nullptr, [this] { ShowFontPortabilityAudit(1); });
@@ -1688,6 +1698,8 @@ void EditorWindow::RefreshVideoState() {
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	bool enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
 				   frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
+	if (auto *button = commands.at("subtitle/select/visible").button)
+		button->SetEnabled(commands.at("subtitle/select/visible").enabled() && !CommandsBlocked());
 	GetButton(EditorAction::SnapStart)->SetEnabled(enabled);
 	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled);
 	// Frame timing cannot be shown without timecodes, so the mode gives way to the
@@ -2377,6 +2389,24 @@ void EditorWindow::ShowSelectLines() {
 		});
 	}
 	select_lines_dialog->Show(window);
+}
+
+void EditorWindow::SelectVisibleLines() {
+	if (stop_video)
+		stop_video();
+	auto frame = displayed_video ? displayed_video() : std::nullopt;
+	if (!frame || frame->opening || frame->frame < 0 || !frame->timecodes || !frame->timecodes->IsLoaded())
+		return;
+	auto const active_row = document.ActiveRow();
+	document.SelectVisibleLines(frame->frame, *frame->timecodes);
+	if (document.ActiveRow() != active_row)
+		RefreshRows(true);
+	else {
+		refreshing_rows = true;
+		auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+		grid->RefreshRows(false);
+		RefreshState(false);
+	}
 }
 
 void EditorWindow::ShowKaraokeCopier() {

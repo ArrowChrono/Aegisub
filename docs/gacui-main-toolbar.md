@@ -1,7 +1,7 @@
 # Main toolbar command bindings
 
 The 29 wx main-toolbar commands retain their existing XML order, eight separators,
-icons and tooltip text. All currently registered routes are now bound: 17 Editor
+icons and tooltip text. All currently registered routes are now bound: 18 Editor
 commands and five Media commands, including Video Jump. Properties, Attachments, Styling
 Assistant, Preferences and Video Jump no longer remain dead toolbar entries.
 
@@ -43,7 +43,21 @@ Ctrl+1 and pending timing preservation. Real grid clicks prepare the active line
 and require the edit-box text to match that committed line. Screenshots and
 `main-toolbar-video-navigation.tsv` are produced by the workspace scenario.
 
-Seven routes remain disabled: select visible, snap scene, shift-to-current-frame,
-timing alignment, Automation metadata, ASSDraw, and tag display cycling.
+Six routes remain disabled: snap scene, shift-to-current-frame, timing alignment,
+Automation metadata, ASSDraw, and tag display cycling.
 The separate Tools compatibility menu is audited in `gacui-tools-menu-audit.md`;
 its removal remains a separate layout change.
+
+## Visible subtitle selection
+
+Select Visible stops playback, reads the displayed frame and selects committed
+lines using START/END frame boundaries. Like wx, the first matching line becomes
+active (comments are not excluded); no match clears selection but retains active.
+No source, loading, modal ownership and pending timing drafts prevent execution.
+The timing-draft guard avoids silently discarding an unapplied range on selection.
+
+Native coverage verifies the actual toolbar, active edit-box synchronization,
+first-match selection, empty matching, and disabled-draft preservation. Selection
+legitimately advances the grid projection revision; content snapshots, zero
+content/commit notifications and unchanged modified/Undo/Redo states prove it
+does not edit subtitles. `main-toolbar-visible-selection.tsv` records this split.
