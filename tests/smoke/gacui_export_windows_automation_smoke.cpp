@@ -101,6 +101,8 @@ class ObservedDialogs final : public FakeDialogService {
 		message_model = model;
 		message = FakeDialogService::CreateMessageBoxDialog(model);
 		++created;
+		if (Narrow(model->GetTitle()) == "Generate keyframes?")
+			++scenechange_confirmation_created;
 		auto *created_window = message;
 		message->WindowClosed.AttachLambda([this, created_window](auto *, auto&) {
 			if (message == created_window)
@@ -132,6 +134,7 @@ class ObservedDialogs final : public FakeDialogService {
 	Ptr<IMessageBoxDialogViewModel> message_model;
 	bool request_active = false;
 	int created = 0, returned = 0;
+	int scenechange_confirmation_created = 0;
 	std::vector<std::string> captures;
 	std::string capture_error;
 	MessageBoxButtonsOutput last_result = SelectOK;
@@ -210,6 +213,8 @@ class Fixture final : public INativeControllerListener {
 	bool dummy_mode = false;
 	bool media_recent_mode = false;
 	bool scenechange_mode = false;
+	bool scenechange_auto_mode = false;
+	int manual_override_count = 0;
 	SceneChangeScanLog *scenechange_log = nullptr;
 	std::string scenechange_media_path;
 	agi::fs::path scenechange_cache_path;
@@ -263,17 +268,24 @@ class Fixture final : public INativeControllerListener {
 				workspace->Video().GetWindow().GetNativeWindow()->SetClientSize(NativeSize(807, 605));
 				return;
 			}
-			if (timeline_links_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8)) {
-				OPT_SET("App/Auto/Load Linked Files")->SetInt(args.code == VKEY::KEY_F7 ? 0 : 1);
+			if ((timeline_links_mode || scenechange_auto_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8 || (scenechange_auto_mode && args.code == VKEY::KEY_F6))) {
+				OPT_SET("App/Auto/Load Linked Files")->SetInt(args.code == VKEY::KEY_F7 ? 0 : args.code == VKEY::KEY_F8 ? 1
+																														: 2);
 				args.handled = true;
 				return;
 			}
-			if (timeline_links_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && (args.code == VKEY::KEY_F9 || args.code == VKEY::KEY_F10)) {
+			if ((timeline_links_mode || scenechange_auto_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && (args.code == VKEY::KEY_F9 || args.code == VKEY::KEY_F10)) {
 				args.handled = true;
 				if (args.code == VKEY::KEY_F9)
 					video_gate_closed.store(true);
 				else
 					video_gate_closed.store(false);
+				return;
+			}
+			if (scenechange_auto_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && args.code == VKEY::KEY_F11 && workspace->Video().Snapshot().scenechange_pending) {
+				args.handled = true;
+				++manual_override_count;
+				workspace->Video().LoadKeyframes("keyframes-input.txt");
 				return;
 			}
 			if (media_recent_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && args.code == VKEY::KEY_F6) {
@@ -711,8 +723,18 @@ class Fixture final : public INativeControllerListener {
 			bool cache_exists = !scenechange_cache_path.empty() && agi::fs::FileExists(scenechange_cache_path);
 			std::vector<int> disk_keys;
 			int staging_count = 0;
-			if (cache_exists)
-				disk_keys = agi::keyframe::Load(scenechange_cache_path);
+			std::string cache_read_error;
+			if (cache_exists) {
+				try {
+					disk_keys = agi::keyframe::Load(scenechange_cache_path);
+				}
+				catch (agi::Exception const& error) {
+					cache_read_error = error.GetMessage();
+				}
+				catch (std::exception const& error) {
+					cache_read_error = error.what();
+				}
+			}
 			if (!scenechange_cache_path.empty()) {
 				auto prefix = agi::fs::PathToString(scenechange_cache_path.filename()) + ".stage-";
 				for (auto const& entry : std::filesystem::directory_iterator(scenechange_cache_path.parent_path()))
@@ -720,6 +742,11 @@ class Fixture final : public INativeControllerListener {
 						++staging_count;
 			}
 			auto *generate = workspace->MediaCommands().GetMenuItem("video/keyframes/generate");
+			out << R"("scenechange_auto_generation":)" << workspace->GetAutomaticSceneChangeGeneration()
+				<< R"(,"scenechange_auto_complete":)" << (workspace->IsAutomaticSceneChangeComplete() ? "true" : "false")
+				<< R"(,"scenechange_confirmation_created":)" << dialogs.scenechange_confirmation_created
+				<< R"(,"manual_override_count":)" << manual_override_count
+				<< R"(,"scenechange_cache_read_error":)" << Json(cache_read_error) << ',';
 			out << R"("scenechange_available":)" << (video.scenechange_available ? "true" : "false")
 				<< R"(,"scenechange_menu_enabled":)" << (generate && generate->GetEnabled() ? "true" : "false")
 				<< R"(,"scenechange_pending":)" << (video.scenechange_pending ? "true" : "false")
@@ -1044,7 +1071,8 @@ class Fixture final : public INativeControllerListener {
 		overscan_test = mode == "video-overscan" || pan_test;
 		aspect_test = mode == "video-aspect" || overscan_test;
 		media_recent_mode = mode == "media-recent";
-		scenechange_mode = mode == "scenechange";
+		scenechange_auto_mode = mode == "scenechange-auto";
+		scenechange_mode = mode == "scenechange" || scenechange_auto_mode;
 		if (scenechange_mode) {
 			std::ifstream input("scenechange-video.txt");
 			std::getline(input, scenechange_media_path);
@@ -1083,7 +1111,7 @@ class Fixture final : public INativeControllerListener {
 		baseline_revision = document.Revision();
 		owner.SetClientSize(Size(1100, 900));
 		VideoSessionSourceFactory source_factory;
-		if (timeline_links_mode) {
+		if (timeline_links_mode || scenechange_auto_mode) {
 			source_factory = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
 				auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix,
@@ -1111,6 +1139,8 @@ class Fixture final : public INativeControllerListener {
 				std::ofstream("timeline-errors.txt", std::ios::app) << errors.back() << '\n';
 				CreateInteractionSink(owner, owner_activation.GetLifetime())->Request({.title = "Error", .message = errors.back(), .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Error});
 			} }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, std::move(source_factory));
+		if (!scenechange_auto_mode)
+			workspace->SetAutomaticSceneChangeEnabled(false);
 		workspace->SetDisplayMode(false, false);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
 			TraceShutdown("owner_ready");

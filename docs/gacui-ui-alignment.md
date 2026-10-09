@@ -3569,3 +3569,14 @@ eleven related original images; production automation is restored OFF. See
 `docs/gacui-scenechange-ui.md` for exact artifacts, rejected earlier forms and
 input/coverage limits. Automatic video-open cache adoption/no-cache prompting
 is still a gap; cache-file Open is not represented as automatic reuse.
+
+### Automatic SceneChange frontend acceptance
+
+The automatic video-open gap in the preceding manual checkpoint is closed.
+Eligible accepted sources silently adopt valid cache or use the existing stock
+missing-cache Yes/No and owned scan/progress route. Unsupported sources remain
+quiet. Linked timeline Ask/Always/Never ordering and manual late supersession
+are covered by a representative real 10000-frame WWXD native HTTP scene, with
+exact independent keyframe/audio projections, normal exit and primary review
+of six originals. See `docs/gacui-scenechange-auto.md` for current evidence,
+shared exp-first ownership repair, regression records and coverage limits.

@@ -575,6 +575,7 @@ void WorkflowSmoke::MakeHost() {
             ++control->attempted_video;
             auto provider = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
             control->Prepared(false, runner); return provider; }, [this] { return now; }, std::make_shared<ManualTimers>(), row_clipboard);
+	workspace->SetAutomaticSceneChangeEnabled(false);
 	workspace->SetDisplayMode(true, true);
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();

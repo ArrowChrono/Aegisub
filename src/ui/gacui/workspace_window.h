@@ -32,6 +32,14 @@ class WorkspaceWindow {
 	std::uint64_t timeline_document_generation = 0;
 	bool timeline_pending = false;
 	bool timeline_queued = false;
+	bool timeline_loading = false;
+	bool automatic_scenechange_enabled = true;
+	bool automatic_scenechange_pending = false;
+	bool automatic_scenechange_queued = false;
+	bool automatic_scenechange_starting = false;
+	bool automatic_scenechange_running = false;
+	std::uint64_t automatic_scenechange_generation = 0;
+	std::uint64_t automatic_scenechange_keyframe_revision = 0;
 	std::function<void(std::exception_ptr)> report_error;
 	vl::presentation::controls::GuiCustomControl *video_content;
 	std::unique_ptr<vl::presentation::controls::GuiWindow> detached_video;
@@ -61,6 +69,10 @@ class WorkspaceWindow {
 	std::optional<std::pair<std::int64_t, std::int64_t>> preserved_timing_range;
 
 	void UpdateSubtitles();
+	void ScheduleAutomaticSceneChange();
+	void QueueAutomaticSceneChange();
+	void RefreshAutomaticSceneChange();
+	bool CanLoadAssociatedTimelineFiles() const;
 	void ScheduleAssociatedTimelineFiles();
 	void QueueAssociatedTimelineFiles();
 	void LoadAssociatedTimelineFiles();
@@ -88,6 +100,9 @@ class WorkspaceWindow {
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
+	void SetAutomaticSceneChangeEnabled(bool enabled);
+	[[nodiscard]] std::uint64_t GetAutomaticSceneChangeGeneration() const { return automatic_scenechange_generation; }
+	[[nodiscard]] bool IsAutomaticSceneChangeComplete() const { return !automatic_scenechange_pending && !automatic_scenechange_starting && !automatic_scenechange_running; }
 	// Display modes change only the visual layout, never media ownership.
 	void SetDisplayMode(bool video, bool audio);
 	[[nodiscard]] bool IsVideoVisible() const;

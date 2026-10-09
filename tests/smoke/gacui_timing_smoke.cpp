@@ -638,6 +638,7 @@ class TimingSmoke {
 		window->SetClientSize(Size(1100, 960));
 		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs,
 													  [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); });
+		workspace->SetAutomaticSceneChangeEnabled(false);
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				window->ForceCalculateSizeImmediately();

@@ -951,11 +951,16 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	auto error = !state.scenechange_pending && !scenechange_error_reported ? state.scenechange_error : std::string{};
 	if (!error.empty())
 		scenechange_error_reported = true;
-	auto notifications = error.empty() ? std::shared_ptr<agi::NotificationSink>{} : CreateNotificationSink(*window, scenechange_activation.GetLifetime());
-	if (on_state_changed)
-		on_state_changed();
-	if (!error.empty())
+	auto const weak = scenechange_activation.GetLifetime();
+	auto const changed = on_state_changed;
+	auto notifications = error.empty() ? std::shared_ptr<agi::NotificationSink>{} : CreateNotificationSink(*window, weak);
+	if (changed)
+		changed();
+	if (!error.empty()) {
 		notifications->ShowError("Error generating keyframes", WrapSceneChangeError(error));
+		if (changed)
+			agi::ui::MainAsyncIfAlive(weak, changed);
+	}
 }
 
 void VideoWindow::Open() {

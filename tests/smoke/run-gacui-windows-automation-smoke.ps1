@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -35,7 +35,7 @@ if (!$Worker) {
             '-Transport', $Transport, '-Scenario', $Scenario, '-Port', [string]$Port, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
-    if ($Scenario -eq 'scenechange') {
+    if ($Scenario -in @('scenechange','scenechange-auto')) {
         if (!$SceneChangeVideo) { throw 'SceneChange requires an existing representative video fixture.' }
         $start.ArgumentList.Add('-SceneChangeVideo')
         $start.ArgumentList.Add((Resolve-Path -LiteralPath $SceneChangeVideo).Path)
@@ -52,7 +52,7 @@ if (!$Worker) {
     $timedOut = $false
     $exitCode = -1
     $started = $false
-    $workerDeadlineMs = $(if ($Scenario -eq 'export') { 175000 } elseif ($Scenario -eq 'scenechange') { 155000 } else { 85000 })
+    $workerDeadlineMs = $(if ($Scenario -eq 'export') { 175000 } elseif ($Scenario -eq 'scenechange') { 155000 } elseif ($Scenario -eq 'scenechange-auto') { 225000 } else { 85000 })
     try {
         if (!$process.Start()) { throw 'Could not start the automation supervisor worker.' }
         $started = $true
@@ -73,7 +73,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Scenario -eq 'export') { 180 } elseif ($Scenario -eq 'scenechange') { 160 } else { 90 }); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Scenario -eq 'export') { 180 } elseif ($Scenario -eq 'scenechange') { 160 } elseif ($Scenario -eq 'scenechange-auto') { 230 } else { 90 }); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -131,10 +131,10 @@ if ($Scenario -in @('export','scenechange')) {
     $desktopCode = $desktopCode.Replace($entry, $exportNativeClose + "`n" + $entry)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange')) {
+if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto')) {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
 }
-if ($Scenario -in @('timeline','timeline-links')) {
+if ($Scenario -in @('timeline','timeline-links','scenechange-auto')) {
     $pts=@(0..63 | ForEach-Object { 240*[int][Math]::Floor($_/4)+@(0,30,90,150)[$_%4] })
     @('# timecode format v2')+$pts | Set-Content -LiteralPath (Join-Path $outputPath 'timeline-input.txt') -Encoding utf8NoBOM
     @('# keyframe format v1','fps 0','0','2','7','15','31','63') | Set-Content -LiteralPath (Join-Path $outputPath 'keyframes-input.txt') -Encoding utf8NoBOM
@@ -149,8 +149,14 @@ if ($Scenario -eq 'timeline-links') {
     [IO.File]::WriteAllText((Join-Path $outputPath 'links/empty.ass'),$source,[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $outputPath 'links/missing.ass'),$linked.Replace('../timeline-input.txt','../missing.txt'),[Text.UTF8Encoding]::new($false))
 }
+if ($Scenario -eq 'scenechange-auto') {
+    New-Item -ItemType Directory -Path (Join-Path $outputPath 'links') | Out-Null
+    $source=[IO.File]::ReadAllText((Join-Path $outputPath 'export-input.ass'),[Text.Encoding]::UTF8)
+    $linked=$source.Replace('[Aegisub Project Garbage]',"[Aegisub Project Garbage]`nKeyframes File: ../keyframes-input.txt")
+    [IO.File]::WriteAllText((Join-Path $outputPath 'links/scenechange-linked.ass'),$linked,[Text.UTF8Encoding]::new($false))
+}
 [IO.File]::WriteAllText((Join-Path $outputPath 'fixture-mode.txt'),$Scenario)
-if ($Scenario -eq 'scenechange') {
+if ($Scenario -in @('scenechange','scenechange-auto')) {
     [IO.File]::WriteAllText((Join-Path $outputPath 'scenechange-video.txt'), (Resolve-Path -LiteralPath $SceneChangeVideo).Path)
 }
 if ($Scenario -eq 'shift-times') {
@@ -201,7 +207,7 @@ $client.Timeout = [TimeSpan]::FromSeconds(5)
 $base = "http://localhost:$Port/Automation/AegisubColourFixture"
 $script:requestNumber = 0
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$scenarioDeadlineSeconds = $(if ($Scenario -eq 'export') { 170 } elseif ($Scenario -eq 'scenechange') { 130 } else { 75 })
+$scenarioDeadlineSeconds = $(if ($Scenario -eq 'export') { 170 } elseif ($Scenario -eq 'scenechange') { 130 } elseif ($Scenario -eq 'scenechange-auto') { 200 } else { 75 })
 $result = [ordered]@{ status = 'failed'; transport = $Transport; scenario = $Scenario; assertions = @(); normal_exit = $false }
 
 function Read-SharedText([string] $Path) {
@@ -278,7 +284,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $state = Wait-State { param($s) $s.open -eq $Picker }
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
-    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange')) { $title = $tree.MainWindow.title }
+    if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto')) { $title = $tree.MainWindow.title }
     if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
@@ -1006,6 +1012,7 @@ function Manager-Scenario {
 . (Join-Path $repo 'tests/smoke/gacui_video_pan_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_media_recent_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_scenechange_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_scenechange_auto_http_scenario.ps1')
 
 try {
     if ($Scenario -eq 'media-recent') { MediaRecent-Fixtures }
@@ -1026,6 +1033,7 @@ try {
     elseif ($Scenario -eq 'video-pan') { VideoPan-Scenario }
     elseif ($Scenario -eq 'media-recent') { MediaRecent-Scenario }
     elseif ($Scenario -eq 'scenechange') { SceneChange-Scenario }
+    elseif ($Scenario -eq 'scenechange-auto') { SceneChangeAuto-Scenario }
     elseif ($Scenario -eq 'style') { Style-Scenario }
     else {
     $null = Wait-State { param($s) !$s.open }
@@ -1067,7 +1075,7 @@ try {
         $id = Window-Id $false
         $null = Request 'IO' $id '!Exit'
     }
-    if ($Scenario -in @('timeline','media-recent','scenechange')) {
+    if ($Scenario -in @('timeline','media-recent','scenechange','scenechange-auto')) {
         $question=Export-WaitState { param($s) $s.message_open -and $s.targets.message_no }
         if($question.message_title -cne 'Unsaved subtitle changes' -or !$question.message_text.Contains('pending audio timing')) { throw 'Pending timing draft did not use the existing owner Save/Discard/Cancel question.' }
         Export-Click 'message_no'

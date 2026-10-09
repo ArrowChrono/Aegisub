@@ -1969,6 +1969,16 @@ if(TARGET aegisub_gacui_video_surface AND AEGISUB_GACUI_AUTOMATION_TRIAL)
             set_tests_properties(gacui_scenechange_http_smoke PROPERTIES
                 TIMEOUT 170 RUN_SERIAL TRUE LABELS "smoke;gacui;scenechange;automation;process;windows"
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+            add_test(NAME gacui_scenechange_auto_http_smoke
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-windows-automation-smoke.ps1"
+                    -Executable $<TARGET_FILE:test-gacui-export-http>
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Transport http -Scenario scenechange-auto -CaptureDialogs -Port 8922
+                    -SceneChangeVideo "${AEGISUB_SCENECHANGE_SMOKE_VIDEO}")
+            set_tests_properties(gacui_scenechange_auto_http_smoke PROPERTIES
+                TIMEOUT 240 RUN_SERIAL TRUE LABELS "smoke;gacui;scenechange;automation;process;windows"
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         endif()
         add_test(NAME gacui_media_recent_http_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive

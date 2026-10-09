@@ -233,6 +233,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		});
 	}
 
+	void AdvanceKeyframeRevision() { snapshot.keyframe_revision = ++keyframe_revision; }
+
 	void Notify() {
 		if (!shut_down && callbacks.on_state_changed)
 			callbacks.on_state_changed(snapshot);
@@ -398,7 +400,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			if (!operation->cancellation.stop_requested() && owner->accepted_generation == operation->generation && owner->provider.get() == operation->provider && owner->keyframe_revision == operation->keyframe_revision && (outcome == SceneChangeOutcome::Generated || outcome == SceneChangeOutcome::CacheLoaded)) {
 				owner->snapshot.summary.keyframes = std::move(keyframes);
 				owner->snapshot.keyframes_file = std::move(cache_path);
-				++owner->keyframe_revision;
+				owner->AdvanceKeyframeRevision();
 				++owner->snapshot.timing_revision;
 			}
 			owner->Notify();
@@ -413,6 +415,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (current_scenechange)
 			current_scenechange->Cancel();
 		CancelPlaybackFrames();
+		if (!reuse_cache)
+			AdvanceKeyframeRevision();
 		auto operation = std::make_shared<SceneChangeOperation>();
 		operation->provider = provider.get();
 		operation->path = snapshot.path;
@@ -665,7 +669,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		current_scenechange.reset();
 		snapshot.scenechange_pending = false;
 		snapshot.scenechange_available = false;
-		++keyframe_revision;
+		AdvanceKeyframeRevision();
 		accepted_generation = 0;
 		snapshot.source_generation = 0;
 		snapshot.frame_pending = false;
@@ -804,7 +808,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		auto keyframes = agi::keyframe::Load(path);
 		if (current_scenechange)
 			current_scenechange->Cancel();
-		++keyframe_revision;
+		AdvanceKeyframeRevision();
 		snapshot.summary.keyframes = std::move(keyframes);
 		snapshot.keyframes_file = std::move(path);
 		++snapshot.timing_revision;
@@ -816,7 +820,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			throw std::logic_error("The video session has shut down");
 		if (current_scenechange)
 			current_scenechange->Cancel();
-		++keyframe_revision;
+		AdvanceKeyframeRevision();
 		snapshot.summary.keyframes = provider_keyframes;
 		snapshot.keyframes_file.clear();
 		++snapshot.timing_revision;
@@ -921,6 +925,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.timecodes_file = std::move(timecodes_file);
 		snapshot.keyframes_file = std::move(keyframes_file);
 		snapshot.timing_revision = timing_revision;
+		snapshot.keyframe_revision = keyframe_revision;
 		provider_timecodes = {};
 		provider_keyframes.clear();
 		Notify();

@@ -130,16 +130,15 @@ geometry failed primary visual review are also not the final visual candidate.
 
 ## Deliberate remaining gaps
 
-This slice ports manual generation. Automatic cache adoption/no-cache prompting
-on ordinary video open is not implemented. Existing-cache No declines regeneration;
-loading a generated cache uses the existing keyframe Open action. Do not represent
-that route as automatic reuse. The session's reuse-cache API has separate process
-coverage in `docs/gacui-scenechange-session.md`.
+This document records the manual-generation slice. Automatic video-open cache
+adoption and missing-cache prompting are now accepted separately in
+`docs/gacui-scenechange-auto.md`. Existing-cache No still declines manual
+regeneration; explicit cache-file Open is not represented as automatic reuse.
 
 Normal modal command gating prevents source/host changes through ordinary menus
 while progress is open. Session tests cover manual/source supersession and shutdown,
 but this UI scene does not execute host rebind or owner destruction during a nested
 stock confirmation/error loop. Other-platform/feature-off builds, every backend/
 media format, active lock/unlock, all DPI and cross-monitor placement are not
-claimed. Follow-up automatic loading must respect linked/manual keyframe ownership
+claimed. Automatic loading respects linked/manual keyframe ownership
 and prompt ordering before expanding the current port.

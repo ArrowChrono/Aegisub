@@ -541,6 +541,7 @@ void SeekSmoke::BuildHost() {
             auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix,
                 request.preferred_provider.value_or(""), runner, std::move(choices));
             return std::make_unique<RealVideo>(std::move(source), control, request.path.string()); }, [this] { return now; }, std::make_shared<ManualTimers>(), std::make_shared<Clipboard>());
+	workspace->SetAutomaticSceneChangeEnabled(false);
 	workspace->SetDisplayMode(true, true);
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();

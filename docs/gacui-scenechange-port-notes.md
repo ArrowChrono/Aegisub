@@ -248,3 +248,13 @@ publication failure and explicit recovery while preserving owner/draft/cache.
 Primary original-image review and fresh native/unit gates pass. See
 `docs/gacui-scenechange-ui.md` for exact records and limits. This is manual
 generation acceptance, not automatic ordinary-video-open cache adoption/prompting.
+
+## Automatic frontend acceptance
+
+Automatic source-open cache adoption and missing-cache prompting are accepted in
+`docs/gacui-scenechange-auto.md`. The same owned session and passive XML progress
+view serve both routes. Pending associated timelines apply after automatic
+settlement, preserving linked/manual precedence and unrelated timing drafts.
+The exp-first backend-preference external-keyframe ownership repair is imported
+separately using the extracted cache classifier; no Gac backend-preference UI
+or reload subscription is implied.

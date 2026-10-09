@@ -197,8 +197,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		RefreshMediaVisibility();
 		if (video_size_pending)
 			RefreshVideoSize();
-		if (timeline_pending)
-			QueueAssociatedTimelineFiles();
+		QueueAutomaticSceneChange();
+		QueueAssociatedTimelineFiles();
 	});
 	video->SetViewportSizeChangedCallback([this] {
 		requested_video_size = video->GetRequestedViewportSize();
@@ -209,6 +209,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] {
+		ScheduleAutomaticSceneChange();
 		RefreshAudioMarkers();
 		SeekActiveLine();
 		auto const& state = video->Snapshot();
@@ -242,6 +243,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 			HideVideoHost(*detached_video);
 	});
 	window_disconnect.emplace_back([this, closed] { this->window.WindowReadyToClose.Detach(closed); });
+	auto enabled = window.EnabledChanged.AttachLambda([this](auto *, auto&) {
+		agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
+			QueueAutomaticSceneChange();
+			QueueAssociatedTimelineFiles();
+		});
+	});
+	window_disconnect.emplace_back([this, enabled] { this->window.EnabledChanged.Detach(enabled); });
 	SetDisplayMode(false, false);
 }
 
@@ -303,20 +311,103 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	QueueAssociatedTimelineFiles();
 }
 
+void WorkspaceWindow::SetAutomaticSceneChangeEnabled(bool enabled) {
+	automatic_scenechange_enabled = enabled;
+	if (!enabled && !automatic_scenechange_starting && !automatic_scenechange_running) {
+		automatic_scenechange_pending = false;
+	}
+	QueueAutomaticSceneChange();
+	QueueAssociatedTimelineFiles();
+}
+
+void WorkspaceWindow::ScheduleAutomaticSceneChange() {
+	auto const& state = video->Snapshot();
+	automatic_scenechange_generation = state.source_generation;
+	automatic_scenechange_keyframe_revision = state.keyframe_revision;
+	automatic_scenechange_pending = automatic_scenechange_enabled && state.scenechange_available;
+	automatic_scenechange_running = false;
+	QueueAutomaticSceneChange();
+}
+
+void WorkspaceWindow::RefreshAutomaticSceneChange() {
+	if (automatic_scenechange_starting)
+		return;
+	auto const& state = video->Snapshot();
+	if ((automatic_scenechange_pending || automatic_scenechange_running) &&
+		(!state.loaded || state.source_generation != automatic_scenechange_generation ||
+		 (automatic_scenechange_pending && state.keyframe_revision != automatic_scenechange_keyframe_revision))) {
+		automatic_scenechange_pending = false;
+		automatic_scenechange_running = false;
+	}
+	if (automatic_scenechange_running && !state.scenechange_pending) {
+		automatic_scenechange_running = false;
+	}
+}
+
+void WorkspaceWindow::QueueAutomaticSceneChange() {
+	RefreshAutomaticSceneChange();
+	if (!automatic_scenechange_pending || automatic_scenechange_queued || automatic_scenechange_starting ||
+		timeline_loading || !window.GetEnabled() || editor->CommandsBlocked() ||
+		video->Snapshot().opening || video->IsDialogOpen())
+		return;
+	automatic_scenechange_queued = true;
+	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
+		automatic_scenechange_queued = false;
+		RefreshAutomaticSceneChange();
+		if (!automatic_scenechange_pending || timeline_loading || !window.GetEnabled() ||
+			editor->CommandsBlocked() || video->Snapshot().opening || video->IsDialogOpen()) {
+			QueueAssociatedTimelineFiles();
+			return;
+		}
+		auto const weak = timeline_activation.GetLifetime();
+		auto const generation = automatic_scenechange_generation;
+		automatic_scenechange_pending = false;
+		automatic_scenechange_starting = true;
+		auto finish = agi::make_scope_exit([this, weak, generation] {
+			if (weak.expired())
+				return;
+			automatic_scenechange_starting = false;
+			if (generation == automatic_scenechange_generation) {
+				automatic_scenechange_running = video->Snapshot().source_generation == generation && video->Snapshot().scenechange_pending;
+			}
+			QueueAutomaticSceneChange();
+			QueueAssociatedTimelineFiles();
+		});
+		video->GenerateSceneChangeKeyframes(true);
+	});
+}
+
+bool WorkspaceWindow::CanLoadAssociatedTimelineFiles() const {
+	return timeline_pending && !timeline_loading && !video->Snapshot().opening &&
+		   IsAutomaticSceneChangeComplete() &&
+		   !video->Snapshot().scenechange_pending && !video->IsDialogOpen() &&
+		   window.GetEnabled() && !editor->CommandsBlocked();
+}
+
 void WorkspaceWindow::QueueAssociatedTimelineFiles() {
-	if (timeline_queued || video->Snapshot().opening)
+	if (timeline_queued || !CanLoadAssociatedTimelineFiles())
 		return;
 	timeline_queued = true;
 	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
 		timeline_queued = false;
-		if (timeline_pending && !video->Snapshot().opening)
+		if (CanLoadAssociatedTimelineFiles())
 			LoadAssociatedTimelineFiles();
 	});
 }
 
 void WorkspaceWindow::LoadAssociatedTimelineFiles() {
+	if (!CanLoadAssociatedTimelineFiles())
+		return;
+	timeline_loading = true;
 	timeline_pending = false;
 	auto const weak = timeline_activation.GetLifetime();
+	auto finish = agi::make_scope_exit([this, weak] {
+		if (weak.expired())
+			return;
+		timeline_loading = false;
+		QueueAutomaticSceneChange();
+		QueueAssociatedTimelineFiles();
+	});
 	auto const generation = timeline_document_generation;
 	auto const mode = config::GetIntOptionOrDefault("App/Auto/Load Linked Files", 2);
 	if (mode == 0)
