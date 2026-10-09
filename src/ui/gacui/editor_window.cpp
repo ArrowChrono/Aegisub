@@ -244,16 +244,18 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			button->SetVisible(false);
 	}
 	rows_menu = dynamic_cast<GuiToolstripButton *>(mounts.buttons.at(static_cast<std::size_t>(EditorAction::Rows)));
-	if (!rows_menu) {
-		rows_menu = new GuiToolstripButton(theme::ThemeName::MenuBarButton);
-		rows_menu->SetText(L"Tools");
-		rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
-		this->container.AddChild(rows_menu);
-		rows_menu->CreateToolstripSubMenu({});
-	}
 	buttons.at(static_cast<std::size_t>(EditorAction::Rows)) = rows_menu;
-
-	auto *row_items = rows_menu->GetToolstripSubMenu();
+	auto row_items = [this] {
+		if (!rows_menu) {
+			rows_menu = new GuiToolstripButton(theme::ThemeName::MenuBarButton);
+			rows_menu->SetText(L"Tools");
+			rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
+			this->container.AddChild(rows_menu);
+			rows_menu->CreateToolstripSubMenu({});
+			buttons.at(static_cast<std::size_t>(EditorAction::Rows)) = rows_menu;
+		}
+		return rows_menu->GetToolstripSubMenu();
+	};
 	for (auto const& [action, label] : std::array{
 			 std::pair{EditorAction::Duplicate, L"Duplicate selected lines"},
 			 std::pair{EditorAction::MoveUp, L"Move selected lines up"},
@@ -264,7 +266,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		}
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(label);
-		row_items->GetToolstripItems().Add(item);
+		row_items()->GetToolstripItems().Add(item);
 		buttons.at(static_cast<std::size_t>(action)) = item;
 	}
 	for (bool selected_only : {false, true}) {
@@ -272,7 +274,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (!sort_menu) {
 			sort_menu = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 			sort_menu->SetText(selected_only ? L"Sort selected blocks" : L"Sort all lines");
-			row_items->GetToolstripItems().Add(sort_menu);
+			row_items()->GetToolstripItems().Add(sort_menu);
 			sort_menu->CreateToolstripSubMenu({});
 		}
 		sort_menus.at(selected_only ? 1 : 0) = sort_menu;
@@ -306,7 +308,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		}
 		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 		item->SetText(label);
-		row_items->GetToolstripItems().Add(item);
+		row_items()->GetToolstripItems().Add(item);
 		buttons.at(static_cast<std::size_t>(action)) = item;
 	}
 	status_panel = mounts.status_panel;
@@ -542,6 +544,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(window.EnabledChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (spell_checker_dialog && spell_checker_dialog->IsOpen())
 			RefreshState();
+		else
+			NotifyCommandChanged();
+		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { NotifyCommandChanged(); });
 	});
 	// Deferred until every command is bound: applying the switch refreshes state. wx
 	// persists it, so a session that left the original showing reopens that way.
@@ -1238,7 +1243,8 @@ EditorWindow::~EditorWindow() {
 	font_portability_audit_dialog.reset();
 	shift_times_dialog.reset();
 	paste_over_dialog.reset();
-	rows_menu->SetSubMenuOpening(false);
+	if (rows_menu)
+		rows_menu->SetSubMenuOpening(false);
 	for (auto& detach : disconnect)
 		detach();
 }
@@ -1411,9 +1417,11 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	RefreshHistoryState();
 	RefreshVideoState();
 	NotifyCommandChanged();
-	rows_menu->SetEnabled(row_operations);
-	if (!row_operations)
-		rows_menu->SetSubMenuOpening(false);
+	if (rows_menu) {
+		rows_menu->SetEnabled(row_operations);
+		if (!row_operations)
+			rows_menu->SetSubMenuOpening(false);
+	}
 	GetButton(EditorAction::Duplicate)->SetEnabled(row_operations && !selected.empty());
 	GetButton(EditorAction::CopyLines)->SetEnabled(row_operations && !selected.empty());
 	GetButton(EditorAction::CutLines)->SetEnabled(row_operations && !selected.empty());
@@ -1709,19 +1717,25 @@ void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<Display
 void EditorWindow::RefreshVideoState() {
 	if (shift_times_dialog && shift_times_dialog->IsOpen())
 		shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
-	auto frame = displayed_video ? displayed_video() : std::nullopt;
-	bool enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
-				   frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
-	if (auto *button = commands.at("subtitle/select/visible").button)
-		button->SetEnabled(commands.at("subtitle/select/visible").enabled() && !CommandsBlocked());
-	GetButton(EditorAction::SnapStart)->SetEnabled(enabled);
-	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled);
+	RefreshVideoCommandState();
 	// Frame timing cannot be shown without timecodes, so the mode gives way to the
 	// one it replaced as soon as the media stops supplying them.
 	if (time_display_mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate())
 		ApplyTimeDisplayMode(non_frame_display_mode);
 	else
 		RefreshTimeModeControls();
+}
+
+void EditorWindow::RefreshVideoCommandState() {
+	auto const frame = displayed_video ? displayed_video() : std::nullopt;
+	bool const enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
+						 frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
+	bool const blocked = CommandsBlocked();
+	if (auto command = commands.find("subtitle/select/visible"); command != commands.end() && command->second.button)
+		command->second.button->SetEnabled(command->second.enabled && command->second.enabled() && !blocked);
+	GetButton(EditorAction::SnapStart)->SetEnabled(enabled && !blocked);
+	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled && !blocked);
+
 }
 
 void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback) {
@@ -2814,6 +2828,11 @@ void EditorWindow::CancelVideoColorPick() {
 		video_pick_cancel();
 }
 
+GuiButton *EditorWindow::GetCommandButton(std::string_view name) const {
+	auto const command = commands.find(name);
+	return command == commands.end() ? nullptr : command->second.button;
+}
+
 EditorCommandState EditorWindow::QueryCommand(std::string_view name) const {
 	auto found = commands.find(name);
 	if (found == commands.end())
@@ -2829,6 +2848,9 @@ void EditorWindow::SetCommandChangedCallback(std::function<void()> callback) {
 }
 
 void EditorWindow::NotifyCommandChanged() {
+	if (!activation.IsActive())
+		return;
+	RefreshVideoCommandState();
 	if (command_changed)
 		command_changed();
 }

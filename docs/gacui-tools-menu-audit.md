@@ -1,11 +1,15 @@
-# Tools compatibility menu reachability
+# Tools compatibility menu ownership
 
-The extra editor Tools menu is separate from the wx main toolbar. All its actions
-already have normal Gac workspace menu entries; command registration alone was
-not used as evidence of reachability.
+The redundant workspace Tools menu has been removed from the compiled XML. Its
+actions are mounted directly in the regular File, Edit and Subtitle menus, rather
+than relying on command registration as evidence of reachability. The main
+29-command toolbar remains separate from these menu controls.
 
-| Compatibility action | Surviving Gac workspace entry |
+| Former Tools action | Owning Gac workspace entry |
 | --- | --- |
+| Save As | File > Save Subtitles as... |
+| Undo/Redo | Edit > Undo/Redo |
+| Insert before/after, delete | Subtitle > Insert (before)/Insert (after)/Delete Lines |
 | Duplicate selected lines | Subtitle > Duplicate Lines |
 | Move selected lines up/down | Subtitle > Move line up/down |
 | Sort all lines, six keys | Subtitle > Sort all lines |
@@ -16,10 +20,31 @@ not used as evidence of reachability.
 
 Sources: `src/ui/gacui/resources/workspace.xml`,
 `src/ui/gacui/workspace_layout.cpp` (`GetEditorMounts`, `GetMenuView`), and
-`src/ui/gacui/editor_window.cpp` (compatibility menu construction and bindings).
-Both sort menus cover Start, End, Style, Actor, Effect, and Layer.
+`src/ui/gacui/editor_window.cpp` (lazy compatibility construction and bindings).
+Both sort menus cover Start, End, Style, Actor, Effect, and Layer. The editor and
+workspace command facade share each mounted button: the facade does not attach
+a second Clicked handler or overwrite the editor-owned enabled state.
 
-Removing the workspace compatibility menu must retain standalone editor controls
-and route the mounted action/sort buttons to the surviving normal menus. Native
-menu actions and standalone editor scenarios must be revalidated after that
-layout change. This audit establishes static reachability, not runtime acceptance.
+## Standalone compatibility
+
+Standalone editors without mounted row/sort actions still construct the Tools
+owner lazily and retain their existing controls. A fully mounted workspace does
+not create a hidden duplicate Tools owner. State refresh and destruction tolerate
+the absent owner; removal of the workspace menu does not remove standalone editor
+capabilities.
+
+## Native evidence
+
+The workspace regular-menu scenario uses real Subtitle and Edit popup input to
+duplicate a row, Undo/Redo it, move a selected row and restore the original state.
+It checks exactly-once content publication, row ordering, active/selected authority,
+edit-box synchronization and stable video restoration, and writes
+`regular-menu-row-actions.tsv` and `regular-menu-row-actions.bmp`. Clipboard,
+Paste Over, document operations, media workflow and audio-window smoke fixtures
+address the actual surviving menu owners and popup hierarchies. The workspace
+minimum-size scenario checks that no synthetic Tools owner remains.
+
+The final native suite passes all 11 related targets, including standalone editor
+coverage, in `build-gacui/timing-tools-final-visual-native-ctest.log`. Primary
+review of the current original row-actions image confirms normal menu ownership,
+synchronized row/edit-box state and the absence of a redundant Tools control.

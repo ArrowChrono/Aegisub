@@ -479,23 +479,35 @@ class WorkflowSmoke {
 			return;
 		Require(button->GetEnabled() && button->GetVisible(), "Required real-workflow button is unavailable");
 		if (auto *popup = dynamic_cast<GuiToolstripMenu *>(button->GetRelatedControlHost())) {
-			auto *tools = Editor().GetRowsMenuButton();
-			Click(tools);
-			Require(tools->GetSubMenuOpening(), "Native Tools input did not open its popup");
-			auto *tools_popup = tools->GetToolstripSubMenu();
-			tools_popup->ForceCalculateSizeImmediately();
-			aegisub::gacui::smoke::OwnedKeyIo tools_io(*tools_popup);
-			if (popup != tools_popup) {
+			WorkspaceLayout *layout = nullptr;
+			for (GuiControl *control = Editor().GetTextEditor(); control && !layout; control = control->GetParent())
+				layout = dynamic_cast<WorkspaceLayout *>(control);
+			Require(layout, "Editor menu has no generated workspace layout");
+			GuiToolstripButton *root_menu = nullptr;
+			for (auto const& [name, item] : layout->GetMenuView().top_level) {
+				if (item->GetToolstripSubMenu() == popup)
+					root_menu = item;
+				for (auto *control : item->GetToolstripSubMenu()->GetToolstripItems())
+					if (auto *child = dynamic_cast<GuiToolstripButton *>(control); child && child->GetToolstripSubMenu() == popup)
+						root_menu = item;
+			}
+			Require(root_menu, "Editor action is not owned by a native workspace menu");
+			Click(root_menu);
+			Require(root_menu->GetSubMenuOpening(), "Native workspace-menu input did not open its popup");
+			auto *root_popup = root_menu->GetToolstripSubMenu();
+			root_popup->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::OwnedKeyIo root_io(*root_popup);
+			if (popup != root_popup) {
 				GuiToolstripButton *owner = nullptr;
-				for (auto *control : tools_popup->GetToolstripItems()) {
+				for (auto *control : root_popup->GetToolstripItems()) {
 					auto *item = dynamic_cast<GuiToolstripButton *>(control);
 					if (item && item->GetToolstripSubMenu() == popup)
 						owner = item;
 				}
-				Require(owner && owner->GetEnabled(), "The editor menu action has no actionable Tools owner");
+				Require(owner && owner->GetEnabled(), "The editor menu action has no actionable workspace-menu owner");
 				auto bounds = owner->GetBoundsComposition()->GetGlobalBounds();
-				tools_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
-				Require(owner->GetSubMenuOpening(), "Native Tools input did not open its nested popup");
+				root_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+				Require(owner->GetSubMenuOpening(), "Native workspace-menu input did not open its nested popup");
 			}
 			popup->ForceCalculateSizeImmediately();
 			auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
@@ -503,16 +515,16 @@ class WorkflowSmoke {
 					"Native editor menu input addressed a hidden or empty item");
 			aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
 			popup_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
-			for (auto *closed : {popup, tools_popup}) {
+			for (auto *closed : {popup, root_popup}) {
 				if (auto *native = closed->GetNativeWindow()) {
 					auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
 					MSG message{};
 					for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
 						DispatchMessageW(&message);
-					Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Tools-popup close exceeded its finite bound");
+					Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Workspace-popup close exceeded its finite bound");
 				}
 			}
-			Require(!tools->GetSubMenuOpening(), "Native editor menu action did not close Tools");
+			Require(!root_menu->GetSubMenuOpening(), "Native editor menu action did not close its workspace popup");
 			return;
 		}
 		auto bounds = button->GetBoundsComposition()->GetGlobalBounds();

@@ -355,10 +355,16 @@ class ClipboardSmoke {
 		GuiEventArgs event(button->GetBoundsComposition());
 		button->Clicked.Execute(event);
 	}
+	GuiToolstripButton *TopMenu(char const *name) {
+		for (vl::vint index = 0; index < window->GetChildrenCount(); ++index)
+			if (auto *layout = dynamic_cast<WorkspaceLayout *>(window->GetChild(index)))
+				return layout->GetMenuView().top_level.at(name);
+		throw std::runtime_error("Workspace has no generated menu layout");
+	}
 	void Click(EditorAction action) { Click(workspace->Editor().GetButton(action)); }
 	void Menu(EditorAction action) {
-		auto *root = workspace->Editor().GetRowsMenuButton();
-		Require(root->GetEnabled(), "Clipboard Rows popup is disabled");
+		auto *root = TopMenu("Edit");
+		Require(root->GetEnabled(), "Clipboard Edit popup is disabled");
 		root->SetSubMenuOpening(true);
 		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
 		Require(root->GetSubMenuOpening() && root->GetToolstripSubMenu()->GetOpening(), "Clipboard command has no actual native popup");
@@ -366,7 +372,7 @@ class ClipboardSmoke {
 		for (auto *item : root->GetToolstripSubMenu()->GetToolstripItems())
 			if (item == workspace->Editor().GetButton(action))
 				found = true;
-		Require(found, "Clipboard command accessor is not an actual Rows menu item");
+		Require(found, "Clipboard command accessor is not an actual Edit menu item");
 		Click(action);
 		root->SetSubMenuOpening(false);
 		DrainPopupCloses(root);

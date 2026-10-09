@@ -1434,6 +1434,73 @@ class WorkspaceSmoke {
 		Pass("WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming");
 	}
 
+	void NativeEditorMenuClick(char const *menu, EditorAction action) {
+		auto *owner = layout->GetMenuView().top_level.at(menu);
+		NativeToolbarClick(owner);
+		Require(owner->GetSubMenuOpening(), "Native editor input did not open the regular menu");
+		auto *popup = owner->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		auto *item = workspace->Editor().GetButton(action);
+		Require(item && item->GetEnabled() && item->GetRelatedControlHost() == popup,
+				"Editor action was not mounted in its regular native popup");
+		auto bounds = item->GetBoundsComposition()->GetGlobalBounds();
+		Require(bounds.Width() > 0 && bounds.Height() > 0, "Regular editor menu leaf has empty bounds");
+		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
+		popup_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		auto handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) && !owner->GetSubMenuOpening(),
+				"Regular editor menu close exceeded its finite bound");
+	}
+
+	void MainMenuRowActions() {
+		Require(!workspace->Editor().GetRowsMenuButton(), "Workspace retained the synthetic Tools owner");
+		NativeGridSelectRow(0);
+		auto entries = [&] {
+			auto const& rows = document.ReadOnlyFile()->Events;
+			return std::array{rows.front().GetEntryData(), rows.back().GetEntryData()};
+		};
+		auto const original = entries();
+		int content = 0;
+		agi::signal::Connection connection = document.AddContentChangedListener([&] { ++content; });
+		NativeEditorMenuClick("Subtitle", EditorAction::Duplicate);
+		Require(document.RowCount() == 3 && content == 1, "Regular Subtitle Duplicate did not execute exactly once");
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		Require(document.RowCount() == 2 && entries() == original && content == 2,
+				"Regular Edit Undo did not restore one duplicated row exactly once");
+		NativeEditorMenuClick("Edit", EditorAction::Redo);
+		Require(document.RowCount() == 3 && content == 3, "Regular Edit Redo did not repeat the single duplicate transaction");
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		NativeGridSelectRow(0);
+		NativeEditorMenuClick("Subtitle", EditorAction::MoveDown);
+		Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.RowCount() == 2 &&
+					entries() == std::array{original[1], original[0]} && content == 5,
+				"Regular Subtitle Move Down did not move the selected line once and retain its authority");
+		auto const accepted_before_restore = workspace->Video().DebugAcceptedFrameCount();
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		Require(document.ActiveRow() == 0 && entries() == original && content == 6,
+				"Regular Edit Undo failed to restore row ordering and active subtitle");
+		WaitFrame(accepted_before_restore, 0);
+		queue.Until([&] {
+			auto const& state = workspace->Video().Snapshot();
+			return !state.frame_pending && !state.subtitles_pending;
+		});
+		Require(document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0} && entries() == original &&
+					workspace->Video().Snapshot().requested_frame == 0 && workspace->Video().Snapshot().displayed_frame == 0 &&
+					FromGac(workspace->Editor().GetTextEditor()->GetText()) == document.ActiveText() && Capture() == initial_pixels &&
+					workspace->Video().IsCurrentFrameDrawn(),
+				"Regular-menu cleanup failed to restore stable original document, frame and glyph pixels");
+		window->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::CaptureWindow(*window, "regular-menu-row-actions.bmp");
+		std::ofstream trace("regular-menu-row-actions.tsv");
+		trace << "rows\tactive\tcontent\ttools-present\n"
+			  << document.RowCount() << '\t' << document.ActiveRow() << '\t' << content << "\t0\n";
+		Require(static_cast<bool>(trace), "Could not write regular-menu row action evidence");
+		Pass("WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce");
+	}
+
 	void MainToolbarSave() {
 		Require(document.IsModified(), "The native toolbar save scenario has no unsaved edit");
 		auto const revision = document.Revision();
@@ -1457,9 +1524,8 @@ class WorkspaceSmoke {
 			CheckDisplayGeometry(true, true);
 			Require(window->GetClientSize() == size, "The status bar increased the supported window minimum size");
 			auto open = workspace->Editor().GetButton(EditorAction::Open)->GetBoundsComposition()->GetGlobalBounds();
-			auto tools = workspace->Editor().GetButton(EditorAction::Rows)->GetBoundsComposition()->GetGlobalBounds();
 			auto toolbar = layout->GetToolbarMount()->GetBoundsComposition()->GetGlobalBounds();
-			Require(!workspace->Editor().GetButton(EditorAction::CancelLoad)->GetVisible() && tools.y1 == open.y1 && tools.x2 <= toolbar.x2,
+			Require(!workspace->Editor().GetButton(EditorAction::CancelLoad)->GetVisible() && !workspace->Editor().GetRowsMenuButton(),
 					"Idle toolbar commands overflowed into an isolated second row at the supported minimum width");
 			vl::vint right = toolbar.x1;
 			for (auto const& [command, button] : workspace->Editor().GetMainToolbarButtons()) {
@@ -2456,6 +2522,7 @@ class WorkspaceSmoke {
 				MainToolbarVisibleSelection();
 				MainToolbarTagDisplay();
 				MainToolbarSnapActions();
+				MainMenuRowActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();
 				AudioMountEvent();

@@ -498,7 +498,10 @@ class EditorWindow {
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
 	[[nodiscard]] SpellCheckerDialog *GetSpellCheckerDialog() const { return spell_checker_dialog.get(); }
 	[[nodiscard]] PreferencesDialog *GetPreferencesDialog() const { return preferences_dialog.get(); }
-	void SetTimingProcessorReferenceCallback(std::function<TimingProcessorReference()> callback) { timing_processor_reference = std::move(callback); }
+	void SetTimingProcessorReferenceCallback(std::function<TimingProcessorReference()> callback) {
+		timing_processor_reference = std::move(callback);
+		RefreshVideoState();
+	}
 	[[nodiscard]] TimingProcessorDialog *GetTimingProcessorDialog() const { return timing_processor_dialog.get(); }
 	void SetStylingAssistantMedia(std::function<StylingAssistantMedia()> factory);
 	[[nodiscard]] StylingAssistantDialog* GetStylingAssistantDialog() const { return styling_assistant_dialog.get(); }
@@ -525,6 +528,7 @@ class EditorWindow {
 	// Asks the workspace for extra pane height while the original-text row is shown.
 	void SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback);
 	void RefreshVideoState();
+	void RefreshVideoCommandState();
 	void RefreshTimingSource(std::optional<std::pair<std::int64_t, std::int64_t>> const& range);
 	void DiscardDraft();
 	void Undo();
@@ -542,6 +546,7 @@ class EditorWindow {
 	// Per-command state for menu mirroring. Unknown commands report
 	// exists=false; checked is only meaningful when exists.
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;
+	[[nodiscard]] vl::presentation::controls::GuiButton *GetCommandButton(std::string_view name) const;
 	// The workspace subscribes once; RefreshState and command execution both
 	// re-publish through this callback while it is set.
 	void SetCommandChangedCallback(std::function<void()> callback);

@@ -14,6 +14,7 @@
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/workspace_media_commands.h"
 
 #include <libaegisub/audio/provider.h>
@@ -425,37 +426,49 @@ class PanelSmoke {
 			return;
 		}
 		Require(button->GetEnabled() && button->GetVisible(), "Required panel editor menu item disabled/hidden");
-		auto *tools = editor.GetRowsMenuButton();
-		Click(io, tools);
-		Require(tools->GetSubMenuOpening(), "Native panel Tools input did not open its popup");
-		auto *tools_popup = tools->GetToolstripSubMenu();
-		tools_popup->ForceCalculateSizeImmediately();
-		smoke::OwnedKeyIo tools_io(*tools_popup);
-		if (popup != tools_popup) {
+		WorkspaceLayout *layout = nullptr;
+		for (GuiControl *control = editor.GetTextEditor(); control && !layout; control = control->GetParent())
+			layout = dynamic_cast<WorkspaceLayout *>(control);
+		Require(layout, "Panel editor menu has no generated workspace layout");
+		GuiToolstripButton *root_menu = nullptr;
+		for (auto const& [name, item] : layout->GetMenuView().top_level) {
+			if (item->GetToolstripSubMenu() == popup)
+				root_menu = item;
+			for (auto *control : item->GetToolstripSubMenu()->GetToolstripItems())
+				if (auto *child = dynamic_cast<GuiToolstripButton *>(control); child && child->GetToolstripSubMenu() == popup)
+					root_menu = item;
+		}
+		Require(root_menu, "Panel editor action is not owned by a native workspace menu");
+		Click(io, root_menu);
+		Require(root_menu->GetSubMenuOpening(), "Native panel workspace-menu input did not open its popup");
+		auto *root_popup = root_menu->GetToolstripSubMenu();
+		root_popup->ForceCalculateSizeImmediately();
+		smoke::OwnedKeyIo root_io(*root_popup);
+		if (popup != root_popup) {
 			GuiToolstripButton *owner = nullptr;
-			for (auto *control : tools_popup->GetToolstripItems()) {
+			for (auto *control : root_popup->GetToolstripItems()) {
 				auto *item = dynamic_cast<GuiToolstripButton *>(control);
 				if (item && item->GetToolstripSubMenu() == popup)
 					owner = item;
 			}
-			Require(owner && owner->GetEnabled(), "The panel editor menu action has no actionable Tools owner");
-			Click(tools_io, owner);
-			Require(owner->GetSubMenuOpening(), "Native panel Tools input did not open its nested popup");
+			Require(owner && owner->GetEnabled(), "The panel editor menu action has no actionable workspace-menu owner");
+			Click(root_io, owner);
+			Require(owner->GetSubMenuOpening(), "Native panel workspace-menu input did not open its nested popup");
 		}
 		popup->ForceCalculateSizeImmediately();
 		Require(button->GetBoundsComposition()->GetEventuallyVisible(), "Native panel editor menu input addressed a hidden item");
 		smoke::OwnedKeyIo popup_io(*popup);
 		Click(popup_io, button);
-		for (auto *closed : {popup, tools_popup}) {
+		for (auto *closed : {popup, root_popup}) {
 			if (auto *native = closed->GetNativeWindow()) {
 				auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
 				MSG message{};
 				for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
 					DispatchMessageW(&message);
-				Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Panel Tools-popup close exceeded its finite bound");
+				Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Panel Workspace-popup close exceeded its finite bound");
 			}
 		}
-		Require(!tools->GetSubMenuOpening(), "Native panel editor menu action did not close Tools");
+		Require(!root_menu->GetSubMenuOpening(), "Native panel editor menu action did not close its workspace popup");
 	}
 	void Open(Panel& panel, char const *path) {
 		panel.dialogs->path = path;

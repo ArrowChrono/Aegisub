@@ -44,6 +44,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <ranges>
 #include <stdexcept>
@@ -371,6 +372,12 @@ class DocumentOpsSmoke {
 		GuiEventArgs event(button->GetBoundsComposition());
 		button->Clicked.Execute(event);
 	}
+	GuiToolstripButton *TopMenu(char const *name) {
+		for (vl::vint index = 0; index < window->GetChildrenCount(); ++index)
+			if (auto *layout = dynamic_cast<WorkspaceLayout *>(window->GetChild(index)))
+				return layout->GetMenuView().top_level.at(name);
+		throw std::runtime_error("Workspace has no generated menu layout");
+	}
 	void Click(EditorAction action) { Click(workspace->Editor().GetButton(action)); }
 	void Select(int row, bool ctrl = false, bool shift = false, bool alt = false) {
 		auto *grid = workspace->Editor().GetGrid();
@@ -383,46 +390,53 @@ class DocumentOpsSmoke {
 		grid->ItemLeftButtonDown.Execute(event);
 	}
 	void OpenRowsMenu() {
-		auto *button = workspace->Editor().GetRowsMenuButton();
-		Require(button->GetEnabled(), "Rows popup is disabled unexpectedly");
+		auto *button = TopMenu("Subtitle");
+		Require(button->GetEnabled(), "Subtitle popup is disabled unexpectedly");
 		button->SetSubMenuOpening(true);
 		button->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
-		Require(button->GetSubMenuOpening() && button->GetToolstripSubMenu()->GetOpening() && button->GetToolstripSubMenu()->GetNativeWindow(), "Rows action did not create/open its actual native popup");
+		Require(button->GetSubMenuOpening() && button->GetToolstripSubMenu()->GetOpening() && button->GetToolstripSubMenu()->GetNativeWindow(), "Subtitle action did not create/open its actual native popup");
 	}
 	void RowMenu(EditorAction action) {
 		OpenRowsMenu();
+		auto *root = TopMenu("Subtitle");
+		Require(workspace->Editor().GetButton(action)->GetRelatedControlHost() == root->GetToolstripSubMenu(), "Row action is not owned by the actual Subtitle popup");
 		Click(action);
-		workspace->Editor().GetRowsMenuButton()->SetSubMenuOpening(false);
-		DrainPopupCloses(workspace->Editor().GetRowsMenuButton());
+		root->SetSubMenuOpening(false);
+		DrainPopupCloses(root);
 	}
 	void SortMenu(SubtitleSortKey key, bool selected_only) {
-		OpenRowsMenu();
-		auto *root = workspace->Editor().GetRowsMenuButton();
-		auto& children = root->GetToolstripSubMenu()->GetToolstripItems();
-		Require(children.Count() == 16, "Rows popup has an unexpected command hierarchy");
-		for (auto const& [index, action, label] : std::array{
-				 std::tuple{0, EditorAction::SaveAs, L"Save As..."},
-				 std::tuple{1, EditorAction::Undo, L"Undo"},
-				 std::tuple{2, EditorAction::Redo, L"Redo"},
-				 std::tuple{3, EditorAction::InsertBefore, L"Insert before"},
-				 std::tuple{4, EditorAction::InsertAfter, L"Insert after"},
-				 std::tuple{5, EditorAction::Delete, L"Delete lines"},
-				 std::tuple{6, EditorAction::Duplicate, L"Duplicate selected lines"},
-				 std::tuple{7, EditorAction::MoveUp, L"Move selected lines up"},
-				 std::tuple{8, EditorAction::MoveDown, L"Move selected lines down"},
-				 std::tuple{11, EditorAction::CopyLines, L"Copy selected lines"},
-				 std::tuple{12, EditorAction::CutLines, L"Cut selected lines"},
-				 std::tuple{13, EditorAction::PasteLines, L"Paste lines"},
-				 std::tuple{14, EditorAction::PasteOver, L"Paste lines over..."},
-				 std::tuple{15, EditorAction::CheckFonts, L"Check fonts..."}}) {
+		for (auto const& [menu_name, action, label] : std::array{
+				 std::tuple{"File", EditorAction::SaveAs, L"Save Subtitles as..."},
+				 std::tuple{"Edit", EditorAction::Undo, L"Undo"},
+				 std::tuple{"Edit", EditorAction::Redo, L"Redo"},
+				 std::tuple{"Subtitle", EditorAction::InsertBefore, L"Insert (before)"},
+				 std::tuple{"Subtitle", EditorAction::InsertAfter, L"Insert (after)"},
+				 std::tuple{"Subtitle", EditorAction::Delete, L"Delete Lines"},
+				 std::tuple{"Subtitle", EditorAction::Duplicate, L"Duplicate Lines"},
+				 std::tuple{"Subtitle", EditorAction::MoveUp, L"Move line up"},
+				 std::tuple{"Subtitle", EditorAction::MoveDown, L"Move line down"},
+				 std::tuple{"Edit", EditorAction::CopyLines, L"Copy Lines"},
+				 std::tuple{"Edit", EditorAction::CutLines, L"Cut Lines"},
+				 std::tuple{"Edit", EditorAction::PasteLines, L"Paste Lines"},
+				 std::tuple{"Edit", EditorAction::PasteOver, L"Paste Lines Over..."},
+				 std::tuple{"Subtitle", EditorAction::CheckFonts, L"Check fonts for missing glyphs..."}}) {
 			auto *item = workspace->Editor().GetButton(action);
-			Require(children[index] == item && item->GetText() == label, "Rows popup has the wrong command identity or label");
+			auto *popup = TopMenu(menu_name)->GetToolstripSubMenu();
+			int count = 0;
+			for (auto *child : popup->GetToolstripItems())
+				count += child == item;
+			Require(count == 1 && item->GetRelatedControlHost() == popup && item->GetText() == label, "Workspace popup has the wrong command identity, owner or label");
 		}
-		auto *parent = dynamic_cast<GuiToolstripButton *>(children[selected_only ? 10 : 9]);
-		Require(parent && parent->GetEnabled() && parent->GetText() == (selected_only ? L"Sort selected blocks" : L"Sort all lines"), "Sort scope is wired to the wrong actual submenu");
+		OpenRowsMenu();
+		auto *root = TopMenu("Subtitle");
+		auto *command = workspace->Editor().GetSortButton(key, selected_only);
+		GuiToolstripButton *parent = nullptr;
+		for (auto *control : root->GetToolstripSubMenu()->GetToolstripItems())
+			if (auto *item = dynamic_cast<GuiToolstripButton *>(control); item && item->GetToolstripSubMenu() == command->GetRelatedControlHost())
+				parent = item;
+		Require(parent && parent->GetEnabled() && parent->GetText() == (selected_only ? L"Sort selected lines" : L"Sort all lines"), "Sort scope is wired to the wrong actual Subtitle submenu");
 		parent->SetSubMenuOpening(true);
 		parent->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
-		auto *command = workspace->Editor().GetSortButton(key, selected_only);
 		Require(parent->GetSubMenuOpening() && parent->GetToolstripSubMenu()->GetOpening() && parent->GetToolstripSubMenu()->GetToolstripItems().Count() == 6 && parent->GetToolstripSubMenu()->GetToolstripItems()[static_cast<vl::vint>(key)] == command, "Sort command accessor does not identify its visible native menu item");
 		Click(command);
 		root->SetSubMenuOpening(false);
@@ -666,7 +680,7 @@ void DocumentOpsSmoke::OpenWorkspace() {
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
 	Require(workspace->Editor().GetButton(EditorAction::New)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::InsertBefore)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::InsertAfter)->GetEnabled() && !workspace->Editor().GetButton(EditorAction::Delete)->GetEnabled(), "Absent-document structural button states are wrong");
-	Require(!workspace->Editor().GetRowsMenuButton()->GetEnabled(), "Absent document left Rows menu available");
+	Require(workspace->Editor().GetRowsMenuButton() == nullptr && TopMenu("Subtitle")->GetEnabled(), "Workspace retained Tools or disabled the shared Subtitle menu");
 	OpenDocument("document.ass");
 	dialogs->open_path = "document.y4m";
 	Click(workspace->Video().GetButton(VideoAction::Open));
@@ -752,7 +766,10 @@ void DocumentOpsSmoke::LiveStructural() {
 		{"end", workspace->Editor().GetEndEditor()},
 		{"body", workspace->Editor().GetTextEditor()},
 		{"grid", workspace->Editor().GetGrid()},
-		{"rows-menu", workspace->Editor().GetRowsMenuButton()}};
+		{"file-menu", TopMenu("File")},
+		{"edit-menu", TopMenu("Edit")},
+		{"subtitle-menu", TopMenu("Subtitle")},
+		{"timing-menu", TopMenu("Timing")}};
 	for (auto const& [name, action] : std::array{
 			 std::pair{"open", EditorAction::Open}, std::pair{"save", EditorAction::Save},
 			 std::pair{"save-as", EditorAction::SaveAs}, std::pair{"undo", EditorAction::Undo},
@@ -773,83 +790,79 @@ void DocumentOpsSmoke::LiveStructural() {
 	auto const minimum_caret_begin = body->GetCaretBegin();
 	auto const minimum_caret_end = body->GetCaretEnd();
 	auto *minimum_focus = window->GetGraphicsHost()->GetFocusedComposition();
-	auto *tools = workspace->Editor().GetRowsMenuButton();
-	auto *popup = tools->GetToolstripSubMenu();
-	for (auto const& [name, control] : controls)
-		Require(control->GetRelatedControlHost() == window.get() || control->GetRelatedControlHost() == popup,
-				"Document minimum-layout control belongs to an unexpected host: " + name);
-	OpenRowsMenu();
-	auto client = window->GetContainerComposition()->GetGlobalBounds();
-	auto const popup_client = popup->GetContainerComposition()->GetGlobalBounds();
 	auto describe_bounds = [](auto const& bounds) {
 		return "(" + std::to_string(bounds.x1) + "," + std::to_string(bounds.y1) + ")-(" +
 			   std::to_string(bounds.x2) + "," + std::to_string(bounds.y2) + ")";
 	};
-	{
-		std::ofstream geometry("minimum-layout.tsv");
-		geometry << "index\tname\tx1\ty1\tx2\ty2\twidth\theight\tpreferred_min_width\tpreferred_min_height\tvisible\tvisible_actual\thost_name\thost_opening\n";
-		auto write_bounds = [&](int index, std::string_view name, Rect const& bounds, Size minimum, bool visible, bool actual, GuiControlHost *host) {
-			geometry << index << '\t' << name << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2
-					 << '\t' << bounds.Width() << '\t' << bounds.Height() << '\t' << minimum.x << '\t' << minimum.y
-					 << '\t' << visible << '\t' << actual << '\t' << (host == window.get() ? "main" : host == popup ? "tools-popup"
-																													: "unexpected")
-					 << '\t' << (host && host->GetOpening()) << '\n';
-		};
-		auto write_composition = [&](int index, std::string_view name, GuiGraphicsComposition *composition) {
-			auto *host = composition->GetRelatedControlHost();
-			bool actual = host && host->GetOpening();
-			for (auto *parent = composition; parent; parent = parent->GetParent())
-				actual = actual && parent->GetVisible();
-			write_bounds(index, name, composition->GetGlobalBounds(), composition->GetPreferredMinSize(), composition->GetVisible(), actual, host);
-		};
-		auto const outer = window->GetNativeWindow()->GetBounds();
-		write_bounds(-1, "window-outer-native", Rect(outer.x1.value, outer.y1.value, outer.x2.value, outer.y2.value), window->GetBoundsComposition()->GetPreferredMinSize(), window->GetVisible(), window->GetOpening(), window.get());
-		write_composition(-1, "window-client", window->GetContainerComposition());
-		write_composition(-1, "tools-popup-client", popup->GetContainerComposition());
-		auto const size = window->GetClientSize();
-		write_bounds(-1, "window-client-size", Rect(0, 0, size.x, size.y), Size(), true, window->GetOpening(), window.get());
-		for (vl::vint index = 0; index < window->GetChildrenCount(); ++index) {
-			if (auto *layout = dynamic_cast<WorkspaceLayout *>(window->GetChild(index))) {
-				write_composition(-1, "workspace-root", layout->GetBoundsComposition());
-				write_composition(-1, "workspace-table", layout->GetLayoutTable());
-				write_composition(-1, "work-table", layout->GetWorkTable());
-				write_composition(-1, "media-table", layout->GetMediaTable());
-				write_composition(-1, "audio-table", layout->GetAudioTable());
-				write_composition(-1, "status-mount", layout->GetStatusMount()->GetContainerComposition());
-			}
+	std::ofstream geometry("minimum-layout.tsv");
+	geometry << "index\tname\tx1\ty1\tx2\ty2\twidth\theight\tpreferred_min_width\tpreferred_min_height\tvisible\tvisible_actual\thost_name\thost_opening\n";
+	auto write_composition = [&](int index, std::string_view name, GuiGraphicsComposition *composition, std::string_view host_name) {
+		auto const bounds = composition->GetGlobalBounds();
+		auto const minimum = composition->GetPreferredMinSize();
+		auto *host = composition->GetRelatedControlHost();
+		geometry << index << '\t' << name << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2
+				 << '\t' << bounds.Width() << '\t' << bounds.Height() << '\t' << minimum.x << '\t' << minimum.y
+				 << '\t' << composition->GetVisible() << '\t' << composition->GetEventuallyVisible() << '\t' << host_name
+				 << '\t' << (host && host->GetOpening()) << '\n';
+	};
+	write_composition(-1, "window-client", window->GetContainerComposition(), "main");
+	for (vl::vint index = 0; index < window->GetChildrenCount(); ++index)
+		if (auto *layout = dynamic_cast<WorkspaceLayout *>(window->GetChild(index))) {
+			write_composition(-1, "workspace-root", layout->GetBoundsComposition(), "main");
+			write_composition(-1, "workspace-table", layout->GetLayoutTable(), "main");
+			write_composition(-1, "work-table", layout->GetWorkTable(), "main");
+			write_composition(-1, "media-table", layout->GetMediaTable(), "main");
+			write_composition(-1, "audio-table", layout->GetAudioTable(), "main");
+			write_composition(-1, "status-mount", layout->GetStatusMount()->GetContainerComposition(), "main");
 		}
-		for (std::size_t index = 0; index < controls.size(); ++index)
-			write_composition(static_cast<int>(index), controls[index].first, controls[index].second->GetBoundsComposition());
-	}
-	std::array<std::vector<Rect>, 2> seen;
+	std::map<GuiControlHost *, std::vector<Rect>> seen;
 	for (std::size_t index = 0; index < controls.size(); ++index) {
 		auto const& [name, control] = controls[index];
 		auto *host = control->GetRelatedControlHost();
-		bool const in_popup = host == popup;
-		Require(!in_popup || control->GetVisible(), "Tools popup hid a required minimum-layout action: " + name);
-		if (!control->GetVisible())
-			continue;
-		auto const host_client = in_popup ? popup_client : client;
-		Require(host->GetOpening(), "Document minimum-layout host is not open: " + name);
-		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
-		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= host_client.x1 && bounds.y1 >= host_client.y1 && bounds.x2 <= host_client.x2 && bounds.y2 <= host_client.y2,
-				"Document control clipped outside minimum-size layout: index=" + std::to_string(index) + " name=" + name +
-					" bounds=" + describe_bounds(bounds) + " host=" + (in_popup ? "tools-popup" : "main") + " client=" + describe_bounds(host_client) + "; inspect minimum-layout.tsv");
-		for (auto const& previous : seen[in_popup ? 1 : 0])
-			Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2),
-					"New structural control overlaps an existing editor control: index=" + std::to_string(index) + " name=" + name +
-						" bounds=" + describe_bounds(bounds) + " previous=" + describe_bounds(previous) + "; inspect minimum-layout.tsv");
-		seen[in_popup ? 1 : 0].push_back(bounds);
+		GuiToolstripButton *owner = nullptr;
+		std::string host_name = "main";
+		if (host != window.get()) {
+			for (auto menu_name : {"File", "Edit", "Subtitle", "Timing"})
+				if (auto *menu = TopMenu(menu_name); menu->GetToolstripSubMenu() == host) {
+					owner = menu;
+					host_name = menu_name;
+				}
+			Require(owner, "Document minimum-layout control belongs to an unexpected host: " + name);
+			owner->SetSubMenuOpening(true);
+			owner->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
+			Require(control->GetVisible(), "Native popup hid a required minimum-layout action: " + name);
+			write_composition(-1, host_name + "-popup-client", host->GetContainerComposition(), host_name);
+		}
+		write_composition(static_cast<int>(index), name, control->GetBoundsComposition(), host_name);
+		if (control->GetVisible()) {
+			Require(host->GetOpening() && control->GetBoundsComposition()->GetEventuallyVisible(), "Document minimum-layout control is not open/visible: " + name);
+			auto const host_client = host->GetContainerComposition()->GetGlobalBounds();
+			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			std::ostringstream clipped_message;
+			clipped_message << "Document control clipped outside minimum-size layout: index=" << index << " name=" << name
+							<< " bounds=" << describe_bounds(bounds) << " host=" << host_name << " client=" << describe_bounds(host_client) << "; inspect minimum-layout.tsv";
+			Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= host_client.x1 && bounds.y1 >= host_client.y1 && bounds.x2 <= host_client.x2 && bounds.y2 <= host_client.y2,
+					clipped_message.str());
+			for (auto const& previous : seen[host])
+				Require(std::max(bounds.x1, previous.x1) >= std::min(bounds.x2, previous.x2) || std::max(bounds.y1, previous.y1) >= std::min(bounds.y2, previous.y2),
+						"New structural control overlaps an existing editor control: index=" + std::to_string(index) + " name=" + name +
+							" bounds=" + describe_bounds(bounds) + " previous=" + describe_bounds(previous) + "; inspect minimum-layout.tsv");
+			seen[host].push_back(bounds);
+		}
+		if (owner) {
+			owner->SetSubMenuOpening(false);
+			DrainPopupCloses(owner);
+			Require(!owner->GetSubMenuOpening() && !host->GetOpening(), "Minimum-layout popup did not close: " + host_name);
+		}
 	}
-	tools->SetSubMenuOpening(false);
-	DrainPopupCloses(tools);
-	Require(!tools->GetSubMenuOpening() && !popup->GetOpening(), "Minimum-layout Tools popup did not close");
+	geometry.close();
+	Require(static_cast<bool>(geometry), "Cannot write minimum-layout geometry evidence");
 	Require(window->GetGraphicsHost()->GetFocusedComposition() == minimum_focus &&
 				Lines(document) == minimum_lines && document.Revision() == minimum_revision && document.ActiveRow() == minimum_active &&
 				document.SelectedRows() == minimum_selected && document.IsModified() == minimum_modified &&
 				document.CanUndo() == minimum_undo && document.CanRedo() == minimum_redo &&
 				body->GetCaretBegin() == minimum_caret_begin && body->GetCaretEnd() == minimum_caret_end,
-			"Opening and closing minimum-layout Tools popup changed owner focus, document, history or caret");
+			"Opening and closing minimum-layout native popups changed owner focus, document, history or caret");
 	window->SetClientSize(Size(1100, 1040));
 	window->ForceCalculateSizeImmediately();
 	Pass("DocumentWorkspaceStructuralEditsRefreshGridAndLiveMedia");
@@ -1258,10 +1271,10 @@ void DocumentOpsSmoke::RowMenuAndGuards() {
 	auto pixels = Capture();
 	auto accepted = workspace->Video().DebugAcceptedFrameCount();
 	auto guarded = [&] {
-		DrainPopupCloses(editor.GetRowsMenuButton());
-		for (auto action : {EditorAction::Rows, EditorAction::Duplicate, EditorAction::MoveUp, EditorAction::MoveDown})
+		DrainPopupCloses(TopMenu("Subtitle"));
+		for (auto action : {EditorAction::Duplicate, EditorAction::MoveUp, EditorAction::MoveDown})
 			Require(!editor.GetButton(action)->GetEnabled(), "Draft/loading left a row-order menu action enabled");
-		Require(!editor.GetRowsMenuButton()->GetSubMenuOpening() && !editor.DuplicateSelectedLines() && !editor.MoveSelectedLines(true) && !editor.MoveSelectedLines(false), "Draft/loading did not close/refuse row commands");
+		Require(!editor.DuplicateSelectedLines() && !editor.MoveSelectedLines(true) && !editor.MoveSelectedLines(false), "Draft/loading did not refuse row commands");
 		for (auto key : SortKeys)
 			for (bool selected_only : {false, true}) {
 				Require(!editor.GetSortButton(key, selected_only)->GetEnabled() && !editor.SortLines(key, selected_only), "Draft/loading left a sort menu or direct method available");

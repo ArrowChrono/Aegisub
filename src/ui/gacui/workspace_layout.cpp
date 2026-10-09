@@ -96,27 +96,26 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Save)] = mainButton2;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::SnapStart)] = mainButton8;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::SnapEnd)] = mainButton9;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Rows)] = toolsButton;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::CancelLoad)] = cancelButton;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::SaveAs)] = toolSaveAs;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Undo)] = toolUndo;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Redo)] = toolRedo;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::InsertBefore)] = toolInsertBefore;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::InsertAfter)] = toolInsertAfter;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Delete)] = toolDelete;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Duplicate)] = toolDuplicate;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::MoveUp)] = toolMoveUp;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::MoveDown)] = toolMoveDown;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::CopyLines)] = toolCopyLines;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::CutLines)] = toolCutLines;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::PasteLines)] = toolPasteLines;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::PasteOver)] = toolPasteOver;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::CheckFonts)] = toolCheckFonts;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::SaveAs)] = fileSaveAs;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Undo)] = editUndo;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Redo)] = editRedo;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::InsertBefore)] = subtitleInsertBefore;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::InsertAfter)] = subtitleInsertAfter;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Delete)] = subtitleDelete;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::Duplicate)] = subtitleDuplicate;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::MoveUp)] = subtitleMoveUp;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::MoveDown)] = subtitleMoveDown;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::CopyLines)] = editCopy;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::CutLines)] = editCut;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::PasteLines)] = editPaste;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::PasteOver)] = editPasteOver;
+	mounts.buttons[static_cast<std::size_t>(EditorAction::CheckFonts)] = subtitleCheckFonts;
 	mounts.toolbar_buttons = {mainButton0, mainButton1, mainButton2, mainButton3, mainButton4, mainButton5, mainButton6, mainButton7, mainButton8, mainButton9, mainButton10, mainButton11, mainButton12, mainButton13, mainButton14, mainButton15, mainButton16, mainButton17, mainButton18, mainButton19, mainButton20, mainButton21, mainButton22, mainButton23, mainButton24, mainButton25, mainButton26, mainButton27, mainButton28};
 	mounts.toolbar_images = {mainImage0.Obj(), mainImage1.Obj(), mainImage2.Obj(), mainImage3.Obj(), mainImage4.Obj(), mainImage5.Obj(), mainImage6.Obj(), mainImage7.Obj(), mainImage8.Obj(), mainImage9.Obj(), mainImage10.Obj(), mainImage11.Obj(), mainImage12.Obj(), mainImage13.Obj(), mainImage14.Obj(), mainImage15.Obj(), mainImage16.Obj(), mainImage17.Obj(), mainImage18.Obj(), mainImage19.Obj(), mainImage20.Obj(), mainImage21.Obj(), mainImage22.Obj(), mainImage23.Obj(), mainImage24.Obj(), mainImage25.Obj(), mainImage26.Obj(), mainImage27.Obj(), mainImage28.Obj()};
-	mounts.sort_menus = {sortMenu0, sortMenu1};
-	mounts.sort_buttons[0] = {sort0Start, sort0End, sort0Style, sort0Actor, sort0Effect, sort0Layer};
-	mounts.sort_buttons[1] = {sort1Start, sort1End, sort1Style, sort1Actor, sort1Effect, sort1Layer};
+	mounts.sort_menus = {subtitleSortAll, subtitleSortSelected};
+	mounts.sort_buttons[0] = {subtitleSortAllStart, subtitleSortAllEnd, subtitleSortAllStyle, subtitleSortAllActor, subtitleSortAllEffect, subtitleSortAllLayer};
+	mounts.sort_buttons[1] = {subtitleSortSelectedStart, subtitleSortSelectedEnd, subtitleSortSelectedStyle, subtitleSortSelectedActor, subtitleSortSelectedEffect, subtitleSortSelectedLayer};
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Apply)] = editApply;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Discard)] = editDiscard;
 	mounts.panel = {
@@ -161,56 +160,55 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 		.bar = mainMenuBar,
 		.aspect_menu = mediaVideoAspectMenu,
 		.top_level = {{"File", fileMenu}, {"Edit", editMenu}, {"Subtitle", subtitleMenu}, {"Timing", timingMenu}, {"Video", videoMenu}, {"Audio", audioMenu}, {"Automation", automationMenu}, {"View", viewMenu}, {"Help", helpMenu}},
-		.editor_items = {
-			{"app/log", helpItem9},
-			{"app/options", appPreferences},
-			{"subtitle/new", fileNew},
-			{"subtitle/open", fileOpen},
-			{"subtitle/save", fileSave},
-			{"subtitle/save/as", fileSaveAs},
-			{"subtitle/properties", fileUnbound4},
-			{"tool/font_collector", fileUnbound6},
-			{"tool/font_portability_audit", fontPortabilityAudit},
-			{"tool/export", fileUnbound3},
-			{"tool/style/manager", subtitleUnbound0},
-			{"tool/time/kanji", timingKaraokeCopier},
-			{"tool/style/assistant", subtitleUnbound1},
-			{"tool/translation_assistant", subtitleUnbound2},
-			{"tool/resampleres", subtitleUnbound3},
-			{"subtitle/spellcheck", subtitleUnbound4},
-			{"time/shift", timingUnbound0},
-			{"subtitle/attachment", subtitleAttachments},
-			{"edit/undo", editUndo},
-			{"edit/redo", editRedo},
-			{"edit/line/cut", editCut},
-			{"edit/line/copy", editCopy},
-			{"edit/line/paste", editPaste},
-			{"edit/line/paste/over", editPasteOver},
-			{"subtitle/find", editUnbound0},
-			{"subtitle/find/next", editUnbound1},
-			{"subtitle/find/all", editUnbound2},
-			{"edit/find_replace", editUnbound3},
-			{"subtitle/insert/before", subtitleInsertBefore},
-			{"subtitle/insert/after", subtitleInsertAfter},
-			{"edit/line/duplicate", subtitleDuplicate},
-			{"edit/line/delete", subtitleDelete},
-			{"grid/sort/start", subtitleSortAllStart},
-			{"grid/sort/end", subtitleSortAllEnd},
-			{"grid/sort/style", subtitleSortAllStyle},
-			{"grid/sort/actor", subtitleSortAllActor},
-			{"grid/sort/effect", subtitleSortAllEffect},
-			{"grid/sort/layer", subtitleSortAllLayer},
-			{"grid/sort/start/selected", subtitleSortSelectedStart},
-			{"grid/sort/end/selected", subtitleSortSelectedEnd},
-			{"grid/sort/style/selected", subtitleSortSelectedStyle},
-			{"grid/sort/actor/selected", subtitleSortSelectedActor},
-			{"grid/sort/effect/selected", subtitleSortSelectedEffect},
-			{"grid/sort/layer/selected", subtitleSortSelectedLayer},
-			{"grid/move/up", subtitleMoveUp},
-			{"grid/move/down", subtitleMoveDown},
-			{"gacui/tool/check-fonts", subtitleCheckFonts},
-			{"time/snap/start_video", timingSnapStart},
-			{"time/snap/end_video", timingSnapEnd}},
+		.editor_items = {{"app/log", helpItem9},
+						 {"app/options", appPreferences},
+						 {"subtitle/new", fileNew},
+						 {"subtitle/open", fileOpen},
+						 {"subtitle/save", fileSave},
+						 {"subtitle/save/as", fileSaveAs},
+						 {"subtitle/properties", fileUnbound4},
+						 {"tool/font_collector", fileUnbound6},
+						 {"tool/font_portability_audit", fontPortabilityAudit},
+						 {"tool/export", fileUnbound3},
+						 {"tool/style/manager", subtitleUnbound0},
+						 {"tool/time/kanji", timingKaraokeCopier},
+						 {"tool/style/assistant", subtitleUnbound1},
+						 {"tool/translation_assistant", subtitleUnbound2},
+						 {"tool/resampleres", subtitleUnbound3},
+						 {"subtitle/spellcheck", subtitleUnbound4},
+						 {"time/shift", timingUnbound0},
+						 {"subtitle/attachment", subtitleAttachments},
+						 {"edit/undo", editUndo},
+						 {"edit/redo", editRedo},
+						 {"edit/line/cut", editCut},
+						 {"edit/line/copy", editCopy},
+						 {"edit/line/paste", editPaste},
+						 {"edit/line/paste/over", editPasteOver},
+						 {"subtitle/find", editUnbound0},
+						 {"subtitle/find/next", editUnbound1},
+						 {"subtitle/find/all", editUnbound2},
+						 {"edit/find_replace", editUnbound3},
+						 {"subtitle/insert/before", subtitleInsertBefore},
+						 {"subtitle/insert/after", subtitleInsertAfter},
+						 {"edit/line/duplicate", subtitleDuplicate},
+						 {"edit/line/delete", subtitleDelete},
+						 {"grid/sort/start", subtitleSortAllStart},
+						 {"grid/sort/end", subtitleSortAllEnd},
+						 {"grid/sort/style", subtitleSortAllStyle},
+						 {"grid/sort/actor", subtitleSortAllActor},
+						 {"grid/sort/effect", subtitleSortAllEffect},
+						 {"grid/sort/layer", subtitleSortAllLayer},
+						 {"grid/sort/start/selected", subtitleSortSelectedStart},
+						 {"grid/sort/end/selected", subtitleSortSelectedEnd},
+						 {"grid/sort/style/selected", subtitleSortSelectedStyle},
+						 {"grid/sort/actor/selected", subtitleSortSelectedActor},
+						 {"grid/sort/effect/selected", subtitleSortSelectedEffect},
+						 {"grid/sort/layer/selected", subtitleSortSelectedLayer},
+						 {"grid/move/up", subtitleMoveUp},
+						 {"grid/move/down", subtitleMoveDown},
+						 {"gacui/tool/check-fonts", subtitleCheckFonts},
+						 {"time/snap/start_video", timingSnapStart},
+						 {"time/snap/end_video", timingSnapEnd}},
 		.media_items = {{"app/about", helpItem8}, {"audio/open", mediaAudioOpen}, {"audio/open/video", mediaAudioFromVideo}, {"audio/open/blank", mediaAudioBlank}, {"audio/open/noise", mediaAudioNoise}, {"audio/close", mediaAudioClose}, {"gacui/audio/cancel-open", mediaGacuiAudioCancelOpen}, {"audio/play/line", mediaAudioPlayLine}, {"audio/play/current", mediaAudioPlayCurrent}, {"audio/play/selection", mediaAudioPlaySelection}, {"audio/play/toggle", mediaAudioPlayToggle}, {"audio/play/to_end", mediaAudioPlayToEnd}, {"audio/play/selection/before", mediaAudioPlaySelectionBefore}, {"audio/play/selection/after", mediaAudioPlaySelectionAfter}, {"audio/play/selection/begin", mediaAudioPlaySelectionBegin}, {"audio/play/selection/end", mediaAudioPlaySelectionEnd}, {"audio/commit", mediaAudioCommit}, {"audio/commit/stay", mediaAudioCommitStay}, {"audio/commit/next", mediaAudioCommitNext}, {"audio/commit/default", mediaAudioCommitDefault}, {"time/next", mediaTimeNext}, {"time/prev", mediaTimePrev}, {"time/lead/in", mediaTimeLeadIn}, {"time/lead/out", mediaTimeLeadOut}, {"time/start/decrease", mediaTimeStartDecrease}, {"time/length/decrease", mediaTimeLengthDecrease}, {"time/length/decrease/shift", mediaTimeLengthDecreaseShift}, {"time/start/increase", mediaTimeStartIncrease}, {"time/length/increase", mediaTimeLengthIncrease}, {"time/length/increase/shift", mediaTimeLengthIncreaseShift}, {"audio/scroll/left", mediaAudioScrollLeft}, {"audio/scroll/right", mediaAudioScrollRight}, {"audio/go_to", mediaAudioGoTo}, {"audio/opt/autocommit", mediaAudioOptAutocommit}, {"audio/opt/autonext", mediaAudioOptAutonext}, {"audio/opt/autoscroll", mediaAudioOptAutoscroll}, {"audio/opt/vertical_link", mediaAudioOptVerticalLink}, {"app/toggle/global_hotkeys", mediaAppToggleGlobalHotkeys}, {"gacui/audio/play-applied-line", mediaGacuiAudioPlayAppliedLine}, {"audio/stop", mediaAudioStop}, {"gacui/audio/pan-left", mediaGacuiAudioPanLeft}, {"gacui/audio/pan-right", mediaGacuiAudioPanRight}, {"gacui/audio/zoom-in", mediaGacuiAudioZoomIn}, {"gacui/audio/zoom-out", mediaGacuiAudioZoomOut}, {"gacui/audio/fit-selection", mediaGacuiAudioFitSelection}, {"audio/view/spectrum", mediaAudioViewSpectrum}, {"audio/view/waveform", mediaAudioViewWaveform}, {"audio/opt/spectrum", mediaAudioOptSpectrum}, {"video/open", mediaVideoOpen}, {"video/open/dummy", mediaVideoDummy}, {"video/ar/default", mediaVideoAspectDefault}, {"video/ar/full", mediaVideoAspectFull}, {"video/ar/wide", mediaVideoAspectWide}, {"video/ar/cinematic", mediaVideoAspectCinematic}, {"video/ar/custom", mediaVideoAspectCustom}, {"video/details", mediaVideoDetails}, {"video/close", mediaVideoClose}, {"video/jump", mediaVideoJump}, {"video/jump/start", mediaVideoJumpStart}, {"video/jump/end", mediaVideoJumpEnd}, {"timecode/open", mediaTimecodeOpen}, {"timecode/save", mediaTimecodeSave}, {"timecode/close", mediaTimecodeClose}, {"video/keyframes/generate", mediaVideoKeyframesGenerate}, {"keyframe/open", mediaKeyframeOpen}, {"keyframe/save", mediaKeyframeSave}, {"keyframe/close", mediaKeyframeClose}, {"video/zoom/50", mediaVideoZoom50}, {"video/zoom/100", mediaVideoZoom100}, {"video/zoom/200", mediaVideoZoom200}, {"video/opt/scale_with_dpi", mediaVideoScaleWithDpi}, {"video/show_overscan", mediaVideoOverscan}, {"video/pan_reset", mediaVideoPanReset}, {"app/display/subs", mediaAppDisplaySubs}, {"app/display/audio_subs", mediaAppDisplayAudioSubs}, {"app/display/video_subs", mediaAppDisplayVideoSubs}, {"app/display/full", mediaAppDisplayFull}, {"video/detach", mediaVideoDetach}},
 		.recent_menus = {{"Timecodes", mediaTimecodeRecent}, {"Keyframes", mediaKeyframeRecent}, {"Audio", mediaAudioRecent}, {"Video", mediaVideoRecent}},
 		.set_recent_items = [this](std::string const& type, std::vector<WorkspaceRecentItem> const& items) {

@@ -160,7 +160,8 @@ class WorkspaceMediaCommands::Impl final {
 		bool const blocked = CommandsBlocked();
 		for (auto const& [name, command] : commands) {
 			if (command.item) {
-				command.item->SetEnabled(!blocked && command.enabled());
+				if (editor.GetCommandButton(name) != command.item)
+					command.item->SetEnabled(!blocked && command.enabled());
 				command.item->SetSelected(command.checked && command.checked());
 			}
 		}
@@ -179,7 +180,7 @@ class WorkspaceMediaCommands::Impl final {
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
 				  std::function<bool()> enabled, bool repeat = false, std::function<bool()> checked = {}, vl::WString const& caption = {}) {
 		commands.emplace(name, Command{.item = item, .caption = item ? item->GetText() : caption, .execute = std::move(execute), .enabled = std::move(enabled), .checked = std::move(checked), .repeat = repeat});
-		if (item)
+		if (item && editor.GetCommandButton(name) != item)
 			Listen(item->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
 	}
 

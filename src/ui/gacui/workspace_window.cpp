@@ -277,6 +277,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	editor->SetStylingAssistantMedia({});
 	editor->SetWorkspaceCommands({}, {});
 	editor->SetTimingProcessorReferenceCallback({});
+	editor->SetDisplayedVideoCallback({});
 	audio->SetCommandCallback({});
 	media_commands.reset();
 	connections.clear();

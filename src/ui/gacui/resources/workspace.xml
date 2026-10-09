@@ -880,47 +880,6 @@
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
-                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:24">
-                    <MenuBarButton ref.Name="toolsButton" Text="Tools">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                      <att.SubMenu-set>
-                        <MenuItemButton ref.Name="toolSaveAs" Text="Save As..."/>
-                        <MenuItemButton ref.Name="toolUndo" Text="Undo"/>
-                        <MenuItemButton ref.Name="toolRedo" Text="Redo"/>
-                        <MenuItemButton ref.Name="toolInsertBefore" Text="Insert before"/>
-                        <MenuItemButton ref.Name="toolInsertAfter" Text="Insert after"/>
-                        <MenuItemButton ref.Name="toolDelete" Text="Delete lines"/>
-                        <MenuItemButton ref.Name="toolDuplicate" Text="Duplicate selected lines"/>
-                        <MenuItemButton ref.Name="toolMoveUp" Text="Move selected lines up"/>
-                        <MenuItemButton ref.Name="toolMoveDown" Text="Move selected lines down"/>
-                        <MenuItemButton ref.Name="sortMenu0" Text="Sort all lines">
-                          <att.SubMenu-set>
-                            <MenuItemButton ref.Name="sort0Start" Text="Start time"/>
-                            <MenuItemButton ref.Name="sort0End" Text="End time"/>
-                            <MenuItemButton ref.Name="sort0Style" Text="Style"/>
-                            <MenuItemButton ref.Name="sort0Actor" Text="Actor"/>
-                            <MenuItemButton ref.Name="sort0Effect" Text="Effect"/>
-                            <MenuItemButton ref.Name="sort0Layer" Text="Layer"/>
-                          </att.SubMenu-set>
-                        </MenuItemButton>
-                        <MenuItemButton ref.Name="sortMenu1" Text="Sort selected blocks">
-                          <att.SubMenu-set>
-                            <MenuItemButton ref.Name="sort1Start" Text="Start time"/>
-                            <MenuItemButton ref.Name="sort1End" Text="End time"/>
-                            <MenuItemButton ref.Name="sort1Style" Text="Style"/>
-                            <MenuItemButton ref.Name="sort1Actor" Text="Actor"/>
-                            <MenuItemButton ref.Name="sort1Effect" Text="Effect"/>
-                            <MenuItemButton ref.Name="sort1Layer" Text="Layer"/>
-                          </att.SubMenu-set>
-                        </MenuItemButton>
-                        <MenuItemButton ref.Name="toolCopyLines" Text="Copy selected lines"/>
-                        <MenuItemButton ref.Name="toolCutLines" Text="Cut selected lines"/>
-                        <MenuItemButton ref.Name="toolPasteLines" Text="Paste lines"/>
-                        <MenuItemButton ref.Name="toolPasteOver" Text="Paste lines over..."/>
-                        <MenuItemButton ref.Name="toolCheckFonts" Text="Check fonts..."/>
-                      </att.SubMenu-set>
-                    </MenuBarButton>
-                  </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:24" Visible-bind="cancelButton.Visible">
                     <Button ref.Name="cancelButton" Text="Cancel load" Visible="false">
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>

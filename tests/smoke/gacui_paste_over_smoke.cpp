@@ -22,6 +22,7 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui_services.h"
 
 #include <libaegisub/audio/provider.h>
@@ -363,6 +364,12 @@ class PasteOverSmoke {
 		button->Clicked.Execute(event);
 		button->AfterClicked.Execute(event);
 	}
+	GuiToolstripButton *TopMenu(char const *name) {
+		for (vl::vint index = 0; index < window->GetChildrenCount(); ++index)
+			if (auto *layout = dynamic_cast<WorkspaceLayout *>(window->GetChild(index)))
+				return layout->GetMenuView().top_level.at(name);
+		throw std::runtime_error("Workspace has no generated menu layout");
+	}
 	void Click(EditorAction action) { Click(workspace->Editor().GetButton(action)); }
 	void WaitFrame(uint64_t before, int frame) {
 		queue.Until([&] {auto const& state=workspace->Video().Snapshot();return workspace->Video().DebugAcceptedFrameCount()>before && state.displayed_frame==frame && !state.frame_pending && state.subtitles_ready && !state.subtitles_pending; });
@@ -430,30 +437,37 @@ class PasteOverSmoke {
 			io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 		};
 		auto& editor = workspace->Editor();
-		auto *root = editor.GetRowsMenuButton();
-		Require(root->GetEnabled() && root->GetText() == L"Tools", "Tools popup disabled or misidentified");
+		auto *root = TopMenu("Edit");
+		Require(root->GetEnabled() && root->GetText() == L"Edit", "Edit popup disabled or misidentified");
 		window->ForceCalculateSizeImmediately();
 		aegisub::gacui::smoke::OwnedKeyIo main_io(*window);
 		native_click(main_io, root);
 		auto *popup = root->GetToolstripSubMenu();
-		Require(root->GetSubMenuOpening() && popup && popup->GetOpening(), "Native Tools input did not open its popup");
+		Require(root->GetSubMenuOpening() && popup && popup->GetOpening(), "Native Edit input did not open its popup");
 		popup->ForceCalculateSizeImmediately();
 		auto *action = editor.GetButton(EditorAction::PasteOver);
 		auto *fonts = editor.GetButton(EditorAction::CheckFonts);
+		auto *subtitle_popup = TopMenu("Subtitle")->GetToolstripSubMenu();
 		int paste_items = 0, font_items = 0;
 		for (auto *item : popup->GetToolstripItems()) {
 			paste_items += item == action;
-			font_items += item == fonts;
 		}
+		for (auto *item : subtitle_popup->GetToolstripItems())
+			font_items += item == fonts;
 		auto state = editor.QueryCommand("edit/line/paste/over");
-		Require(paste_items == 1 && action->GetRelatedControlHost() == popup && action->GetEnabled() &&
-					action->GetText() == L"Paste lines over..." && state.exists && state.enabled &&
-					font_items == 1 && fonts->GetRelatedControlHost() == popup && fonts->GetText() == L"Check fonts...",
-				"The enabled Paste Over command and Check fonts entry are not owned by the actual Tools popup");
+		Require(paste_items == 1 && action->GetRelatedControlHost() == popup && action->GetText() == L"Paste Lines Over..." &&
+					font_items == 1 && fonts->GetRelatedControlHost() == subtitle_popup && fonts->GetText() == L"Check fonts for missing glyphs...",
+				"Paste Over and Check fonts are not owned by their actual Edit and Subtitle popups: paste_items=" + std::to_string(paste_items) +
+					" paste_host=" + std::to_string(action->GetRelatedControlHost() == popup) + " paste_caption=" + FromGac(action->GetText()) +
+					" font_items=" + std::to_string(font_items) + " font_host=" + std::to_string(fonts->GetRelatedControlHost() == subtitle_popup) + " font_caption=" + FromGac(fonts->GetText()));
+		Require(action->GetEnabled() && state.exists && state.enabled,
+				"Paste Over command is disabled before native selection: button=" + std::to_string(action->GetEnabled()) +
+					" exists=" + std::to_string(state.exists) + " queried_enabled=" + std::to_string(state.enabled) +
+					" owner=" + std::to_string(window->GetEnabled()) + " commands_blocked=" + std::to_string(editor.CommandsBlocked()));
 		aegisub::gacui::smoke::OwnedKeyIo popup_io(*popup);
 		native_click(popup_io, action);
 		DrainPopupCloses(root);
-		Require(!root->GetSubMenuOpening() && !popup->GetOpening(), "Native Paste Over selection did not close Tools");
+		Require(!root->GetSubMenuOpening() && !popup->GetOpening(), "Native Paste Over selection did not close Edit");
 	}
 
 	void Close(PasteOverAction action) {

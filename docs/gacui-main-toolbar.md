@@ -45,8 +45,10 @@ and require the edit-box text to match that committed line. Screenshots and
 
 Five routes remain disabled: snap scene, shift-to-current-frame, timing alignment,
 Automation metadata, and ASSDraw.
-The separate Tools compatibility menu is audited in `gacui-tools-menu-audit.md`;
-it is not removed by these command additions.
+The redundant workspace Tools menu has been removed. Editor actions and sort
+controls are owned by the regular File, Edit and Subtitle menus; the standalone
+editor retains its lazy Tools fallback when those controls are not mounted.
+Ownership and native menu scenarios are documented in `gacui-tools-menu-audit.md`.
 
 ## Visible subtitle selection
 
