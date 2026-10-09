@@ -591,6 +591,11 @@ class TimingSmoke {
 		GuiEventArgs close_event(close->GetBoundsComposition());
 		close->Clicked.Execute(close_event);
 		queue.Until([&] { return !workspace->Video().Snapshot().loaded; });
+		Require(workspace->Video().Snapshot().summary.timecodes.IsLoaded() && frame_button->GetEnabled() && frame_button->GetSelected() &&
+					editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Frame,
+				"Closing video discarded the retained timeline or left frame timing unavailable");
+		workspace->Video().CloseTimecodes();
+		queue.Until([&] { return !workspace->Video().Snapshot().summary.timecodes.IsLoaded(); });
 		Require(!frame_button->GetEnabled() && !frame_button->GetSelected() && editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass &&
 					editor.GetStartEditor()->GetText() == L"0:00:00.40" && editor.GetEndEditor()->GetText() == L"0:00:00.82",
 				"Losing the timecodes did not return the timing fields to the mode frame timing replaced");
