@@ -1951,6 +1951,7 @@ if(WITH_SCENECHANGE)
     target_compile_definitions(aegisub_core_features INTERFACE "WITH_SCENECHANGE")
     target_sources(aegisub_core PRIVATE
         src/scenechange_native_runtime.cpp
+        src/scenechange_keyframe_cache.cpp
     )
 endif()
 
