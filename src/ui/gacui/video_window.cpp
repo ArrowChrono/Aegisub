@@ -4,6 +4,7 @@
 #include <ShlObj.h>
 #include "ass_file.h"
 #include "video_snapshot_ops.h"
+#include "video_navigation_ops.h"
 #include "video_zoom.h"
 #include "vector2d.h"
 #include <libaegisub/path.h>
@@ -1090,6 +1091,16 @@ VideoSessionSnapshot const& VideoWindow::Snapshot() const { return session->Snap
 void VideoWindow::SeekTime(int milliseconds) {
 	if (Snapshot().loaded)
 		Seek(Snapshot().summary.timecodes.FrameAtTime(milliseconds, agi::vfr::START));
+}
+
+void VideoWindow::JumpToLineBoundary(agi::vfr::Time mode) {
+	if (!Snapshot().loaded || Snapshot().opening)
+		return;
+	auto const range = active_line_range ? active_line_range() : std::nullopt;
+	auto const target = video_navigation_ops::PlanLineBoundaryJump(
+		range ? std::optional<int>(mode == agi::vfr::END ? range->second : range->first) : std::nullopt, mode);
+	if (target.kind == video_navigation_ops::JumpTargetKind::Time)
+		Seek(Snapshot().summary.timecodes.FrameAtTime(target.value, target.time_mode));
 }
 
 void VideoWindow::SetSubtitles(AssFile const *file) {

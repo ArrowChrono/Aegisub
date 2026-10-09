@@ -8,6 +8,7 @@
 #include "options.h"
 #include "single_choice_dialog.h"
 #include "video_window.h"
+#include "video_zoom.h"
 
 #include <GacUI.h>
 #include <libaegisub/signal.h>
@@ -164,7 +165,7 @@ class WorkspaceMediaCommands::Impl final {
 			}
 		}
 		for (auto const& [name, button] : editor.GetMainToolbarButtons())
-			if (name == "video/jump")
+			if (commands.contains(name) && !editor.QueryCommand(name).exists)
 				button->SetEnabled(!blocked && commands.at(name).enabled());
 		for (auto const& [type, menu] : recent_menus) {
 			menu->SetEnabled(RecentEnabled(type));
@@ -215,9 +216,6 @@ class WorkspaceMediaCommands::Impl final {
 		}
 
 		editor.SetCommandChangedCallback([this] { RefreshMenus(); });
-		for (auto const& [name, button] : editor.GetMainToolbarButtons())
-			if (name == "video/jump")
-				Listen(button->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
 		BindItem(menu_view.media_items.at("app/about"), "app/about", [this] {
 			if (!about || !about->IsOpen())
 				about = std::make_unique<AboutDialog>();
@@ -293,6 +291,8 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
 		BindItem(menu_view.media_items.at("video/jump"), "video/jump", [this] { this->playback.Stop(); this->video.ShowJumpTo(this->window); }, [this] { return VideoReady() && this->video.Snapshot().summary.timecodes.IsLoaded(); });
+		for (auto const& [name, mode] : {std::pair{"video/jump/start", agi::vfr::START}, {"video/jump/end", agi::vfr::END}})
+			BindItem(menu_view.media_items.at(name), name, [this, mode] { this->video.JumpToLineBoundary(mode); }, [this] { return VideoReady(); });
 		BindItem(menu_view.media_items.at("timecode/open"), "timecode/open", [this] { this->video.OpenTimecodes(); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("timecode/save"), "timecode/save", [this] { this->video.SaveTimecodes(); }, [this] { return !this->video.Snapshot().opening && this->video.Snapshot().summary.timecodes.IsLoaded(); });
 		BindItem(menu_view.media_items.at("timecode/close"), "timecode/close", [this] { this->video.CloseTimecodes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().timecodes_file.empty(); });
@@ -319,6 +319,8 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, L"Stop");
 		BindItem(nullptr, "video/frame/prev", [this] { this->video.Seek(this->video.Snapshot().requested_frame - 1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, L"Previous Frame");
 		BindItem(nullptr, "video/frame/next", [this] { this->video.Seek(this->video.Snapshot().requested_frame + 1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, L"Next Frame");
+		for (auto const& [name, direction] : {std::pair{"video/zoom/in", 1}, {"video/zoom/out", -1}})
+			BindItem(nullptr, name, [this, direction] { this->video.SetZoom(std::max(kVideoZoomStep, this->video.GetZoom() + direction * kVideoZoomStep)); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, {}, direction > 0 ? L"Zoom In" : L"Zoom Out");
 		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {
 			BindItem(menu_view.media_items.at(name), name, [this, zoom] { this->playback.Stop(); this->video.SetZoom(zoom); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, [this, zoom] { return this->video.GetZoom() == zoom; });
 		}
@@ -336,6 +338,9 @@ class WorkspaceMediaCommands::Impl final {
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
 		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Scale with DPI", "Video/Overscan Mask"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
+		for (auto const& [name, button] : editor.GetMainToolbarButtons())
+			if (commands.contains(name) && !editor.QueryCommand(name).exists)
+				Listen(button->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
 		RefreshMenus();
 	}
 

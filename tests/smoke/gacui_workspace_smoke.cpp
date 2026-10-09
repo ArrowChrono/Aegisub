@@ -42,6 +42,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <exception>
@@ -916,6 +917,23 @@ class WorkspaceSmoke {
 		io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 	}
 
+	void NativeGridSelectRow(int row) {
+		auto *grid = workspace->Editor().GetGrid();
+		grid->EnsureItemVisible(row);
+		window->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		auto *arranger = grid->GetArranger();
+		auto *style = arranger->GetVisibleStyle(row);
+		Require(style != nullptr, "Native grid preparation did not expose its target row");
+		auto const bounds = arranger->GetCallback()->GetItemBounds(style)->GetGlobalBounds();
+		auto const viewport = grid->GetBoundsComposition()->GetGlobalBounds();
+		Require(bounds.Height() > 0 && bounds.y1 >= viewport.y1 && bounds.y2 <= viewport.y2,
+				"Native grid preparation addressed a clipped or empty row");
+		io->Run(vl::WString(L"!LeftClick:") + vl::itow(viewport.x1 + 20) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		Require(document.ActiveRow() == row && FromGac(workspace->Editor().GetTextEditor()->GetText()) == document.ActiveText(),
+				"Native grid row selection did not synchronize active subtitle and edit-box text");
+	}
+
 	void MainToolbarInventory() {
 		static constexpr std::array expected{
 			"subtitle/new",
@@ -961,7 +979,8 @@ class WorkspaceSmoke {
 			Require(command == expected[index] && button->GetVisible() && button->GetText().Length() == 0 &&
 						button->GetTooltipControl() != nullptr,
 					"The main toolbar lost wx ordering, icon-only shape or hover help");
-			bool const implemented = workspace->Editor().QueryCommand(command).exists || command == "video/jump";
+			bool const implemented = workspace->Editor().QueryCommand(command).exists || command == "video/jump" ||
+									 command == "video/zoom/in" || command == "video/zoom/out" || command == "video/jump/start" || command == "video/jump/end";
 			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options") {
 				Require(!button->GetEnabled(), "A document or video toolbar command was enabled before its source existed");
 				NativeToolbarClick(button);
@@ -977,7 +996,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 11 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 7 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -1031,6 +1050,15 @@ class WorkspaceSmoke {
 		Require(properties && properties->IsOpen() && !window->GetEnabled(), "Properties toolbar did not acquire its modal owner");
 		Require(!workspace->MediaCommands().GetMenuItem("video/jump")->GetEnabled() && !toolbar[3].second->GetEnabled(),
 				"Video jump remained available behind the toolbar Properties modal");
+		for (auto index : {4U, 5U, 6U, 7U}) {
+			auto const& [command, button] = toolbar[index];
+			auto *item = workspace->MediaCommands().GetMenuItem(command);
+			Require((index < 6 || (item && !item->GetEnabled())) && !button->GetEnabled(), "Video toolbar command remained actionable behind Properties: " + command);
+			auto const frame = workspace->Video().Snapshot().requested_frame;
+			auto const zoom = workspace->Video().GetZoom();
+			Require(workspace->MediaCommands().Execute(command) && workspace->Video().Snapshot().requested_frame == frame && workspace->Video().GetZoom() == zoom,
+					"Modal video command was not consumed without affecting media");
+		}
 		properties->GetField(0)->SetText(L"Toolbar route title");
 		aegisub::gacui::smoke::CaptureWindow(*properties->GetWindow(), "main-toolbar-properties.bmp");
 		click(*properties->GetWindow(), properties->GetAcceptButton());
@@ -1167,6 +1195,111 @@ class WorkspaceSmoke {
 		editor.DiscardDraft();
 		Require(!editor.HasDraft() && document.ActiveText() == InitialText, "Manager entry scenario did not restore its temporary timing draft");
 		Pass("WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership");
+	}
+
+	void MainToolbarVideoNavigation() {
+		auto& video = workspace->Video();
+		auto& editor = workspace->Editor();
+		auto const& toolbar = editor.GetMainToolbarButtons();
+		std::ofstream trace("main-toolbar-video-navigation.tsv");
+		trace << "phase\tzoom\tframe\tdraft\tviewport-width\tviewport-height\n";
+		auto record = [&](char const *phase) {
+			auto surface = video.DebugSurfaceSnapshot();
+			trace << phase << '\t' << video.GetZoom() << '\t' << video.Snapshot().displayed_frame << '\t' << editor.HasDraft()
+				  << '\t' << surface.viewport.width << '\t' << surface.viewport.height << '\n';
+		};
+		auto parity = [&](std::size_t index, bool enabled) {
+			auto const& [command, button] = toolbar[index];
+			auto *item = workspace->MediaCommands().GetMenuItem(command);
+			Require((index < 6 || (item && item->GetEnabled() == enabled)) && button->GetEnabled() == enabled,
+					"Video navigation menu and toolbar disagree with their shared command guard: " + command);
+		};
+		for (auto index : {4U, 5U, 6U, 7U})
+			parity(index, true);
+		auto const original_zoom = video.GetZoom();
+		Require(video.SetZoom(1.3), "Could not stage custom zoom for additive toolbar steps");
+		NativeToolbarClick(toolbar[4].second);
+		Require(std::abs(video.GetZoom() - 1.425) < 0.000001, "Zoom In was not an additive 12.5 percent step from custom zoom");
+		Capture();
+		auto surface = video.DebugSurfaceSnapshot();
+		Require(surface.viewport.width == 456 && surface.viewport.height == 257,
+				"Native Zoom In did not resize the actual composited source viewport");
+		record("custom-plus-step");
+		aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-video-custom-step.bmp");
+		NativeToolbarClick(toolbar[5].second);
+		Require(std::abs(video.GetZoom() - 1.3) < 0.000001, "Zoom Out did not invert the additive custom-zoom step");
+		Require(video.SetZoom(.125), "Could not stage the minimum zoom");
+		NativeToolbarClick(toolbar[5].second);
+		Capture();
+		Require(video.GetZoom() == .125 && video.DebugSurfaceSnapshot().viewport.width == 40,
+				"Zoom Out below the minimum changed the retained 12.5 percent frame");
+		record("minimum-retained");
+		Require(video.SetZoom(original_zoom), "Could not restore zoom after step checks");
+
+		NativeGridSelectRow(1);
+		queue.Until([&] { return video.Snapshot().displayed_frame == 25 && !video.Snapshot().frame_pending; });
+		Require(editor.SetTimingDraft(1600, 2400), "Could not stage pending timing for committed line navigation");
+		auto const start_text = editor.GetStartEditor()->GetText(), end_text = editor.GetEndEditor()->GetText();
+		auto const text = editor.GetTextEditor()->GetText();
+		auto const selected = document.SelectedRows();
+		auto const revision = document.Revision();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto preserved = [&] {
+			Require(editor.HasDraft() && editor.GetStartEditor()->GetText() == start_text && editor.GetEndEditor()->GetText() == end_text &&
+						editor.GetTextEditor()->GetText() == text && document.SelectedRows() == selected && document.Revision() == revision &&
+						document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+						document.ActiveLine()->Start.GetMillisecond() == 1000 && document.ActiveLine()->End.GetMillisecond() == 2800,
+					"Line-boundary navigation applied or discarded draft timing, or modified subtitles/history/selection");
+		};
+		auto jump = [&](std::size_t index, int frame, char const *phase) {
+			auto before = video.DebugAcceptedFrameCount();
+			if (std::string_view(phase) == "cfr-start-committed") {
+				auto bounds = video.GetDisplayComposition()->GetGlobalBounds();
+				io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+				io->Run(L"!KeyPress:Ctrl+1");
+			}
+			else
+				NativeToolbarClick(toolbar[index].second);
+			WaitFrame(before, frame);
+			preserved();
+			Capture();
+			record(phase);
+		};
+		jump(7, 69, "cfr-end-exclusive");
+		jump(6, 25, "cfr-start-committed");
+		std::ofstream timecodes("toolbar-vfr.txt");
+		timecodes << "# timecode format v2\n";
+		for (int frame = 0; frame < 75; ++frame)
+			timecodes << frame * 40 + (frame >= 24 ? 40 : 0) << '\n';
+		timecodes.close();
+		Require(static_cast<bool>(timecodes), "Could not write irregular line-navigation timecodes");
+		video.LoadTimecodes("toolbar-vfr.txt");
+		jump(7, 68, "vfr-end-exclusive");
+		jump(6, 24, "vfr-start-committed");
+		aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-video-vfr-draft.bmp");
+		workspace->SetVideoDetached(true);
+		workspace->MediaCommands().RefreshState();
+		parity(4, false);
+		parity(5, false);
+		parity(6, true);
+		parity(7, true);
+		auto const detached_zoom = video.GetZoom();
+		NativeToolbarClick(toolbar[4].second);
+		NativeToolbarClick(toolbar[5].second);
+		Require(video.GetZoom() == detached_zoom, "Disabled detached zoom toolbar changed automatic detached fitting");
+		jump(7, 68, "detached-end-committed");
+		aegisub::gacui::smoke::CaptureWindow(*workspace->GetDetachedVideoWindow(), "main-toolbar-video-detached-end.bmp");
+		workspace->SetVideoDetached(false);
+		video.CloseTimecodes();
+		editor.DiscardDraft();
+		NativeGridSelectRow(0);
+		auto before = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(before, 0);
+		Require(video.GetZoom() == original_zoom && Capture() == initial_pixels && errors.empty(),
+				"Video toolbar navigation did not restore source timing, zoom and original overlay pixels");
+		Require(static_cast<bool>(trace), "Could not write video toolbar navigation evidence");
+		Pass("WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft");
 	}
 
 	void MainToolbarSnapActions() {
@@ -2211,6 +2344,7 @@ class WorkspaceSmoke {
 				VideoPanelControls();
 				VideoInputInteraction();
 				NativeTrackChoiceInteraction();
+				MainToolbarVideoNavigation();
 				MainToolbarSnapActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

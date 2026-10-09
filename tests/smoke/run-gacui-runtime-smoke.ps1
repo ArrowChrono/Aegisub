@@ -248,6 +248,7 @@ try {
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
+        'PASS WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft',
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',

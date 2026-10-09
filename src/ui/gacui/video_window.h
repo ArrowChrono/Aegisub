@@ -248,6 +248,7 @@ class VideoWindow {
 	void RequestPlaybackFrame(int frame);
 	void CancelPlaybackFrames();
 	void SeekTime(int milliseconds);
+	void JumpToLineBoundary(agi::vfr::Time mode);
 	void SetSubtitles(AssFile const *file);
 	void SetScriptPathCallback(std::function<agi::fs::path()> callback) { script_path = std::move(callback); }
 	// Arms a one-shot colour sample on the display. The pane owns the pointer
