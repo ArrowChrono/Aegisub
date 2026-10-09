@@ -1,0 +1,157 @@
+# GacUI component and logic reuse plan
+
+## Scope and status
+
+This plan records the accepted direction from the component and business-logic
+review of the implemented GacUI port. It is not a claim that every dialog or
+algorithm has been proven equivalent. The initial review was source-only;
+implementation acceptance requires fresh behavior and, for UI changes, visual
+evidence.
+
+Gac UI controls and native adapters stay under `src/ui/gacui`. Cross-host business
+logic must be implemented and reviewed on exp first, then imported into Gac.
+Shared bug fixes follow the same exp-first rule. The withdrawn Exact timing
+changes are outside this plan and must not be reintroduced by a refactor.
+
+## Design boundaries
+
+- Prefer XML properties, bindings and `ez:Layout` for appearance and layout.
+- Share behavior with real consumers, not merely similar-looking forms.
+- Pure preparation accepts values or immutable snapshots and returns proposed
+  edits. It does not own windows, live selection, history or commit signals.
+- Keep UTF-16/native-control conversion in the Gac adapter; use neutral data at
+  a cross-host boundary.
+- Preserve ordering, rounding, precision, file schemas and failure behavior.
+  A proposed behavior change is a separate decision, not an incidental cleanup.
+- Object lifetime, document revision and media source generation are distinct
+  publication checks. A weak lifetime token does not replace the others.
+- Avoid a universal dialog base, edit transaction, command registry or async
+  framework. Existing services and shared history already provide useful seams.
+
+## Existing reuse to retain
+
+| Capability | Current shared boundary and consumers |
+| --- | --- |
+| Numeric input | `resources/integer_spinner.xml` / `numeric_spinner.cpp`; Style Editor, Preferences, Resample, Dummy Video and EBU export options |
+| Timing input | `timing_text_input.cpp`; Editor Start/End/Duration and Shift Times |
+| Color chooser | `ColorPickerDialog`; Editor, Style Editor and Dummy Video |
+| Font chooser | `FontPickerDialog`; Editor and Preferences |
+| Tooltip wrapping | `tooltip_label.h`; Editor, Audio, Video and Color Picker |
+| Native resize repaint | `resize_repaint.h`; docked and detached video hosts |
+| UI services | `agi::FileDialogService`, notification/interaction sinks and native adapters |
+| Subtitle edit primitives | `subtitle_edit_ops`, `subtitle_editor_ops`, `subtitle_grid_ops` |
+| Timing primitives | `subtitle_timing_ops`; video snap, scene planning and frame-relative shift |
+| Clipboard fields | `subtitle_clipboard::PreparePaste`, `paste_over_policy::ApplyFields` |
+| Style cleanup / resampling | `ass_style_resolution`, `ResampleResolution` |
+| History / safe dispatch | `SubtitleHistory`, `agi::ui::MainAsyncIfAlive` |
+
+Numeric field ranges, defaults, empty defaults, step and decimal places belong
+to the consumer's XML configuration. Their differences are not duplication to
+remove. RGB ASS text and alpha remain separate in the color editor.
+
+## Gac-local workstream
+
+| Order | Item | Boundary | Initial status |
+| --- | --- | --- | --- |
+| G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Ready: strict invalid-input policy accepted |
+| G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Planned |
+| G3 | Font family matching | Share matching/result and list-position behavior first; consider an XML family input only after contracts agree | Planned |
+| G4 | Timing input binding | Small input behavior/control for existing parse, character, clipboard and delete handling | Planned |
+| G5 | Event connection collection | Small attach/detach collection; retain explicit detach-before-control-destruction ordering | Planned |
+
+### G1: font-size migration
+
+Current Font Picker `StepSize()` in `font_picker_dialog.cpp` parses an integer,
+falls back to the current selected size on parse failure, clamps to 0..10000 and
+steps by one. NumericSpinner retains invalid text and refuses stepping; its
+buttons disable when a step cannot produce a valid value. These are not identical
+failure semantics. The accepted migration policy is to use NumericSpinner's strict behavior:
+invalid original text remains visible and stepping is disabled until corrected.
+Do not modify the common parser or accept invalid text as a valid selection.
+
+Retain the existing chooser structure, intrinsic sizing, font/variant behavior,
+preview and Cancel/commit semantics. Use the existing native and HTTP scenes,
+including invalid input, range boundaries, button and keyboard input. Produce
+fresh layout captures and inspect the original images.
+
+### G2: color swatch
+
+`StyleEditorDialog::RefreshColorSwatches()` and Dummy Video's color refresh both
+construct a solid background element in C++. A small XML control can own that
+appearance without owning picker or document policy. Preserve opaque RGB display;
+do not invent an alpha checkerboard or alter the existing RGB/alpha contract.
+
+### G3: font family matching
+
+`FontPickerDialog::MatchFamilies()` and `StyleEditorDialog::MatchFamilies()` both
+search an unfiltered family list, honor prefix/contains and expansion options,
+and reveal the matched item. Style Editor also uses exact-name matching to recover
+family identity. Keep that distinction, vertical-writing intent and explicit
+variant replacement behavior. The parent ViewModel owns the resulting selection
+and preview.
+
+### G4/G5: keep the abstractions narrow
+
+Timing input must not own Start/End/Duration coupling, document drafts, START/END
+projection or Undo/Redo. Event connections must not grow into modal-window or
+background-job ownership. Closing, preview revert and delayed completion remain
+explicit responsibilities of each dialog.
+
+## Exp-first workstream
+
+| Order | Item | Proposed shared result | Risk / required distinction | Status |
+| --- | --- | --- | --- | --- |
+| E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Planned |
+| E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Planned |
+| E3 | Shift Times preparation | Prepared edits + selected blocks | Gac validates overflow and prepares all results before mutation; wx currently differs at this boundary | Planned |
+| E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
+
+### Evidence and ownership
+
+- Timing Processor: `subtitle_document_timing_processor.cpp` and
+  `src/dialog_timing_processor.cpp` repeat the core lead, adjacency and keyframe
+  calculations. Both already prepare detached dialogues. Gac's revision and media
+  generation checks remain at publication, not inside the pure algorithm.
+- Shift history: `shift_times_dialog.cpp` and `src/dialog_shift_times.cpp` read and
+  write the same history schema. UI labels and localized history text remain
+  host-specific.
+- Shift preparation: `subtitle_document_shift_times.cpp` and wx Shift Times
+  implement the same normal modes but have different failure guarantees. A shared
+  implementation requires an explicit exp-side decision and verification, not
+  moving the wx in-place loop unchanged.
+- Overrides: shared edit primitives already exist. Only the remaining batch
+  preparation/orchestration is a candidate; offset conversion and final document
+  publication remain adapters.
+
+## Deliberate non-goals
+
+- Do not unify Gac postponed drafts with wx live input commits.
+- Do not remove Gac's history checkpoint/coalescing protections to reduce code.
+- Do not merge Editor and workspace command owners or infer readiness only from
+  a native button's enabled state.
+- Do not combine all modal, modeless, preview and cancellable-job dialogs.
+- Do not create a form framework solely for common OK/Cancel or two-column rows.
+- Search, Spell, Translation and Karaoke need their own equivalence review before
+  any claim that their complete orchestration is shareable.
+
+## Delivery and verification
+
+1. Keep Gac-local work and exp-first work in separate atomic changes. Reuse current
+   dependency and compiler caches; avoid duplicate SDK/build trees.
+2. Build affected targets and run directly related representative E2E. Prefer the
+   existing HTTP automation and owned native input on inactive private desktops;
+   never substitute old captures for the changed implementation.
+3. Preserve strict invalid-input, preview/Cancel, commit-count, history and stale
+   result assertions. Tests have bounded total deadlines.
+4. Inspect current original UI captures, including intrinsic size and supported
+   resize geometry. Passing automation alone is not visual acceptance.
+5. Run changed-line formatting and separate-database clang-tidy. Cross-module or
+   runtime-boundary changes also run the full C++ gate.
+6. Record actual targets, configuration, producer logs and remaining limits below.
+   No file hash or exhaustive artifact inventory is required for this workstream.
+7. Commit accepted items independently and integrate into the Gac main branch.
+
+## Progress log
+
+- Initial plan: accepted direction documented after a read-only component and
+  logic review. No implementation or new runtime acceptance is claimed here.
