@@ -406,6 +406,9 @@ void U32(std::ostream& out, std::uint32_t value) {
 }
 
 void WriteFixtures() {
+	std::ofstream cache("cache.audio", std::ios::binary);
+	cache << "SmokeCacheSource fixture";
+	Require(static_cast<bool>(cache), "Could not write the provider cache-policy fixture");
 	std::ofstream wave("audio.wav", std::ios::binary);
 	wave << "RIFF";
 	U32(wave, 36 + (48000 * 2));

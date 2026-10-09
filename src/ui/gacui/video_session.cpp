@@ -8,9 +8,11 @@
 #include "video_provider_manager.h"
 #include "video_session_ops.h"
 
+#include <libaegisub/access.h>
 #include <libaegisub/background_runner.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/keyframe.h>
+#include <libaegisub/path.h>
 
 #include <algorithm>
 #include <condition_variable>
@@ -156,6 +158,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (!this->source_factory) {
 			this->source_factory = [](media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									  std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+				if (!agi::IsNonFilesystemMediaPath(request.path))
+					agi::acs::CheckFileRead(request.path);
 				return VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix,
 																	  request.preferred_provider.value_or(""), runner, std::move(choices));
 			};

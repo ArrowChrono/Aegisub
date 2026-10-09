@@ -9,9 +9,11 @@
 #include "project_session_ops.h"
 #include "ui_dispatch.h"
 
+#include <libaegisub/access.h>
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/background_runner.h>
 #include <libaegisub/exception.h>
+#include <libaegisub/path.h>
 
 #include <algorithm>
 #include <chrono>
@@ -294,6 +296,8 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 									  agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) {
 				if (!config::path)
 					throw std::logic_error("Audio opening requires an initialized runtime path service");
+				if (!agi::IsNonFilesystemMediaPath(request.path))
+					agi::acs::CheckFileRead(request.path);
 				return GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choice));
 			};
 		}
