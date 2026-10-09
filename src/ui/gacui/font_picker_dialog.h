@@ -13,6 +13,10 @@
 #include <utility>
 #include <vector>
 
+namespace aegisub::gacui::generated {
+class NumericSpinner;
+}
+
 namespace aegisub::gacui {
 enum class FontPickerAction { Accept,
 							  Cancel,
@@ -20,6 +24,7 @@ enum class FontPickerAction { Accept,
 FontFamilySelectionModel BuildGacFontFamilySelectionModel();
 
 class FontPickerDialog {
+	generated::NumericSpinner *size_spinner = nullptr;
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	vl::presentation::controls::GuiSinglelineTextBox *face = nullptr, *size = nullptr;
 	vl::presentation::controls::GuiMultilineTextBox *information = nullptr;
@@ -51,7 +56,6 @@ class FontPickerDialog {
 	}
 	void MatchFamilies(bool opening = false);
 	void CommitFamilyChoice(vl::vint index);
-	void StepSize(int direction);
 	void SyncControls(bool changed_family);
 	void QueuePreview();
 	void RevertPreview();

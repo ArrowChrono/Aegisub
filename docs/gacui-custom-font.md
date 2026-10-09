@@ -78,3 +78,19 @@ the existing model boundary; selection policy, controls, document mutation and
 history remain the production implementations. This scenario verifies native
 chooser and document behavior, not pixel equivalence between subtitle-rendering
 backends.
+
+## Shared numeric input
+
+The size field now uses the XML NumericSpinner already used by other Gac forms.
+Its range remains 0..10000, decimal places are zero and the step is one. Invalid
+or empty text is retained and explained by the status hint; it disables OK and
+both step buttons rather than recovering to an earlier size. Correcting the text
+restores stepping and preview. At a range edge only the inward step is enabled.
+The chooser's public editor/button accessors still address the realized child
+controls for owned native and HTTP automation.
+
+The component-reuse Font HTTP scene verifies these cases before continuing the
+existing preview, Cancel, complete commit and Undo/Redo oracle. Six fresh HTTP
+captures cover the unchanged form, invalid hint, corrected value, Unicode
+information scrolling and final Bold Italic selection. See
+`gacui-component-reuse.md` for scope and actual acceptance producers.

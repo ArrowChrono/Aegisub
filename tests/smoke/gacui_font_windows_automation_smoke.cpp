@@ -131,6 +131,10 @@ class Fixture final : public INativeControllerListener {
 			auto container = info->GetContainerComposition()->GetGlobalBounds();
 			auto viewport = info->GetContainerComposition()->GetParent()->GetGlobalBounds();
 			o << R"(,"document_width":)" << container.Width() << R"(,"viewport_width":)" << viewport.Width();
+			o << R"(,"size_status":)" << Json(Narrow(p->GetStatusControl()->GetText()));
+			o << R"(,"size_up_enabled":)" << (p->GetSizeStepButton(true)->GetEnabled() ? "true" : "false")
+			  << R"(,"size_down_enabled":)" << (p->GetSizeStepButton(false)->GetEnabled() ? "true" : "false")
+			  << R"(,"accept_enabled":)" << (p->GetButton(FontPickerAction::Accept)->GetEnabled() ? "true" : "false");
 			o << R"(,"face":)" << Json(Narrow(p->GetFaceEditor()->GetText())) << R"(,"size":)" << Json(Narrow(p->GetSizeEditor()->GetText())) << R"(,"information":)" << Json(Narrow(info->GetText()))
 			  << R"(,"info_height":)" << ib.Height() << R"(,"info_preferred":[)" << pref.x << ',' << pref.y << R"(],"info_minimum":[)" << min.x << ',' << min.y << R"(],"client":[)" << client.x << ',' << client.y << R"(],"nativefit":)" << (nclient.x.value >= nmin.x.value && nclient.y.value >= nmin.y.value ? "true" : "false")
 			  << R"(,"horizontal_enabled":)" << (info->GetHorizontalScroll()->GetEnabled() ? "true" : "false") << R"(,"horizontal_position":)" << info->GetHorizontalScroll()->GetPosition()

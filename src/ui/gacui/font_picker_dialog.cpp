@@ -3,6 +3,8 @@
 #endif
 #include "font_picker_dialog.h"
 #include "AegisubFontPicker.h"
+#include "AegisubIntegerSpinner.h"
+#include "numeric_spinner.h"
 #include "../../font_family_catalog_cache.h"
 #include "../../font_variant_policy.h"
 #include "../../gdi_font_resolver.h"
@@ -10,7 +12,6 @@
 #include <GacUI.Windows.h>
 #undef GetMessage
 #include <algorithm>
-#include <charconv>
 #include <set>
 #include <stdexcept>
 
@@ -55,9 +56,7 @@ class PickerWindow final : public generated::FontPickerWindow {
 	using generated::FontPickerWindow::informationGroup;
 	using generated::FontPickerWindow::italic;
 	using generated::FontPickerWindow::replaceExplicit;
-	using generated::FontPickerWindow::size;
-	using generated::FontPickerWindow::sizeDown;
-	using generated::FontPickerWindow::sizeUp;
+	using generated::FontPickerWindow::sizeSpinner;
 	using generated::FontPickerWindow::status;
 	using generated::FontPickerWindow::underline;
 	using generated::FontPickerWindow::variantCombo;
@@ -150,9 +149,11 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	face = layout->face;
 	family_combo = layout->familyCombo;
 	variant_combo = layout->variantCombo;
-	size_up = layout->sizeUp;
-	size_down = layout->sizeDown;
-	size = layout->size;
+	size_spinner = layout->sizeSpinner;
+	ConfigureNumericSpinner(*size_spinner);
+	size_up = size_spinner->GetIncreaseButton();
+	size_down = size_spinner->GetDecreaseButton();
+	size = size_spinner->GetTextEditor();
 	families = layout->families;
 	variants = layout->variants;
 	bold = layout->bold;
@@ -259,14 +260,6 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		SyncControls(false);
 		QueuePreview();
 	});
-	Listen(size_up->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepSize(1); });
-	Listen(size_down->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepSize(-1); });
-	Listen(size->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-		if (!args.ctrl && !args.alt && !args.shift && (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)) {
-			args.handled = true;
-			StepSize(args.code == VKEY::KEY_UP ? 1 : -1);
-		}
-	});
 	Listen(size->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!syncing) { SyncControls(false); QueuePreview(); } });
 	Listen(GetButton(FontPickerAction::Accept)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
 	Listen(GetButton(FontPickerAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
@@ -344,16 +337,6 @@ void FontPickerDialog::CommitFamilyChoice(vl::vint index) {
 	QueuePreview();
 }
 
-void FontPickerDialog::StepSize(int direction) {
-	int value = selection.point_size;
-	auto text = ToNarrow(size->GetText());
-	auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-	if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
-		value = selection.point_size;
-	value = std::clamp(value, 0, 10000);
-	size->SetText(vl::itow(std::clamp(value + direction, 0, 10000)));
-}
-
 void FontPickerDialog::SyncControls(bool changed_family) {
 	syncing = true;
 	auto const *record = selection.selected_family_id ? model.ResolveChoice(*selection.selected_family_id) : model.ResolveRecord(selection.face_name);
@@ -412,6 +395,8 @@ void FontPickerDialog::SyncControls(bool changed_family) {
 																												   : !record->variant_profile.automatic_pinning_reliable ? L"This variant profile is report-only; automatic pinning is disabled."
 																												   : uncertain                                           ? L"Some requested variants are unknown, noncanonical, or synthetic."
 																																										 : L"");
+	if (!size_spinner->GetValid())
+		status->SetText(L"Font size must be an integer from 0 to 10000.");
 	status->SetVisible(status->GetText().Length() > 0);
 	status->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(status->GetVisible() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
 	std::string text = "Selected ASS name: " + selection.face_name + "\n";
@@ -451,10 +436,9 @@ void FontPickerDialog::SyncControls(bool changed_family) {
 
 std::optional<FontFaceDialogSelection> FontPickerDialog::ReadSelection() {
 	auto value = selection;
-	auto text = ToNarrow(size->GetText());
-	auto parsed = std::from_chars(text.data(), text.data() + text.size(), value.point_size);
-	if (value.face_name.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value.point_size < 0 || value.point_size > 10000)
+	if (value.face_name.empty() || !size_spinner->GetValid())
 		return std::nullopt;
+	value.point_size = static_cast<int>(size_spinner->GetParsedValue().Value());
 	if (model.catalog && !value.selected_family_id && !model.ResolveRecord(value.face_name)) {
 		auto named = model.catalog->ResolveInformationalName(value.face_name);
 		if (named.family && named.variant_role != FontVariantRole::Unknown) {

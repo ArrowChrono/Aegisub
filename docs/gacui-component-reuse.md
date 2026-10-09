@@ -53,7 +53,7 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 
 | Order | Item | Boundary | Initial status |
 | --- | --- | --- | --- |
-| G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Ready: strict invalid-input policy accepted |
+| G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Implemented and E2E/visual accepted |
 | G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Planned |
 | G3 | Font family matching | Share matching/result and list-position behavior first; consider an XML family input only after contracts agree | Planned |
 | G4 | Timing input binding | Small input behavior/control for existing parse, character, clipboard and delete handling | Planned |
@@ -61,9 +61,9 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 
 ### G1: font-size migration
 
-Current Font Picker `StepSize()` in `font_picker_dialog.cpp` parses an integer,
-falls back to the current selected size on parse failure, clamps to 0..10000 and
-steps by one. NumericSpinner retains invalid text and refuses stepping; its
+Before G1, Font Picker `StepSize()` in `font_picker_dialog.cpp` parsed an integer,
+fell back to the current selected size on parse failure, clamped to 0..10000 and
+stepped by one. NumericSpinner retains invalid text and refuses stepping; its
 buttons disable when a step cannot produce a valid value. These are not identical
 failure semantics. The accepted migration policy is to use NumericSpinner's strict behavior:
 invalid original text remains visible and stepping is disabled until corrected.
@@ -155,3 +155,21 @@ explicit responsibilities of each dialog.
 
 - Initial plan: accepted direction documented after a read-only component and
   logic review. No implementation or new runtime acceptance is claimed here.
+
+- G1: Font Picker now consumes NumericSpinner with 0..10000, integer precision
+  and step one. Invalid text remains visible, a range/precision hint is shown,
+  and step/accept actions stay disabled until correction. Empty input is not
+  silently defaulted. Manual stepping, its duplicate key listener and the local
+  integer parser were removed; existing native/HTTP accessors remain available.
+- G1 acceptance: `gacui_font_picker_smoke` and
+  `gacui_font_windows_http_automation` pass in RelWithDebInfo; the latter exercises
+  invalid/empty/fractional/out-of-range input, boundary keys and recovery within
+  the existing multi-row preview, Cancel, final commit and Undo/Redo scene.
+  `build-gacui/component-reuse-font-ctest.log` records both runs. Six current HTTP
+  BMPs received primary original-image review, including the error hint and
+  disabled controls. The common NumericSpinner implementation was not changed.
+- G1 analysis: changed C++ units have separate-database clang-tidy logs under
+  `build-tidy/component-reuse-*.log`. The existing RelWithDebInfo `gtest-run` target
+  was executed with a 180-second deadline and `build-dir/tests-runtime` cwd:
+  2,806 passes, 23 conditional skips, no failures, recorded in
+  `build-dir/component-reuse-font-cpp-results.xml`. No shared algorithms changed.

@@ -414,6 +414,32 @@ function Font-Scenario {
         $stepped = Wait-State { param($s) $s.size -ceq '31' }
         $stepped = Font-WaitEvents (Font-Events '\fnCourier New\fs31')
         Font-Assert $stepped (Font-Events '\fnCourier New\fs31') $true $false $false $false
+        foreach ($invalidSize in @('broken', '-1', '10001', '31.5')) {
+            Type-Target 'size' $invalidSize
+            $invalid = Wait-State { param($s) $s.size -ceq $invalidSize -and !$s.size_up_enabled -and !$s.size_down_enabled -and !$s.accept_enabled -and $s.size_status -ceq 'Font size must be an integer from 0 to 10000.' }
+            if ($invalidSize -ceq 'broken') { Font-Capture }
+            Font-Key 'Up'
+            $unchanged = Wait-State { param($s) $s.size -ceq $invalidSize -and !$s.size_up_enabled -and !$s.size_down_enabled -and !$s.accept_enabled -and $s.size_status -ceq 'Font size must be an integer from 0 to 10000.' }
+            Font-Assert $unchanged (Font-Events '\fnCourier New\fs31') $true $false $false $false
+        }
+        Click-Target 'size' $true
+        Font-Key 'Ctrl+A'
+        Font-Key 'Backspace'
+        $empty = Wait-State { param($s) $s.size -ceq '' -and !$s.size_up_enabled -and !$s.size_down_enabled -and !$s.accept_enabled }
+        Font-Key 'Down'
+        $empty = Wait-State { param($s) $s.size -ceq '' -and !$s.accept_enabled }
+        Font-Assert $empty (Font-Events '\fnCourier New\fs31') $true $false $false $false
+        foreach ($boundary in @(@('0', $true, $false, 'Down'), @('10000', $false, $true, 'Up'))) {
+            Type-Target 'size' $boundary[0]
+            $edge = Wait-State { param($s) $s.size -ceq $boundary[0] -and $s.size_up_enabled -eq $boundary[1] -and $s.size_down_enabled -eq $boundary[2] -and $s.accept_enabled }
+            Font-Key $boundary[3]
+            $edge = Wait-State { param($s) $s.size -ceq $boundary[0] }
+        }
+        Type-Target 'size' '31'
+        $recovered = Font-WaitEvents (Font-Events '\fnCourier New\fs31')
+        Font-Assert $recovered (Font-Events '\fnCourier New\fs31') $true $false $false $false
+        Font-Capture
+        $result.assertions += 'Shared integer spinner retains invalid and empty text, rejects fractional and out-of-range values, bounds native stepping and recovers without history or draft loss'
         Click-Target 'bold' $true
         $null = Wait-State { param($s) $s.bold }
         Click-Target 'italic' $true

@@ -10,7 +10,7 @@
   </Folder>
   <Folder name="Dialogs">
     <Instance name="FontPickerResource">
-      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontPickerWindow">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontPickerWindow" xmlns:common="aegisub::gacui::generated::*">
         <Window Font="size:12" Text="Select Font" ClientSize="x:640 y:390" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
           <att.BoundsComposition-set PreferredMinSize="x:640 y:390" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
@@ -56,30 +56,12 @@
                                           </ComboBox>
                                         </ez:Column>
                                         <ez:Column CellOption="composeType:Absolute absolute:80">
-                                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="0" Border="false">
-                                            <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                              <ez:Row CellSpan="2">
-                                                <SinglelineTextBox Font="size:12" ref.Name="size" AcceptTabInput="false">
-                                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                  <att.TooltipControl>
-                                                    <Label Font="size:12" Text="Font size" />
-                                                  </att.TooltipControl>
-                                                </SinglelineTextBox>
-                                              </ez:Row>
-                                            </ez:Column>
-                                            <ez:Column CellOption="composeType:Absolute absolute:20">
-                                              <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                <Button Font="size:6" ref.Name="sizeUp" Text="▲">
-                                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                </Button>
-                                              </ez:Row>
-                                              <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                                                <Button Font="size:6" ref.Name="sizeDown" Text="▼">
-                                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                                </Button>
-                                              </ez:Row>
-                                            </ez:Column>
-                                          </ez:Layout>
+                                          <common:NumericSpinner ref.Name="sizeSpinner" Font="size:12" Minimum="0" Maximum="10000" DefaultValue="48" StepValue="1" DecimalPlaces="0">
+                                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                            <att.TooltipControl>
+                                              <Label Font="size:12" Text="Font size" />
+                                            </att.TooltipControl>
+                                          </common:NumericSpinner>
                                         </ez:Column>
                                       </ez:Row>
                                     </ez:Layout>
