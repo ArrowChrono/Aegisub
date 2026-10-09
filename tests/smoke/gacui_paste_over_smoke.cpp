@@ -929,6 +929,8 @@ void PasteOverSmoke::Run() {
 	options.install_png_handler = false;
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Paste Over runtime failed: " + error);
+	OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(0);
+	OPT_SET("App/Auto/Load Linked Files")->SetInt(0);
 	Fixtures();
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
