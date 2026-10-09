@@ -314,6 +314,8 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	public:
 	agi::fs::path path;
 	int audio_file_requests = 0;
+	bool expect_associated_unload = false;
+	int associated_unload_requests = 0;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const& request) override {
 		if (request.option_name == "Path/Last/Audio")
 			++audio_file_requests;
@@ -322,7 +324,15 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected workflow multiple-file chooser"); }
 	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override { throw std::runtime_error("Unexpected workflow save chooser"); }
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected workflow directory chooser"); }
-	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Media workflow unexpectedly asked to discard edits"); }
+	agi::InteractionResult Request(agi::InteractionRequest const& request) override {
+		Require(expect_associated_unload && request.title == "(Un)Load files?" &&
+					request.buttons == agi::InteractionButtons::YesNo && request.icon == agi::InteractionIcon::Question &&
+					request.message == "Do you want to load/unload the associated files?\n\nUnload audio\nUnload video",
+				"Media workflow received an unexpected interaction: " + request.title + ": " + request.message);
+		expect_associated_unload = false;
+		++associated_unload_requests;
+		return agi::InteractionResult::No;
+	}
 };
 class Clipboard final : public RowClipboard {
 	public:
@@ -1409,6 +1419,14 @@ void WorkflowSmoke::TimeInput() {
 	Require(document.ActiveLine()->Start.GetMillisecond() == 20, "Frame insertion did not resolve to the subtitle START midpoint in the real media timecodes");
 	undo();
 	Click(Editor().GetTimeModeButton(original_mode));
+	trace << "final operands\trows_equal=" << (State().rows == original)
+		  << "\tmodified=" << document.IsModified() << "\tselection_equal=" << (document.SelectedRows() == selected)
+		  << "\ttiming_draft=" << Editor().HasDraft() << "\tcan_undo=" << document.CanUndo()
+		  << "\tcan_redo=" << document.CanRedo() << "\terror_count=" << errors.size()
+		  << "\ttrace_good=" << static_cast<bool>(trace) << '\n';
+	for (auto const& error : errors)
+		trace << "workspace error\t" << error << '\n';
+	trace << std::flush;
 	Require(State().rows == original && !document.IsModified() && document.SelectedRows() == selected && !Editor().HasDraft() && errors.empty() && static_cast<bool>(trace),
 			"Native time input changed unrelated content, selection or saved state");
 	Pass("RealWorkflowTimeFieldsOverwriteTimestampDigitsWithNativeInput");
@@ -1643,8 +1661,17 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	// then exercise Open with an injected file choice, not a model-only load.
 	Click(Editor().GetButton(EditorAction::Save));
 	dialogs->path = "ui1-workflow.ass";
+	auto const accepted_video = Video().Snapshot();
+	auto const accepted_audio = Audio().Snapshot();
+	auto const unload_requests = dialogs->associated_unload_requests;
+	dialogs->expect_associated_unload = true;
 	Click(Editor().GetButton(EditorAction::Open));
 	queue.Until([&] { return !loader.IsLoading(); });
+	queue.Until([&] { return !dialogs->expect_associated_unload; });
+	Require(dialogs->associated_unload_requests == unload_requests + 1 &&
+				Video().Snapshot().path == accepted_video.path && Video().Snapshot().source_generation == accepted_video.source_generation &&
+				Audio().Snapshot().path == accepted_audio.path && Audio().Snapshot().source_generation == accepted_audio.source_generation,
+			"Declining associated-file unload did not preserve the explicit media source identities");
 	Require(document.RowCount() == 24 && !document.IsModified() && !document.CanUndo() && !Editor().HasDraft(), "UI-1 document setup did not reset editing state");
 	WaitFrame(0);
 	window->SetClientSize(Size(1280, 800));

@@ -752,6 +752,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		operation->request.preferred_provider = std::move(preferred_provider);
 		operation->generation = ++next_generation;
 		current_open = operation;
+		++snapshot.open_revision;
 		snapshot.opening = true;
 		snapshot.opening_path = operation->request.path;
 		snapshot.progress = {};
@@ -919,7 +920,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		auto timecodes_file = std::move(snapshot.timecodes_file);
 		auto keyframes_file = std::move(snapshot.keyframes_file);
 		auto timing_revision = snapshot.timing_revision;
+		auto const open_revision = snapshot.open_revision + 1;
 		snapshot = {};
+		snapshot.open_revision = open_revision;
 		snapshot.summary.timecodes = timecodes;
 		snapshot.summary.keyframes = std::move(keyframes);
 		snapshot.timecodes_file = std::move(timecodes_file);

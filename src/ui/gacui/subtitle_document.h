@@ -92,6 +92,11 @@ enum class ColorSlot { Primary,
 					   Outline,
 					   Shadow };
 
+struct MediaFileReferences {
+	agi::fs::path audio;
+	agi::fs::path video;
+};
+
 struct TimelineFileReferences {
 	agi::fs::path timecodes;
 	agi::fs::path keyframes;
@@ -187,6 +192,9 @@ class SubtitleDocument {
 	[[nodiscard]] int AnchorRow() const { return anchor_row; }
 	[[nodiscard]] std::vector<int> const& SelectedRows() const { return selected_rows; }
 	[[nodiscard]] agi::fs::path const& Path() const { return filename; }
+	[[nodiscard]] MediaFileReferences GetMediaFileReferences() const;
+	void SetMediaFileReferences(MediaFileReferences const& references);
+	void SetVideoViewState(int position, int aspect_mode, double aspect_ratio, double zoom);
 	[[nodiscard]] TimelineFileReferences GetTimelineFileReferences() const;
 	void SetTimelineFileReferences(TimelineFileReferences const& references);
 	[[nodiscard]] bool IsModified() const;

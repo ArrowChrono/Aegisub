@@ -961,6 +961,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		operation->request.preferred_provider = std::move(preferred);
 		operation->generation = ++next_generation;
 		current_open = operation;
+		++snapshot.open_revision;
 		snapshot.opening = true;
 		snapshot.opening_path = operation->request.path;
 		snapshot.progress = {};
@@ -1094,7 +1095,9 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		InvalidateContent(true);
 		accepted_generation = 0;
 		auto const volume = snapshot.volume;
+		auto const open_revision = snapshot.open_revision + 1;
 		snapshot = {.stopping = snapshot.loaded, .volume = volume};
+		snapshot.open_revision = open_revision;
 		{
 			std::scoped_lock lock(mutex);
 			++revision;

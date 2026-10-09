@@ -171,10 +171,20 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		return state.summary.timecodes.IsLoaded() ? &state.summary.timecodes : nullptr;
 	});
 	editor->SetBeforeSaveCallback([this] {
-		if (timeline_pending)
+		if (timeline_pending || timeline_loading || (associated_files && !associated_files->ordinary_audio))
 			return;
 		auto const& state = video->Snapshot();
 		this->document.SetTimelineFileReferences({.timecodes = state.timecodes_file, .keyframes = state.keyframes_file});
+		auto media = this->document.GetMediaFileReferences();
+		if (state.source_generation != document_video_generation)
+			media.video = state.path;
+		if (audio->Snapshot().source_generation != document_audio_generation)
+			media.audio = audio->Snapshot().path;
+		this->document.SetMediaFileReferences(media);
+		if (state.loaded && media.video == state.path)
+			this->document.SetVideoViewState(std::max(0, state.requested_frame), static_cast<int>(video->GetAspectMode()), video->GetAspectMode() == VideoAspectMode::Custom ? video->GetAspectRatio() : 0.0, video->GetZoom());
+		else if (!state.loaded && state.source_generation != document_video_generation)
+			this->document.SetVideoViewState(0, 0, 0, video->GetZoom());
 	});
 	video->SetBeforeTimecodesChangeCallback([this] {
 		preserved_timing_range = editor->GetTimingRange();
@@ -205,7 +215,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		video_size_pending = true;
 		RefreshVideoSize();
 	});
-	audio->SetStateChangedCallback([this] { RefreshMediaVisibility(); });
+	audio->SetStateChangedCallback([this] { RefreshMediaVisibility(); QueueAssociatedTimelineFiles(); });
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] {
@@ -215,8 +225,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		auto plan = video_session_ops::PlanPostOpen(state.summary,
 													OPT_GET("Video/Open Audio")->GetBool(), audio->Snapshot().path, state.path);
-		if (plan.auto_load_linked_audio)
-			audio->Open(state.path, OPT_GET("Audio/Provider")->GetString());
+		if (plan.auto_load_linked_audio && !(associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening && associated_files->video_revision == state.open_revision)) {
+			post_open_audio = PostOpenAudio{.video_revision = state.open_revision, .audio_revision = audio->Snapshot().open_revision};
+			QueueAssociatedTimelineFiles();
+		}
 	});
 	RefreshAudioMarkers();
 	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
@@ -307,6 +319,12 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 		return;
 	timeline_document = document.ReadOnlyFile();
 	++timeline_document_generation;
+	post_open_audio.reset();
+	document_video_generation = video->Snapshot().source_generation;
+	document_audio_generation = audio->Snapshot().source_generation;
+	document_video_open_revision = video->Snapshot().open_revision;
+	document_audio_open_revision = audio->Snapshot().open_revision;
+	CancelAssociatedFiles();
 	timeline_pending = true;
 	QueueAssociatedTimelineFiles();
 }
@@ -347,14 +365,14 @@ void WorkspaceWindow::RefreshAutomaticSceneChange() {
 void WorkspaceWindow::QueueAutomaticSceneChange() {
 	RefreshAutomaticSceneChange();
 	if (!automatic_scenechange_pending || automatic_scenechange_queued || automatic_scenechange_starting ||
-		timeline_loading || !window.GetEnabled() || editor->CommandsBlocked() ||
+		timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() || editor->CommandsBlocked() ||
 		video->Snapshot().opening || video->IsDialogOpen())
 		return;
 	automatic_scenechange_queued = true;
 	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
 		automatic_scenechange_queued = false;
 		RefreshAutomaticSceneChange();
-		if (!automatic_scenechange_pending || timeline_loading || !window.GetEnabled() ||
+		if (!automatic_scenechange_pending || timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() ||
 			editor->CommandsBlocked() || video->Snapshot().opening || video->IsDialogOpen()) {
 			QueueAssociatedTimelineFiles();
 			return;
@@ -378,28 +396,69 @@ void WorkspaceWindow::QueueAutomaticSceneChange() {
 }
 
 bool WorkspaceWindow::CanLoadAssociatedTimelineFiles() const {
-	return timeline_pending && !timeline_loading && !video->Snapshot().opening &&
-		   IsAutomaticSceneChangeComplete() &&
-		   !video->Snapshot().scenechange_pending && !video->IsDialogOpen() &&
-		   window.GetEnabled() && !editor->CommandsBlocked();
+	if (timeline_loading || !window.GetEnabled() || editor->CommandsBlocked() || video->IsDialogOpen())
+		return false;
+	if (post_open_audio)
+		return !video->Snapshot().opening && !audio->Snapshot().opening && IsAutomaticSceneChangeComplete() && !video->Snapshot().scenechange_pending;
+	if (associated_files) {
+		if (associated_files->phase == AssociatedFiles::Phase::VideoOpening)
+			return !video->Snapshot().opening || video->Snapshot().open_revision != associated_files->video_revision;
+		if (associated_files->phase == AssociatedFiles::Phase::AudioOpening)
+			return !audio->Snapshot().opening || audio->Snapshot().open_revision != associated_files->audio_revision;
+		return !video->Snapshot().opening && IsAutomaticSceneChangeComplete() && !video->Snapshot().scenechange_pending &&
+			   (!associated_files->loaded_video || video->CanSetAspectRatio() || video->HasPresentationFailed() || !video->Snapshot().last_frame_error.empty());
+	}
+	return timeline_pending && !video->Snapshot().opening && !audio->Snapshot().opening &&
+		   IsAutomaticSceneChangeComplete() && !video->Snapshot().scenechange_pending;
 }
 
 void WorkspaceWindow::QueueAssociatedTimelineFiles() {
+	if (!timeline_loading && post_open_audio &&
+		(!video->Snapshot().loaded || video->Snapshot().open_revision != post_open_audio->video_revision || audio->Snapshot().open_revision != post_open_audio->audio_revision))
+		post_open_audio.reset();
+	if (timeline_pending && !timeline_loading && !associated_files &&
+		(video->Snapshot().open_revision != document_video_open_revision || audio->Snapshot().open_revision != document_audio_open_revision))
+		timeline_pending = false;
+	if (!timeline_loading && associated_files) {
+		auto const& pending = *associated_files;
+		bool const video_changed = pending.phase != AssociatedFiles::Phase::VideoOpening && video->Snapshot().open_revision != pending.video_revision;
+		bool const audio_changed = pending.phase != AssociatedFiles::Phase::AudioOpening && audio->Snapshot().open_revision != pending.audio_revision;
+		if (video_changed || audio_changed)
+			CancelAssociatedFiles();
+	}
 	if (timeline_queued || !CanLoadAssociatedTimelineFiles())
 		return;
 	timeline_queued = true;
 	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
 		timeline_queued = false;
-		if (CanLoadAssociatedTimelineFiles())
+		if (!CanLoadAssociatedTimelineFiles())
+			return;
+		try {
 			LoadAssociatedTimelineFiles();
+		}
+		catch (...) {
+			CancelAssociatedFiles();
+			if (report_error)
+				report_error(std::current_exception());
+		}
 	});
+}
+
+void WorkspaceWindow::CancelAssociatedFiles() {
+	if (!associated_files)
+		return;
+	auto const previous = *associated_files;
+	associated_files.reset();
+	if (previous.phase == AssociatedFiles::Phase::VideoOpening && video->Snapshot().opening && video->Snapshot().open_revision == previous.video_revision)
+		video->CancelOpen();
+	if (previous.phase == AssociatedFiles::Phase::AudioOpening && audio->Snapshot().opening && audio->Snapshot().open_revision == previous.audio_revision)
+		audio->CancelOpen();
 }
 
 void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 	if (!CanLoadAssociatedTimelineFiles())
 		return;
 	timeline_loading = true;
-	timeline_pending = false;
 	auto const weak = timeline_activation.GetLifetime();
 	auto finish = agi::make_scope_exit([this, weak] {
 		if (weak.expired())
@@ -408,18 +467,47 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 		QueueAutomaticSceneChange();
 		QueueAssociatedTimelineFiles();
 	});
+	if (post_open_audio) {
+		auto const pending = *post_open_audio;
+		post_open_audio.reset();
+		auto const generation = timeline_document_generation;
+		auto const& state = video->Snapshot();
+		auto const plan = video_session_ops::PlanPostOpen(state.summary, OPT_GET("Video/Open Audio")->GetBool(), audio->Snapshot().path, state.path);
+		if (plan.auto_load_linked_audio) {
+			associated_files = AssociatedFiles{.phase = AssociatedFiles::Phase::AudioOpening, .video_revision = pending.video_revision, .audio_revision = pending.audio_revision, .ordinary_audio = true};
+			audio->Open(state.path, OPT_GET("Audio/Provider")->GetString());
+			if (weak.expired() || generation != timeline_document_generation)
+				return;
+			associated_files->audio_revision = audio->Snapshot().open_revision;
+			if (timeline_pending)
+				document_audio_open_revision = audio->Snapshot().open_revision;
+		}
+		return;
+	}
+	if (associated_files) {
+		ContinueAssociatedFiles();
+		return;
+	}
+	timeline_pending = false;
 	auto const generation = timeline_document_generation;
 	auto const mode = config::GetIntOptionOrDefault("App/Auto/Load Linked Files", 2);
 	if (mode == 0)
 		return;
 	auto const wanted = document.GetTimelineFileReferences();
-	auto const& current = video->Snapshot();
+	auto const media = document.GetMediaFileReferences();
+	auto const current = video->Snapshot();
+	bool const change_video = media.video != current.path;
+	bool const change_audio = media.audio != audio->Snapshot().path;
 	bool const change_timecodes = wanted.timecodes != current.timecodes_file;
 	bool const change_keyframes = wanted.keyframes != current.keyframes_file;
-	if (!change_timecodes && !change_keyframes)
+	if (!change_video && !change_audio && !change_timecodes && !change_keyframes)
 		return;
 	if (mode == 2) {
 		std::string message = "Do you want to load/unload the associated files?\n";
+		if (change_audio)
+			message += media.audio.empty() ? "\nUnload audio" : "\nLoad audio file: " + agi::fs::PathToString(media.audio);
+		if (change_video)
+			message += media.video.empty() ? "\nUnload video" : "\nLoad video file: " + agi::fs::PathToString(media.video);
 		if (change_timecodes)
 			message += wanted.timecodes.empty() ? "\nUnload timecodes" : "\nLoad timecodes file: " + agi::fs::PathToString(wanted.timecodes);
 		if (change_keyframes)
@@ -429,20 +517,96 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 	}
 	if (weak.expired() || generation != timeline_document_generation)
 		return;
-	if (change_timecodes) {
-		if (wanted.timecodes.empty())
-			video->CloseTimecodes();
-		else
-			video->LoadTimecodes(wanted.timecodes);
+	auto const properties = document.ReadOnlyFile()->Properties;
+	associated_files = AssociatedFiles{.media = media, .timeline = wanted, .video_revision = current.open_revision, .audio_revision = audio->Snapshot().open_revision, .video_position = properties.video_position, .aspect_mode = properties.ar_mode, .aspect_ratio = properties.ar_value, .zoom = properties.video_zoom};
+	if (change_video) {
+		if (media.video.empty()) {
+			video->Close();
+			if (weak.expired() || generation != timeline_document_generation)
+				return;
+			associated_files->video_revision = video->Snapshot().open_revision;
+		}
+		else {
+			associated_files->phase = AssociatedFiles::Phase::VideoOpening;
+			video->Open(media.video, OPT_GET("Video/Provider")->GetString());
+			if (weak.expired() || generation != timeline_document_generation)
+				return;
+			associated_files->video_revision = video->Snapshot().open_revision;
+			return;
+		}
+	}
+	ContinueAssociatedFiles();
+}
+
+void WorkspaceWindow::ContinueAssociatedFiles() {
+	if (!associated_files)
+		return;
+	auto const weak = timeline_activation.GetLifetime();
+	auto const generation = timeline_document_generation;
+	auto& pending = *associated_files;
+	auto const phase = pending.phase;
+	if (phase == AssociatedFiles::Phase::AudioOpening) {
+		associated_files.reset();
+		return;
+	}
+	if (phase == AssociatedFiles::Phase::VideoOpening) {
+		if (video->Snapshot().open_revision != pending.video_revision) {
+			associated_files.reset();
+			return;
+		}
+		pending.loaded_video = video->Snapshot().last_open.opened && video->Snapshot().path == pending.media.video;
+		pending.phase = AssociatedFiles::Phase::Automatic;
+		if (pending.loaded_video)
+			video->Seek(pending.video_position);
+		return;
+	}
+	auto const accepted = pending;
+	if (accepted.loaded_video && video->CanSetAspectRatio()) {
+		auto const mode = accepted.aspect_mode >= 0 && accepted.aspect_mode <= static_cast<int>(VideoAspectMode::Custom)
+							  ? static_cast<VideoAspectMode>(accepted.aspect_mode)
+							  : VideoAspectMode::Default;
+		if (!video->SetAspectRatio(mode, accepted.aspect_ratio))
+			throw std::runtime_error("Could not restore the associated video's aspect ratio");
+		if (accepted.zoom > 0 && !video->SetZoom(accepted.zoom))
+			throw std::runtime_error("Could not restore the associated video's zoom");
 	}
 	if (weak.expired() || generation != timeline_document_generation)
 		return;
-	if (change_keyframes) {
-		if (wanted.keyframes.empty())
+	if (accepted.timeline.timecodes != video->Snapshot().timecodes_file) {
+		if (accepted.timeline.timecodes.empty())
+			video->CloseTimecodes();
+		else
+			video->LoadTimecodes(accepted.timeline.timecodes);
+	}
+	if (weak.expired() || generation != timeline_document_generation)
+		return;
+	if ((!accepted.loaded_video || !accepted.timeline.keyframes.empty()) && accepted.timeline.keyframes != video->Snapshot().keyframes_file) {
+		if (accepted.timeline.keyframes.empty())
 			video->CloseKeyframes();
 		else
-			video->LoadKeyframes(wanted.keyframes);
+			video->LoadKeyframes(accepted.timeline.keyframes);
 	}
+	if (weak.expired() || generation != timeline_document_generation)
+		return;
+	auto audio_path = accepted.media.audio;
+	if (audio_path == audio->Snapshot().path && accepted.loaded_video) {
+		auto const plan = video_session_ops::PlanPostOpen(video->Snapshot().summary, OPT_GET("Video/Open Audio")->GetBool(), audio->Snapshot().path, video->Snapshot().path);
+		if (plan.auto_load_linked_audio)
+			audio_path = video->Snapshot().path;
+	}
+	if (audio_path != audio->Snapshot().path) {
+		if (audio_path.empty())
+			audio->Close();
+		else {
+			associated_files->phase = AssociatedFiles::Phase::AudioOpening;
+			audio->Open(audio_path, OPT_GET("Audio/Provider")->GetString());
+			if (weak.expired() || generation != timeline_document_generation)
+				return;
+			associated_files->audio_revision = audio->Snapshot().open_revision;
+			return;
+		}
+	}
+	associated_files.reset();
 }
 
 void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {

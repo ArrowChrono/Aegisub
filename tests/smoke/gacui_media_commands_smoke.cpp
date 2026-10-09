@@ -352,6 +352,8 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	agi::fs::path save_path;
 	int saves = 0;
 	bool allow_save_cancel = false;
+	bool expect_associated_unload = false;
+	int associated_unload_requests = 0;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override {
 		++opens;
 		return path;
@@ -363,7 +365,15 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 		return save_path;
 	}
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected media directory chooser"); }
-	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Unexpected media discard prompt"); }
+	agi::InteractionResult Request(agi::InteractionRequest const& request) override {
+		Require(expect_associated_unload && request.title == "(Un)Load files?" &&
+					request.buttons == agi::InteractionButtons::YesNo && request.icon == agi::InteractionIcon::Question &&
+					request.message == "Do you want to load/unload the associated files?\n\nUnload audio\nUnload video",
+				"Unexpected media discard prompt");
+		expect_associated_unload = false;
+		++associated_unload_requests;
+		return agi::InteractionResult::No;
+	}
 };
 class PreviousManager final : public GuiShortcutKeyManager {
 	public:
@@ -698,9 +708,19 @@ void MediaSmoke::EditorLeaf(std::string const& command, std::string const& artif
 
 void MediaSmoke::EditorMenus() {
 	Reset(true, true, true);
+	auto const video_generation = Video().Snapshot().source_generation;
+	auto const audio_generation = Audio().Snapshot().source_generation;
+	auto const video_path = Video().Snapshot().path;
+	auto const audio_path = Audio().Snapshot().path;
+	auto const unload_requests = dialogs->associated_unload_requests;
+	dialogs->expect_associated_unload = true;
 	dialogs->path = "editor-menu.ass";
 	EditorLeaf("subtitle/open", "editor-menu-file");
-	queue.Until([&] { return !loader.IsLoading() && !Video().Snapshot().subtitles_pending && !Video().Snapshot().frame_pending; });
+	queue.Until([&] { return !loader.IsLoading() && workspace->IsAssociatedMediaComplete() && !Video().Snapshot().subtitles_pending && !Video().Snapshot().frame_pending; });
+	Require(!dialogs->expect_associated_unload && dialogs->associated_unload_requests == unload_requests + 1 &&
+				Video().Snapshot().loaded && Audio().Snapshot().loaded && Video().Snapshot().source_generation == video_generation &&
+				Audio().Snapshot().source_generation == audio_generation && Video().Snapshot().path == video_path && Audio().Snapshot().path == audio_path,
+			"Declining associated-file unload did not preserve the explicit media source identities");
 	Require(document.RowCount() == 3 && document.Path() == "editor-menu.ass" && !document.IsModified(), "Native XML File Open did not adopt its multilingual fixture");
 	auto const baseline = document.QueryRows(0, 3).rows;
 	auto same_content = [](auto const& left, auto const& right) {
@@ -768,7 +788,7 @@ void MediaSmoke::EditorMenus() {
 		root->SetSubMenuOpening(false);
 		DrainClose(*popup);
 	}
-	Require(disabled == 13 && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
+	Require(disabled == 9 && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
 	auto const active_id = document.ActiveLine()->Id;
 	EditorLeaf("grid/sort/start", "editor-menu-subtitle");
 	auto sorted = document.QueryRows(0, 3).rows;

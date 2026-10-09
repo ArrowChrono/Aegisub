@@ -30,9 +30,35 @@ class WorkspaceWindow {
 	agi::ui::UiActivationScope timeline_activation;
 	AssFile const *timeline_document = nullptr;
 	std::uint64_t timeline_document_generation = 0;
+	std::uint64_t document_video_generation = 0;
+	std::uint64_t document_audio_generation = 0;
+	std::uint64_t document_video_open_revision = 0;
+	std::uint64_t document_audio_open_revision = 0;
 	bool timeline_pending = false;
 	bool timeline_queued = false;
 	bool timeline_loading = false;
+	struct AssociatedFiles {
+		enum class Phase { VideoOpening,
+						   Automatic,
+						   AudioOpening };
+		MediaFileReferences media;
+		TimelineFileReferences timeline;
+		Phase phase = Phase::Automatic;
+		std::uint64_t video_revision = 0;
+		std::uint64_t audio_revision = 0;
+		bool loaded_video = false;
+		bool ordinary_audio = false;
+		int video_position = 0;
+		int aspect_mode = 0;
+		double aspect_ratio = 0;
+		double zoom = 0;
+	};
+	std::optional<AssociatedFiles> associated_files;
+	struct PostOpenAudio {
+		std::uint64_t video_revision;
+		std::uint64_t audio_revision;
+	};
+	std::optional<PostOpenAudio> post_open_audio;
 	bool automatic_scenechange_enabled = true;
 	bool automatic_scenechange_pending = false;
 	bool automatic_scenechange_queued = false;
@@ -76,6 +102,8 @@ class WorkspaceWindow {
 	void ScheduleAssociatedTimelineFiles();
 	void QueueAssociatedTimelineFiles();
 	void LoadAssociatedTimelineFiles();
+	void ContinueAssociatedFiles();
+	void CancelAssociatedFiles();
 	void SeekActiveLine();
 	void RefreshMediaVisibility();
 	void RefreshAudioMarkers();
@@ -101,6 +129,7 @@ class WorkspaceWindow {
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
 	void SetAutomaticSceneChangeEnabled(bool enabled);
+	[[nodiscard]] bool IsAssociatedMediaComplete() const { return !timeline_pending && !timeline_loading && !associated_files && !post_open_audio; }
 	[[nodiscard]] std::uint64_t GetAutomaticSceneChangeGeneration() const { return automatic_scenechange_generation; }
 	[[nodiscard]] bool IsAutomaticSceneChangeComplete() const { return !automatic_scenechange_pending && !automatic_scenechange_starting && !automatic_scenechange_running; }
 	// Display modes change only the visual layout, never media ownership.

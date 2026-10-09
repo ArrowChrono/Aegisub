@@ -173,22 +173,29 @@ std::string StoreTimelinePath(agi::Path const& paths, agi::fs::path const& value
 	return agi::fs::PathToGenericString(resolved.is_absolute() ? paths.MakeRelative(resolved, "?script") : resolved);
 }
 
-struct TimelineReferencesUpdate {
+struct ProjectReferencesUpdate {
 	ProjectProperties& properties;
 	std::string timecodes;
 	std::string keyframes;
+	std::string audio;
+	std::string video;
 	bool committed = false;
 
-	TimelineReferencesUpdate(ProjectProperties& properties, agi::Path const& paths, TimelineFileReferences const& references)
-		: properties(properties), timecodes(StoreTimelinePath(paths, references.timecodes)), keyframes(StoreTimelinePath(paths, references.keyframes)) {
+	ProjectReferencesUpdate(ProjectProperties& properties, agi::Path const& paths, TimelineFileReferences const& references, MediaFileReferences const& media)
+		: properties(properties), timecodes(StoreTimelinePath(paths, references.timecodes)), keyframes(StoreTimelinePath(paths, references.keyframes)),
+		  audio(StoreTimelinePath(paths, media.audio)), video(StoreTimelinePath(paths, media.video)) {
 		properties.timecodes_file.swap(timecodes);
 		properties.keyframes_file.swap(keyframes);
+		properties.audio_file.swap(audio);
+		properties.video_file.swap(video);
 	}
 
-	~TimelineReferencesUpdate() {
+	~ProjectReferencesUpdate() {
 		if (!committed) {
 			properties.timecodes_file.swap(timecodes);
 			properties.keyframes_file.swap(keyframes);
+			properties.audio_file.swap(audio);
+			properties.video_file.swap(video);
 		}
 	}
 };
@@ -1347,6 +1354,29 @@ bool SubtitleDocument::ApplyScriptProperties(SubtitleScriptProperties const& pro
 bool SubtitleDocument::Undo() { return RestoreHistory(false); }
 bool SubtitleDocument::Redo() { return RestoreHistory(true); }
 
+MediaFileReferences SubtitleDocument::GetMediaFileReferences() const {
+	if (!file)
+		return {};
+	auto const paths = ScriptPaths(filename);
+	return {.audio = ResolveTimelinePath(paths, file->Properties.audio_file), .video = ResolveTimelinePath(paths, file->Properties.video_file)};
+}
+
+void SubtitleDocument::SetMediaFileReferences(MediaFileReferences const& references) {
+	if (!file)
+		return;
+	ProjectReferencesUpdate update(file->Properties, ScriptPaths(filename), GetTimelineFileReferences(), references);
+	update.committed = true;
+}
+
+void SubtitleDocument::SetVideoViewState(int position, int aspect_mode, double aspect_ratio, double zoom) {
+	if (!file)
+		return;
+	file->Properties.video_position = position;
+	file->Properties.ar_mode = aspect_mode;
+	file->Properties.ar_value = aspect_ratio;
+	file->Properties.video_zoom = zoom;
+}
+
 TimelineFileReferences SubtitleDocument::GetTimelineFileReferences() const {
 	if (!file)
 		return {};
@@ -1357,7 +1387,7 @@ TimelineFileReferences SubtitleDocument::GetTimelineFileReferences() const {
 void SubtitleDocument::SetTimelineFileReferences(TimelineFileReferences const& references) {
 	if (!file)
 		return;
-	TimelineReferencesUpdate update(file->Properties, ScriptPaths(filename), references);
+	ProjectReferencesUpdate update(file->Properties, ScriptPaths(filename), references, GetMediaFileReferences());
 	update.committed = true;
 }
 
@@ -1383,7 +1413,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	};
 	verify_current_file();
 	RetireFontPreview();
-	TimelineReferencesUpdate references(file->Properties, ScriptPaths(destination), GetTimelineFileReferences());
+	ProjectReferencesUpdate references(file->Properties, ScriptPaths(destination), GetTimelineFileReferences(), GetMediaFileReferences());
 	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / ".aegisub-gac-save-%%%%%%%%.ass")};
 	AssWriteOptions options;
 	options.write_project_garbage = true;

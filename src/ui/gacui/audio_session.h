@@ -33,6 +33,7 @@ struct AudioSessionSnapshot {
 	bool stopping = false;
 	bool playing = false;
 	bool completed = false;
+	std::uint64_t open_revision = 0;
 	std::uint64_t source_generation = 0;
 	// Nonzero only while the current play command may authorize a clock.
 	std::uint64_t playback_id = 0;

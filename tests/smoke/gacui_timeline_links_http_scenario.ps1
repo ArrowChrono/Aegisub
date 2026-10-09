@@ -81,7 +81,7 @@ function TimelineLinks-Scenario {
     $videoPath=Join-Path $repo 'tests/fixtures/media-seek/vfr-opus.mkv'
     $null=Links-ChooseFile $videoPath $false
     $pendingVideo=Export-WaitState { param($s) $s.video_opening -and $s.video_gate_waiting -and $s.owner_enabled }
-    $null=Links-OpenSubtitle 'links/linked.ass'
+    $null=Links-OpenSubtitle 'links/linked-video.ass'
     $pendingLinks=Export-WaitState { param($s) $s.video_opening -and $s.video_gate_waiting -and $s.owner_enabled }
     if($pendingLinks.timecodes_file -or $pendingLinks.keyframes_file -or
         !$pendingLinks.document_timecodes.EndsWith('timeline-input.txt') -or !$pendingLinks.document_keyframes.EndsWith('keyframes-input.txt') -or

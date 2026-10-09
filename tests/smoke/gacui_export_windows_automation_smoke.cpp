@@ -1,4 +1,9 @@
 #include "gacui_automation_fixture.h"
+#include "include/aegisub/audio_player.h"
+#include <libaegisub/audio/provider.h>
+#include <array>
+#include <cstring>
+#include "skia/audio/skia_audio_upload_payload.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -193,6 +198,92 @@ class SceneChangeScanLog final : public agi::log::Emitter {
 		return events;
 	}
 };
+struct QuietPcmEvidence {
+	std::mutex mutex;
+	std::thread::id ui = std::this_thread::get_id();
+	bool wrong_thread = false;
+	int read_blocks = 0, stops = 0, cancellations = 0, sample_rate = 0;
+	std::int64_t read_samples = 0, first = 0, count = 0, total_samples = 0;
+	float peak_min = 0, peak_max = 0;
+};
+class QuietPcmPlayer final : public AudioPlayer {
+	std::shared_ptr<QuietPcmEvidence> evidence;
+	std::thread::id worker = std::this_thread::get_id();
+	bool playing = false;
+	std::int64_t position = 0, end = 0;
+	void CheckThread() {
+		std::scoped_lock lock(evidence->mutex);
+		evidence->wrong_thread |= worker == evidence->ui || worker != std::this_thread::get_id();
+	}
+	bool Cancelled(std::stop_token const& stop) {
+		if (!stop.stop_requested())
+			return false;
+		std::scoped_lock lock(evidence->mutex);
+		++evidence->cancellations;
+		return true;
+	}
+
+	public:
+	QuietPcmPlayer(agi::AudioProvider *source, std::shared_ptr<QuietPcmEvidence> value)
+		: AudioPlayer(source), evidence(std::move(value)) {
+		CheckThread();
+		Require(source->GetSampleRate() > 0 && source->GetChannels() > 0 && source->GetBytesPerSample() == 2 && !source->AreSamplesFloat(), "Quiet PCM sink requires the actual converted signed16 provider");
+	}
+	~QuietPcmPlayer() override { CheckThread(); }
+	void Play(std::int64_t, std::int64_t) override { throw std::runtime_error("Quiet PCM sink bypassed cancellable playback"); }
+	void PlayWithCancellation(std::int64_t first, std::int64_t count, std::stop_token const& stop) override {
+		CheckThread();
+		Require(first >= 0 && count > 0 && first <= provider->GetNumSamples() && count <= provider->GetNumSamples() - first, "Quiet PCM sink received an out-of-provider range");
+		auto const block = std::min<std::int64_t>(1024, count);
+		std::vector<std::int16_t> samples(static_cast<std::size_t>(block) * provider->GetChannels());
+		for (auto start : std::array<std::int64_t, 3>{first, first + (count - block) / 2, first + count - block}) {
+			if (Cancelled(stop))
+				return;
+			provider->GetAudioChecked(samples.data(), start, block);
+			std::scoped_lock lock(evidence->mutex);
+			++evidence->read_blocks;
+			evidence->read_samples += block;
+			for (auto sample : samples) {
+				auto normalized = static_cast<float>(sample) / 32768.f;
+				evidence->peak_min = std::min(evidence->peak_min, normalized);
+				evidence->peak_max = std::max(evidence->peak_max, normalized);
+			}
+		}
+		if (Cancelled(stop))
+			return;
+		position = first;
+		end = first + count;
+		playing = true;
+		std::scoped_lock lock(evidence->mutex);
+		evidence->first = first;
+		evidence->count = count;
+		evidence->sample_rate = provider->GetSampleRate();
+		evidence->total_samples = provider->GetNumSamples();
+	}
+	void Stop() override {
+		CheckThread();
+		playing = false;
+		std::scoped_lock lock(evidence->mutex);
+		++evidence->stops;
+	}
+	bool IsPlaying() override {
+		CheckThread();
+		return playing;
+	}
+	std::int64_t GetCurrentPosition() override {
+		CheckThread();
+		return position;
+	}
+	std::int64_t GetEndPosition() override {
+		CheckThread();
+		return end;
+	}
+	void SetEndPosition(std::int64_t value) override {
+		CheckThread();
+		end = value;
+	}
+	void SetVolume(double) override { CheckThread(); }
+};
 class Fixture final : public INativeControllerListener {
 	std::string fatal, previous;
 	MainQueue queue{[this](auto const& e) { fatal = ErrorText(e); }};
@@ -210,6 +301,9 @@ class Fixture final : public INativeControllerListener {
 	bool teardown_ebu = false;
 	bool timeline_mode = false;
 	bool timeline_links_mode = false;
+	bool associated_media_mode = false;
+	bool audio_open_mode = false;
+	std::shared_ptr<QuietPcmEvidence> pcm_evidence = std::make_shared<QuietPcmEvidence>();
 	bool dummy_mode = false;
 	bool media_recent_mode = false;
 	bool scenechange_mode = false;
@@ -268,13 +362,18 @@ class Fixture final : public INativeControllerListener {
 				workspace->Video().GetWindow().GetNativeWindow()->SetClientSize(NativeSize(807, 605));
 				return;
 			}
-			if ((timeline_links_mode || scenechange_auto_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8 || (scenechange_auto_mode && args.code == VKEY::KEY_F6))) {
+			if (associated_media_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && args.code == VKEY::KEY_F12) {
+				OPT_SET("Video/Open Audio")->SetBool(true);
+				args.handled = true;
+				return;
+			}
+			if ((timeline_links_mode || scenechange_auto_mode || associated_media_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8 || ((scenechange_auto_mode || associated_media_mode) && args.code == VKEY::KEY_F6))) {
 				OPT_SET("App/Auto/Load Linked Files")->SetInt(args.code == VKEY::KEY_F7 ? 0 : args.code == VKEY::KEY_F8 ? 1
 																														: 2);
 				args.handled = true;
 				return;
 			}
-			if ((timeline_links_mode || scenechange_auto_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && (args.code == VKEY::KEY_F9 || args.code == VKEY::KEY_F10)) {
+			if ((timeline_links_mode || scenechange_auto_mode || associated_media_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && (args.code == VKEY::KEY_F9 || args.code == VKEY::KEY_F10)) {
 				args.handled = true;
 				if (args.code == VKEY::KEY_F9)
 					video_gate_closed.store(true);
@@ -475,6 +574,10 @@ class Fixture final : public INativeControllerListener {
 		bool file_open = dialogs.file_window && dialogs.file_window->GetOpening();
 		bool message_open = dialogs.message && dialogs.message->GetOpening();
 		auto *choice = dialog ? dialog->GetChoiceDialog() : nullptr;
+		if (!choice)
+			choice = workspace->Audio().GetChoiceDialog();
+		if (!choice)
+			choice = workspace->Video().GetChoiceDialog();
 		bool choice_open = choice && choice->GetWindow()->GetOpening();
 		auto *ebu = dialog ? dialog->GetEbuOptionsDialog() : nullptr;
 		bool ebu_open = ebu && ebu->GetWindow()->GetOpening();
@@ -528,7 +631,7 @@ class Fixture final : public INativeControllerListener {
 			if (recent->GetSubMenuOpening())
 				video_menu_host = recent->GetSubMenu();
 		}
-		if (media_recent_mode) {
+		if (media_recent_mode || audio_open_mode || associated_media_mode) {
 			auto *audio_menu = workspace->MediaCommands().GetMenuButton(true);
 			if (audio_menu->GetSubMenuOpening())
 				video_menu_host = audio_menu->GetSubMenu();
@@ -572,7 +675,7 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
 		Strings(out, dialogs.captures);
-		if (media_recent_mode) {
+		if (media_recent_mode || audio_open_mode || associated_media_mode) {
 			out << R"(,"audio_menu_open":)" << (workspace->MediaCommands().GetMenuButton(true)->GetSubMenuOpening() ? "true" : "false")
 				<< R"(,"video_menu_open":)" << (workspace->MediaCommands().GetMenuButton(false)->GetSubMenuOpening() ? "true" : "false");
 			auto const& audio = workspace->Audio().Snapshot();
@@ -587,6 +690,70 @@ class Fixture final : public INativeControllerListener {
 				<< R"(,"video_open_error":)" << Json(video.last_open.error)
 				<< R"(,"audio_error_visible":)" << (VisibleLabel(owner, audio.last_open.error) ? "true" : "false")
 				<< R"(,"video_error_visible":)" << (VisibleLabel(owner, video.last_open.error) ? "true" : "false");
+			auto const& waveform = workspace->Audio().WaveformData();
+			bool const encoded_waveform = audio_open_mode && workspace->Audio().UsesSkiaAudio();
+			int ready_columns = 0;
+			auto waveform_generation = waveform.source_generation;
+			double peak_min = 0, peak_max = 0;
+			std::uint16_t encoded_min = 65535, encoded_max = 0;
+			if (encoded_waveform) {
+				auto const& content = workspace->Audio().ContentData();
+				waveform_generation = content.source_generation;
+				if (content.source_generation == audio.source_generation && content.viewport.kind == aegisub::skia::audio::ContentKind::Waveform)
+					for (auto const& tile : content.tiles) {
+						if (!tile || !tile->IsValid() || tile->key.tile.kind != aegisub::skia::audio::ContentKind::Waveform || tile->key.tile.generation != content.viewport.generation)
+							continue;
+						auto const first = tile->key.tile.tile_index * content.viewport.tile_column_count;
+						auto const begin = std::max(first, content.viewport.first_column);
+						auto const end = std::min(first + tile->width, content.viewport.first_column + content.viewport.column_count);
+						for (auto column = begin; column < end; ++column) {
+							auto const offset = static_cast<std::size_t>(column - first) * aegisub::skia::audio::kWaveformUploadBytesPerColumn;
+							std::uint16_t minimum = 0, maximum = 0;
+							std::memcpy(&minimum, tile->primary.data() + offset, sizeof(minimum));
+							std::memcpy(&maximum, tile->primary.data() + offset + sizeof(minimum), sizeof(maximum));
+							encoded_min = std::min(encoded_min, minimum);
+							encoded_max = std::max(encoded_max, maximum);
+							++ready_columns;
+						}
+					}
+				peak_min = static_cast<double>(encoded_min) / 65535.0 * 2.0 - 1.0;
+				peak_max = static_cast<double>(encoded_max) / 65535.0 * 2.0 - 1.0;
+			}
+			else if (waveform.columns) {
+				ready_columns = waveform.ready_columns;
+				for (auto const& column : *waveform.columns) {
+					peak_min = std::min(peak_min, static_cast<double>(column.peak_min));
+					peak_max = std::max(peak_max, static_cast<double>(column.peak_max));
+				}
+			}
+			out << R"(,"video_has_audio":)" << (video.summary.has_audio ? "true" : "false")
+				<< R"(,"audio_decoded_samples":)" << audio.decoded_samples << R"(,"audio_storage_kind":)" << Json(audio.storage_kind)
+				<< R"(,"audio_waveform_ready_columns":)" << ready_columns << R"(,"audio_waveform_generation":)" << waveform_generation
+				<< R"(,"audio_waveform_encoding":)" << Json(encoded_waveform ? "unorm16" : "float") << R"(,"audio_waveform_encoded_peak_min":)";
+			if (encoded_waveform && ready_columns)
+				out << encoded_min;
+			else
+				out << "null";
+			out << R"(,"audio_waveform_encoded_peak_max":)";
+			if (encoded_waveform && ready_columns)
+				out << encoded_max;
+			else
+				out << "null";
+			out << R"(,"audio_waveform_peak_min":)";
+			if (ready_columns)
+				out << peak_min;
+			else
+				out << "null";
+			out << R"(,"audio_waveform_peak_max":)";
+			if (ready_columns)
+				out << peak_max;
+			else
+				out << "null";
+
+			for (auto [command, field] : {std::pair{"audio/open/video", "audio_from_video_enabled"}, {"audio/open/blank", "audio_blank_enabled"}, {"audio/open/noise", "audio_noise_enabled"}}) {
+				auto *item = workspace->MediaCommands().GetMenuItem(command);
+				out << ',' << Json(field) << ':' << (item && item->GetEnabled() ? "true" : "false");
+			}
 			for (auto [type, field] : {std::pair{"Audio", "audio_recent"}, {"Video", "video_recent"}}) {
 				out << ',' << Json(field) << ":[";
 				auto const& paths = *config::mru->Get(type);
@@ -617,6 +784,15 @@ class Fixture final : public INativeControllerListener {
 				out << ']';
 			}
 		}
+		if (audio_open_mode) {
+			std::scoped_lock lock(pcm_evidence->mutex);
+			out << R"(,"audio_pcm_read_blocks":)" << pcm_evidence->read_blocks << R"(,"audio_pcm_read_samples":)" << pcm_evidence->read_samples
+				<< R"(,"audio_pcm_peak_min":)" << pcm_evidence->peak_min << R"(,"audio_pcm_peak_max":)" << pcm_evidence->peak_max
+				<< R"(,"audio_pcm_wrong_thread":)" << (pcm_evidence->wrong_thread ? "true" : "false") << R"(,"audio_pcm_stops":)" << pcm_evidence->stops
+				<< R"(,"audio_pcm_cancellations":)" << pcm_evidence->cancellations << R"(,"audio_pcm_first":)" << pcm_evidence->first
+				<< R"(,"audio_pcm_count":)" << pcm_evidence->count << R"(,"audio_pcm_sample_rate":)" << pcm_evidence->sample_rate << R"(,"audio_pcm_total_samples":)" << pcm_evidence->total_samples;
+		}
+
 		if (dummy_mode) {
 			auto color = OPT_GET("Colour/Video Dummy/Last Colour")->GetColor();
 			auto draft_color = dummy ? dummy->GetColor() : color;
@@ -825,6 +1001,15 @@ class Fixture final : public INativeControllerListener {
 		Document(out);
 		auto links = document.GetTimelineFileReferences();
 		out << R"(,"autoload_mode":)" << OPT_GET("App/Auto/Load Linked Files")->GetInt() << R"(,"document_timecodes":)" << Json(agi::fs::PathToString(links.timecodes)) << R"(,"document_keyframes":)" << Json(agi::fs::PathToString(links.keyframes));
+		if (associated_media_mode) {
+			auto media = document.GetMediaFileReferences();
+			out << R"(,"document_audio":)" << Json(agi::fs::PathToString(media.audio)) << R"(,"document_video":)" << Json(agi::fs::PathToString(media.video))
+				<< R"(,"associated_complete":)" << (workspace->IsAssociatedMediaComplete() ? "true" : "false")
+				<< R"(,"video_aspect_mode":)" << static_cast<int>(workspace->Video().GetAspectMode())
+				<< R"(,"video_aspect_ratio":)" << workspace->Video().GetAspectRatio() << R"(,"video_zoom":)" << workspace->Video().GetZoom()
+				<< R"(,"requested_frame":)" << video.requested_frame
+				<< R"(,"video_open_audio":)" << (OPT_GET("Video/Open Audio")->GetBool() ? "true" : "false");
+		}
 		out << R"(,"writer":)" << Json(dialog ? dialog->Output().writer : "") << R"(,"writer_fps":)" << (dialog && dialog->Output().fps.IsLoaded() ? dialog->Output().fps.FPS() : 0);
 		auto writer_state = dialog ? dialog->Output().fps.GetState() : agi::vfr::Framerate{}.GetState();
 		out << R"(,"writer_vfr":)" << (dialog && dialog->Output().fps.IsVFR() ? "true" : "false")
@@ -1008,13 +1193,21 @@ class Fixture final : public INativeControllerListener {
 						emit("videoContextPanReset", workspace->Video().GetContextButton(5));
 				}
 			}
-			if (media_recent_mode) {
+			if (media_recent_mode || audio_open_mode || associated_media_mode) {
 				auto *audio_menu = workspace->MediaCommands().GetMenuButton(true);
 				emit("audioMenu", audio_menu);
 				if (audio_menu->GetSubMenuOpening()) {
 					emit("audioOpen", workspace->MediaCommands().GetMenuItem("audio/open"));
 					emit("audioClose", workspace->MediaCommands().GetMenuItem("audio/close"));
+					emit("audioBlank", workspace->MediaCommands().GetMenuItem("audio/open/blank"));
+					emit("audioNoise", workspace->MediaCommands().GetMenuItem("audio/open/noise"));
+					emit("audioFromVideo", workspace->MediaCommands().GetMenuItem("audio/open/video"));
+					emit("audioWaveformMode", workspace->MediaCommands().GetMenuItem("audio/view/waveform"));
 				}
+				emit("audioPlaySelection", workspace->Audio().GetButton(AudioAction::PlaySelection));
+				emit("audioStop", workspace->Audio().GetButton(AudioAction::Stop));
+				emit("audioWaveform", workspace->Audio().Waveform().GetControl());
+				emit("audioDisplay", workspace->Audio().Waveform().GetControl());
 				for (auto [type, prefix] : {std::pair{"Audio", "audioRecent"}, {"Video", "videoRecent"}}) {
 					auto *recent = workspace->MediaCommands().GetRecentMenuButton(std::string(type));
 					emit(prefix, recent);
@@ -1067,18 +1260,20 @@ class Fixture final : public INativeControllerListener {
 		std::string mode;
 		mode_file >> mode;
 		timeline_links_mode = mode == "timeline-links";
+		associated_media_mode = mode == "associated-media";
+		audio_open_mode = mode == "audio-open";
 		pan_test = mode == "video-pan";
 		overscan_test = mode == "video-overscan" || pan_test;
 		aspect_test = mode == "video-aspect" || overscan_test;
 		media_recent_mode = mode == "media-recent";
 		scenechange_auto_mode = mode == "scenechange-auto";
-		scenechange_mode = mode == "scenechange" || scenechange_auto_mode;
+		scenechange_mode = mode == "scenechange" || scenechange_auto_mode || associated_media_mode;
 		if (scenechange_mode) {
 			std::ifstream input("scenechange-video.txt");
 			std::getline(input, scenechange_media_path);
 			Require(!scenechange_media_path.empty(), "SceneChange fixture media path is missing");
 		}
-		dummy_mode = mode == "dummy-video" || aspect_test || media_recent_mode || scenechange_mode;
+		dummy_mode = mode == "dummy-video" || aspect_test || media_recent_mode || scenechange_mode || audio_open_mode;
 		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");
@@ -1097,6 +1292,10 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		if (audio_open_mode)
+			OPT_SET("Audio/Spectrum")->SetBool(false);
+		if (audio_open_mode || associated_media_mode)
+			OPT_SET("Video/Open Audio")->SetBool(false);
 		if (scenechange_mode) {
 			OPT_SET("Video/Provider")->SetString("LsmasNative");
 			OPT_SET("Provider/SceneChange/Backend")->SetString("wwxd");
@@ -1111,7 +1310,7 @@ class Fixture final : public INativeControllerListener {
 		baseline_revision = document.Revision();
 		owner.SetClientSize(Size(1100, 900));
 		VideoSessionSourceFactory source_factory;
-		if (timeline_links_mode || scenechange_auto_mode) {
+		if (timeline_links_mode || scenechange_auto_mode || associated_media_mode) {
 			source_factory = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
 				auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix,
@@ -1133,15 +1332,19 @@ class Fixture final : public INativeControllerListener {
 				return source;
 			};
 		}
+		AudioSessionPlayerFactory player_factory;
+		if (audio_open_mode)
+			player_factory = [evidence = pcm_evidence](agi::AudioProvider *source) { return std::make_unique<QuietPcmPlayer>(source, evidence); };
+
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) {
 			errors.push_back(ErrorText(e));
 			if (timeline_mode) {
 				std::ofstream("timeline-errors.txt", std::ios::app) << errors.back() << '\n';
 				CreateInteractionSink(owner, owner_activation.GetLifetime())->Request({.title = "Error", .message = errors.back(), .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Error});
-			} }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, std::move(source_factory));
-		if (!scenechange_auto_mode)
+			} }, AudioSessionSourceFactory{}, std::move(player_factory), std::move(source_factory));
+		if (!scenechange_auto_mode && !associated_media_mode)
 			workspace->SetAutomaticSceneChangeEnabled(false);
-		workspace->SetDisplayMode(false, false);
+		workspace->SetDisplayMode(audio_open_mode || associated_media_mode, audio_open_mode || associated_media_mode);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
 			TraceShutdown("owner_ready");
 			DisposeWorkspace();

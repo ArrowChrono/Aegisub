@@ -1,0 +1,145 @@
+function AssociatedMedia-Fixtures {
+    New-Item -ItemType Directory -Path (Join-Path $outputPath 'links'),(Join-Path $outputPath 'out/nested') | Out-Null
+    $source=[IO.File]::ReadAllText((Join-Path $outputPath 'export-input.ass'),[Text.Encoding]::UTF8)
+    $video=[IO.Path]::GetRelativePath((Join-Path $outputPath 'links'),(Resolve-Path -LiteralPath $SceneChangeVideo).Path).Replace('\','/')
+    $audio=[IO.Path]::GetRelativePath((Join-Path $outputPath 'links'),(Join-Path $repo 'tests/fixtures/media-seek/cfr-aac.mp4')).Replace('\','/')
+    $headers="[Aegisub Project Garbage]`nVideo File: $video`nAudio File: $audio`nTimecodes File: ../timeline-input.txt`nKeyframes File: ../keyframes-input.txt`nVideo Position: 73`nVideo AR Mode: 4`nVideo AR Value: 1.6`nVideo Zoom Percent: 0.5"
+    $linked=$source.Replace('[Aegisub Project Garbage]',$headers)
+    foreach($entry in @(@('associated.ass',$linked),@('empty.ass',$source),@('replacement.ass',$linked.Replace("Video File: $video","Video File: $audio")),@('missing-video.ass',$linked.Replace("Video File: $video",'Video File: ../missing-video.mkv')),@('missing-audio.ass',$linked.Replace("Audio File: $audio",'Audio File: ../missing-audio.wav')),@('pseudo.ass',$linked.Replace("Audio File: $audio",'Audio File: dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000')))) {
+        [IO.File]::WriteAllText((Join-Path $outputPath ('links/'+$entry[0])),$entry[1],[Text.UTF8Encoding]::new($false))
+    }
+}
+function AssociatedMedia-Owner($State,$Before) {
+    foreach($field in @('path','revision','modified','can_undo','can_redo','info','attachments','transient_fonts_address','styles','events','extradata','event_extradata','event_addresses','ids','rows','active_row','anchor_row','selected_rows','text_selection','draft','draft_range','start_text')) {
+        if(($State.$field | ConvertTo-Json -Depth 8 -Compress) -cne ($Before.$field | ConvertTo-Json -Depth 8 -Compress)) { throw "Associated loading changed owner $field." }
+    }
+}
+function AssociatedMedia-Question([bool] $All = $false) {
+    $q=Export-WaitState { param($s) $s.message_open -and $s.message_title -ceq '(Un)Load files?' -and $s.targets.message_yes }
+    if($q.owner_enabled -or $q.video_opening -or $q.audio_opening -or $q.scenechange_pending -or $q.associated_complete) { throw 'Associated Ask must be modal and precede its owned video/audio candidates.' }
+    foreach($name in $(if($All){@('audio','video','timecodes','keyframes')}else{@()})) {
+        if(!$q.message_text.Contains($name)) { throw "Combined Ask omitted $name reference." }
+    }
+    return $q
+}
+function AssociatedMedia-Open([string] $Name) {
+    $null=Links-OpenSubtitle ('links/'+$Name)
+    return AssociatedMedia-Question
+}
+function AssociatedMedia-Settled {
+    return Export-WaitState { param($s) $s.associated_complete -and !$s.audio_opening -and !$s.video_opening -and !$s.scenechange_pending -and !$s.message_open -and $s.owner_enabled }
+}
+function AssociatedMedia-Vectors($State) {
+    if(($State.timeline_sample -join ',') -cne '0,30,90,150,240,270,330,390' -or ($State.keyframes -join ',') -cne '0,2,7,15,31,63' -or
+        ($State.audio_keyframes -join ',') -cne '0,90,390,870,1830,3750') { throw 'Associated timecodes/keyframes/waveform projections differ from independently specified VFR vectors.' }
+}
+function AssociatedMedia-Save([string] $Name) {
+    Export-Click 'fileMenu'; $null=Export-WaitState { param($s) $s.targets.saveSubtitleAs }; Export-Click 'saveSubtitleAs'
+    $null=Links-ChooseFile ('out/nested/'+$Name) $true
+    return Export-WaitState { param($s) $s.path.EndsWith($Name) -and $s.owner_enabled }
+}
+function AssociatedMedia-Scenario {
+    if($Transport -cne 'http') { throw 'Associated media requires actual native HTTP automation.' }
+    $result.visual_artifacts=@()
+    $initial=Export-WaitState { param($s) $s.targets.fileMenu -and $s.associated_complete }
+    $q=AssociatedMedia-Open 'associated.ass'
+    $null=AssociatedMedia-Question $true
+    Export-Capture 'message_no' 'Combined ASS associated audio video timecodes keyframes Ask before media candidates'
+    $owner=$q
+    Export-Click 'message_no'
+    $no=AssociatedMedia-Settled
+    AssociatedMedia-Owner $no $owner
+    if($no.video_loaded -or $no.audio_loaded -or $no.timecodes_file -or $no.keyframes_file) { throw 'Associated Ask No loaded media.' }
+    $q=AssociatedMedia-Open 'associated.ass'
+    Export-Click 'message_yes'
+    $auto=Export-WaitState { param($s) $s.scenechange_confirmation_open -and $s.video_loaded -and $s.targets.message_no }
+    if($auto.video_provider -cne 'LsmasNative' -or $auto.video_frames -ne 10000 -or $auto.audio_loaded -or $auto.timecodes_file -or $auto.keyframes_file -or $auto.associated_complete) { throw 'Video acceptance must precede automatic settlement, associated timelines and explicit audio.' }
+    Export-Capture 'message_no' 'Automatic SceneChange settles before associated timelines and explicit audio'
+    $owner=$auto
+    Export-Click 'message_no'
+    $null=AssociatedMedia-Settled
+    $accepted=Export-WaitState { param($s) $s.associated_complete -and $s.owner_enabled -and $s.requested_frame -eq 73 -and $s.displayed_frame -eq 73 -and $s.surface_drawn_frame -eq 73 }
+    if($accepted.video_aspect_mode -ne 4 -or [Math]::Abs($accepted.video_aspect_ratio-1.6) -gt 0.000001 -or [Math]::Abs($accepted.video_zoom-0.5) -gt 0.000001) { throw 'Associated video did not restore custom aspect1.6 and zoom0.5 at saved real frame73.' }
+    AssociatedMedia-Owner $accepted $owner
+    AssociatedMedia-Vectors $accepted
+    if(!$accepted.audio_loaded -or !$accepted.audio_path.EndsWith('cfr-aac.mp4') -or !$accepted.scenechange_auto_complete -or
+        $accepted.document_video -cne $accepted.video_path -or $accepted.document_audio -cne $accepted.audio_path -or $accepted.audio_sample_rate -ne 48000) { throw 'Associated acceptance did not use explicit real audio after video/timeline settlement.' }
+    Export-Capture 'audioWaveform' 'Accepted associated real audio and retained owner timing waveform'
+    $saved=AssociatedMedia-Save 'relocated.ass'
+    $lines=[IO.File]::ReadAllLines((Join-Path $outputPath 'out/nested/relocated.ass'))
+    foreach($entry in @(@('Video File: ',$saved.document_video),@('Audio File: ',$saved.document_audio))) {
+        $expected=$entry[0]+[IO.Path]::GetRelativePath((Join-Path $outputPath 'out/nested'),$entry[1]).Replace('\','/')
+        if(!($lines -ccontains $expected)) { throw 'Save As failed to rebase associated media relative to destination.' }
+    }
+    foreach($header in @('Video Position: 73','Video AR Mode: 4','Video AR Value: 1.600000','Video Zoom Percent: 0.500000')) {
+        if(!($lines -ccontains $header)) { throw "Save As lost restored associated video metadata: $header" }
+    }
+    if(!($lines -ccontains 'Timecodes File: ../../timeline-input.txt') -or !($lines -ccontains 'Keyframes File: ../../keyframes-input.txt')) { throw 'Save As lost associated timeline references.' }
+    $q=AssociatedMedia-Open 'missing-video.ass'; Export-Click 'message_yes'
+    $failed=AssociatedMedia-Settled
+    if($failed.video_path -cne $accepted.video_path -or $failed.audio_path -cne $accepted.audio_path -or !$failed.video_open_error -or !$failed.video_error_visible) { throw 'Failed associated video did not retain previous accepted media and visible diagnostic.' }
+    AssociatedMedia-Vectors $failed
+    $q=AssociatedMedia-Open 'missing-audio.ass'; Export-Click 'message_yes'
+    $failedAudio=AssociatedMedia-Settled
+    if($failedAudio.audio_path -cne $accepted.audio_path -or !$failedAudio.audio_open_error -or !$failedAudio.audio_error_visible) { throw 'Failed explicit associated audio replaced retained accepted audio or hid failure.' }
+    AssociatedMedia-Vectors $failedAudio
+    Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F9'
+    $q=AssociatedMedia-Open 'replacement.ass'; Export-Click 'message_yes'
+    $gated=Export-WaitState { param($s) $s.video_gate_waiting -and $s.video_opening -and $s.owner_enabled }
+    if($gated.audio_path -cne $accepted.audio_path -or $gated.video_path -cne $accepted.video_path) { throw 'Unaccepted associated candidate replaced retained media.' }
+    $q=AssociatedMedia-Open 'empty.ass'; Export-Click 'message_no'
+    Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F10'
+    $cancelled=AssociatedMedia-Settled
+    if($cancelled.video_gate_waiting -or $cancelled.video_path -cne $accepted.video_path -or $cancelled.audio_path -cne $accepted.audio_path -or !$cancelled.path.EndsWith('empty.ass')) { throw 'Document generation replacement allowed stale owned media candidate publication.' }
+    Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F7'
+    $null=Links-OpenSubtitle 'links/pseudo.ass'
+    $never=AssociatedMedia-Settled
+    if($never.audio_path -cne $accepted.audio_path -or $never.video_path -cne $accepted.video_path -or $never.document_audio -cne 'dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000') { throw 'Never policy loaded associated media or normalized a pseudo-path.' }
+    $pseudo=AssociatedMedia-Save 'pseudo-saved.ass'
+    if(!([IO.File]::ReadAllLines((Join-Path $outputPath 'out/nested/pseudo-saved.ass')) -ccontains 'Audio File: dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000')) { throw 'Save As rebased a pseudo-path as a filesystem path.' }
+    Timeline-Menu 'videoClose'
+    $closed=Export-WaitState { param($s) !$s.video_loaded -and !$s.video_opening -and $s.associated_complete -and $s.owner_enabled }
+    AssociatedMedia-Owner $closed $pseudo
+    if(!$closed.audio_loaded -or $closed.audio_path -cne $pseudo.audio_path -or $closed.audio_generation -ne $pseudo.audio_generation) { throw 'Actual Video Close changed retained audio source.' }
+    $closedSaved=AssociatedMedia-Save 'closed-video.ass'
+    $closedHeaders=[IO.File]::ReadAllLines((Join-Path $outputPath 'out/nested/closed-video.ass'))
+    foreach($prefix in @('Video File:','Video Position:','Video AR Mode:','Video AR Value:')) {
+        if(@($closedHeaders | Where-Object { $_.StartsWith($prefix,[StringComparison]::Ordinal) }).Count) { throw "Video Close Save As retained unloaded video metadata: $prefix" }
+    }
+    if(!($closedHeaders -ccontains 'Video Zoom Percent: 0.500000') -or !($closedHeaders -ccontains 'Audio File: dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000') -or $closedSaved.document_video -or $closedSaved.audio_path -cne $accepted.audio_path) { throw 'Video Close Save As did not preserve zoom0.5 and exact pseudo audio association while clearing unloaded video.' }
+    Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F12'
+    $null=Export-WaitState { param($s) $s.video_open_audio -and $s.autoload_mode -eq 0 }
+    Timeline-Menu 'videoOpen'
+    $picker=Export-WaitState { param($s) $s.file_open -and $s.targets.fileName -and $s.targets.fileOpen }
+    $ordinaryPath=Join-Path $repo 'tests/fixtures/media-workflow/multitrack.mkv'
+    $ordinaryEntry=if($picker.file_directory){[IO.Path]::GetRelativePath($picker.file_directory,$ordinaryPath)}else{$ordinaryPath}
+    Export-Type 'fileName' $ordinaryEntry; Export-Click 'fileOpen'
+    $videoChoice=Export-WaitState { param($s) $s.choice_open -and $s.targets.choices -and $s.targets.choiceAccept }
+    if($videoChoice.targets.choices.window_title -cne 'Choose video track') { throw 'Ordinary multitrack Video Open did not expose actual native video track selection.' }
+    AssociatedMedia-Owner $videoChoice $closedSaved
+    Export-Click 'choices'; Export-Key 'choices' '!KeyPress:Home'; Export-Key 'choices' '!KeyPress:Down'; Export-Click 'choiceAccept'
+    $ordinaryQuestion=Export-WaitState { param($s) $s.scenechange_confirmation_open -and $s.targets.message_no -and $s.video_loaded -and !$s.video_opening }
+    if($ordinaryQuestion.message_title -cne 'Generate keyframes?' -or $ordinaryQuestion.owner_enabled -or !$ordinaryQuestion.scenechange_pending -or $ordinaryQuestion.scenechange_auto_complete -or
+        $ordinaryQuestion.video_path -cne $ordinaryPath -or $ordinaryQuestion.video_frames -ne 50 -or $ordinaryQuestion.video_fps -ne 25 -or !$ordinaryQuestion.video_has_audio -or
+        $ordinaryQuestion.audio_path -cne $closedSaved.audio_path -or $ordinaryQuestion.audio_generation -ne $closedSaved.audio_generation -or $ordinaryQuestion.audio_opening -or $ordinaryQuestion.choice_open) { throw 'Ordinary accepted multitrack video must settle stock automatic SceneChange before opening associated audio-track choice.' }
+    AssociatedMedia-Owner $ordinaryQuestion $closedSaved
+    Export-Capture 'message_no' 'Ordinary multitrack Video automatic SceneChange confirmation before audio track selection'
+    Export-Click 'message_no'
+    $audioChoice=Export-WaitState { param($s) $s.choice_open -and $s.targets.choiceCancel -and $s.scenechange_auto_complete -and !$s.scenechange_pending -and !$s.message_open }
+    if($audioChoice.targets.choiceCancel.window_title -cne 'Choose audio track' -or !$audioChoice.audio_opening -or $audioChoice.owner_enabled -or
+        $audioChoice.audio_path -cne $closedSaved.audio_path -or $audioChoice.audio_generation -ne $closedSaved.audio_generation -or $audioChoice.video_generation -ne $ordinaryQuestion.video_generation) { throw 'Real automatic Audio choice did not follow completed SceneChange with prior accepted audio and video generation retained.' }
+    AssociatedMedia-Owner $audioChoice $closedSaved
+    Export-Capture 'choiceCancel' 'Automatic audio track choice follows stock Generate No; Cancel retains previously accepted explicit audio'
+    Export-Click 'choiceCancel'
+    $ordinaryFinal=Export-WaitState { param($s) $s.owner_enabled -and !$s.choice_open -and !$s.audio_opening -and !$s.scenechange_pending -and $s.scenechange_auto_complete -and $s.video_loaded -and !$s.video_opening -and $s.surface_drawn_frame -eq $s.displayed_frame -and $s.displayed_frame -ge 0 }
+    if($ordinaryFinal.audio_path -cne $closedSaved.audio_path -or $ordinaryFinal.audio_generation -ne $closedSaved.audio_generation -or
+        $ordinaryFinal.video_path -cne $ordinaryPath -or $ordinaryFinal.video_generation -ne $ordinaryQuestion.video_generation -or $ordinaryFinal.autoload_mode -ne 0) { throw 'Cancel of ordered automatic Audio choice failed to retain prior real audio and newly accepted multitrack video.' }
+    AssociatedMedia-Owner $ordinaryFinal $closedSaved
+    [ordered]@{ video_provider=$accepted.video_provider;video_frames=$accepted.video_frames;restored_requested_frame=$accepted.requested_frame;restored_displayed_frame=$accepted.displayed_frame;restored_drawn_frame=$accepted.surface_drawn_frame;restored_aspect_mode=$accepted.video_aspect_mode;restored_aspect_ratio=$accepted.video_aspect_ratio;restored_zoom=$accepted.video_zoom;audio_provider=$accepted.audio_provider;audio_rate=$accepted.audio_sample_rate;timecodes=@($accepted.timeline_sample);keyframes=@($accepted.keyframes);audio_keyframes=@($accepted.audio_keyframes);failed_video_retained=$true;failed_audio_retained=$true;stale_owned_candidate_cancelled=$true;save_rebased=$true;pseudo_reference='dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000';owner_revision=$closedSaved.revision;closed_video_headers=@($closedHeaders | Where-Object { $_.StartsWith('Video ',[StringComparison]::Ordinal) });closed_video_metadata_cleared=$true;close_retained_audio_generation=$closed.audio_generation;ordinary_auto_audio_ordered=$true;ordinary_video_frames=$ordinaryFinal.video_frames;ordinary_video_generation=$ordinaryFinal.video_generation;ordinary_generate_question_prior_audio_generation=$ordinaryQuestion.audio_generation;ordinary_audio_choice_generation=$audioChoice.audio_generation;ordinary_audio_cancel_retained_generation=$ordinaryFinal.audio_generation;ordinary_choice_title=$audioChoice.targets.choiceCancel.window_title } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'associated-media-results.json') -Encoding utf8NoBOM
+    $result.assertions+='Combined modal Ask No preserves media; Yes accepts real native video, settles automatic SceneChange, applies independent VFR timeline/keyframe vectors, then opens explicit real audio'
+    $result.assertions+='Associated failures preserve prior accepted sources with visible diagnostics; document replacement cancels a bounded gated owned candidate without stale publication'
+    $result.assertions+='Saved video frame73 is requested, displayed and drawn by the real native source; custom aspect1.6 and zoom0.5 restore after usable presentation and persist with all exact Save As metadata headers'
+    $result.assertions+='Actual native Video Close preserves audio, complete subtitle owner and history; subsequent Save As omits unloaded video path/position/aspect metadata while retaining canonical zoom0.500000 and exact pseudo audio reference'
+    $result.assertions+='Ordinary native multitrack Video Open with auto-audio enabled settles stock Generate No before real Audio track selection; Cancel retains prior explicit audio and newly accepted video with complete subtitle owner preserved under Never linked policy'
+    $result.assertions+='Four ASS associations survive destination-relative Save As; Never preserves media and pseudo-audio reference is never filesystem-rebased'
+}

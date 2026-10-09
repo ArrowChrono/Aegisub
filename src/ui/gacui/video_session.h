@@ -39,6 +39,7 @@ struct VideoSessionSnapshot {
 	VideoOpenProgress scenechange_progress;
 	std::string scenechange_error;
 	SceneChangeOutcome scenechange_outcome = SceneChangeOutcome::NotStarted;
+	std::uint64_t open_revision = 0;
 	std::uint64_t source_generation = 0;
 	// Accepted upload identity, not proof that the host has drawn the frame.
 	std::uint64_t frame_revision = 0;
