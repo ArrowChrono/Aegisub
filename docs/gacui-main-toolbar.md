@@ -1,7 +1,7 @@
 # Main toolbar command bindings
 
 The 29 wx main-toolbar commands retain their existing XML order, eight separators,
-icons and tooltip text. All currently registered routes are now bound: 18 Editor
+icons and tooltip text. All currently registered routes are now bound: 19 Editor
 commands and five Media commands, including Video Jump. Properties, Attachments, Styling
 Assistant, Preferences and Video Jump no longer remain dead toolbar entries.
 
@@ -43,10 +43,10 @@ Ctrl+1 and pending timing preservation. Real grid clicks prepare the active line
 and require the edit-box text to match that committed line. Screenshots and
 `main-toolbar-video-navigation.tsv` are produced by the workspace scenario.
 
-Six routes remain disabled: snap scene, shift-to-current-frame, timing alignment,
-Automation metadata, ASSDraw, and tag display cycling.
+Five routes remain disabled: snap scene, shift-to-current-frame, timing alignment,
+Automation metadata, and ASSDraw.
 The separate Tools compatibility menu is audited in `gacui-tools-menu-audit.md`;
-its removal remains a separate layout change.
+it is not removed by these command additions.
 
 ## Visible subtitle selection
 
@@ -61,3 +61,25 @@ first-match selection, empty matching, and disabled-draft preservation. Selectio
 legitimately advances the grid projection revision; content snapshots, zero
 content/commit notifications and unchanged modified/Undo/Redo states prove it
 does not edit subtitles. `main-toolbar-visible-selection.tsv` records this split.
+
+## Override tag display
+
+Cycle Tag Hiding uses the existing Show/Replace/Hide preference and shared grid
+formatter, including the configured replacement character. Both rendered cells
+and provider text project the selected mode; committed ASS and the edit box keep
+the original text. Option notifications update the grid without reloading drafts.
+The command remains available without a document once options are initialized.
+
+Native coverage cycles all three modes with and without a document, checks exact
+cell/provider text, and preserves timing drafts, content, row authority and
+history. Three current BMPs and `main-toolbar-tag-display.tsv` capture the modes.
+The structural-edit fixture explicitly chooses Show mode so its exact raw-ASS
+cell assertions retain their intended meaning.
+
+## Continuation acceptance
+
+The RelWithDebInfo native gates are recorded in
+`build-gacui/toolbar-navigation-native-complete-ctest.log`. The full C++ run uses
+`build-dir/tests-runtime` and writes `build-dir/toolbar-navigation-cpp-results.xml`.
+Changed C++ diagnostics are in `build-tidy/toolbar-navigation-*.log`; production
+builds use the normal automation-OFF configuration. No shared algorithms changed.

@@ -981,12 +981,21 @@ class WorkspaceSmoke {
 					"The main toolbar lost wx ordering, icon-only shape or hover help");
 			bool const implemented = workspace->Editor().QueryCommand(command).exists || command == "video/jump" ||
 									 command == "video/zoom/in" || command == "video/zoom/out" || command == "video/jump/start" || command == "video/jump/end";
-			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options") {
+			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options" && command != "grid/tag/cycle_hiding") {
 				Require(!button->GetEnabled(), "A document or video toolbar command was enabled before its source existed");
 				NativeToolbarClick(button);
 			}
 			if (command == "app/options")
 				Require(button->GetEnabled() && workspace->Editor().QueryCommand(command).enabled, "Preferences must remain available without subtitles");
+			if (command == "grid/tag/cycle_hiding") {
+				auto const mode = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+				Require(button->GetEnabled(), "Tag display cycling must remain available without subtitles");
+				for (int step = 1; step <= 3; ++step) {
+					NativeToolbarClick(button);
+					Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == (mode + step) % 3,
+							"Native tag display cycling did not update its shared option without subtitles");
+				}
+			}
 			if (index == 14)
 				Require(workspace->Editor().QueryCommand(command).exists && !workspace->Editor().QueryCommand(command).enabled && !button->GetEnabled(), "Styles Manager must be registered but unavailable before a document is loaded");
 			if (!implemented) {
@@ -996,7 +1005,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 6 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 5 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -1359,6 +1368,46 @@ class WorkspaceSmoke {
 		WaitFrame(before, 0);
 		Require(Capture() == initial_pixels && static_cast<bool>(trace), "Select Visible scene did not restore its original pixels or write evidence");
 		Pass("WorkspaceNativeVisibleSelectionPreservesHistoryAndDraft");
+	}
+
+	void MainToolbarTagDisplay() {
+		auto& editor = workspace->Editor();
+		auto const& toolbar = editor.GetMainToolbarButtons();
+		auto const mode = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+		auto const revision = document.Revision();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow();
+		Require(document.ActiveRow() == 0 && document.ActiveText() == InitialText && FromGac(editor.GetTextEditor()->GetText()) == InitialText,
+				"Tag display capture did not start from synchronized first-line edit-box text");
+		Require(editor.SetTimingDraft(1200, 2500), "Could not stage tag display timing-draft preservation");
+		auto const start = editor.GetStartEditor()->GetText(), end = editor.GetEndEditor()->GetText();
+		auto *cells = dynamic_cast<list::IListViewItemView *>(editor.GetGrid()->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+		Require(cells != nullptr, "Native subtitle grid does not expose its rendered cell view");
+		OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(0);
+		std::ofstream trace("main-toolbar-tag-display.tsv");
+		trace << "mode\trow-zero-rendered-text\n";
+		for (int expected = 0; expected < 3; ++expected) {
+			auto const rendered = cells->GetSubItem(0, 5);
+			auto const expected_text = expected == 0 ? ToGac(InitialText) : expected == 1 ? ToGac(OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() + "MMMM")
+																						  : vl::WString(L"MMMM");
+			Require(rendered == expected_text && editor.GetGrid()->GetItemProvider()->GetTextValue(0) == expected_text,
+					"Tag display mode did not reach native grid rendering and text value");
+			trace << expected << '\t' << FromGac(rendered) << '\n';
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-grid-tags-" + std::to_string(expected) + ".bmp");
+			NativeToolbarClick(toolbar[28].second);
+			Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == (expected + 1) % 3, "Native tag toolbar did not advance its shared display mode");
+			Require(editor.HasDraft() && editor.GetStartEditor()->GetText() == start && editor.GetEndEditor()->GetText() == end &&
+						document.SelectedRows() == selected && document.ActiveRow() == active && document.Revision() == revision &&
+						document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+					"Tag cycling discarded timing draft or changed shared subtitles, row authority or history");
+		}
+		OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(mode);
+		editor.DiscardDraft();
+		Require(Capture() == initial_pixels && static_cast<bool>(trace), "Tag display scene did not restore its original pixels or write evidence");
+		Pass("WorkspaceNativeTagModesPreserveHistoryAndDraft");
 	}
 
 	void MainToolbarSnapActions() {
@@ -2405,6 +2454,7 @@ class WorkspaceSmoke {
 				NativeTrackChoiceInteraction();
 				MainToolbarVideoNavigation();
 				MainToolbarVisibleSelection();
+				MainToolbarTagDisplay();
 				MainToolbarSnapActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

@@ -45,7 +45,8 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	void SetWindowSize(int rows) { window_size = std::clamp(rows, 1, SubtitleDocument::MaxWindowRows); }
 	// True when the cells have to be re-read for a different time display.
 	bool SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& value) {
-		if (display_options.time_display_mode == value.time_display_mode && display_options.timecodes == value.timecodes)
+		if (display_options.time_display_mode == value.time_display_mode && display_options.timecodes == value.timecodes &&
+			display_options.override_mode == value.override_mode && display_options.override_replacement == value.override_replacement)
 			return false;
 		display_options = value;
 		return true;
@@ -60,7 +61,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	}
 
 	vint Count() override { return document.RowCount(); }
-	vl::WString GetTextValue(vint index) override { return ToGac(Row(index).text); }
+	vl::WString GetTextValue(vint index) override { return ToGac(presentation::FormatSubtitleGridCell(Row(index), presentation::SubtitleGridColumnIdText, display_options)); }
 	vl::reflection::description::Value GetBindingValue(vint) override { return {}; }
 	vl::reflection::IDescriptable *RequestView(vl::WString const& name) override {
 		if (name == list::IListViewItemView::Identifier)
@@ -80,7 +81,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 			case 2: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdEnd, display_options));
 			case 3: return ToGac(row.style);
 			case 4: return ToGac(row.actor);
-			case 5: return ToGac(row.text);
+			case 5: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdText, display_options));
 			default: return {};
 		}
 	}

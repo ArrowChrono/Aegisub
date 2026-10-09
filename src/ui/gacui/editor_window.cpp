@@ -388,7 +388,13 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		return this->document.HasDocument() && !this->loader.IsLoading() && !HasUncommittableInput() && !HasDraft() &&
 			   frame && !frame->opening && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
 	};
+	if (auto *button = mounts.toolbar_buttons[28])
+		BindCommand("grid/tag/cycle_hiding", button, [this] { CycleTagHiding(); });
+	else
+		RegisterCommand("grid/tag/cycle_hiding", nullptr, [this] { CycleTagHiding(); });
+	commands.at("grid/tag/cycle_hiding").enabled = [] { return config::opt != nullptr; };
 	SetCommandDisplayName("subtitle/select/visible", L"Select Visible");
+	SetCommandDisplayName("grid/tag/cycle_hiding", L"Cycle Tag Hiding Mode");
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
 	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
 	RegisterCommand("tool/font_collector/normalize", nullptr, [this] { ShowFontPortabilityAudit(1); });
@@ -566,6 +572,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			RefreshRows(true);
 	}));
 	if (config::opt) {
+		for (auto const *option : {"Subtitle/Grid/Hide Overrides", "Subtitle/Grid/Hide Overrides Char"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshTimeModeControls, this));
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
@@ -1333,6 +1341,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (auto *button = commands.at("app/options").button)
 		button->SetEnabled(true);
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
+	if (auto *button = commands.at("grid/tag/cycle_hiding").button)
+		button->SetEnabled(config::opt != nullptr && !CommandsBlocked());
 	commands.at("tool/time/kanji").enabled = flag(row_operations);
 	if (auto *copier_button = commands.at("tool/time/kanji").button)
 		copier_button->SetEnabled(row_operations && !CommandsBlocked());
@@ -1636,7 +1646,11 @@ void EditorWindow::RefreshTimeModeControls() {
 		mode_buttons[index]->SetSelected(mode == time_display_mode);
 		mode_buttons[index]->SetEnabled(mode != SubtitleTimeDisplayMode::Frame || fps != nullptr);
 	}
-	grid->SetDisplayOptions({.time_display_mode = time_display_mode, .timecodes = fps});
+	auto const override_mode = config::opt ? OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() : 0;
+	grid->SetDisplayOptions({.time_display_mode = time_display_mode,
+							 .timecodes = fps,
+							 .override_mode = static_cast<presentation::SubtitleGridOverrideMode>(override_mode),
+							 .override_replacement = config::opt ? OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() : ""});
 }
 
 void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
@@ -2407,6 +2421,17 @@ void EditorWindow::SelectVisibleLines() {
 		grid->RefreshRows(false);
 		RefreshState(false);
 	}
+}
+
+void EditorWindow::CycleTagHiding() {
+	auto const mode = (OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() + 1) % 3;
+	OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(mode);
+	static constexpr std::array messages{
+		L"ASS Override Tag mode set to show full tags.",
+		L"ASS Override Tag mode set to simplify tags.",
+		L"ASS Override Tag mode set to hide tags."};
+	SetActivity(messages.at(static_cast<std::size_t>(mode)));
+	RefreshState(false);
 }
 
 void EditorWindow::ShowKaraokeCopier() {

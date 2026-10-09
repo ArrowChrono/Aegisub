@@ -219,6 +219,7 @@ class EditorWindow {
 	std::unique_ptr<LogViewerDialog> log_viewer_dialog;
 	void ShowSelectLines();
 	void SelectVisibleLines();
+	void CycleTagHiding();
 	std::unique_ptr<KaraokeCopierDialog> karaoke_copier_dialog;
 	void ShowKaraokeCopier();
 	std::unique_ptr<TimingProcessorDialog> timing_processor_dialog;
