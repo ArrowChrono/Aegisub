@@ -321,9 +321,10 @@ class RealVideo final : public VideoProvider {
 	[[nodiscard]] VideoProviderMemoryStats GetMemoryStats() const override { return source->GetMemoryStats(); }
 	[[nodiscard]] bool ShouldSetVideoProperties() const override { return source->ShouldSetVideoProperties(); }
 	[[nodiscard]] bool HasAudio() const override { return source->HasAudio(); }
-	[[nodiscard]] bool CanGenerateSceneChangeKeyframes() const override { return source->CanGenerateSceneChangeKeyframes(); }
-	[[nodiscard]] std::string GetSceneChangeKeyframeCacheToken() const override { return source->GetSceneChangeKeyframeCacheToken(); }
-	void GenerateSceneChangeKeyframes(agi::fs::path const& output, agi::ProgressSink *progress) override { source->GenerateSceneChangeKeyframes(output, progress); }
+	[[nodiscard]] std::optional<scenechange::KeyframeRequest> PrepareSceneChangeKeyframes() const override { return source->PrepareSceneChangeKeyframes(); }
+	void GenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request, agi::fs::path const& output, agi::ProgressSink *progress) override {
+		source->GenerateSceneChangeKeyframes(request, output, progress);
+	}
 };
 struct PcmRead {
 	int64_t first, count;
