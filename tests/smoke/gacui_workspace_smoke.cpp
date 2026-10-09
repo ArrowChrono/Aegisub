@@ -917,7 +917,7 @@ class WorkspaceSmoke {
 		io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 	}
 
-	void NativeGridSelectRow(int row) {
+	void NativeGridSelectRow(int row, bool extend = false) {
 		auto *grid = workspace->Editor().GetGrid();
 		grid->EnsureItemVisible(row);
 		window->ForceCalculateSizeImmediately();
@@ -929,7 +929,11 @@ class WorkspaceSmoke {
 		auto const viewport = grid->GetBoundsComposition()->GetGlobalBounds();
 		Require(bounds.Height() > 0 && bounds.y1 >= viewport.y1 && bounds.y2 <= viewport.y2,
 				"Native grid preparation addressed a clipped or empty row");
+		if (extend)
+			io->Run(L"!KeyDown:Shift");
 		io->Run(vl::WString(L"!LeftClick:") + vl::itow(viewport.x1 + 20) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		if (extend)
+			io->Run(L"!KeyUp:Shift");
 		Require(document.ActiveRow() == row && FromGac(workspace->Editor().GetTextEditor()->GetText()) == document.ActiveText(),
 				"Native grid row selection did not synchronize active subtitle and edit-box text");
 	}
@@ -1005,7 +1009,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 5 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 4 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -1068,6 +1072,7 @@ class WorkspaceSmoke {
 			Require(workspace->MediaCommands().Execute(command) && workspace->Video().Snapshot().requested_frame == frame && workspace->Video().GetZoom() == zoom,
 					"Modal video command was not consumed without affecting media");
 		}
+		RequireTimingCommandsBlocked();
 		properties->GetField(0)->SetText(L"Toolbar route title");
 		aegisub::gacui::smoke::CaptureWindow(*properties->GetWindow(), "main-toolbar-properties.bmp");
 		click(*properties->GetWindow(), properties->GetAcceptButton());
@@ -1455,6 +1460,87 @@ class WorkspaceSmoke {
 				"Regular editor menu close exceeded its finite bound");
 	}
 
+	using TimingRows = std::array<std::pair<int, int>, 2>;
+	TimingRows CommittedTimingRows() {
+		Require(document.RowCount() == 2, "Timing toolbar fixture lost its distinct two lines");
+		auto const& rows = document.ReadOnlyFile()->Events;
+		return {{{rows.front().Start.GetMillisecond(), rows.front().End.GetMillisecond()},
+				 {rows.back().Start.GetMillisecond(), rows.back().End.GetMillisecond()}}};
+	}
+
+	void RequireTimingProjection(TimingRows const& expected) {
+		auto const actual = CommittedTimingRows();
+		Require(actual == expected, "Timing command committed incorrect actual milliseconds: row0=" +
+										std::to_string(actual[0].first) + "," + std::to_string(actual[0].second) + "; row1=" +
+										std::to_string(actual[1].first) + "," + std::to_string(actual[1].second) + "; expected row0=" +
+										std::to_string(expected[0].first) + "," + std::to_string(expected[0].second) + "; row1=" +
+										std::to_string(expected[1].first) + "," + std::to_string(expected[1].second));
+		auto& editor = workspace->Editor();
+		auto *cells = dynamic_cast<list::IListViewItemView *>(editor.GetGrid()->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+		Require(cells != nullptr, "Timing toolbar grid does not expose its rendered cells");
+		for (int row = 0; row < 2; ++row) {
+			Require(FromGac(cells->GetSubItem(row, 1)) == agi::Time(expected[row].first).GetAssFormatted() &&
+						FromGac(cells->GetSubItem(row, 2)) == agi::Time(expected[row].second).GetAssFormatted(),
+					"Timing command did not publish ASS storage projection to the native grid");
+		}
+		auto const active = document.ActiveRow();
+		Require(active >= 0 && FromGac(editor.GetTextEditor()->GetText()) == document.ActiveText() &&
+					FromGac(editor.GetStartEditor()->GetText()) == agi::Time(expected[active].first).GetAssFormatted() &&
+					FromGac(editor.GetEndEditor()->GetText()) == agi::Time(expected[active].second).GetAssFormatted(),
+				"Timing command failed to synchronize active row and edit-box storage projection");
+	}
+
+	void WriteToolbarTimingVfr() {
+		std::ofstream timecodes("toolbar-timing-vfr.txt");
+		timecodes << "# timecode format v2\n";
+		for (int frame = 0; frame < 80; ++frame)
+			timecodes << frame * 40 + (frame >= 3 ? 13 : 0) + (frame >= 19 ? 27 : 0) + (frame >= 41 ? 11 : 0) << '\n';
+		timecodes.close();
+		Require(static_cast<bool>(timecodes), "Could not write irregular timing toolbar timecodes");
+	}
+
+	void RequireTimingCommandsBlocked() {
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto const start = workspace->Editor().GetStartEditor()->GetText(), end = workspace->Editor().GetEndEditor()->GetText();
+		auto const draft = workspace->Editor().HasDraft();
+		for (auto index : {11U}) {
+			auto const& [command, button] = workspace->Editor().GetMainToolbarButtons()[index];
+			Require(!button->GetEnabled() && !workspace->Editor().QueryCommand(command).enabled,
+					"Unavailable timing command remained actionable: " + command);
+			Require(workspace->Editor().ExecuteCommand(command), "Blocked timing command was not recognized");
+		}
+		Require(document.Revision() == revision && document.SelectedRows() == selected && document.ActiveRow() == active &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					workspace->Editor().GetStartEditor()->GetText() == start && workspace->Editor().GetEndEditor()->GetText() == end &&
+					workspace->Editor().HasDraft() == draft,
+				"Blocked timing command changed draft, document, selection or history");
+	}
+
+	void TimingToolbarDraftGuards(std::size_t index, TimingRows const& expected) {
+		auto& editor = workspace->Editor();
+		auto const original = CommittedTimingRows();
+		auto const revision = document.Revision();
+		editor.GetStartEditor()->SetText(L"invalid timing");
+		Require(editor.HasDraft(), "Invalid timing scenario did not create a real edit-box draft");
+		RequireTimingCommandsBlocked();
+		NativeToolbarClick(editor.GetMainToolbarButtons()[index].second);
+		Require(document.Revision() == revision && CommittedTimingRows() == original && editor.GetStartEditor()->GetText() == L"invalid timing",
+				"Disabled timing toolbar input applied or discarded invalid timing");
+		editor.DiscardDraft();
+		Require(editor.SetTimingDraft(1200, 2500), "Could not stage valid timing draft for toolbar command");
+		Require(editor.GetMainToolbarButtons()[index].second->GetEnabled(), "Valid timing draft incorrectly disabled toolbar command");
+		NativeToolbarClick(editor.GetMainToolbarButtons()[index].second);
+		Require(!editor.HasDraft(), "Timing toolbar command failed to commit its valid pending timing draft");
+		RequireTimingProjection(expected);
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		RequireTimingProjection(TimingRows{{{1200, 2500}, {1200, 2500}}});
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		RequireTimingProjection(original);
+	}
+
 	void MainMenuRowActions() {
 		Require(!workspace->Editor().GetRowsMenuButton(), "Workspace retained the synthetic Tools owner");
 		NativeGridSelectRow(0);
@@ -1499,6 +1585,115 @@ class WorkspaceSmoke {
 			  << document.RowCount() << '\t' << document.ActiveRow() << '\t' << content << "\t0\n";
 		Require(static_cast<bool>(trace), "Could not write regular-menu row action evidence");
 		Pass("WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce");
+	}
+
+	std::pair<std::size_t, std::size_t> TimingToolbarSubtitlePixels() {
+		auto pixels = Capture();
+		auto const surface = workspace->Video().DebugSurfaceSnapshot();
+		Require(workspace->Video().IsCurrentFrameDrawn() && surface.viewport.width == 320 && surface.viewport.height == 180,
+				"Timing toolbar evidence did not draw the current frame at the original source size");
+		auto const source = SourceViewportPixels(pixels, surface);
+		std::size_t white = 0, green = 0;
+		for (int y = 0; y < 180; ++y) {
+			for (int x = 0; x < 320; ++x) {
+				auto const offset = (static_cast<std::size_t>(y) * 320 + x) * 4;
+				if (y < 90 && source[offset] > 32 && source[offset + 1] > 32 && source[offset + 2] > 32)
+					++white;
+				if (y >= 90 && source[offset] < 4 && source[offset + 1] > 32 && source[offset + 2] < 4)
+					++green;
+			}
+		}
+		return {white, green};
+	}
+
+	void WaitTimingToolbarRedo(std::uint64_t previous_count, int frame) {
+		WaitFrame(previous_count, frame);
+		queue.Until([&] {
+			auto const& state = workspace->Video().Snapshot();
+			return !state.frame_pending && !state.subtitles_pending;
+		});
+		Require(workspace->Video().Snapshot().requested_frame == frame && workspace->Video().Snapshot().displayed_frame == frame,
+				"Timing toolbar Redo changed the displayed frame instead of rerendering its new subtitle snapshot");
+	}
+
+	void MainToolbarSceneTiming() {
+		auto& video = workspace->Video();
+		auto& editor = workspace->Editor();
+		auto *button = editor.GetMainToolbarButtons()[11].second;
+		NativeGridSelectRow(0);
+		NativeGridSelectRow(1, true);
+		Require(document.SelectedRows() == std::vector<int>({0, 1}), "Native grid Shift click did not select both distinct lines");
+		auto const original = CommittedTimingRows();
+		std::ofstream keys("toolbar-timing-keyframes.txt");
+		keys << "# keyframe format v1\nfps 0\n3\n19\n41\n63\n";
+		keys.close();
+		Require(static_cast<bool>(keys), "Could not write irregular toolbar keyframes");
+		video.LoadKeyframes("toolbar-timing-keyframes.txt");
+		int content = 0, commits = 0, commit_type = 0;
+		std::size_t changed_lines = 0;
+		agi::signal::Connection content_connection = document.AddContentChangedListener([&] { ++content; });
+		agi::signal::Connection commit_connection = document.AddCommitDetailsListener([&](AssFileCommitDetails const& details) {
+			++commits;
+			commit_type = details.type;
+			changed_lines = details.changed_lines.size();
+		});
+		std::ofstream trace("main-toolbar-scene-timing.tsv");
+		trace << "mode\tframe\tstart-ms\tend-ms\tactive\tcontent\tcommits\twhite-pixels\tgreen-pixels\n";
+		struct Case {
+			int frame;
+			int start;
+			int end;
+		};
+		std::array<Case, 4> const cfr{{{.frame = 1, .start = 0, .end = 100}, {.frame = 3, .start = 100, .end = 740}, {.frame = 25, .start = 740, .end = 1620}, {.frame = 70, .start = 2500, .end = 2980}}};
+		std::array<Case, 4> const vfr{{{.frame = 1, .start = 0, .end = 110}, {.frame = 3, .start = 110, .end = 770}, {.frame = 25, .start = 770, .end = 1670}, {.frame = 70, .start = 2550, .end = 3030}}};
+		for (int mode = 0; mode < 2; ++mode) {
+			if (mode) {
+				WriteToolbarTimingVfr();
+				video.LoadTimecodes("toolbar-timing-vfr.txt");
+			}
+			for (auto const& scene : mode ? vfr : cfr) {
+				auto accepted = video.DebugAcceptedFrameCount();
+				video.Seek(scene.frame);
+				WaitFrame(accepted, scene.frame);
+				Require(button->GetEnabled(), "Loaded keyframes did not enable scene snap");
+				auto revision = document.Revision();
+				auto content_before = content, commits_before = commits;
+				NativeToolbarClick(button);
+				TimingRows const expected{{{scene.start, scene.end}, {scene.start, scene.end}}};
+				RequireTimingProjection(expected);
+				Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>({0, 1}) && document.Revision() > revision &&
+							document.IsModified() && document.CanUndo() && content == content_before + 1 && commits == commits_before + 1 && commit_type == AssFile::COMMIT_DIAG_TIME && changed_lines == 2,
+						"Scene toolbar did not publish exactly one selected-set content transaction");
+				NativeEditorMenuClick("Edit", EditorAction::Undo);
+				RequireTimingProjection(original);
+				Require(document.CanRedo(), "Scene timing undo did not retain redo history");
+				auto const accepted_before_redo = video.DebugAcceptedFrameCount();
+				NativeEditorMenuClick("Edit", EditorAction::Redo);
+				RequireTimingProjection(expected);
+				WaitTimingToolbarRedo(accepted_before_redo, scene.frame);
+				auto const [white, green] = TimingToolbarSubtitlePixels();
+				trace << mode << '\t' << scene.frame << '\t' << scene.start << '\t' << scene.end << '\t' << document.ActiveRow() << '\t' << content << '\t' << commits << '\t' << white << '\t' << green << '\n';
+				trace.flush();
+				Require(white > 100 && green > 100, "Scene Redo did not render both selected lines' white and green glyphs within their new common range");
+				window->ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-scene-" + std::to_string(mode) + "-" + std::to_string(scene.frame) + ".bmp");
+				NativeEditorMenuClick("Edit", EditorAction::Undo);
+				RequireTimingProjection(original);
+			}
+		}
+		video.CloseTimecodes();
+		auto draft_frame = video.DebugAcceptedFrameCount();
+		video.Seek(25);
+		WaitFrame(draft_frame, 25);
+		TimingToolbarDraftGuards(11, TimingRows{{{740, 1620}, {740, 1620}}});
+		video.CloseKeyframes();
+		Require(!button->GetEnabled(), "Scene snap remained enabled without keyframes");
+		NativeGridSelectRow(0);
+		auto accepted = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(accepted, 0);
+		Require(static_cast<bool>(trace) && errors.empty(), "Scene timing failed to write current evidence or raised errors");
+		Pass("WorkspaceNativeSceneTimingPublishesCfrVfrSelectedSetAndHistory");
 	}
 
 	void MainToolbarSave() {
@@ -1642,8 +1837,10 @@ class WorkspaceSmoke {
 		queue.Until([&] { return !loader.IsLoading(); });
 		Require(document.RowCount() == 2 && document.ActiveRow() == 0 && document.ActiveText() == InitialText && FromGac(workspace->Editor().GetTextEditor()->GetText()) == InitialText,
 				"The combined editor did not load the complete subtitle document");
+		RequireTimingCommandsBlocked();
 		dialogs->open_path = "workspace.y4m";
 		Click(VideoAction::Open);
+		RequireTimingCommandsBlocked();
 		queue.Until([&] {
 			auto const& state = workspace->Video().Snapshot();
 			return state.loaded && state.subtitles_ready && !state.subtitles_pending;
@@ -2191,6 +2388,7 @@ class WorkspaceSmoke {
 					workspace->Video().Snapshot().source_generation == video.source_generation &&
 					workspace->IsVideoVisible() && !workspace->IsAudioVisible(),
 				"Replacing hidden loaded video did not immediately reveal its opening pane while retaining the accepted source");
+		RequireTimingCommandsBlocked();
 		require_draft();
 		queue.Until([&] {
 			auto const& state = workspace->Video().Snapshot();
@@ -2522,6 +2720,7 @@ class WorkspaceSmoke {
 				MainToolbarVisibleSelection();
 				MainToolbarTagDisplay();
 				MainToolbarSnapActions();
+				MainToolbarSceneTiming();
 				MainMenuRowActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

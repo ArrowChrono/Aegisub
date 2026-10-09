@@ -252,6 +252,7 @@ try {
         'PASS WorkspaceNativeVisibleSelectionPreservesHistoryAndDraft',
         'PASS WorkspaceNativeTagModesPreserveHistoryAndDraft',
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',
+        'PASS WorkspaceNativeSceneTimingPublishesCfrVfrSelectedSetAndHistory',
         'PASS WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',

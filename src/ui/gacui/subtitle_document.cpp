@@ -1051,6 +1051,31 @@ bool SubtitleDocument::SnapTimingToVideo(int frame, agi::vfr::Framerate const& f
 	return true;
 }
 
+bool SubtitleDocument::SnapTimingToScene(int frame, int frame_count, std::vector<int> const& keyframes, agi::vfr::Framerate const& fps) {
+	if (frame < 0 || frame >= frame_count || !fps.IsLoaded())
+		throw agi::InvalidInputException("Snapping to a scene requires a valid video frame and timecodes");
+	auto const range = subtitle_timing_ops::ComputeSceneSnapFrameRange(keyframes, frame, frame_count);
+	if (!range)
+		return false;
+	int const start = ProjectAssTimeForStorage(fps.TimeAtFrame(range->start_frame, agi::vfr::START), AssStorageTimeBoundary::Start, &fps);
+	int const end = ProjectAssTimeForStorage(fps.TimeAtFrame(range->one_past_end_frame - 1, agi::vfr::END), AssStorageTimeBoundary::End, &fps);
+	std::set<AssDialogue *> selection;
+	std::vector<AssDialogue const *> changed;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		selection.insert(line);
+		if (line->Start.GetMillisecond() != start || line->End.GetMillisecond() != end)
+			changed.push_back(line);
+	}
+	if (changed.empty())
+		return false;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	subtitle_timing_ops::ApplyTimeRangeToSelection(selection, start, end);
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "snap to scene");
+	return true;
+}
+
 bool SubtitleDocument::InsertLine(bool before) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active)

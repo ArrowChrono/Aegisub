@@ -109,6 +109,8 @@ struct DisplayedVideoFrame {
 	int frame;
 	agi::vfr::Framerate const *timecodes;
 	bool opening = false;
+	int frame_count = 0;
+	std::vector<int> const *keyframes = nullptr;
 };
 
 struct VideoResolution {
@@ -485,6 +487,7 @@ class EditorWindow {
 	[[nodiscard]] std::optional<std::pair<std::int64_t, std::int64_t>> GetTimingRange() const;
 	void SetTimingStateChangedCallback(std::function<void()> callback);
 	bool SnapTiming(bool set_start);
+	bool SnapTimingToScene();
 	void SetTranslationPlayback(TranslationPlayback callbacks) {
 		translation_playback = std::move(callbacks);
 		if (translation_assistant)

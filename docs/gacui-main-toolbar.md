@@ -1,9 +1,10 @@
 # Main toolbar command bindings
 
 The 29 wx main-toolbar commands retain their existing XML order, eight separators,
-icons and tooltip text. All currently registered routes are now bound: 19 Editor
-commands and five Media commands, including Video Jump. Properties, Attachments, Styling
-Assistant, Preferences and Video Jump no longer remain dead toolbar entries.
+icons and tooltip text. 25 of the 29 routes are implemented: 20 Editor commands
+and five Media commands, including Video Jump. Properties, Attachments, Styling
+Assistant, Preferences, Video Jump and Snap to Scene no longer remain dead
+toolbar entries.
 
 Existing Translation Assistant, Resample, Spell Checker and Shift Times XML menu
 placeholders also route through their existing command registrations. Menu,
@@ -43,7 +44,7 @@ Ctrl+1 and pending timing preservation. Real grid clicks prepare the active line
 and require the edit-box text to match that committed line. Screenshots and
 `main-toolbar-video-navigation.tsv` are produced by the workspace scenario.
 
-Five routes remain disabled: snap scene, shift-to-current-frame, timing alignment,
+Four routes remain disabled: shift-to-current-frame, timing alignment,
 Automation metadata, and ASSDraw.
 The redundant workspace Tools menu has been removed. Editor actions and sort
 controls are owned by the regular File, Edit and Subtitle menus; the standalone
@@ -85,3 +86,24 @@ The RelWithDebInfo native gates are recorded in
 `build-dir/tests-runtime` and writes `build-dir/toolbar-navigation-cpp-results.xml`.
 Changed C++ diagnostics are in `build-tidy/toolbar-navigation-*.log`; production
 builds use the normal automation-OFF configuration. No shared algorithms changed.
+
+## Snap to Scene
+
+Snap to Scene reads the displayed frame, accepted video frame count, read-only
+keyframes and current timecodes. It applies the enclosing scene range to all
+selected lines: the preceding keyframe (or frame zero) starts the scene, and the
+frame before the next keyframe (or the final video frame) ends it. START/END
+timecode conversion and ASS storage projection preserve CFR and irregular VFR
+boundaries. The operation retains active/selected rows and publishes one timing
+transaction when committed line times actually change; Undo/Redo reuse shared
+document history. Missing keyframes, absent video, source opening, modal ownership
+and invalid timing drafts prevent execution. A valid pending timing draft is
+committed before the scene transaction rather than silently discarded.
+
+The native workspace scenario selects both distinct lines with real grid input,
+checks first/interior/final scenes with CFR and irregular VFR timecodes, verifies
+commit notifications and grid/edit-box projection, and exercises Undo/Redo plus
+draft and unavailable-source guards. It writes `main-toolbar-scene-timing.tsv`
+and `main-toolbar-scene-*.bmp`. The final native run waits for the Redo subtitle packet and asserts both white
+and green glyph regions before capture. Primary review of current original
+Scene images confirms the preview and grid ranges agree.

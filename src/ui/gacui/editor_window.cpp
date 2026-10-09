@@ -470,6 +470,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RegisterCommand("time/shift", nullptr, [this] { ShowShiftTimes(); });
 	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
+	if (auto *button = mounts.toolbar_buttons[11])
+		BindCommand("time/snap/scene", button, [this] { SnapTimingToScene(); });
+	else
+		RegisterCommand("time/snap/scene", nullptr, [this] { SnapTimingToScene(); });
 	BindCommand("gacui/tool/check-fonts", GetButton(EditorAction::CheckFonts), [this] { CheckFonts(); });
 	BindCommand("edit/style/bold", GetButton(EditorAction::Bold), [this] { ToggleStyleOverride(StyleOverride::Bold); });
 	BindCommand("edit/style/italic", GetButton(EditorAction::Italic), [this] { ToggleStyleOverride(StyleOverride::Italic); });
@@ -1735,7 +1739,16 @@ void EditorWindow::RefreshVideoCommandState() {
 		command->second.button->SetEnabled(command->second.enabled && command->second.enabled() && !blocked);
 	GetButton(EditorAction::SnapStart)->SetEnabled(enabled && !blocked);
 	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled && !blocked);
-
+	bool const current_frame_enabled = enabled && !frame->opening && frame->frame != std::numeric_limits<int>::max() && document.ActiveLine();
+	bool const scene_enabled = current_frame_enabled && frame->keyframes && !frame->keyframes->empty() && frame->frame < frame->frame_count;
+	for (auto const& [name, available] : {std::pair{"time/snap/scene", scene_enabled}}) {
+		auto command = commands.find(name);
+		if (command == commands.end())
+			continue;
+		command->second.enabled = [available] { return available; };
+		if (command->second.button)
+			command->second.button->SetEnabled(available && !blocked);
+	}
 }
 
 void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback) {
@@ -1764,6 +1777,20 @@ bool EditorWindow::SnapTiming(bool set_start) {
 	if (!frame || !frame->timecodes)
 		return false;
 	auto changed = document.SnapTimingToVideo(frame->frame, *frame->timecodes, set_start);
+	if (changed)
+		RefreshRows(false);
+	return changed;
+}
+
+bool EditorWindow::SnapTimingToScene() {
+	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput() || document.SelectedRows().empty())
+		return false;
+	auto const frame = displayed_video ? displayed_video() : std::nullopt;
+	if (!frame || frame->opening || frame->frame < 0 || frame->frame >= frame->frame_count || !frame->timecodes || !frame->timecodes->IsLoaded() || !frame->keyframes || frame->keyframes->empty())
+		return false;
+	if (HasDraft())
+		CommitTiming();
+	auto const changed = document.SnapTimingToScene(frame->frame, frame->frame_count, *frame->keyframes, *frame->timecodes);
 	if (changed)
 		RefreshRows(false);
 	return changed;
