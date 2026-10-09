@@ -362,6 +362,7 @@
                   <MenuBarButton ref.Name="audioMenu" Text="Audio" Alt="A">
                     <att.SubMenu-set>
                       <MenuItemButton ref.Name="mediaAudioOpen" Text="Open audio..." Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioFromVideo" Text="Open Audio from Video" Alt="V" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="mediaAudioClose" Text="Close audio" Alt="C" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaGacuiAudioCancelOpen" Text="Cancel audio open" Alt="X" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioRecent" Text="Recent" Alt="R">
@@ -469,6 +470,8 @@
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaAudioBlank" Text="Open 2h30 Blank Audio" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioNoise" Text="Open 2h30 Noise Audio" Alt="" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioOptSpectrum" Text="Toggle spectrum" Alt="T" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioOptSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptSpectrum.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaAudioOptSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">

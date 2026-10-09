@@ -234,6 +234,9 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/detach"), "video/detach", std::move(toggle_detached), [this, can_detach] { return can_detach && this->video.Snapshot().loaded; }, false, is_detached);
 
 		BindItem(menu_view.media_items.at("audio/open"), "audio/open", [this] { this->audio.Open(); }, [] { return true; });
+		BindItem(menu_view.media_items.at("audio/open/video"), "audio/open/video", [this] { this->audio.Open(this->video.Snapshot().path, config::GetStringOptionOrDefault("Audio/Provider", {})); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && state.summary.has_audio; });
+		BindItem(menu_view.media_items.at("audio/open/blank"), "audio/open/blank", [this] { this->audio.Open("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000", config::GetStringOptionOrDefault("Audio/Provider", {})); }, [] { return true; });
+		BindItem(menu_view.media_items.at("audio/open/noise"), "audio/open/noise", [this] { this->audio.Open("dummy-audio:noise?sr=44100&bd=16&ch=1&ln=396900000", config::GetStringOptionOrDefault("Audio/Provider", {})); }, [] { return true; });
 		BindItem(menu_view.media_items.at("audio/close"), "audio/close", [this] { this->audio.Close(); }, [this] { auto const& state = this->audio.Snapshot(); return state.loaded || state.opening; });
 		BindItem(menu_view.media_items.at("gacui/audio/cancel-open"), "gacui/audio/cancel-open", [this] { this->audio.CancelOpen(); }, [this] { return this->audio.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("audio/play/line"), "audio/play/line", [this] { this->audio.PlaySelection(false); }, [this] { return AudioReady() && HasDraftRange(); });
