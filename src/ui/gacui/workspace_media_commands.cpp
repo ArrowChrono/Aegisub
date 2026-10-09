@@ -104,7 +104,7 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	[[nodiscard]] bool RecentEnabled() const {
-		return !editor.CommandsBlocked() && !video.IsJumpDialogOpen() && !video.Snapshot().opening && !(about && about->IsOpen());
+		return !editor.CommandsBlocked() && !video.IsDialogOpen() && !video.Snapshot().opening && !(about && about->IsOpen());
 	}
 
 	void RefreshRecentMenu(std::string const& type) {
@@ -145,7 +145,7 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	void RefreshMenus() {
-		bool const blocked = editor.CommandsBlocked() || video.IsJumpDialogOpen() || (about && about->IsOpen());
+		bool const blocked = editor.CommandsBlocked() || video.IsDialogOpen() || (about && about->IsOpen());
 		for (auto const& [name, command] : commands) {
 			if (command.item) {
 				command.item->SetEnabled(!blocked && command.enabled());
@@ -265,6 +265,7 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("audio/opt/spectrum"), "audio/opt/spectrum", [this] { this->audio.SetSpectrum(!this->audio.IsSpectrum()); }, [this] { return AudioReady() && this->audio.UsesSkiaAudio(); }, false, [this] { return this->audio.IsSpectrum(); });
 
 		BindItem(menu_view.media_items.at("video/open"), "video/open", [this] { this->video.Open(); }, [] { return true; });
+		BindItem(menu_view.media_items.at("video/open/dummy"), "video/open/dummy", [this] { this->playback.Stop(); this->video.ShowDummyVideo(this->window); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
 		BindItem(menu_view.media_items.at("video/jump"), "video/jump", [this] { this->playback.Stop(); this->video.ShowJumpTo(this->window); }, [this] { return VideoReady() && this->video.Snapshot().summary.timecodes.IsLoaded(); });
@@ -281,7 +282,7 @@ class WorkspaceMediaCommands::Impl final {
 		video.SetContextCommandCallbacks([this](std::string const& name) { return Execute(name, false); },
 										 [this](std::string_view name) {
 											 auto const found = commands.find(name);
-											 return found != commands.end() && !this->editor.CommandsBlocked() && !this->video.IsJumpDialogOpen() && found->second.enabled();
+											 return found != commands.end() && !this->editor.CommandsBlocked() && !this->video.IsDialogOpen() && found->second.enabled();
 										 });
 		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, L"Cancel Open");
 		BindItem(nullptr, "video/play", [this] {
@@ -345,7 +346,7 @@ class WorkspaceMediaCommands::Impl final {
 		if (found == commands.end())
 			return false;
 		auto const& command = found->second;
-		if (editor.CommandsBlocked() || video.IsJumpDialogOpen() || (about && about->IsOpen()) || (repeat && !command.repeat) || !command.enabled())
+		if (editor.CommandsBlocked() || video.IsDialogOpen() || (about && about->IsOpen()) || (repeat && !command.repeat) || !command.enabled())
 			return true;
 		if (!editor.QueryCommand(name).exists)
 			editor.SetLastCommand(command.caption);

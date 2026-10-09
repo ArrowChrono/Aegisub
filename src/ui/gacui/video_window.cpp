@@ -12,6 +12,7 @@
 #include <limits>
 #include "single_choice_dialog.h"
 #include "video_details_dialog.h"
+#include "dummy_video_dialog.h"
 #include "video_jump_dialog.h"
 
 #include "composited_video_surface.h"
@@ -416,6 +417,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	dummy_dialog.reset();
 	details_dialog.reset();
 	jump_dialog.reset();
 	context_menu->GetMenu()->Hide();

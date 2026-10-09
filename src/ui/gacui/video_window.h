@@ -24,6 +24,7 @@ struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
 class VideoContextMenu;
 class VideoDetailsDialog;
+class DummyVideoDialog;
 struct CompositedVideoFrameImage;
 
 enum class VideoAction { Open,
@@ -82,6 +83,7 @@ class VideoWindow {
 	std::unique_ptr<ResizeRepaint> repaint;
 	std::unique_ptr<VideoContextMenu> context_menu;
 	std::unique_ptr<VideoDetailsDialog> details_dialog;
+	std::unique_ptr<DummyVideoDialog> dummy_dialog;
 	std::optional<vl::presentation::Point> mouse_position;
 	std::function<bool(std::string const&)> execute_context_command;
 	std::function<bool(std::string_view)> query_context_command;
@@ -195,6 +197,9 @@ class VideoWindow {
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);
 	[[nodiscard]] vl::presentation::controls::GuiWindow& GetWindow() const { return *window; }
 	void Open();
+	void ShowDummyVideo(vl::presentation::controls::GuiWindow& owner);
+	[[nodiscard]] bool IsDialogOpen() const;
+	[[nodiscard]] DummyVideoDialog *GetDummyDialog() const { return dummy_dialog.get(); }
 	void OpenTimecodes();
 	void LoadTimecodes(agi::fs::path const& path);
 	void SetBeforeTimecodesChangeCallback(std::function<void()> callback) { before_timecodes_change = std::move(callback); }

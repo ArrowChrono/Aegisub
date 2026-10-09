@@ -192,6 +192,8 @@ add_library(aegisub_gacui_video_surface STATIC
     video_color_zoom.cpp
     video_window.cpp
     video_window_timing_files.cpp
+    video_window_dummy.cpp
+    dummy_video_dialog.cpp
     video_details_dialog.cpp
     workspace_window.cpp
     workspace_layout.cpp
@@ -217,6 +219,16 @@ set_target_properties(aegisub_gacui_details_layout PROPERTIES
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_details_layout)
 target_sources(aegisub_gacui_video_surface INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_details_layout>)
+add_library(aegisub_gacui_dummy_layout OBJECT)
+target_link_libraries(aegisub_gacui_dummy_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_dummy_layout
+    resources/dummy_video.xml AegisubDummyVideo DEPENDENCIES AegisubIntegerSpinner)
+target_compile_options(aegisub_gacui_dummy_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_dummy_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_dummy_layout)
+target_sources(aegisub_gacui_video_surface INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_dummy_layout>)
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_jump_layout)
 # The resource TU contains plugin registration only. Forward both generated
 # objects to final executables so static-library dead stripping cannot omit it.

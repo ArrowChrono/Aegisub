@@ -219,7 +219,7 @@
                           <MenuItemButton ref.Name="mediaVideoRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoDummy" Text="Use Dummy Video..." Alt="U" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoDummy" Text="Use Dummy Video..." Alt="U" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaVideoDetails" Text="Show Video Details" Alt="V" AutoSelection="false" Enabled="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="mediaTimecodeOpen" Text="Open Timecodes File..." Alt="" AutoSelection="false" Enabled="false"/>

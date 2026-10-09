@@ -31,6 +31,9 @@
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/video_window.h"
 #include "ui/gacui/video_session.h"
+#include "ui/gacui/dummy_video_dialog.h"
+#include "ui/gacui/color_picker_dialog.h"
+#include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/playback_controller.h"
 #include "ui/gacui/ui_services.h"
 
@@ -181,6 +184,7 @@ class Fixture final : public INativeControllerListener {
 	bool teardown_ebu = false;
 	bool timeline_mode = false;
 	bool timeline_links_mode = false;
+	bool dummy_mode = false;
 	std::atomic<bool> video_gate_closed{false};
 	std::atomic<bool> video_gate_waiting{false};
 	void DisposeWorkspace() {
@@ -382,6 +386,20 @@ class Fixture final : public INativeControllerListener {
 		bool choice_open = choice && choice->GetWindow()->GetOpening();
 		auto *ebu = dialog ? dialog->GetEbuOptionsDialog() : nullptr;
 		bool ebu_open = ebu && ebu->GetWindow()->GetOpening();
+		auto *dummy = workspace->Video().GetDummyDialog();
+		bool dummy_open = dummy && dummy->GetWindow()->GetOpening();
+		auto *dummy_color = dummy ? dummy->GetColorDialog() : nullptr;
+		bool dummy_color_open = dummy_color && dummy_color->GetWindow()->GetOpening();
+		std::vector<std::pair<std::string, GuiControl *>> dummy_controls;
+		if (dummy_open) {
+			for (auto [name, field] : {std::pair{"dummyResolution", "resolution"}, {"dummyWidth", "width"}, {"dummyHeight", "height"}, {"dummyFps", "fps"}, {"dummyFrames", "frames"}, {"dummyColor", "color"}, {"dummyPattern", "pattern"}, {"dummyDuration", "duration"}, {"dummyAccept", "accept"}, {"dummyCancel", "cancel"}, {"dummyHelp", "help"}, {"dummyWidthUp", "widthUp"}, {"dummyWidthDown", "widthDown"}, {"dummyFpsUp", "fpsUp"}, {"dummyFpsDown", "fpsDown"}})
+				dummy_controls.emplace_back(name, dummy->GetControl(field));
+		}
+		if (dummy_color_open) {
+			dummy_controls.emplace_back("colorHtml", dummy_color->GetHtmlEditor());
+			dummy_controls.emplace_back("colorAccept", dummy_color->GetButton(ColorPickerAction::Accept));
+			dummy_controls.emplace_back("colorCancel", dummy_color->GetButton(ColorPickerAction::Cancel));
+		}
 		std::vector<std::pair<std::string, GuiControl *>> ebu_controls;
 		if (ebu_open) {
 			for (int i = 0; i < 6; ++i) {
@@ -407,15 +425,18 @@ class Fixture final : public INativeControllerListener {
 		auto *video_menu_host = video_menu_button->GetSubMenuOpening() ? video_menu_button->GetSubMenu() : nullptr;
 		for (bool timecodes : {true, false}) {
 			auto *recent = workspace->MediaCommands().GetRecentMenuButton(timecodes);
-			if (recent->GetSubMenuOpening()) video_menu_host = recent->GetSubMenu();
+			if (recent->GetSubMenuOpening())
+				video_menu_host = recent->GetSubMenu();
 		}
-		auto& host = message_open ? *dialogs.message : file_open     ? *dialogs.file_window
-												   : ebu_open        ? *ebu->GetWindow()
-												   : choice_open     ? *choice->GetWindow()
-												   : encoding_host   ? *encoding_host
-												   : form_open       ? *dialog->GetWindow()
-												   : video_menu_host ? *video_menu_host
-																	 : owner;
+		auto& host = message_open ? *dialogs.message : file_open      ? *dialogs.file_window
+												   : dummy_color_open ? *dummy_color->GetWindow()
+												   : dummy_open       ? *dummy->GetWindow()
+												   : ebu_open         ? *ebu->GetWindow()
+												   : choice_open      ? *choice->GetWindow()
+												   : encoding_host    ? *encoding_host
+												   : form_open        ? *dialog->GetWindow()
+												   : video_menu_host  ? *video_menu_host
+																	  : owner;
 		InstallCapture(host);
 		host.GetBoundsComposition()->ForceCalculateSizeImmediately();
 		auto min = host.GetNativeWindow()->Convert(host.GetBoundsComposition()->GetCachedMinSize());
@@ -429,6 +450,27 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
 		Strings(out, dialogs.captures);
+		if (dummy_mode) {
+			auto color = OPT_GET("Colour/Video Dummy/Last Colour")->GetColor();
+			auto draft_color = dummy ? dummy->GetColor() : color;
+			auto *pattern = dummy_open ? dynamic_cast<GuiSelectableButton *>(dummy->GetControl("pattern")) : nullptr;
+			out << R"(,"dummy_open":)" << (dummy && dummy->IsOpen() ? "true" : "false") << R"(,"dummy_color_open":)" << (dummy_color_open ? "true" : "false")
+				<< R"(,"dummy_color":[)" << static_cast<int>(draft_color.r) << ',' << static_cast<int>(draft_color.g) << ',' << static_cast<int>(draft_color.b) << R"(],"dummy_pattern":)" << (pattern && pattern->GetSelected() ? "true" : "false")
+				<< R"(,"dummy_options":{"width":)" << OPT_GET("Video/Dummy/Last/Width")->GetInt() << R"(,"height":)" << OPT_GET("Video/Dummy/Last/Height")->GetInt()
+				<< R"(,"fps":)" << OPT_GET("Video/Dummy/FPS")->GetDouble() << R"(,"frames":)" << OPT_GET("Video/Dummy/Last/Length")->GetInt()
+				<< R"(,"color":[)" << static_cast<int>(color.r) << ',' << static_cast<int>(color.g) << ',' << static_cast<int>(color.b) << R"(],"pattern":)" << (OPT_GET("Video/Dummy/Pattern")->GetBool() ? "true" : "false") << R"(},"controls":{)";
+			bool first_control = true;
+			for (auto const& [name, control] : dummy_controls) {
+				if (!first_control)
+					out << ',';
+				first_control = false;
+				out << Json(name) << R"(:{"text":)" << Json(Narrow(control->GetText())) << R"(,"enabled":)" << (control->GetEnabled() ? "true" : "false");
+				if (auto *button = dynamic_cast<GuiSelectableButton *>(control))
+					out << R"(,"selected":)" << (button->GetSelected() ? "true" : "false");
+				out << '}';
+			}
+			out << '}';
+		}
 		EbuExportSettings persisted_ebu("Subtitle Format/EBU STL");
 		out << R"(,"ebu_open":)" << (ebu_open ? "true" : "false") << R"(,"ebu_preferences":[)"
 			<< persisted_ebu.tv_standard << ',' << persisted_ebu.text_encoding << ',' << persisted_ebu.max_line_length << ','
@@ -486,6 +528,8 @@ class Fixture final : public INativeControllerListener {
 		}
 		out << "},";
 		out << R"("video_loaded":)" << (video.loaded ? "true" : "false") << R"(,"video_opening":)" << (video.opening ? "true" : "false")
+			<< R"(,"video_width":)" << video.width << R"(,"video_height":)" << video.height << R"(,"displayed_frame":)" << video.displayed_frame
+			<< R"(,"surface_drawn_frame":)" << workspace->Video().DebugSurfaceSnapshot().drawn_frame_number
 			<< R"(,"video_gate_waiting":)" << (video_gate_waiting.load() ? "true" : "false")
 			<< R"(,"video_generation":)" << video.source_generation << R"(,"video_vfr":)" << (video.summary.timecodes.IsVFR() ? "true" : "false")
 			<< R"(,"video_fps":)" << (video.summary.timecodes.IsLoaded() ? video.summary.timecodes.FPS() : 0) << R"(,"video_frames":)" << video.frame_count
@@ -575,6 +619,9 @@ class Fixture final : public INativeControllerListener {
 			for (auto const& [name, control] : ebu_controls)
 				emit(name.c_str(), control);
 		}
+		else if (ready && dummy_open) {
+			for (auto const& [name, control] : dummy_controls) emit(name.c_str(), control);
+		}
 		else if (ready && choice_open) {
 			emit("choiceAccept", choice->GetAcceptButton());
 			emit("choiceCancel", choice->GetCancelButton());
@@ -613,6 +660,7 @@ class Fixture final : public INativeControllerListener {
 			if (video_menu && video_menu->GetSubMenuOpening()) {
 				emit("videoOpen", WindowButton(*video_menu->GetSubMenu(), "Open Video..."));
 				emit("videoClose", WindowButton(*video_menu->GetSubMenu(), "Close Video"));
+				emit("dummyOpen", workspace->MediaCommands().GetMenuItem("video/open/dummy"));
 				for (auto [name, command] : {std::pair{"timecodeOpen", "timecode/open"}, {"timecodeSave", "timecode/save"}, {"timecodeClose", "timecode/close"}, {"keyframeOpen", "keyframe/open"}, {"keyframeSave", "keyframe/save"}, {"keyframeClose", "keyframe/close"}})
 					emit(name, workspace->MediaCommands().GetMenuItem(command));
 				for (bool timecodes : {true, false}) {
@@ -661,6 +709,7 @@ class Fixture final : public INativeControllerListener {
 		std::string mode;
 		mode_file >> mode;
 		timeline_links_mode = mode == "timeline-links";
+		dummy_mode = mode == "dummy-video";
 		timeline_mode = mode == "timeline" || timeline_links_mode;
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");

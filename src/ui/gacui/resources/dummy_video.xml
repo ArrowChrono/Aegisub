@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubDummyVideo</Text>
+      <Text name="CppResource">AegisubDummyVideoResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="DummyVideoResource">
+      <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::DummyVideoWindow">
+        <Window ref.Name="self" Text="Dummy video options" Font="size:12" ClientSize="x:460 y:280" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+          <att.BoundsComposition-set PreferredMinSize="x:460 y:0" MinSizeLimitation="LimitToElementAndChildren" />
+          <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
+          <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
+            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Absolute absolute:144">
+                  <Label Text="Video resolution:" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <ComboBox ref.Name="resolution" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:280 y:28" />
+                    <att.ListControl>
+                      <TextList ref.Name="resolutionItems" />
+                    </att.ListControl>
+                  </ComboBox>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Absolute absolute:144">
+                  <Label Text="" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <common:NumericSpinner ref.Name="width" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:26" />
+                        </common:NumericSpinner>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Label Text="x" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                        </Label>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <common:NumericSpinner ref.Name="height" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:26" />
+                        </common:NumericSpinner>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Absolute absolute:144">
+                  <Label Text="Color:" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="color" Text="" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:28" />
+                        </Button>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                        <CheckBox ref.Name="pattern" Text="Checkerboard pattern" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                        </CheckBox>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Absolute absolute:144">
+                  <Label Text="Frame rate (fps):" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <common:NumericSpinner ref.Name="fps" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:26" />
+                  </common:NumericSpinner>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellOption="composeType:Absolute absolute:144">
+                  <Label Text="Duration (frames):" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                  <common:NumericSpinner ref.Name="frames" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:26" />
+                  </common:NumericSpinner>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellSpan="2" CellOption="composeType:MinSize">
+                  <Label ref.Name="duration" Text="Resulting duration:" Font="size:12">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  </Label>
+                </ez:Column>
+              </ez:Row>
+              <ez:Row CellOption="composeType:MinSize">
+                <ez:Column CellSpan="2" CellOption="composeType:MinSize">
+                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                    <ez:Row CellOption="composeType:MinSize">
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="help" Text="Help" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="accept" Text="OK" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                      <ez:Column CellOption="composeType:MinSize">
+                        <Button ref.Name="cancel" Text="Cancel" Font="size:12">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
+                        </Button>
+                      </ez:Column>
+                    </ez:Row>
+                  </ez:Layout>
+                </ez:Column>
+              </ez:Row>
+            </ez:Layout>
+          </Bounds>
+        </Window>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>
