@@ -7,6 +7,7 @@
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -1048,7 +1049,7 @@ std::optional<int> GetTagEndInBlock(
 	return GetTagEndInWrittenBlock(blocks, blockn + 1, tag_name, alt_name);
 }
 
-ParsedLine::ParsedLine(AssDialogue *line) : line(line), blocks(line->ParseTags()) { }
+ParsedLine::ParsedLine(AssDialogue *line) : line(line), blocks(line->ParseTags()) {}
 
 int ParsedLine::block_for_read(int raw_pos) const {
 	return FindDialogueBlockForRead(blocks, raw_pos);
@@ -1057,8 +1058,7 @@ int ParsedLine::block_for_read(int raw_pos) const {
 AssStyle const *ParsedLine::reset_target(
 	AssOverrideTag const& tag,
 	AssStyle const& event_style,
-	ResetStyleResolver const& resolve_reset)
-{
+	ResetStyleResolver const& resolve_reset) {
 	std::string name;
 	if (!tag.Params.empty() && !tag.Params.front().omitted &&
 		!tag.Params.front().empty)
@@ -1073,14 +1073,13 @@ AssStyle const *ParsedLine::reset_target(
 AssStyle const *ParsedLine::base_style_at(
 	int blockn,
 	AssStyle const& event_style,
-	ResetStyleResolver const& resolve_reset) const
-{
+	ResetStyleResolver const& resolve_reset) const {
 	for (int i = blockn; i >= 0; --i) {
 		auto *ovr = dynamic_cast<AssDialogueBlockOverride *>(blocks[i].get());
 		if (!ovr) continue;
-		for (auto it = ovr->Tags.rbegin(); it != ovr->Tags.rend(); ++it) {
-			if (it->Name == "\\r")
-				return reset_target(*it, event_style, resolve_reset);
+		for (auto const& tag : std::views::reverse(ovr->Tags)) {
+			if (tag.Name == "\\r")
+				return reset_target(tag, event_style, resolve_reset);
 		}
 	}
 	return &event_style;
@@ -1091,19 +1090,18 @@ ParsedLine::ResetAwareLookup ParsedLine::find_tag_with_reset(
 	std::string const& tag_name,
 	AssStyle const& event_style,
 	ResetStyleResolver const& resolve_reset,
-	std::string const& alt) const
-{
+	std::string const& alt) const {
 	for (int i = blockn; i >= 0; --i) {
 		auto *ovr = dynamic_cast<AssDialogueBlockOverride *>(blocks[i].get());
 		if (!ovr) continue;
-		for (auto it = ovr->Tags.rbegin(); it != ovr->Tags.rend(); ++it) {
-			if (it->Name == tag_name || it->Name == alt)
-				return { &*it, &event_style };
-			if (it->Name == "\\r")
-				return { nullptr, reset_target(*it, event_style, resolve_reset) };
+		for (auto const& tag : std::views::reverse(ovr->Tags)) {
+			if (tag.Name == tag_name || tag.Name == alt)
+				return {.tag = &tag, .base = &event_style};
+			if (tag.Name == "\\r")
+				return {.tag = nullptr, .base = reset_target(tag, event_style, resolve_reset)};
 		}
 	}
-	return { nullptr, &event_style };
+	return {.tag = nullptr, .base = &event_style};
 }
 
 int ParsedLine::block_at_pos(int pos) const {
@@ -1140,24 +1138,10 @@ int ParsedLine::set_tag(
 	int *written_block) {
 	int blockn = block_at_pos(norm_pos);
 
-	// block_at_pos is plain-text-count based, so a caret inside an
-	// override block that directly follows another override block (no
-	// plain text between them) resolves to the earlier block. The raw
-	// position is exact: when it sits inside an override block, that
-	// block is the one the read path (block_for_read) and the user mean,
-	// so prefer it and keep reads and writes on the same block.
-	//
-	// Only while the raw position is still exact, though. Callers that
-	// chain set_tag calls pass orig_pos + shift, which drifts once
-	// UpdateText has re-serialized the line (see text_rewritten), and a
-	// drifted position resolves to a neighbouring override block just as
-	// readily as to the right one. norm_pos is immune to that drift
-	// because re-serialization only changes override text, so fall back
-	// to block_at_pos alone after the first rewrite.
 	if (orig_pos >= 0 && !text_rewritten) {
 		int const raw_blockn = block_for_read(orig_pos);
 		auto valid_override = [&](int index) {
-			return index >= 0 && index < static_cast<int>(blocks.size()) && blocks[index]->GetType() == AssBlockType::OVERRIDE;
+			return index >= 0 && std::cmp_less(index, blocks.size()) && blocks[index]->GetType() == AssBlockType::OVERRIDE;
 		};
 		if (raw_blockn != blockn && valid_override(raw_blockn) && valid_override(blockn))
 			blockn = raw_blockn;
@@ -1168,24 +1152,22 @@ int ParsedLine::set_tag(
 	while (blockn >= 0 && !plain && !ovr) {
 		AssDialogueBlock *block = blocks[blockn].get();
 		switch (block->GetType()) {
-		case AssBlockType::PLAIN:
-			plain = static_cast<AssDialogueBlockPlain *>(block);
-			break;
-		case AssBlockType::DRAWING:
-			--blockn;
-			break;
-		case AssBlockType::COMMENT:
-			--blockn;
-			orig_pos = line->Text.get().rfind('{', orig_pos);
-			break;
-		case AssBlockType::OVERRIDE:
-			ovr = static_cast<AssDialogueBlockOverride *>(block);
-			break;
+			case AssBlockType::PLAIN:
+				plain = static_cast<AssDialogueBlockPlain *>(block);
+				break;
+			case AssBlockType::DRAWING:
+				--blockn;
+				break;
+			case AssBlockType::COMMENT:
+				--blockn;
+				orig_pos = line->Text.get().rfind('{', orig_pos);
+				break;
+			case AssBlockType::OVERRIDE:
+				ovr = static_cast<AssDialogueBlockOverride *>(block);
+				break;
 		}
 	}
 
-	// If we didn't hit a suitable block for inserting the override just put
-	// it at the beginning of the line
 	if (blockn < 0)
 		orig_pos = 0;
 
@@ -1203,16 +1185,12 @@ int ParsedLine::set_tag(
 		blocks = line->ParseTags();
 		text_rewritten = true;
 		if (written_block) {
-			// The inserted '{' sits at orig_pos, so the byte after it is
-			// inside the new override block.
 			*written_block = FindDialogueBlockForRead(blocks, orig_pos + 1);
 		}
 	}
 	else {
-		// We've reached here, ovr cannot be null
 		std::string alt;
 		if (tag == "\\c") alt = "\\1c";
-		// Remove old of same
 		bool found = false;
 		for (size_t i = 0; i < ovr->Tags.size(); i++) {
 			std::string const& name = ovr->Tags[i].Name;
@@ -1289,14 +1267,14 @@ size_t CharacterPos(std::string const& text, int pos) {
 
 SelectionPos RemapPosForLine(AssDialogue *line, size_t chars) {
 	int plain = static_cast<int>(agi::IndexOfCharacter(line->GetStrippedText(), chars));
-	return { DenormalizePos(line->Text, plain), plain };
+	return {.raw = DenormalizePos(line->Text, plain), .plain = plain};
 }
 
 int ToggleStyleTag(
 	AssDialogue& line,
 	AssStyle const& event_style,
 	ResetStyleResolver const& resolve_reset,
-	bool AssStyle::* field,
+	bool AssStyle::*field,
 	std::string const& tag,
 	int raw_sel_start,
 	int raw_sel_end,

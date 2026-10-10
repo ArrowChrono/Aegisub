@@ -125,7 +125,7 @@ explicit responsibilities of each dialog.
 | E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Implemented exp-first; wx/Gac acceptance recorded below |
 | E3 | Shift Times preparation | Prepared edits + selected blocks | Preserve raw endpoints, zero-frame processing, original selected blocks and host publication policy | Implemented exp-first and accepted in wx/Gac |
-| E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
+| E4 | Selected-row override preparation | Byte-coordinate snapshots before operation-specific edits | Preserve active exact raw positions, nonactive codepoint mapping and host caret/preview/history policy | Per-line foundation aligned exp/Gac; data-only position preparation next |
 
 ### E1: preference boundary and remaining codec work
 
@@ -665,3 +665,50 @@ was corrected without changing shared search code or weakening assertions.
 Failed evidence remains retained. Changed units passed full-rule static analysis
 without new modernize/performance diagnostics. Automation trials were restored
 OFF and production AegisubGac rebuilt. E4 is the next independently reviewed item.
+
+### E4 foundation and boundary acceptance
+
+The independent wx/Gac audit found a common coordinate contract, not a common
+preview transaction. Raw and normalized plain positions are UTF-8 bytes;
+only cross-row projection uses visible codepoint counts. Gac UTF-16 adaptation,
+wx text-control adaptation, active exact raw positions and operation-specific
+caret publication remain distinct. `docs/override-selection-reuse.md` records
+the units, reset/write-state invariants and phased scope.
+
+Gac already contained the per-line relocation from `03183e2db`, while exp still
+had a duplicate local editor. Exp now relocates those primitives in `6926cbcfc`,
+preserving the font-name policy from `ee1353a22`. Gac reconciles only that
+primitive portion; it does not import unrelated exp join/font changes or make
+an empty duplicate cherry-pick. No generic batch callback was added.
+
+Fresh exp full C++ has 2,784 passes/two conditional skips and zero failures.
+The native font-name scene passed under both localized-name preferences with
+complete multi-row ASS/style/metadata, preview/Cancel and normal exit. Primary
+review inspected current size-only, preview and localized-family dialogs.
+This is font-path coverage, not a new native wx toggle/color scenario.
+
+The audit also found a Gac-only legacy font endpoint bug from `72515628c2`:
+UTF-16 selection end was mixed with a UTF-8 insertion delta. `05f524d06`
+captures both endpoints as bytes. Its test-first multi-row Unicode/emoji
+app-process scene checks text, identities, metadata, source preservation and
+one-step Undo/Redo ranges. The corrected baseline failed on the bookmark;
+the fix passed. An initial test copy allocated fresh Ids and was corrected to
+snapshot AssDialogueBase without removing identity assertions. All failed
+artifacts remain. The production chooser uses ApplyFontSelection, so this
+legacy API case is not native chooser-range coverage. See
+`docs/gacui-font-override-selection.md`.
+
+After reconciliation, Gac full C++ has 2,828 passes/23 conditional skips and
+zero failures in `build-dir/override-foundation-e4-cpp-results.xml`, with
+configured runtime fixtures and a 180-second process limit. The entire
+`gacui_editor_smoke` passed in 22.36 seconds and completed normally; current
+evidence is in
+`build-gacui/artifacts/gacui-editor-a3945f31bb374236bbe002c31b375856`.
+Primary review inspected its actual SDK color dialog image. Changed units
+received separate full-rule clang-tidy with no new modernize/performance
+diagnostics. Production AegisubGac rebuilt; automation trials remain OFF.
+
+Next is data-only position capture/remapping. Immediate toggle and color have
+operation-specific range/caret results. Font insertion-point reads,
+pristine-versus-rendered sets, identity guards and preview restore/publication
+remain separate host policies.
