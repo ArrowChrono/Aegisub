@@ -134,3 +134,17 @@ passes in RelWithDebInfo. The workspace producer writes Scene/Shift BMPs, TSV
 values and regular-menu restoration evidence on an inactive private desktop.
 The full C++ gate records 2,806 passes and 23 conditional skips in
 `build-dir/timing-tools-cpp-results.xml`. Shared timing algorithms are unchanged.
+
+## Current disabled-route audit
+
+The current coverage remains 26 of 29. `time/align`, `am/meta` and `tool/assdraw`
+are genuinely unimplemented routes, not a stale documentation count.
+`tool/time/kanji` is a different, implemented command and must not be counted as
+`time/align`.
+
+The current RelWithDebInfo Workspace native gate passed in
+`build-gacui/artifacts/gacui-workspace-0f11454633384d4690023209433190fc`.
+Its MainToolbarInventory checks the 29-command order, exactly three disabled
+buttons, actual native clicks on those disabled controls, and unchanged document
+revision, selection, modified and Undo/Redo states. This is a runtime disablement
+check, not a claim that those three features have been ported.
