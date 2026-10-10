@@ -6,6 +6,7 @@
 
 #include <GacUI.h>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -23,6 +24,9 @@ class NotificationSink;
 
 namespace aegisub::gacui {
 class ColorPickerDialog;
+namespace generated {
+class ColorSwatchButton;
+}
 
 class StyleEditorDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
@@ -32,6 +36,7 @@ class StyleEditorDialog {
 	std::map<std::string, vl::presentation::controls::GuiControl *, std::less<>> controls;
 	std::vector<std::function<void()>> disconnect;
 	std::unique_ptr<ColorPickerDialog> color_dialog;
+	std::array<generated::ColorSwatchButton *, 5> color_swatches{};
 	std::unique_ptr<AssFile> preview_file;
 	std::unique_ptr<SubtitlesProvider> renderer;
 	vl::Ptr<vl::presentation::elements::GuiImageFrameElement> preview_image;

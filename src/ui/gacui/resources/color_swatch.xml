@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Xml name="Metadata"><ResourceMetadata Name="AegisubColorSwatch" Version="1.0" /></Xml>
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubColorSwatch</Text>
+      <Text name="CppResource">AegisubColorSwatchResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Controls">
+    <Instance name="ColorSwatchResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ColorSwatchButton">
+        <ref.Members><![CDATA[
+          prop SwatchColor : Color = cast Color "#000000" {}
+          func GetButton() : GuiButton* { return button; }
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
+          <Button ref.Name="button" Text-bind="self.Text" Font-bind="self.Font">
+            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+            <att.ContainerComposition-set>
+              <SolidBackground Color-bind="self.SwatchColor" />
+            </att.ContainerComposition-set>
+          </Button>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

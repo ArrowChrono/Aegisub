@@ -67,6 +67,8 @@ add_library(aegisub_gacui_common_widgets_layout OBJECT numeric_spinner.cpp)
 target_link_libraries(aegisub_gacui_common_widgets_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/integer_spinner.xml AegisubIntegerSpinner)
+aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
+    resources/color_swatch.xml AegisubColorSwatch)
 target_compile_options(aegisub_gacui_common_widgets_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_common_widgets_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
@@ -159,7 +161,7 @@ target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_core aegisub_gacui
 add_library(aegisub_gacui_style_layout OBJECT)
 target_link_libraries(aegisub_gacui_style_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_style_layout
-    resources/style_editor.xml AegisubStyleEditor DEPENDENCIES AegisubIntegerSpinner)
+    resources/style_editor.xml AegisubStyleEditor DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
 target_compile_options(aegisub_gacui_style_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_style_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
@@ -236,7 +238,7 @@ target_sources(aegisub_gacui_video_surface INTERFACE
 add_library(aegisub_gacui_dummy_layout OBJECT)
 target_link_libraries(aegisub_gacui_dummy_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_dummy_layout
-    resources/dummy_video.xml AegisubDummyVideo DEPENDENCIES AegisubIntegerSpinner)
+    resources/dummy_video.xml AegisubDummyVideo DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
 target_compile_options(aegisub_gacui_dummy_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_dummy_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)

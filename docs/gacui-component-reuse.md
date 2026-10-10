@@ -54,7 +54,7 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 | Order | Item | Boundary | Initial status |
 | --- | --- | --- | --- |
 | G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Implemented and E2E/visual accepted |
-| G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Planned |
+| G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Implemented and E2E/visual accepted |
 | G3 | Font family matching | Share matching/result and list-position behavior first; consider an XML family input only after contracts agree | Planned |
 | G4 | Timing input binding | Small input behavior/control for existing parse, character, clipboard and delete handling | Planned |
 | G5 | Event connection collection | Small attach/detach collection; retain explicit detach-before-control-destruction ordering | Planned |
@@ -173,3 +173,29 @@ explicit responsibilities of each dialog.
   was executed with a 180-second deadline and `build-dir/tests-runtime` cwd:
   2,806 passes, 23 conditional skips, no failures, recorded in
   `build-dir/component-reuse-font-cpp-results.xml`. No shared algorithms changed.
+
+- G2: `resources/color_swatch.xml` owns the reusable color property and solid
+  background binding. GacUI Lite cannot aggregate a GuiButton base, so the XML
+  component wraps a standard Button in a CustomControl and exposes `GetButton()`.
+  Existing control maps and native click targets still address that inner button;
+  the consumer retains its original bounds, font and tooltip declarations.
+  Style Editor's four style swatches and preview-background swatch, plus Dummy
+  Video's RGB swatch, now set the component property instead of constructing
+  graphics elements in C++. Consumers still convert only RGB to an opaque native
+  color. Picker creation, alpha handling, live preview and commit/cancel policy
+  are unchanged.
+- G2 acceptance: RelWithDebInfo `gacui_style_editor_smoke`,
+  `gacui_style_windows_automation_http_smoke` and `gacui_dummy_video_http_smoke`
+  pass, recorded in `build-gacui/component-reuse-swatch-ctest.log`. Existing
+  representative scenes exercise nested picker Cancel/Accept, independent alpha,
+  full style Apply/Undo/Redo, Dummy parent rollback and actual checkerboard video
+  publication. No new unit test or weakened assertion was introduced.
+- G2 visual review: current native initial/edited/resized Style Editor originals,
+  HTTP white/red/black/black and changed-primary swatches, plus the complete Dummy
+  form with accepted RGB #123456 were inspected. Existing layout and opaque color
+  presentation are retained; this is not an all-DPI acceptance claim.
+- G2 gate: the existing RelWithDebInfo `gtest-run` ran with a 180-second deadline
+  from `build-dir/tests-runtime`: 2,806 passes, 23 conditional skips, no failures.
+  Results are in `build-dir/component-reuse-swatch-cpp-results.xml`. Changed
+  consumer C++ has separate-database `build-tidy/component-reuse-swatch-*.log`
+  diagnostics. Generated C++ remains compiler output, not maintained source.

@@ -1,6 +1,7 @@
 #include "style_editor_dialog.h"
 
 #include "AegisubStyleEditor.h"
+#include "AegisubColorSwatch.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "color_picker_dialog.h"
@@ -197,10 +198,10 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(strikeout);
 	MAP(vertical);
 	MAP(fontInfo);
-	MAP(color0);
-	MAP(color1);
-	MAP(color2);
-	MAP(color3);
+	controls.emplace("color0", layout->color0->GetButton());
+	controls.emplace("color1", layout->color1->GetButton());
+	controls.emplace("color2", layout->color2->GetButton());
+	controls.emplace("color3", layout->color3->GetButton());
 	MAP(align1);
 	MAP(align2);
 	MAP(align3);
@@ -214,7 +215,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(encoding);
 	MAP(encodingItems);
 	MAP(previewText);
-	MAP(previewColor);
+	controls.emplace("previewColor", layout->previewColor->GetButton());
 	MAP(accept);
 	MAP(cancel);
 	MAP(apply);
@@ -230,6 +231,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 		controls.emplace("numericUp" + std::to_string(index), spinner->GetIncreaseButton());
 		controls.emplace("numericDown" + std::to_string(index), spinner->GetDecreaseButton());
 	}
+	color_swatches = {layout->color0, layout->color1, layout->color2, layout->color3, layout->previewColor};
 	preview_image = vl::Ptr(layout->previewImage);
 	preview_bounds = layout->previewBox;
 	Listen(preview_bounds->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueuePreview(); });
@@ -578,11 +580,7 @@ void StyleEditorDialog::RefreshColorSwatches() {
 	auto background = OPT_GET("Colour/Style Editor/Background/Preview")->GetColor();
 	auto colors = std::array{work.primary, work.secondary, work.outline, work.shadow, background};
 	for (std::size_t i = 0; i < colors.size(); ++i) {
-		auto *button = GetControl(i == 4 ? "previewColor" : "color" + std::to_string(i));
-		auto *swatch = button->GetContainerComposition();
-		auto fill = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
-		fill->SetColor(Color(colors[i].r, colors[i].g, colors[i].b));
-		swatch->SetOwnedElement(fill);
+		color_swatches[i]->SetSwatchColor(Color(colors[i].r, colors[i].g, colors[i].b));
 	}
 }
 

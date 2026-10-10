@@ -1,6 +1,7 @@
 #include "dummy_video_dialog.h"
 
 #include "AegisubDummyVideo.h"
+#include "AegisubColorSwatch.h"
 #include "color_picker_dialog.h"
 #include "numeric_spinner.h"
 #include "options.h"
@@ -81,6 +82,7 @@ DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>
 	: completed(std::move(completed)), report(std::move(report)), color(OPT_GET("Colour/Video Dummy/Last Colour")->GetColor()) {
 	auto layout = std::make_unique<DummyWindow>();
 	numbers = {layout->width, layout->height, layout->fps, layout->frames};
+	color_swatch = layout->color;
 	resolution = layout->resolution;
 	pattern = layout->pattern;
 	std::array names{"width", "height", "fps", "frames"};
@@ -121,12 +123,13 @@ DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>
 	pattern->SetSelected(OPT_GET("Video/Dummy/Pattern")->GetBool());
 #define MAP(name) controls.emplace(#name, layout->name);
 	MAP(resolution)
-	MAP(color)
+	controls.emplace("color", layout->color->GetButton());
 	MAP(pattern)
 	MAP(duration)
-	MAP(accept) MAP(cancel) MAP(help)
+	MAP(accept)
+	MAP(cancel) MAP(help)
 #undef MAP
-		Listen(layout->color->Clicked, [this](auto *, auto&) { PickColor(); });
+		Listen(layout->color->GetButton()->Clicked, [this](auto *, auto&) { PickColor(); });
 	Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
 	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
 	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Dummy_video/", nullptr, nullptr, SW_SHOWNORMAL); });
@@ -166,9 +169,7 @@ void DummyVideoDialog::Refresh() {
 	controls.at("duration")->SetText(Wide("Resulting duration: " + agi::Time(duration).GetAssFormatted(true)));
 }
 void DummyVideoDialog::RefreshColor() {
-	auto fill = Ptr(elements::GuiSolidBackgroundElement::Create());
-	fill->SetColor(Color(color.r, color.g, color.b));
-	controls.at("color")->GetContainerComposition()->SetOwnedElement(fill);
+	color_swatch->SetSwatchColor(Color(color.r, color.g, color.b));
 }
 void DummyVideoDialog::PickColor() {
 	if (!open || closing || (color_dialog && color_dialog->IsOpen()))

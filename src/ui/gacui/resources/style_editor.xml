@@ -166,42 +166,42 @@
                                   <ez:Row>
                                     <ez:Column>
                                       <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                        <Button ref.Name="color0" Font="size:12">
+                                        <common:ColorSwatchButton ref.Name="color0" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
                                             <Label Text="Choose primary color" Font="size:12" />
                                           </att.TooltipControl>
-                                        </Button>
+                                        </common:ColorSwatchButton>
                                       </Bounds>
                                     </ez:Column>
                                     <ez:Column>
                                       <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                        <Button ref.Name="color1" Font="size:12">
+                                        <common:ColorSwatchButton ref.Name="color1" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
                                             <Label Text="Choose secondary color" Font="size:12" />
                                           </att.TooltipControl>
-                                        </Button>
+                                        </common:ColorSwatchButton>
                                       </Bounds>
                                     </ez:Column>
                                     <ez:Column>
                                       <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                        <Button ref.Name="color2" Font="size:12">
+                                        <common:ColorSwatchButton ref.Name="color2" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
                                             <Label Text="Choose outline color" Font="size:12" />
                                           </att.TooltipControl>
-                                        </Button>
+                                        </common:ColorSwatchButton>
                                       </Bounds>
                                     </ez:Column>
                                     <ez:Column>
                                       <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                                        <Button ref.Name="color3" Font="size:12">
+                                        <common:ColorSwatchButton ref.Name="color3" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
                                             <Label Text="Choose shadow color" Font="size:12" />
                                           </att.TooltipControl>
-                                        </Button>
+                                        </common:ColorSwatchButton>
                                       </Bounds>
                                     </ez:Column>
                                   </ez:Row>
@@ -545,12 +545,12 @@
                                         </SinglelineTextBox>
                                       </ez:Column>
                                       <ez:Column>
-                                        <Button ref.Name="previewColor" Font="size:12">
+                                        <common:ColorSwatchButton ref.Name="previewColor" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:45 y:16" />
                                           <att.TooltipControl>
                                             <Label Text="Color of preview background" Font="size:12" />
                                           </att.TooltipControl>
-                                        </Button>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

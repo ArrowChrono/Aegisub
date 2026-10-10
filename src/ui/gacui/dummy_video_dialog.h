@@ -17,6 +17,7 @@ namespace aegisub::gacui {
 class ColorPickerDialog;
 namespace generated {
 class NumericSpinner;
+class ColorSwatchButton;
 }
 class DummyVideoDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
@@ -24,6 +25,7 @@ class DummyVideoDialog {
 	vl::presentation::controls::GuiWindow *owner = nullptr;
 	vl::presentation::compositions::GuiGraphicsComposition *previous_focus = nullptr;
 	std::array<generated::NumericSpinner *, 4> numbers{};
+	generated::ColorSwatchButton *color_swatch = nullptr;
 	vl::presentation::controls::GuiComboBoxListControl *resolution = nullptr;
 	vl::presentation::controls::GuiSelectableButton *pattern = nullptr;
 	std::map<std::string, vl::presentation::controls::GuiControl *, std::less<>> controls;
