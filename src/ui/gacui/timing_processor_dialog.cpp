@@ -1,6 +1,7 @@
 #include "timing_processor_dialog.h"
 #include "AegisubTimingProcessor.h"
 #include "options.h"
+#include "timing_processor_preferences.h"
 #include "ui_services.h"
 #include <libaegisub/exception.h>
 #include <stdexcept>
@@ -55,11 +56,6 @@ class TimingWindow final : public generated::TimingProcessorWindow {
 	EXPOSE(help)
 #undef EXPOSE
 };
-std::array<char const *, 8> const number_options{
-	"Lead/IN", "Lead/OUT", "Threshold/Adjacent Gap", "Threshold/Adjacent Overlap",
-	"Threshold/Key Start Before", "Threshold/Key Start After", "Threshold/Key End Before", "Threshold/Key End After"};
-std::array<char const *, 5> const check_options{"Enable/Lead/IN", "Enable/Lead/OUT", "Enable/Adjacent", "Enable/Keyframe", "Only Selection"};
-std::string Option(char const *name) { return std::string("Tool/Timing Post Processor/") + name; }
 WString Wide(std::string const& text) { return u8tow(U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size()))); }
 std::string Narrow(WString const& text) {
 	auto bytes = wtou8(text);
@@ -98,18 +94,24 @@ TimingProcessorDialog::TimingProcessorDialog(std::vector<std::string> const& sty
 	MAP(cancel)
 	MAP(help)
 #undef MAP
+	auto const preferences = LoadTimingProcessorPreferences(*config::opt);
+	std::array<int, 8> const initial_numbers{preferences.lead_in_ms, preferences.lead_out_ms, preferences.adjacent_gap_ms,
+		preferences.adjacent_overlap_ms, preferences.key_start_before_ms, preferences.key_start_after_ms,
+		preferences.key_end_before_ms, preferences.key_end_after_ms};
+	std::array<bool, 5> const initial_checks{preferences.lead_in_enabled, preferences.lead_out_enabled,
+											 preferences.adjacent_enabled, preferences.keyframes_enabled, preferences.only_selection};
 	for (std::size_t i = 0; i < numbers.size(); ++i) {
-		numbers[i]->SetText(itow(static_cast<int>(OPT_GET(Option(number_options[i]))->GetInt())));
+		numbers[i]->SetText(itow(initial_numbers[i]));
 		Listen(numbers[i]->TextChanged, [this](auto *, auto&) { Refresh(); });
 	}
 	for (std::size_t i = 0; i < checks.size(); ++i) {
-		checks[i]->SetSelected(OPT_GET(Option(check_options[i]))->GetBool());
+		checks[i]->SetSelected(initial_checks[i]);
 		Listen(checks[i]->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	}
 	if (!this->reference.KeysAvailable()) {
 		checks[3]->SetSelected(false);
 	}
-	bias->SetPosition(std::clamp(static_cast<int>(OPT_GET(Option("Adjacent Bias"))->GetDouble() * 100), 0, 100));
+	bias->SetPosition(std::clamp(static_cast<int>(preferences.adjacent_bias * 100), 0, 100));
 	for (auto const& name : style_names) {
 		auto item = Ptr(new list::TextItem(Wide(name)));
 		item->SetChecked(true);
@@ -174,12 +176,22 @@ void TimingProcessorDialog::CheckAll(bool checked) {
 void TimingProcessorDialog::Accept() {
 	if (!open || closing || !ReadNumbers() || !controls.at("accept")->GetEnabled())
 		return;
-	for (std::size_t i = 0; i < numbers.size(); ++i)
-		OPT_SET(Option(number_options[i]))->SetInt(settings.milliseconds[i]);
-	for (std::size_t i = 0; i < checks.size(); ++i)
-		if (i != 3 || checks[3]->GetEnabled())
-			OPT_SET(Option(check_options[i]))->SetBool(checks[i]->GetSelected());
-	OPT_SET(Option("Adjacent Bias"))->SetDouble(settings.bias / 100.0);
+	SaveTimingProcessorPreferences(*config::opt,
+								   {.lead_in_ms = settings.milliseconds[0],
+									.lead_out_ms = settings.milliseconds[1],
+									.key_start_before_ms = settings.milliseconds[4],
+									.key_start_after_ms = settings.milliseconds[5],
+									.key_end_before_ms = settings.milliseconds[6],
+									.key_end_after_ms = settings.milliseconds[7],
+									.adjacent_gap_ms = settings.milliseconds[2],
+									.adjacent_overlap_ms = settings.milliseconds[3],
+									.adjacent_bias = settings.bias / 100.0,
+									.lead_in_enabled = settings.lead_in,
+									.lead_out_enabled = settings.lead_out,
+									.keyframes_enabled = settings.keyframes,
+									.adjacent_enabled = settings.adjacent,
+									.only_selection = settings.only_selection},
+								   checks[3]->GetEnabled());
 	try {
 		apply(settings);
 	}

@@ -122,10 +122,33 @@ explicit responsibilities of each dialog.
 
 | Order | Item | Proposed shared result | Risk / required distinction | Status |
 | --- | --- | --- | --- | --- |
-| E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Planned |
+| E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings implemented and accepted in wx/Gac; history codec audited, not implemented |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Planned |
 | E3 | Shift Times preparation | Prepared edits + selected blocks | Gac validates overflow and prepares all results before mutation; wx currently differs at this boundary | Planned |
 | E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
+
+### E1: preference boundary and remaining codec work
+
+`src/timing_processor_preferences.h` is a UI-neutral preferences DTO with explicit
+`agi::Options&` load/save helpers. It retains the fourteen existing option names
+and raw bias; it does not validate or normalize values. Integer input validation,
+slider percentage conversion, style selection and keyframe availability remain
+in each adapter. An unavailable keyframe control must not overwrite its stored
+enable preference. Save still precedes processing; Cancel does not save.
+
+The helper landed in exp first with wx as its initial consumer. Gac uses the same
+mapping while keeping `TimingProcessorSettings` and `TimingProcessorReference`
+local: these also carry styles, control percentages and current media inputs,
+which are not persisted preferences. No timing algorithm or Exact projection
+change belongs to this extraction.
+
+Shift history is a separate remaining part of E1. Both hosts use the same JSON
+shape, but wx retains raw amount text while Gac canonicalizes/strictly parses it;
+JSON failure handling and save/commit timing also differ. A common codec must
+preserve those host policies, localization and the existing fifty-entry limit.
+Do not introduce per-entry skipping or silently normalize malformed histories.
+The selection-block producer and JSON conversion behavior need further review
+before implementation.
 
 ### Evidence and ownership
 
@@ -342,3 +365,40 @@ explicit responsibilities of each dialog.
   The existing RelWithDebInfo `gtest-run` completed with 2,806 passes,
   23 conditional skips and no failures under a 180-second deadline, recorded in
   `build-dir/component-reuse-events2-cpp-results.xml`.
+
+
+- E1 settings: exp commit `603011ede` introduces the neutral preferences DTO and
+  wx consumer; imported as `eb977c1c7` before Gac adapter changes. The Gac host
+  retains its numeric/check ordering through explicit value mapping; styles,
+  validation, media references and timing algorithms remain outside the helper.
+  The helper uses wx's existing save order. Independent tracked-source review
+  found no subscribers to this preference namespace observing intermediate
+  writes; final serialized values and conditional keyframe writes are preserved.
+- E1 wx acceptance: RelWithDebInfo `Aegisub` and `gtest-run` built on exp.
+  `tests/gui-automation/timing-preferences-native.cs` passed freshly on an
+  inactive private desktop: actual Cancel, four dialogue rows across three
+  styles plus a comment sentinel, complete ASS preservation, lead processing,
+  all fourteen flushed preferences and same-profile restart. Both exits were
+  bounded normal exits with code zero. Original initial, canceled-edit, apply
+  and restart PNGs were inspected. Artifacts are in
+  `build-dir/artifacts/timing-preferences-native-e1-accepted`; the earlier
+  harness exit-code failure remains recorded, not relabeled as acceptance.
+  Exp's full C++ run had 2,762 passes and two conditional skips, with no failures,
+  recorded in `build-dir/timing-preferences-shared-cpp-results.xml`.
+- E1 Gac acceptance: RelWithDebInfo `AegisubGac` and
+  `gacui-timing-processor-http-smoke` built. The fresh CTest HTTP scene passed in
+  `build-gacui/component-reuse-preferences-ctest.log`. A separate capture-enabled
+  run also passed under `build-gacui/artifacts/component-reuse-preferences-visual`;
+  primary review inspected both original processor forms with available
+  keyframes. Existing assertions retain unavailable-keyframe preference writes,
+  all fourteen accepted options, literal timing oracles, integer validation,
+  full unrelated-field preservation, atomic overflow, Cancel, Undo/Redo and
+  normal shutdown. No XML layout changed; this is not all-DPI visual coverage.
+- E1 diagnostics: wx and Gac changed units completed clang-tidy using their
+  separate `build-tidy` databases, with no new changed-line modernize/performance
+  diagnostics. Gac's freshly built full `gtest-run` had 2,806 passes and
+  23 conditional skips with no failures/errors under a 180-second deadline;
+  `build-dir/component-reuse-preferences-cpp-results.xml` records the run.
+  Automation trials were restored OFF and the normal production `AegisubGac`
+  target rebuilt. Shift history codec and E2 algorithm extraction remain future
+  work, not covered by this settings acceptance.
