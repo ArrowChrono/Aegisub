@@ -28,6 +28,7 @@ prop SelectedPage : int = 0 {}
 
 prop Valid : bool = true {}
 prop FontSizeValid : bool = true {}
+prop GridFontSizeValid : bool = true {}
 prop Changed : bool = false {}
 prop Localized : bool = false {}
 prop Contains : bool = false {}
@@ -37,6 +38,8 @@ prop IgnoreWhitespace : bool = false {}
 prop IgnorePunctuation : bool = false {}
 prop FontFace : string = "" {}
 prop FontSize : string = "" {}
+prop GridFontFace : string = "" {}
+prop GridFontSize : string = "" {}
 prop FindHistory : string = "" {}
 
 prop WheelZoom : bool = false {}
@@ -2023,30 +2026,40 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel115" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Font — Font Face">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
-                                      </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue115" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 115 ? self.PreviewValues[115] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="5" Border="false">
+                                          <ez:Row CellOption="composeType:MinSize">
+                                            <ez:Column CellOption="composeType:MinSize">
+                                              <Label Text="Font Face" />
+                                            </ez:Column>
+                                            <ez:Column CellOption="composeType:Percentage percentage:1">
+                                              <SinglelineTextBox ref.Name="gridFontFace" Text-bind="self.GridFontFace">
+                                                <att.BoundsComposition-set PreferredMinSize="x:160 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                              </SinglelineTextBox>
+                                            </ez:Column>
+                                            <ez:Column CellOption="composeType:MinSize">
+                                              <Button ref.Name="chooseGridFont" Text="Choose..." Enabled-bind="self.GridFontSizeValid">
+                                                <att.BoundsComposition-set PreferredMinSize="x:80 y:28" />
+                                              </Button>
+                                            </ez:Column>
+                                          </ez:Row>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel116" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Font — Font Size">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
-                                      </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue116" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 116 ? self.PreviewValues[116] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="5" Border="false">
+                                          <ez:Row CellOption="composeType:MinSize">
+                                            <ez:Column CellOption="composeType:MinSize">
+                                              <Label Text="Font Size (pt)" />
+                                            </ez:Column>
+                                            <ez:Column CellOption="composeType:MinSize">
+                                              <common:NumericSpinner ref.Name="gridFontSize" Text-bind="self.GridFontSize" Minimum="1" Maximum="10000" DefaultValue="8" StepValue="1">
+                                                <att.BoundsComposition-set PreferredMinSize="x:108 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                              </common:NumericSpinner>
+                                            </ez:Column>
+                                            <ez:Column CellOption="composeType:Percentage percentage:1" />
+                                          </ez:Row>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -2067,7 +2080,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue117" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 117 ? self.PreviewValues[117] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue117" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 115 ? self.PreviewValues[115] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2098,7 +2111,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue118" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 118 ? self.PreviewValues[118] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue118" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 116 ? self.PreviewValues[116] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2112,7 +2125,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue119" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 119 ? self.PreviewValues[119] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue119" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 117 ? self.PreviewValues[117] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2126,7 +2139,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue120" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 120 ? self.PreviewValues[120] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue120" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 118 ? self.PreviewValues[118] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2140,7 +2153,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue121" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 121 ? self.PreviewValues[121] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue121" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 119 ? self.PreviewValues[119] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2154,7 +2167,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue122" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 122 ? self.PreviewValues[122] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue122" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 120 ? self.PreviewValues[120] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2168,7 +2181,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue123" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 123 ? self.PreviewValues[123] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue123" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 121 ? self.PreviewValues[121] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2191,7 +2204,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue124" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 124 ? self.PreviewValues[124] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue124" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 122 ? self.PreviewValues[122] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2205,7 +2218,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue125" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 125 ? self.PreviewValues[125] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue125" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 123 ? self.PreviewValues[123] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2219,7 +2232,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue126" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 126 ? self.PreviewValues[126] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue126" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 124 ? self.PreviewValues[124] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2233,7 +2246,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue127" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 127 ? self.PreviewValues[127] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue127" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 125 ? self.PreviewValues[125] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2247,7 +2260,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue128" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 128 ? self.PreviewValues[128] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue128" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 126 ? self.PreviewValues[126] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2261,7 +2274,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue129" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 129 ? self.PreviewValues[129] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue129" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 127 ? self.PreviewValues[127] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2275,7 +2288,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue130" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 130 ? self.PreviewValues[130] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue130" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 128 ? self.PreviewValues[128] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2289,7 +2302,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue131" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 131 ? self.PreviewValues[131] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue131" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 129 ? self.PreviewValues[129] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2303,7 +2316,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue132" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 132 ? self.PreviewValues[132] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue132" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 130 ? self.PreviewValues[130] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2317,7 +2330,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue133" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 133 ? self.PreviewValues[133] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue133" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 131 ? self.PreviewValues[131] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2331,7 +2344,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue134" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 134 ? self.PreviewValues[134] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue134" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 132 ? self.PreviewValues[132] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2345,7 +2358,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue135" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 135 ? self.PreviewValues[135] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue135" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 133 ? self.PreviewValues[133] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2359,7 +2372,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue136" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 136 ? self.PreviewValues[136] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue136" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 134 ? self.PreviewValues[134] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2373,7 +2386,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue137" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 137 ? self.PreviewValues[137] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue137" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 135 ? self.PreviewValues[135] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2387,7 +2400,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue138" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 138 ? self.PreviewValues[138] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue138" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 136 ? self.PreviewValues[136] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2401,7 +2414,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue139" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 139 ? self.PreviewValues[139] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue139" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 137 ? self.PreviewValues[137] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2415,7 +2428,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue140" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 140 ? self.PreviewValues[140] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue140" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 138 ? self.PreviewValues[138] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2429,7 +2442,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue141" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 141 ? self.PreviewValues[141] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue141" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 139 ? self.PreviewValues[139] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2452,7 +2465,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue142" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 142 ? self.PreviewValues[142] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue142" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 140 ? self.PreviewValues[140] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2466,7 +2479,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue143" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 143 ? self.PreviewValues[143] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue143" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 141 ? self.PreviewValues[141] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2489,7 +2502,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue144" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 144 ? self.PreviewValues[144] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue144" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 142 ? self.PreviewValues[142] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2503,7 +2516,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue145" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 145 ? self.PreviewValues[145] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue145" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 143 ? self.PreviewValues[143] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2517,7 +2530,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue146" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 146 ? self.PreviewValues[146] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue146" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 144 ? self.PreviewValues[144] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2531,7 +2544,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue147" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 147 ? self.PreviewValues[147] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue147" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 145 ? self.PreviewValues[145] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2545,7 +2558,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue148" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 148 ? self.PreviewValues[148] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue148" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 146 ? self.PreviewValues[146] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2559,7 +2572,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue149" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 149 ? self.PreviewValues[149] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue149" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 147 ? self.PreviewValues[147] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2573,7 +2586,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue150" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 150 ? self.PreviewValues[150] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue150" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 148 ? self.PreviewValues[148] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2587,7 +2600,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue151" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 151 ? self.PreviewValues[151] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue151" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 149 ? self.PreviewValues[149] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2601,7 +2614,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue152" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 152 ? self.PreviewValues[152] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue152" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 150 ? self.PreviewValues[150] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2615,7 +2628,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue153" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 153 ? self.PreviewValues[153] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue153" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 151 ? self.PreviewValues[151] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2629,7 +2642,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue154" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 154 ? self.PreviewValues[154] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue154" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 152 ? self.PreviewValues[152] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2643,7 +2656,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue155" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 155 ? self.PreviewValues[155] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue155" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 153 ? self.PreviewValues[153] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2657,7 +2670,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue156" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 156 ? self.PreviewValues[156] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue156" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 154 ? self.PreviewValues[154] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2680,7 +2693,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue157" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 157 ? self.PreviewValues[157] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue157" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 155 ? self.PreviewValues[155] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2694,7 +2707,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue158" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 158 ? self.PreviewValues[158] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue158" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 156 ? self.PreviewValues[156] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2708,7 +2721,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue159" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 159 ? self.PreviewValues[159] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue159" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 157 ? self.PreviewValues[157] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2722,7 +2735,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue160" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 160 ? self.PreviewValues[160] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue160" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 158 ? self.PreviewValues[158] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2736,7 +2749,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue161" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 161 ? self.PreviewValues[161] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue161" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 159 ? self.PreviewValues[159] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2750,7 +2763,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue162" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 162 ? self.PreviewValues[162] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue162" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 160 ? self.PreviewValues[160] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2764,7 +2777,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue163" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 163 ? self.PreviewValues[163] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue163" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 161 ? self.PreviewValues[161] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2792,7 +2805,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue164" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 164 ? self.PreviewValues[164] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue164" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 162 ? self.PreviewValues[162] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2815,7 +2828,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue165" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 165 ? self.PreviewValues[165] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue165" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 163 ? self.PreviewValues[163] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2843,7 +2856,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue166" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 166 ? self.PreviewValues[166] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue166" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 164 ? self.PreviewValues[164] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2857,7 +2870,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue167" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 167 ? self.PreviewValues[167] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue167" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 165 ? self.PreviewValues[165] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2885,7 +2898,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue168" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 168 ? self.PreviewValues[168] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue168" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 166 ? self.PreviewValues[166] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2899,7 +2912,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue169" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 169 ? self.PreviewValues[169] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue169" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 167 ? self.PreviewValues[167] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2913,7 +2926,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue170" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 170 ? self.PreviewValues[170] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue170" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 168 ? self.PreviewValues[168] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2927,7 +2940,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue171" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 171 ? self.PreviewValues[171] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue171" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 169 ? self.PreviewValues[169] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2950,7 +2963,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue172" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 172 ? self.PreviewValues[172] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue172" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 170 ? self.PreviewValues[170] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2964,7 +2977,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue173" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 173 ? self.PreviewValues[173] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue173" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 171 ? self.PreviewValues[171] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2987,7 +3000,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue174" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 174 ? self.PreviewValues[174] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue174" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 172 ? self.PreviewValues[172] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3015,7 +3028,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue175" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 175 ? self.PreviewValues[175] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue175" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 173 ? self.PreviewValues[173] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3029,7 +3042,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue176" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 176 ? self.PreviewValues[176] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue176" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 174 ? self.PreviewValues[174] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3043,7 +3056,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue177" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 177 ? self.PreviewValues[177] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue177" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 175 ? self.PreviewValues[175] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3057,7 +3070,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue178" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 178 ? self.PreviewValues[178] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue178" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 176 ? self.PreviewValues[176] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3071,7 +3084,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue179" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 179 ? self.PreviewValues[179] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue179" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 177 ? self.PreviewValues[177] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3094,7 +3107,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue180" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 180 ? self.PreviewValues[180] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue180" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 178 ? self.PreviewValues[178] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3108,7 +3121,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue181" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 181 ? self.PreviewValues[181] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue181" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 179 ? self.PreviewValues[179] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3122,7 +3135,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue182" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 182 ? self.PreviewValues[182] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue182" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 180 ? self.PreviewValues[180] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3145,7 +3158,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue183" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 183 ? self.PreviewValues[183] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue183" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 181 ? self.PreviewValues[181] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3159,7 +3172,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue184" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 184 ? self.PreviewValues[184] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue184" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 182 ? self.PreviewValues[182] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3173,7 +3186,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue185" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 185 ? self.PreviewValues[185] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue185" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 183 ? self.PreviewValues[183] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3187,7 +3200,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue186" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 186 ? self.PreviewValues[186] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue186" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 184 ? self.PreviewValues[184] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3201,7 +3214,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue187" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 187 ? self.PreviewValues[187] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue187" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 185 ? self.PreviewValues[185] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3229,7 +3242,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue188" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 188 ? self.PreviewValues[188] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue188" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 186 ? self.PreviewValues[186] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3257,7 +3270,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue189" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 189 ? self.PreviewValues[189] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue189" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 187 ? self.PreviewValues[187] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3271,7 +3284,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue190" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 190 ? self.PreviewValues[190] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue190" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 188 ? self.PreviewValues[188] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3294,7 +3307,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue191" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 191 ? self.PreviewValues[191] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue191" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 189 ? self.PreviewValues[189] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3308,7 +3321,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue192" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 192 ? self.PreviewValues[192] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue192" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 190 ? self.PreviewValues[190] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3331,7 +3344,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue193" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 193 ? self.PreviewValues[193] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue193" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 191 ? self.PreviewValues[191] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3354,7 +3367,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue194" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 194 ? self.PreviewValues[194] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue194" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 192 ? self.PreviewValues[192] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3368,7 +3381,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue195" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 195 ? self.PreviewValues[195] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue195" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 193 ? self.PreviewValues[193] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3391,7 +3404,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue196" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 196 ? self.PreviewValues[196] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue196" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 194 ? self.PreviewValues[194] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3405,7 +3418,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue197" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 197 ? self.PreviewValues[197] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue197" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 195 ? self.PreviewValues[195] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3419,7 +3432,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue198" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 198 ? self.PreviewValues[198] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue198" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 196 ? self.PreviewValues[196] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3442,7 +3455,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue199" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 199 ? self.PreviewValues[199] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue199" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 197 ? self.PreviewValues[197] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3465,7 +3478,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue200" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 200 ? self.PreviewValues[200] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue200" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 198 ? self.PreviewValues[198] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3488,7 +3501,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue201" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 201 ? self.PreviewValues[201] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue201" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 199 ? self.PreviewValues[199] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3511,7 +3524,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue202" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 202 ? self.PreviewValues[202] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue202" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 200 ? self.PreviewValues[200] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3525,7 +3538,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue203" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 203 ? self.PreviewValues[203] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue203" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 201 ? self.PreviewValues[201] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3553,7 +3566,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue204" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 204 ? self.PreviewValues[204] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue204" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 202 ? self.PreviewValues[202] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3567,7 +3580,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue205" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 205 ? self.PreviewValues[205] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue205" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 203 ? self.PreviewValues[203] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3581,7 +3594,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue206" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 206 ? self.PreviewValues[206] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue206" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 204 ? self.PreviewValues[204] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3604,7 +3617,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue207" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 207 ? self.PreviewValues[207] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue207" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 205 ? self.PreviewValues[205] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3627,7 +3640,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue208" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 208 ? self.PreviewValues[208] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue208" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 206 ? self.PreviewValues[206] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3641,7 +3654,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue209" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 209 ? self.PreviewValues[209] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue209" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 207 ? self.PreviewValues[207] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3655,7 +3668,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue210" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 210 ? self.PreviewValues[210] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue210" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 208 ? self.PreviewValues[208] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3678,7 +3691,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue211" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 211 ? self.PreviewValues[211] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue211" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 209 ? self.PreviewValues[209] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3692,7 +3705,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue212" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 212 ? self.PreviewValues[212] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue212" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 210 ? self.PreviewValues[210] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3706,7 +3719,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue213" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 213 ? self.PreviewValues[213] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue213" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 211 ? self.PreviewValues[211] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3729,7 +3742,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue214" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 214 ? self.PreviewValues[214] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue214" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 212 ? self.PreviewValues[212] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -3752,7 +3765,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue215" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 215 ? self.PreviewValues[215] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue215" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 213 ? self.PreviewValues[213] : 'Unavailable'">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>

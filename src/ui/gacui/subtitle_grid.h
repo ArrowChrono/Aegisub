@@ -40,6 +40,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void UpdateView(vl::presentation::Rect bounds) override;
 	void RefreshSelection();
 	void ApplyRowStyle(int row, ItemStyle *style);
+	int RealizedLineHeight() const;
 	void OnMouse(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiItemMouseEventArgs& args);
 	void OnKey(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiKeyEventArgs& args);
 
@@ -65,6 +66,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	// Start and End follow the edit box's time display mode. Frame mode needs the
 	// loaded timecodes; without them the shared formatter leaves the cells empty.
 	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options);
+	void ApplyDisplayFont(vl::presentation::FontProperties const& font);
 	// Notify structural row-count changes before refreshing native properties.
 	// Same-count edits preserve native rows; neither path resets the viewport.
 	void RefreshRows(bool ensure_active_visible = false);

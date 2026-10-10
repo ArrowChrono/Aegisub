@@ -4,14 +4,14 @@
 
 The production `app/options` command and View → Options entry open Preferences
 without requiring a subtitle document. The ordinary dialog now presents the
-complete wx category tree, with fifteen pages and 216 additional readonly fields.
-Only the nine options listed below are editable and effective through this form.
+complete wx category tree, with fifteen pages and 200 readonly fields.
+Twenty-five options are editable and effective: the nine original options below, fourteen media options, and the two Grid font options described later.
 The additional pages are an inspection surface, not an expansion of the Apply or
 Restore Defaults contract.
 
 XML owns navigation, scrolling, grouped forms, and control enablement. Generated
 observable properties carry the displayed state; C++ loads the existing Options
-store and implements the nine-option actions. The implementation does not build
+store and implements the scoped option actions. The implementation does not build
 controls imperatively, invoke reflection at runtime, or add a generic widget
 framework.
 
@@ -251,9 +251,9 @@ subtitle sync; drag sensitivity1..15, dead zone0..50, snap distance0..25; three
 seven-choice wheel actions, 24-choice default zoom, and genuine screenshot path.
 The three numeric fields reuse NumericSpinner. Default zoom is explicitly scoped
 to new windows; this increment does not add a live zoom subscription or enable
-SceneChange backend/Skia-only preview fields. The remaining 202 preview fields
+SceneChange backend/Skia-only preview fields. The remaining 200 preview fields
 stay readonly and outside saving/default reset. Editable/default scope is exactly
-23 options including the preceding nine.
+25 options including the preceding nine and the Grid font pair.
 
 Native acceptance uses the existing `gacui-preferences-http-smoke` target and
 HTTP producer. Current artifact:
@@ -277,3 +277,86 @@ rewriting inputs. Existing metadata preservation assertions were not relaxed.
 
 Current build/native/full-C++/static-analysis evidence is shared with
 `docs/gacui-associated-media.md`; production automation is restored OFF.
+
+## Effective Grid font options
+
+Interface → Grid now exposes the existing `Subtitle/Grid/Font Face` and
+`Subtitle/Grid/Font Size` options. The XML/ez form reuses NumericSpinner and the
+custom FontPickerDialog instead of adding another spinner or font chooser.
+Point size is integer-only, from 1 through 10000 with step 1 and default 8.
+Invalid, empty and excess-precision input remains visible and blocks Apply/OK;
+invalid size also blocks the chooser. This is the Gac Preferences control range,
+not a claim that wx declares the same explicit upper bound.
+
+The picker edits the Preferences draft only. Cancel does not change its parent
+fields or options. An empty face remains empty on Cancel; only the local chooser
+seed and runtime fallback use Tahoma. Apply changes only differing option values,
+and Restore Defaults covers exactly 25 effective keys, excluding the 200 readonly
+previews. Existing preview control names stay stable when metadata entries move.
+
+The grid reads these options at startup and subscribes to changes. Positive
+integer points convert once to nearest 96-DPI logical pixels using `(4*p+1)/3`;
+20 points means 27 logical pixels and 8 points means 11. Invalid persisted sizes
+use the runtime 8-point fallback without rewriting the stored raw value.
+
+Font refresh recreates native realized row wrappers and clears the fixed-height
+layout cache, not the subtitle provider or document. The viewport is first moved
+to zero within the same UI operation: native reset emits its scroll event before
+invalidating row height, so an immediate deep-scroll callback would otherwise
+recreate rows with stale expected bounds. Keeping those wrappers can also impose
+the old height as a minimum even after the text font shrinks. It restores the body first-row
+anchor and proportional within-row offset under the new row height, keeping the
+horizontal position and dragged column widths. Near the end of the document,
+normal scrollbar clamping may prevent the former row from remaining first.
+Active-row bold and selected styles are reapplied; native cell padding/image
+minimums can limit further row shrink at very small sizes. No editor-font change,
+draft reload, selection notification or history transaction is intended.
+
+The independent `-GridFont` mode of the existing Preferences HTTP runner covers
+160 rows, a non-first active row and multiselection, native column resizing,
+middle-document scroll, picker Accept/Cancel, invalid/boundary spinner input,
+large-to-small font/layout changes, Apply/Cancel/reopen and Restore No/Yes.
+It checks actual realized row fonts and heights plus document IDs, source,
+revision, history, timing/metadata drafts and UTF-16 body selection.
+
+### Grid font acceptance
+
+The current RelWithDebInfo targets `gacui-preferences-http-smoke`,
+`gacui-workspace-smoke` and production `AegisubGac` built successfully with
+production automation trial OFF. The bounded Grid font HTTP scenario passed in
+23.617 seconds in
+`build-gacui/artifacts/gacui-preferences-http-9af7ff3dd0134f738ef0342ffb0876d6`.
+Actual font size changed 27 → 11 logical pixels, realized row height 36 → 24,
+scroll total 5805 → 3867, and position 1296 → 864 while first visible row remained
+36. Native splitter dragging changed the first column from 65 to 99; subsequent
+font operations retained that width and complete owner/document state.
+
+All five current original frames received primary review: large-font workspace,
+expanded custom chooser, Grid form before Apply, restored Grid form, and
+small-font workspace. The face/Choose row and attached spinner arrows remain
+contained above the fixed footer; the small grid retains the four selected rows
+and bold non-first active row. Large fonts legitimately ellipsize narrow columns
+rather than silently replacing the user's widths. This fixture exercises chooser
+text input/Accept/Cancel without an available font catalog; it does not validate
+catalog enumeration or every DPI/theme combination.
+
+The original complete Preferences scenario also passed (94.997 seconds,
+13 assertion groups) in
+`build-gacui/artifacts/gacui-preferences-http-f74d2b0f1c4c43499726d39943d202a0`.
+The native Workspace gate passed 25 scenario groups (10.473 seconds) in
+`build-gacui/artifacts/gacui-workspace-0f11454633384d4690023209433190fc`.
+All runs retained the 120-second supervisor and existing five-second state
+waits on inactive isolated desktops, without global input or the real clipboard.
+
+The full C++ gate ran 2856 cases: 2833 passed, 23 conditional skips, zero failures;
+results are `build-dir/tests-runtime/grid-font-gac-full-results.xml` and
+`build-dir/grid-font-gac-full-desktop.json`. Full-rule clang-tidy analyzed the six
+modified C++ translation units using the separate compile database and this
+build's generated Preferences header; no new owned modernize/performance finding
+remains. Existing shared/vendor/analyzer warnings were retained, not hidden.
+
+Failed runs exposed native splitter targeting, stale row-wrapper minimums and
+reset-event reentrancy. They remain failed artifacts. Scrollbar totals are
+published through native delayed CalculateView, so Apply completion waits for
+actual font, height and extent together within the original five-second bound;
+it does not loosen the independent preservation or shrink assertions.

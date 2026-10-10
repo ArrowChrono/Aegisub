@@ -144,14 +144,17 @@ void SubtitleGrid::OnStyleInstalled(vint item_index, ItemStyle *style, bool refr
 	ApplyRowStyle(static_cast<int>(item_index), style);
 }
 
-void SubtitleGrid::UpdateView(Rect bounds) {
+int SubtitleGrid::RealizedLineHeight() const {
 	for (auto style : visibleStyles.Keys()) {
 		auto height = style->GetCachedBounds().Height();
-		if (height > 0) {
-			line_height = static_cast<int>(height);
-			break;
-		}
+		if (height > 0)
+			return static_cast<int>(height);
 	}
+	return line_height;
+}
+
+void SubtitleGrid::UpdateView(Rect bounds) {
+	line_height = RealizedLineHeight();
 	auto layout = grid::CalculateGridLayout({.client_width = static_cast<int>(bounds.Width()),
 											 .client_height = static_cast<int>(bounds.Height()),
 											 .line_height = line_height,
@@ -185,6 +188,22 @@ void SubtitleGrid::SetDisplayOptions(presentation::SubtitleGridDisplayOptions co
 		return;
 	for (auto *style : visibleStyles.Keys())
 		OnStyleInstalled(style->GetIndex(), style, true);
+	GetContainerComposition()->ForceCalculateSizeImmediately();
+}
+
+void SubtitleGrid::ApplyDisplayFont(FontProperties const& display_font) {
+	if (GetDisplayFont() == display_font)
+		return;
+	auto const position = GetViewPosition();
+	auto const previous_height = std::max(1, RealizedLineHeight());
+	auto const first_row = position.y / previous_height;
+	auto const within_row = position.y % previous_height;
+	SetViewPosition(Point(0, 0));
+	SetFont(display_font);
+	ReloadVisibleStyles();
+	GetContainerComposition()->ForceCalculateSizeImmediately();
+	line_height = RealizedLineHeight();
+	SetViewPosition(Point(position.x, first_row * line_height + within_row * line_height / previous_height));
 	GetContainerComposition()->ForceCalculateSizeImmediately();
 }
 

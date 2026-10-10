@@ -145,8 +145,6 @@ constexpr PreferencesPlaceholderField fields[] = {
 	{.page_id = "interface", .group = "Grid", .label = "Focus grid on click", .option_key = "Subtitle/Grid/Focus Allow", .kind = PreferencesPlaceholderKind::Boolean, .source_guard = "", .source_line = 877},
 	{.page_id = "interface", .group = "Grid", .label = "Highlight visible subtitles", .option_key = "Subtitle/Grid/Highlight Subtitles in Frame", .kind = PreferencesPlaceholderKind::Boolean, .source_guard = "", .source_line = 878},
 	{.page_id = "interface", .group = "Grid", .label = "Hide overrides symbol", .option_key = "Subtitle/Grid/Hide Overrides Char", .kind = PreferencesPlaceholderKind::Text, .source_guard = "", .source_line = 879},
-	{.page_id = "interface", .group = "Grid", .label = "Font — Font Face", .option_key = "Subtitle/Grid/Font Face", .kind = PreferencesPlaceholderKind::FontFace, .source_guard = "", .source_line = 881},
-	{.page_id = "interface", .group = "Grid", .label = "Font — Font Size", .option_key = "Subtitle/Grid/Font Size", .kind = PreferencesPlaceholderKind::FontSize, .source_guard = "", .source_line = 881},
 	{.page_id = "interface", .group = "Translation Assistant", .label = "Skip over whitespace", .option_key = "Tool/Translation Assistant/Skip Whitespace", .kind = PreferencesPlaceholderKind::Boolean, .source_guard = "", .source_line = 884},
 	{.page_id = "colors", .group = "Audio Display", .label = "Play cursor", .option_key = "Colour/Audio Display/Play Cursor", .kind = PreferencesPlaceholderKind::Color, .source_guard = "", .source_line = 906},
 	{.page_id = "colors", .group = "Audio Display", .label = "Line boundary start", .option_key = "Colour/Audio Display/Line boundary Start", .kind = PreferencesPlaceholderKind::Color, .source_guard = "", .source_line = 907},

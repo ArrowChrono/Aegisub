@@ -4,13 +4,14 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [switch] $CaptureDialogs,
+    [switch] $GridFont,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = 'preferences'
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} else {'preferences'})
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -34,6 +35,7 @@ if (!$Worker) {
         $start.ArgumentList.Add($argument)
     }
     if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
+    if ($GridFont) { $start.ArgumentList.Add('-GridFont') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -163,6 +165,17 @@ Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destinat
 New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-config.json.in' -Destination (Join-Path $outputPath 'profile/user/config.json')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in' -Destination (Join-Path $outputPath 'profile/user/hotkey.json')
+
+if ($GridFont) {
+    $config = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
+    if (!$config.Subtitle.ContainsKey('Grid')) { $config.Subtitle.Grid = @{} }
+    $config.Subtitle.Grid.'Font Face' = 'Arial'; $config.Subtitle.Grid.'Font Size' = 20
+    $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+    $header = @(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -notmatch '^(Dialogue|Comment):'})
+    $script:gridEvents = @(for ($row=0; $row -lt 160; $row++) { "Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Grid row $row 😀—z!" })
+    @($header) + $script:gridEvents | Set-Content -LiteralPath (Join-Path $outputPath 'input.ass') -Encoding utf8NoBOM
+    $script:gridEvents | Set-Content -LiteralPath (Join-Path $outputPath 'source-events.txt') -Encoding utf8NoBOM
+}
 [IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "http $Port")
 $session = $null
 $handler = [Net.Http.HttpClientHandler]::new()
@@ -282,7 +295,7 @@ function Text([string] $Name, [string] $Value) {
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {
-    return $Name -like 'previewValue*' -or $Name -in @('localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','ignoreWhitespace','ignorePunctuation')
+    return $Name -like 'previewValue*' -or $Name -in @('localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation')
 }
 function Ensure-Target([string] $Name) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -342,7 +355,7 @@ function Disk-Defaults {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Lock Scroll on Cursor' -ne $true -or
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Lock Scroll on Cursor' -ne $true -or
         $config.Audio.Cache.HD.Location -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
         $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
@@ -357,6 +370,7 @@ function Without-LiveOptions([string] $Raw) {
     foreach ($key in @('Prefer Localized Family Names','Use Contains Matching','Auto Expand List On Input','Compact Vertical Font List')) { $null=$config.Subtitle.Font.Remove($key) }
     foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
     foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
+    foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.Grid.Remove($key) }
     $null=$config.Limits.Remove('Find Replace')
     foreach ($key in @('Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
     $null=$config.Audio.Snap.Remove('Enable'); $null=$config.Audio.Snap.Remove('Distance')
@@ -458,7 +472,7 @@ function Select-Page([int] $Page) {
 }
 function Check-Readonly($State) {
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
-    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 216 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($script:mediaNames -join ',')) { throw 'Complete 15-page tree or 202 disabled and 14 editable actual fields differs.' }
+    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 214 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($script:mediaNames -join ',')) { throw 'Complete 15-page tree or 200 disabled and 14 editable actual fields differs.' }
     for ($index=0; $index -lt 15; $index++) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
@@ -488,7 +502,7 @@ function Attempt-Readonly([string] $Id, [int] $Tag, [string] $Label, [string] $O
     $null=Request 'IO' $resolved.id '!Type:BLOCKED'
     $state=Wait-State {param($s) $s.preference_chars -ge ($before+7)}
     Check-Readonly $state
-    if (($state.previews | ConvertTo-Json -Depth 5 -Compress) -cne $beforePreview) { throw 'Native readonly typing changed the complete 216-field UI snapshot.' }
+    if (($state.previews | ConvertTo-Json -Depth 5 -Compress) -cne $beforePreview) { throw 'Native readonly typing changed the complete 214-field UI snapshot.' }
     if (@($state.previews | Where-Object name -ceq $field.name)[0].value -cne $field.value) { throw 'Native typing edited a disabled unported preview field.' }
     return $state
 }
@@ -523,8 +537,114 @@ function Parameter-Key([string] $Field, [string] $Direction, [string] $Expected)
     if ($state.parameters.$Field.text -cne $Expected) { throw 'Shared parameter spinner key-up repeated the configured step or changed its bounded value.' }
     return $state
 }
+
+function Grid-Font($State, [string] $Face, [int] $Pixels) {
+    if ($State.grid.face -cne $Face -or $State.grid.size -ne $Pixels -or !$State.grid.rows.Count) { throw 'Actual grid display font differs from point-to-logical-pixel oracle.' }
+    foreach ($row in $State.grid.rows) {
+        if ($row.face -cne $Face -or $row.size -ne $Pixels -or $row.height -le 0 -or $row.bold -ne ($row.row -eq $State.active) -or $row.selected -ne ($row.row -in $State.grid.selected)) { throw 'Actual realized row font, active bold, selection or height differs.' }
+    }
+}
+function Grid-Unchanged($State, $Baseline) {
+    Same-Draft $State $Baseline $script:gridEvents
+    if (($State.source_events -join ',') -cne ($Baseline.source_events -join ',') -or $State.source -cne 'input.ass' -or
+        ($State.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or ($State.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($State.grid.columns -join ',') -cne ($Baseline.grid.columns -join ',')) { throw 'Font-only preference operation emitted document/selection events or altered source/selection/custom columns.' }
+}
+function Grid-Scroll([int] $Amount) {
+    $target = Resolve-Target 'grid'
+    $null = Request 'IO' $target.id "!MouseMove:$($target.target.center[0]),$($target.target.center[1])"
+    $null = Request 'IO' $target.id "!MouseWheelDown:$Amount"
+}
+function Run-GridFont {
+    $initial = Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if ($initial.grid.face -cne 'Arial' -or $initial.grid.size -ne 27) { throw 'Isolated startup option seed did not reach the actual grid before document load.' }
+    Click 'load'
+    $s=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $null -ne $s.targets.fileName}
+    Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'
+    $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count -gt 0}
+    Same-Document $s $script:gridEvents; Grid-Font $s 'Arial' 27
+    Click 'gridRow0'; Key 'grid' 'Home'
+    for ($step=0; $step -lt 3; $step++) { Key 'grid' 'Shift+Down' }
+    $s=Wait-State {param($s) $s.active -eq 3 -and ($s.grid.selected -join ',') -ceq '0,1,2,3'}
+    $target=Resolve-Target 'grid'
+    $tree=(Request 'Controls') | ConvertFrom-Json
+    $pending=[Collections.Generic.Stack[object]]::new(); $pending.Push($tree.MainWindow.composition)
+    $splitters=@(while ($pending.Count) {
+        $node=$pending.Pop()
+        if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
+        foreach ($child in $node.children) { $pending.Push($child) }
+    }) | Sort-Object {$_.bounds.x1}
+    if ($splitters.Count -ne 7) { throw 'Actual grid HTTP tree must expose seven native SizeWE header splitters.' }
+    $splitter=$splitters[0].bounds
+    $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
+    $splitter | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-column-splitter.json') -Encoding utf8NoBOM
+    $null=Request 'IO' $target.id "!MouseMove:$x,$y"
+    $null=Request 'IO' $target.id "!LeftDown:$x,$y"
+    $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
+    $null=Request 'IO' $target.id "!LeftUp:$($x+35),$y"
+    $s=Wait-State {param($s) $s.grid.columns[0] -ne 65}
+    Grid-Scroll 12
+    $s=Wait-State {param($s) $s.grid.first -ge 20 -and $s.grid.first -lt 130}
+    Click 'body'; Key 'body' 'Ctrl+Home'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'; Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $baseline=Wait-State {param($s) $s.draft -and $s.owner_fields.margin -ceq 'oops'}
+    if (($baseline.body_caret -join ',') -cne '0,0,0,3') { throw 'Independent UTF-16 body selection oracle not reached.' }
+    $before=$baseline.captureDone; Key 'body' 'F10'; $null=Wait-State {param($s) $s.captureDone -eq ($before+1)}
+    Click 'viewMenu'; $null=Wait-State {param($s) $null -ne $s.targets.optionsMenu}; Click 'optionsMenu'
+    $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Check-Readonly $s
+    Click 'page:interface'; $s=Ensure-Target 'gridFontSize'
+    if ($s.fields.gridFontFace -cne 'Arial' -or $s.fields.gridFontSize -cne '20') { throw 'Preferences did not load grid startup seed.' }
+    Text 'gridFontSize' 'bad'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and !$s.fields.choose_grid_enabled -and !$s.fields.gridFontUp_enabled -and !$s.fields.gridFontDown_enabled}
+    Text 'gridFontSize' '1'; $s=Wait-State {param($s) !$s.fields.gridFontDown_enabled -and $s.fields.gridFontUp_enabled}
+    Text 'gridFontSize' '10000'; $s=Wait-State {param($s) !$s.fields.gridFontUp_enabled -and $s.fields.gridFontDown_enabled}
+    Text 'gridFontSize' '10001'; $s=Wait-State {param($s) !$s.fields.choose_grid_enabled -and !$s.fields.accept_enabled}
+    Text 'gridFontSize' '20'; Click 'gridFontUp'; $s=Wait-State {param($s) $s.fields.gridFontSize -ceq '21'}; Click 'gridFontDown'; $s=Wait-State {param($s) $s.fields.gridFontSize -ceq '20'}
+    Click 'gridFontSize'; $ups=$s.fields.grid_font_key_ups; $target=Resolve-Target 'gridFontSize'
+    $null=Request 'IO' $target.id '!KeyDown:Down'; $s=Wait-State {param($s) $s.fields.gridFontSize -ceq '19'}
+    $null=Request 'IO' $target.id '!KeyUp:Down'; $s=Wait-State {param($s) $s.fields.grid_font_key_ups -eq ($ups+1)}
+    if ($s.fields.gridFontSize -cne '19') { throw 'Grid font spinner key-up repeated the step.' }
+    Text 'gridFontSize' '20'; Click 'chooseGridFont'; $s=Wait-State {param($s) $s.picker.open -and $s.picker.face -ceq 'Arial' -and $s.picker.size -ceq '20'}
+    $before=$s.captureDone; Key 'pickerFace' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
+    Text 'pickerSize' '9'; Click 'pickerCancel'; $s=Wait-State {param($s) !$s.picker.open}
+    if ($s.fields.gridFontSize -cne '20') { throw 'Font picker Cancel changed preference draft.' }
+    Click 'chooseGridFont'; $null=Wait-State {param($s) $s.picker.open}; Text 'pickerFace' 'Tahoma'; Text 'pickerSize' '8'; Click 'pickerAccept'
+    $s=Wait-State {param($s) !$s.picker.open -and $s.fields.gridFontFace -ceq 'Tahoma' -and $s.fields.gridFontSize -ceq '8'}
+    Grid-Font $s 'Arial' 27; Grid-Unchanged $s $baseline
+    $s=Capture-Layout $s; Click 'apply'; $small=Wait-State {param($s) !$s.fields.apply_enabled -and $s.grid.size -eq 11 -and $s.grid.total -lt $baseline.grid.total -and $s.grid.rows.Count -gt 0 -and $s.grid.rows[0].height -lt $baseline.grid.rows[0].height}
+    @($baseline,$small) | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-font-size-transition.json') -Encoding utf8NoBOM
+    Grid-Font $small 'Tahoma' 11; Grid-Unchanged $small $baseline
+    if ($small.grid.first -ne $baseline.grid.first -or $small.grid.total -ge $baseline.grid.total -or $small.grid.rows[0].height -ge $baseline.grid.rows[0].height -or $small.editor_font_size -ne $baseline.editor_font_size) { throw 'Large-to-small actual row height/scroll extent/row anchor or grid-only contract failed.' }
+    Text 'gridFontSize' '24'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline
+    Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}
+    if ($s.fields.gridFontSize -cne '8' -or $s.fields.gridFontFace -cne 'Tahoma') { throw 'Reopen kept cancelled grid font draft.' }
+    Click 'page:interface'; Text 'gridFontFace' 'Arial'; Text 'gridFontSize' '20'; Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.grid.size -eq 27}
+    Grid-Font $s 'Arial' 27; Grid-Unchanged $s $baseline
+    $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$s.generation
+    Text 'gridFontSize' '17'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
+    $s=Wait-State {param($s) !$s.confirm}; if ($s.fields.gridFontSize -cne '17' -or $s.generation -ne $generation) { throw 'Restore No changed grid draft/generation.' }
+    Grid-Font $s 'Arial' 27; Grid-Unchanged $s $baseline
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
+    Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 25 effective preference keys.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
+    $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
+    Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
+    $target=Resolve-Target 'grid'; $null=Request 'IO' $target.id "!MouseMove:$($target.target.center[0]),$($target.target.center[1])"; $null=Request 'IO' $target.id '!MouseWheelUp:50'
+    $s=Wait-State {param($s) $s.grid.first -eq 0}; Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline
+    if (@($s.grid.rows | Where-Object {$_.row -eq 3 -and $_.bold -and $_.selected}).Count -ne 1) { throw 'Re-realized non-first active selected row lost bold font.' }
+    $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
+    $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-font-final-state.json') -Encoding utf8NoBOM
+    Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
+    Click 'finish'; if ($session.WaitForExit(5000) -ne 0) { throw 'Grid font fixture exited unsuccessfully.' }
+    if (!(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'Grid font fixture did not publish passed completion.' }
+    $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete grid-font ASS events differ from independent source oracle.' }
+    $result.assertions += 'Isolated startup seed; actual View/Options, grid font spinner bounds and key-up, native font picker Accept/Cancel, Apply/Cancel/reopen and immediate 25-key Restore No/Yes; actual realized row fonts/active bold/selection, 20pt=27px to 8pt=11px row/scroll shrink, middle-row anchor/custom column widths, new realized rows, independent ASS/history/source/revision/selection events and pending metadata/timing/UTF-16 selection; F10 frames and complete state retained'
+    $result.status='passed'; $result.normal_exit=$true
+}
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    if ($GridFont) { Run-GridFont; return }
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
     Same-Options $initial @($true,$true,$true,$false,$true,$true) '' 10 16
     if ($initial.options_menu_caption -cne 'Options...') { throw 'Actual View app/options leaf must retain the wx Options... caption.' }
@@ -725,7 +845,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and 202 disabled and 14 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and 200 disabled and 14 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
@@ -889,7 +1009,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 23 approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 25 approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -901,13 +1021,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 23 default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 25 default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 23 defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 25 defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }
@@ -918,7 +1038,7 @@ try {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Final persisted Hotkeys bytes changed.' }
     $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }

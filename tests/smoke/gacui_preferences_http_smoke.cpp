@@ -10,6 +10,8 @@
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/font_picker_dialog.h"
+#include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/preferences_placeholders.h"
 #include "ui/gacui/numeric_spinner.h"
 #include "ui/gacui/runtime_host.h"
@@ -138,7 +140,10 @@ class Fixture final : public INativeControllerListener {
 	std::map<std::string, int> parameter_key_ups;
 	bool running = false, observed_preferences = false;
 	int sequence = 0, applied = 0, captures = 0, stable_layout_frames = 0;
-	int history_key_ups = 0, font_key_ups = 0;
+	int history_key_ups = 0, font_key_ups = 0, grid_font_key_ups = 0;
+	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
+	FontPickerDialog *observed_picker = nullptr;
+	std::vector<agi::signal::Connection> document_connections;
 	int preference_chars = 0;
 	void Target(std::ostream& output, char const *name, GuiWindow& host, GuiGraphicsComposition *composition) {
 		auto bounds = composition->GetGlobalBounds();
@@ -154,7 +159,7 @@ class Fixture final : public INativeControllerListener {
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
 	}
 	std::string PreviewName(std::size_t index) {
-		auto number = std::to_string(index);
+		auto number = std::to_string(index < 115 ? index : index + 2);
 		return "previewValue" + std::string(3 - number.size(), '0') + number;
 	}
 	GuiScrollContainer *ActivePage() {
@@ -178,8 +183,9 @@ class Fixture final : public INativeControllerListener {
 			preferences->GetWindow()->GetBoundsComposition()->GetEventReceiver()->previewCharInput.AttachLambda([this](auto *, GuiCharEventArgs&) { ++preference_chars; });
 			for (auto name : {"apply", "accept"})
 				static_cast<GuiButton *>(preferences->GetControl(name))->BeforeClicked.AttachLambda([this](auto *, auto&) { ++applied; });
-			for (auto name : {"findHistory", "fontSize"}) {
-				auto *counter = name == std::string_view{"findHistory"} ? &history_key_ups : &font_key_ups;
+			for (auto name : {"findHistory", "fontSize", "gridFontSize"}) {
+				auto *counter = name == std::string_view{"findHistory"} ? &history_key_ups : name == std::string_view{"fontSize"} ? &font_key_ups
+																																  : &grid_font_key_ups;
 				preferences->GetControl(name)->GetFocusableComposition()->GetEventReceiver()->keyUp.AttachLambda([counter](auto *, GuiKeyEventArgs& args) {
 					if ((args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN) && !args.ctrl && !args.alt && !args.shift && !args.osSuper)
 						++*counter;
@@ -218,7 +224,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"find_history":)" << options.find_history
 			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -246,6 +252,58 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"margin":)" << Json(Narrow(editor->GetMarginEditor(0)->GetText()))
 			   << R"(,"body":)" << Json(Narrow(editor->GetTextEditor()->GetText())) << R"(},"body_caret":[)" << begin.row << ',' << begin.column << ',' << end.row << ',' << end.column
 			   << R"(],"selection":[)" << selection.insertion_point << ',' << selection.selection_start << ',' << selection.selection_end << R"(],"revision":)" << document.Revision() << R"(,"active":)" << document.ActiveRow() << R"(,"anchor":)" << document.AnchorRow();
+
+		auto *grid = editor->GetGrid();
+		auto snapshot = grid->DebugSnapshot();
+		auto *scroll = grid->GetVerticalScroll();
+		auto *columns = dynamic_cast<list::IColumnItemView *>(grid->GetItemProvider()->RequestView(list::IColumnItemView::Identifier));
+		Require(columns, "Actual grid column view unavailable");
+		output << R"(,"source":)" << Json(document.Path().filename().string()) << R"(,"source_events":[)" << content_events << ',' << active_events << ',' << selected_events << ',' << text_selection_events
+			   << R"(],"grid":{"face":)" << Json(Narrow(grid->GetDisplayFont().fontFamily)) << R"(,"size":)" << grid->GetDisplayFont().size
+			   << R"(,"first":)" << snapshot.first_visible_row << R"(,"total":)" << scroll->GetTotalSize() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition() << R"(,"columns":[)";
+		for (int index = 0; index < 7; ++index) {
+			if (index)
+				output << ',';
+			output << columns->GetColumnSize(index);
+		}
+		output << R"(],"selected":[)";
+		for (std::size_t index = 0; index < snapshot.selected_rows.size(); ++index) {
+			if (index)
+				output << ',';
+			output << snapshot.selected_rows[index];
+		}
+		output << R"(],"ids":[)";
+		for (std::size_t index = 0; index < snapshot.visible_line_ids.size(); ++index) {
+			if (index)
+				output << ',';
+			output << snapshot.visible_line_ids[index];
+		}
+		output << R"(],"rows":[)";
+		bool row_comma = false;
+		for (int row : snapshot.visible_row_indices) {
+			if (auto *style = grid->GetArranger()->GetVisibleStyle(row)) {
+				if (row_comma)
+					output << ',';
+				row_comma = true;
+				auto const& font = style->GetFont();
+				output << R"({"row":)" << row << R"(,"height":)" << style->GetCachedBounds().Height() << R"(,"face":)" << Json(Narrow(font.fontFamily))
+					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"selected":)" << style->GetSelected() << '}';
+			}
+		}
+		output << R"(],"document_ids":[)";
+		for (int row = 0; row < document.RowCount(); ++row) {
+			if (row)
+				output << ',';
+			output << document.QueryRows(row, 1).rows.front().line_id;
+		}
+		output << "]}";
+		auto *picker = preferences ? preferences->GetFontPickerDialog() : nullptr;
+		bool picker_open = picker && picker->GetWindow()->GetOpening();
+		if (picker_open && picker != observed_picker) {
+			observed_picker = picker;
+			CaptureKey(*picker->GetWindow());
+		}
+		output << R"(,"picker":{"open":)" << picker_open << R"(,"face":)" << Json(picker_open ? Narrow(picker->GetFaceEditor()->GetText()) : "") << R"(,"size":)" << Json(picker_open ? Narrow(picker->GetSizeEditor()->GetText()) : "") << '}';
 		output << R"(,"parameters":{)";
 		bool parameter_comma = false;
 		for (auto const& [name, spinner] : parameter_spinners) {
@@ -268,10 +326,10 @@ class Fixture final : public INativeControllerListener {
 		output << R"(},"fields":{)";
 		if (open) {
 			output << R"("apply_enabled":)" << preferences->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << preferences->GetControl("accept")->GetEnabled() << R"(,"choose_enabled":)" << preferences->GetControl("chooseFont")->GetEnabled();
-			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups;
-			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown"})
+			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups << R"(,"grid_font_key_ups":)" << grid_font_key_ups << R"(,"choose_grid_enabled":)" << preferences->GetControl("chooseGridFont")->GetEnabled();
+			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown", "gridFontUp", "gridFontDown"})
 				output << ',' << Json(std::string{name} + "_enabled") << ':' << preferences->GetControl(name)->GetEnabled();
-			for (auto name : {"fontFace", "fontSize", "findHistory"})
+			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize"})
 				output << ',' << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
 			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation"})
 				output << ',' << Json(name) << ':' << static_cast<GuiSelectableButton *>(preferences->GetControl(name))->GetSelected();
@@ -312,7 +370,7 @@ class Fixture final : public INativeControllerListener {
 				if (auto *control = composition->GetAssociatedControl(); control && (name == std::string_view{"recentGroup"} || name == std::string_view{"fontNamesGroup"} || name == std::string_view{"editGroup"} || name == std::string_view{"counterGroup"}))
 					layout << ',' << Json(std::string{name} + "_title") << ':' << Json(Narrow(control->GetText()));
 			}
-			for (auto name : {"pages", "localized", "contains", "expand", "compact", "findHistory", "historyUp", "historyDown", "fontFace", "fontSize", "fontUp", "fontDown", "chooseFont", "ignoreWhitespace", "ignorePunctuation", "restore", "accept", "cancel", "apply", "help"}) {
+			for (auto name : {"pages", "localized", "contains", "expand", "compact", "findHistory", "historyUp", "historyDown", "fontFace", "fontSize", "fontUp", "fontDown", "chooseFont", "gridFontFace", "gridFontSize", "gridFontUp", "gridFontDown", "chooseGridFont", "ignoreWhitespace", "ignorePunctuation", "restore", "accept", "cancel", "apply", "help"}) {
 				layout << ',' << Json(name) << ':';
 				layout_positive = Geometry(layout, preferences->GetControl(name)->GetBoundsComposition()) && layout_positive;
 				layout << ',' << Json(std::string{name} + "_caption") << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
@@ -348,6 +406,21 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			comma = true;
 			Target(output, name.c_str(), owner, control);
+		}
+
+		output << ',';
+		Target(output, "grid", owner, grid);
+		for (int row : snapshot.visible_row_indices) {
+			if (auto *style = grid->GetArranger()->GetVisibleStyle(row)) {
+				output << ',';
+				Target(output, ("gridRow" + std::to_string(row)).c_str(), owner, grid->GetArranger()->GetCallback()->GetItemBounds(style));
+			}
+		}
+		if (picker_open) {
+			for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"pickerFace", picker->GetFaceEditor()}, {"pickerSize", picker->GetSizeEditor()}, {"pickerUp", picker->GetSizeStepButton(true)}, {"pickerDown", picker->GetSizeStepButton(false)}, {"pickerAccept", picker->GetButton(FontPickerAction::Accept)}, {"pickerCancel", picker->GetButton(FontPickerAction::Cancel)}}) {
+				output << ',';
+				Target(output, name.c_str(), *picker->GetWindow(), control);
+			}
 		}
 		for (auto const& [name, control] : parameter_controls) {
 			output << ',';
@@ -390,7 +463,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, name, *preferences->GetWindow(), preferences->GetControl(name));
 				}
 			else
-				for (auto name : {"fontFace", "fontSize", "fontUp", "fontDown", "chooseFont", "ignoreWhitespace", "ignorePunctuation"}) {
+				for (auto name : {"fontFace", "fontSize", "fontUp", "fontDown", "chooseFont", "gridFontFace", "gridFontSize", "gridFontUp", "gridFontDown", "chooseGridFont", "ignoreWhitespace", "ignorePunctuation"}) {
 					auto *control = preferences->GetControl(name);
 					if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 						output << ',';
@@ -505,6 +578,10 @@ class Fixture final : public INativeControllerListener {
 		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) { error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
 		editor = &workspace->Editor();
+		document_connections.emplace_back(document.AddContentChangedListener([this] { ++content_events; }));
+		document_connections.emplace_back(document.AddActiveLineChangedListener([this] { ++active_events; }));
+		document_connections.emplace_back(document.AddSelectedSetChangedListener([this] { ++selected_events; }));
+		document_connections.emplace_back(document.AddTextSelectionChangedListener([this] { ++text_selection_events; }));
 		auto *workspace_bounds = dynamic_cast<GuiBoundsComposition *>(owner.GetContainerComposition()->Children()[0]);
 		Require(workspace_bounds, "Workspace did not publish its root bounds");
 		workspace_bounds->SetAlignmentToParent(Margin(0, 0, 0, 90));

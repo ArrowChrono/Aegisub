@@ -34,7 +34,7 @@ class PreferencesDialog {
 	void Load();
 	void Refresh();
 	void Apply(bool close);
-	void PickFont();
+	void PickFont(bool grid);
 	void RestoreDefaults();
 	void Close();
 
@@ -45,6 +45,7 @@ class PreferencesDialog {
 	[[nodiscard]] bool IsOpen() const { return open; }
 	[[nodiscard]] int ShowGeneration() const { return show_generation; }
 	[[nodiscard]] auto *GetWindow() const { return window.get(); }
+	[[nodiscard]] FontPickerDialog *GetFontPickerDialog() const { return font_picker.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiTreeView *GetPageTree() const;
 	[[nodiscard]] int SelectedPage() const;
 	[[nodiscard]] vl::presentation::compositions::GuiGraphicsComposition *GetComposition(std::string const& name) const;

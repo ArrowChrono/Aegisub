@@ -564,6 +564,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	LoadEditor();
 	RefreshState();
 	ApplyEditorFont();
+	ApplyGridFont();
 	// A pick writes into the row it was armed against, so a commit, a row change or
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
@@ -589,6 +590,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshTimeModeControls, this));
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
+		for (auto const *option : {"Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyGridFont, this));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
 	}
@@ -623,6 +626,20 @@ void EditorWindow::ApplyEditorFont() {
 	font.size = std::max<vl::vint>(1, static_cast<vl::vint>((points * 96.0 / 72.0) + 0.5));
 	editor->SetFont(font);
 	original_editor->SetFont(font);
+}
+
+void EditorWindow::ApplyGridFont() {
+	auto font = grid->GetDisplayFont();
+	auto face = config::GetStringOptionOrDefault("Subtitle/Grid/Font Face", std::string{});
+	if (face.empty())
+		face = "Tahoma";
+	font.fontFamily = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(face.data()), static_cast<vl::vint>(face.size())));
+	auto points = config::opt ? config::opt->Get("Subtitle/Grid/Font Size")->GetInt() : std::int64_t{8};
+	if (points < 1 || points > 10000)
+		points = 8;
+	font.size = static_cast<vl::vint>((points * 4 + 1) / 3);
+	font.bold = false;
+	grid->ApplyDisplayFont(font);
 }
 
 void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {

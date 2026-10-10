@@ -10,6 +10,8 @@ struct PreferencesOptions {
 	std::string screenshot_path;
 	std::string font_face;
 	std::int64_t font_size = 10;
+	std::string grid_font_face;
+	std::int64_t grid_font_size = 8;
 	std::int64_t find_history = 16;
 	bool operator==(PreferencesOptions const&) const = default;
 };
