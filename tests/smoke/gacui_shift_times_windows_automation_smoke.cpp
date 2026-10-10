@@ -286,11 +286,12 @@ class Fixture final : public INativeControllerListener {
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { errors.push_back(ErrorText(e)); });
 		workspace->SetDisplayMode(false, false);
 		workspace->Editor().SetTimecodesCallback([this] { return fps.IsLoaded() ? &fps : nullptr; });
-		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { running=false; workspace.reset(); owner_activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { running=false; owner_activation.Deactivate(); loader.CancelAndWait(); });
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto uninstall = agi::make_scope_exit([this] { running=false; GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;
 		GetApplication()->Run(&owner);
+		workspace.reset();
 		queue.Flush();
 		Require(fatal.empty() && errors.empty(), "Shift Times fixture reported unexpected error");
 		std::vector<int> final_ids;
