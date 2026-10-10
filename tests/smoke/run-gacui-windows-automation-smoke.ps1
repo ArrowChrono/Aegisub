@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
-    [ValidateSet('color', 'style', 'manager', 'font', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto','associated-media','audio-open')] [string] $Scenario = 'color',
+    [ValidateSet('color', 'style', 'manager', 'font', 'font-tag-interior', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto','associated-media','audio-open')] [string] $Scenario = 'color',
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -197,6 +197,19 @@ Dialogue: 0,0:00:09.00,0:00:12.00,Default,Untouched,0000,0000,0000,,己🌞庚 t
 '@
     [IO.File]::WriteAllText((Join-Path $outputPath 'font-input.ass'), $seed, [Text.UTF8Encoding]::new($false))
 }
+if ($Scenario -eq 'font-tag-interior') {
+    if ($Transport -cne 'http' -or $DecisionProbe) { throw 'Font tag-interior regression requires the complete native HTTP scenario.' }
+    $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
+    $seed = $seed.Substring(0, $seed.IndexOf('Dialogue:'))
+    $seed = $seed.Replace('Title: GacUI Unicode grid fixture', "Title: Font tag-interior regression`nUnknownField: retained interior metadata")
+    $seed += @'
+Dialogue: 3,0:00:01.00,0:00:04.00,Default,HTTP Actor,0011,0022,0033,HTTP Effect,你😀{\b650\i1}A日本é🌏 tail
+Dialogue: 7,0:00:05.00,0:00:08.00,Default,Second,0044,0055,0066,Second Effect,{\b650\i1\u0}COMBINING_PREFIXéB日本é🌏 tail
+Comment: 5,0:00:09.00,0:00:12.00,Default,Untouched,0077,0088,0099,Comment Effect,unselected unchanged
+'@
+    $seed = $seed.Replace('COMBINING_PREFIX', "e$([char]0x0301)")
+    [IO.File]::WriteAllText((Join-Path $outputPath 'font-input.ass'), $seed, [Text.UTF8Encoding]::new($false))
+}
 if ($Scenario -eq 'manager') {
     $seed = Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/unicode.ass' -Raw -Encoding utf8
     if (!$DecisionProbe) {
@@ -293,7 +306,7 @@ function Window-Id([bool] $Picker, $ExpectedBounds = $null, $WindowTitle = $null
         $title = $(if ($Picker) { 'Select Color' } elseif ($state.style_open) { 'Style Editor' } else { 'Automation style owner' })
     }
     if ($Scenario -in @('manager','resample','shift-times','font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto','associated-media','audio-open')) { $title = $tree.MainWindow.title }
-    if ($Scenario -eq 'font') { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
+    if ($Scenario -in @('font','font-tag-interior')) { $title = $(if ($Picker) { 'Select Font' } else { $tree.MainWindow.title }) }
     if ($null -ne $WindowTitle) { $title = $WindowTitle }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
     $matches = @($windows | Where-Object { $_.title -ceq $title })
@@ -531,6 +544,92 @@ function Font-Scenario {
     Click-Target 'undo' $false
     $exitState = Wait-State { param($s) !$s.can_undo -and $s.can_redo }
     Font-Assert $exitState $events $false $false $true $false
+}
+function Font-InteriorAssert($State, [string[]] $Events, [string] $Body, [int] $Caret, [bool] $Undo, [bool] $Redo, [bool] $Modified, [int[]] $Ids) {
+    $styles = @(
+        'Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1',
+        'Style: 注釈,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1')
+    if (!$State.tag_interior -or @($State.events).Count -ne 3 -or ($State.events -join "`n") -cne ($Events -join "`n") -or
+        $State.body -cne $Body -or ($State.selection -join ',') -cne "$Caret,$Caret,$Caret" -or
+        ($State.body_selection -join ',') -cne "$Caret,$Caret" -or
+        $State.active_row -ne 0 -or ($State.selected_rows -join ',') -cne '0,1' -or ($State.ids -join ',') -cne ($Ids -join ',') -or
+        $State.draft -or $State.can_undo -ne $Undo -or $State.can_redo -ne $Redo -or $State.modified -ne $Modified -or
+        $State.start -cne '0:00:01.00' -or $State.end -cne '0:00:04.00' -or $State.actor -cne 'HTTP Actor' -or $State.effect -cne 'HTTP Effect' -or
+        $State.title -cne 'Font tag-interior regression' -or $State.unknown_field -cne 'retained interior metadata' -or
+        $State.script_type -cne 'v4.00+' -or $State.play_res_x -cne '1280' -or $State.play_res_y -cne '720' -or ($State.styles -join "`n") -cne ($styles -join "`n")) {
+        throw 'Tag-interior literal complete events/styles/metadata/IDs/selected rows/native UTF-16 caret/history differ.'
+    }
+}
+function Font-InteriorOwnerCapture {
+    $before = Wait-State { param($s) !$s.open }
+    $id = Window-Id $false
+    $null = Request 'IO' $id '!KeyPress:F10'
+    $null = Wait-State { param($s) $s.captureDone -eq ($before.captureDone + 1) }
+}
+function Font-InteriorScenario {
+    $combining = "e$([char]0x0301)"
+    $originalBody = '你😀{\b650\i1}A日本é🌏 tail'
+    $changedBody = '你😀{\b650\i1\fs31}A日本é🌏 tail'
+    $original = @(
+        'Dialogue: 3,0:00:01.00,0:00:04.00,Default,HTTP Actor,11,22,33,HTTP Effect,你😀{\b650\i1}A日本é🌏 tail',
+        "Dialogue: 7,0:00:05.00,0:00:08.00,Default,Second,44,55,66,Second Effect,{\b650\i1\u0}${combining}éB日本é🌏 tail",
+        'Comment: 5,0:00:09.00,0:00:12.00,Default,Untouched,77,88,99,Comment Effect,unselected unchanged')
+    $changed = @(
+        'Dialogue: 3,0:00:01.00,0:00:04.00,Default,HTTP Actor,11,22,33,HTTP Effect,你😀{\b650\i1\fs31}A日本é🌏 tail',
+        "Dialogue: 7,0:00:05.00,0:00:08.00,Default,Second,44,55,66,Second Effect,{\b650\i1\u0}${combining}é{\fs31}B日本é🌏 tail",
+        'Comment: 5,0:00:09.00,0:00:12.00,Default,Untouched,77,88,99,Comment Effect,unselected unchanged')
+    $initial = Wait-State { param($s) !$s.open -and $s.tag_interior }
+    $ids = @($initial.ids)
+    if ($ids.Count -ne 3 -or @($ids | Select-Object -Unique).Count -ne 3) { throw 'Tag-interior fixture lacks three distinct baseline IDs.' }
+    Font-InteriorAssert $initial $original $originalBody 0 $false $false $false $ids
+    Click-Target 'body' $false
+    $id = Window-Id $false
+    $null = Request 'IO' $id '!KeyPress:Home'
+    $position = Wait-State { param($s) ($s.selection -join ',') -ceq '0,0,0' }
+    for ($step = 0; $step -lt 11 -and $position.selection[0] -lt 11; $step++) {
+        $previous = $position.selection[0]
+        $null = Request 'IO' $id '!KeyPress:Right'
+        $position = Wait-State { param($s) $s.selection[0] -ne $previous }
+        if ($position.selection[0] -gt 11) { throw 'Native body navigation skipped the required complete-block interior caret.' }
+    }
+    Font-InteriorAssert $position $original $originalBody 11 $false $false $false $ids
+    $result.assertions += 'Owned native body navigation places UTF-16 caret 11 inside a complete override after CJK/supplementary emoji; other selected row begins with decomposed grapheme and different override prefix'
+    $sourceBytes = [IO.File]::ReadAllBytes((Join-Path $outputPath 'font-input.ass'))
+    foreach ($commit in @($false, $true)) {
+        Click-Target 'open' $false
+        $opened = Wait-State { param($s) $s.open -and $s.size -ceq '24' -and $s.italic -and !$s.replace }
+        Font-InteriorAssert $opened $original $originalBody 11 $false $false $false $ids
+        Type-Target 'size' '31'
+        $preview = Wait-State { param($s) $s.open -and $s.size -ceq '31' -and $s.body -cne $originalBody }
+        Font-Capture
+        Font-InteriorAssert $preview $changed $changedBody 16 $false $false $false $ids
+        if (!$commit) {
+            Click-Target 'cancel' $true
+            $cancelled = Wait-State { param($s) !$s.open }
+            Font-InteriorAssert $cancelled $original $originalBody 11 $false $false $false $ids
+            Font-InteriorOwnerCapture
+            $result.assertions += 'Production font size-31 preview uses independent per-row literal grapheme anchors with clean history; native Cancel restores exact events, IDs, metadata and model/native caret 11'
+        } else {
+            Click-Target 'accept' $true
+            $accepted = Wait-State { param($s) !$s.open -and $s.can_undo }
+            Font-InteriorAssert $accepted $changed $changedBody 16 $true $false $true $ids
+            Font-InteriorOwnerCapture
+            Click-Target 'undo' $false
+            $undone = Wait-State { param($s) !$s.can_undo -and $s.can_redo }
+            Font-InteriorAssert $undone $original $originalBody 11 $false $true $false $ids
+            Click-Target 'redo' $false
+            $redone = Wait-State { param($s) $s.can_undo -and !$s.can_redo }
+            Font-InteriorAssert $redone $changed $changedBody 16 $true $false $true $ids
+            Font-InteriorOwnerCapture
+            $result.assertions += 'Native Accept, single Undo and Redo restore complete independent size-31 events, unchanged comment/IDs/styles/metadata/selected rows and exact native/model carets 11/16; actual SDK captures record preview and final owner'
+            Click-Target 'undo' $false
+            $exitState = Wait-State { param($s) !$s.can_undo -and $s.can_redo }
+            Font-InteriorAssert $exitState $original $originalBody 11 $false $true $false $ids
+        }
+    }
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'font-input.ass'))) -cne [Convert]::ToBase64String($sourceBytes)) {
+        throw 'Tag-interior font preview/Cancel/Accept/Undo/Redo implicitly saved the source.'
+    }
 }
 function Style-Key([string] $Command) {
     $id = Window-Id $false
@@ -1055,6 +1154,7 @@ try {
     if ($Scenario -eq 'media-recent') { MediaRecent-Fixtures }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($Scenario -eq 'font') { Font-Scenario }
+    elseif ($Scenario -eq 'font-tag-interior') { Font-InteriorScenario }
     elseif ($Scenario -eq 'manager') {
         if ($DecisionProbe) { Manager-DecisionProbe } else { Manager-Scenario }
     }

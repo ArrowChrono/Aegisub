@@ -3,6 +3,7 @@
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_style.h"
 #include "ass_style_storage.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/runtime_host.h"
@@ -64,6 +65,7 @@ class Fixture final : public INativeControllerListener {
 	GuiWindow owner{theme::ThemeName::Window};
 	std::unique_ptr<EditorWindow> editor;
 	bool running = false;
+	bool tag_interior = false;
 	int sequence = 0, generations = 0, captures = 0;
 	std::vector<std::string> baseline;
 	std::vector<std::string> Events() const {
@@ -118,6 +120,35 @@ class Fixture final : public INativeControllerListener {
 		  << R"(,"start":)" << Json(Narrow(editor->GetStartEditor()->GetText())) << R"(,"end":)" << Json(Narrow(editor->GetEndEditor()->GetText())) << R"(,"actor":)" << Json(Narrow(editor->GetActorEditor()->GetText())) << R"(,"effect":)" << Json(Narrow(editor->GetEffectEditor()->GetText())) << R"(,"body":)" << Json(Narrow(editor->GetTextEditor()->GetText()))
 		  << R"(,"events":)";
 		Strings(o, Events());
+		if (tag_interior) {
+			o << R"(,"tag_interior":true,"active_row":)" << document.ActiveRow() << R"(,"selected_rows":[)";
+			bool first = true;
+			for (int row : document.SelectedRows()) {
+				if (!first)
+					o << ',';
+				o << row;
+				first = false;
+			}
+			o << R"(],"ids":[)";
+			first = true;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				if (!first)
+					o << ',';
+				o << line.Id;
+				first = false;
+			}
+			auto *body = editor->GetTextEditor();
+			o << R"(],"body_selection":[)" << body->GetCaretBegin().column << ',' << body->GetCaretEnd().column << ']'
+			  << R"(,"title":)" << Json(document.ReadOnlyFile()->GetScriptInfo("Title"))
+			  << R"(,"unknown_field":)" << Json(document.ReadOnlyFile()->GetScriptInfo("UnknownField"))
+			  << R"(,"script_type":)" << Json(document.ReadOnlyFile()->GetScriptInfo("ScriptType"))
+			  << R"(,"play_res_x":)" << Json(document.ReadOnlyFile()->GetScriptInfo("PlayResX"))
+			  << R"(,"play_res_y":)" << Json(document.ReadOnlyFile()->GetScriptInfo("PlayResY")) << R"(,"styles":)";
+			std::vector<std::string> styles;
+			for (auto const& style : document.ReadOnlyFile()->Styles)
+				styles.push_back(style.GetEntryData());
+			Strings(o, styles);
+		}
 		o << R"(,"clipboard":)" << Json(AutomationFixturePlugin::instance->clipboard.ReadClipboard() ? Narrow(AutomationFixturePlugin::instance->clipboard.ReadClipboard()->GetText()) : std::string{});
 		if (open) {
 			auto *info = p->GetInformationControl();
@@ -193,6 +224,10 @@ class Fixture final : public INativeControllerListener {
 		}
 	}
 	void Run() {
+		std::ifstream mode_file("fixture-mode.txt");
+		std::string mode;
+		mode_file >> mode;
+		tag_interior = mode == "font-tag-interior";
 		std::filesystem::create_directories("profile/user");
 		std::filesystem::create_directories("profile/local");
 		AppRuntimeInitOptions options;
@@ -223,16 +258,27 @@ class Fixture final : public INativeControllerListener {
 		Require(document.SelectedRows() == std::vector<int>{0, 1}, "Independent selected rows seed failed");
 		document.SetTextSelection({.insertion_point = 3, .selection_start = 3, .selection_end = 3});
 		baseline = Events();
-		Require(baseline == std::vector<std::string>{
-								"Dialogue: 0,0:00:01.00,0:00:04.00,Default,HTTP Actor,0,0,0,HTTP Effect,甲🌏乙 first",
-								"Dialogue: 0,0:00:05.00,0:00:08.00,Default,Second,0,0,0,,丁🌙戊 second",
-								"Dialogue: 0,0:00:09.00,0:00:12.00,Default,Untouched,0,0,0,,己🌞庚 third"},
-				"Independent complete Unicode event seed failed");
+		if (tag_interior) {
+			Require(baseline == std::vector<std::string>{
+									"Dialogue: 3,0:00:01.00,0:00:04.00,Default,HTTP Actor,11,22,33,HTTP Effect,你😀{\\b650\\i1}A日本é🌏 tail",
+									"Dialogue: 7,0:00:05.00,0:00:08.00,Default,Second,44,55,66,Second Effect,{\\b650\\i1\\u0}e\u0301éB日本é🌏 tail",
+									"Comment: 5,0:00:09.00,0:00:12.00,Default,Untouched,77,88,99,Comment Effect,unselected unchanged"},
+					"Independent complete tag-interior event seed failed");
+			document.SetTextSelection({});
+		}
+		else {
+			Require(baseline == std::vector<std::string>{
+									"Dialogue: 0,0:00:01.00,0:00:04.00,Default,HTTP Actor,0,0,0,HTTP Effect,甲🌏乙 first",
+									"Dialogue: 0,0:00:05.00,0:00:08.00,Default,Second,0,0,0,,丁🌙戊 second",
+									"Dialogue: 0,0:00:09.00,0:00:12.00,Default,Untouched,0,0,0,,己🌞庚 third"},
+					"Independent complete Unicode event seed failed");
+		}
 		Require(!document.CanUndo() && !document.CanRedo() && !document.IsModified(), "Fresh seed is not clean");
 		owner.SetText(L"Automation font owner");
 		owner.SetClientSize(Size(1100, 850));
 		editor = std::make_unique<EditorWindow>(owner, document, loader, nullptr, CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { error = FailureText(e); }, nullptr, std::shared_ptr<RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"gacui/edit/discard":["Ctrl-Shift-D"]},"Subtitle Edit Box":{"gacui/edit/discard":["Ctrl-Shift-D"]}})"));
-		editor->GetTextEditor()->SetCaret(TextPos(0, 3), TextPos(0, 3));
+		int const caret = tag_interior ? 0 : 3;
+		editor->GetTextEditor()->SetCaret(TextPos(0, caret), TextPos(0, caret));
 		editor->GetButton(EditorAction::Font)->Clicked.AttachLambda([this](auto *, auto&) {try{Opened();}catch(...){error=FailureText(std::current_exception());} });
 		CaptureKey(owner);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) {running=false;editor.reset();owner_activation.Deactivate();loader.CancelAndWait();queue.Flush(); });

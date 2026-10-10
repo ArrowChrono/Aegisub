@@ -125,7 +125,7 @@ explicit responsibilities of each dialog.
 | E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Implemented exp-first; wx/Gac acceptance recorded below |
 | E3 | Shift Times preparation | Prepared edits + selected blocks | Preserve raw endpoints, zero-frame processing, original selected blocks and host publication policy | Implemented exp-first and accepted in wx/Gac |
-| E4 | Selected-row override preparation | Byte-coordinate snapshots before operation-specific edits | Preserve active exact raw positions, nonactive codepoint mapping and host caret/preview/history policy | Per-line foundation aligned exp/Gac; data-only position preparation next |
+| E4 | Selected-row override preparation | Byte-coordinate snapshots before operation-specific edits | Preserve active exact raw positions, nonactive ICU character-boundary mapping and host caret/preview/history policy | Independent exp repairs accepted; Gac counting port verified; capture integration remains separate |
 
 ### E1: preference boundary and remaining codec work
 
@@ -670,7 +670,7 @@ OFF and production AegisubGac rebuilt. E4 is the next independently reviewed ite
 
 The independent wx/Gac audit found a common coordinate contract, not a common
 preview transaction. Raw and normalized plain positions are UTF-8 bytes;
-only cross-row projection uses visible codepoint counts. Gac UTF-16 adaptation,
+only cross-row projection uses existing ICU character-boundary counts. Gac UTF-16 adaptation,
 wx text-control adaptation, active exact raw positions and operation-specific
 caret publication remain distinct. `docs/override-selection-reuse.md` records
 the units, reset/write-state invariants and phased scope.
@@ -712,3 +712,13 @@ Next is data-only position capture/remapping. Immediate toggle and color have
 operation-specific range/caret results. Font insertion-point reads,
 pristine-versus-rendered sets, identity guards and preview restore/publication
 remain separate host policies.
+
+Position capture candidates for immediate toggle/color are prepared, but not
+accepted. Verification exposed a legacy tag-interior prefix-counting defect and
+a separate wx native selection-cache defect during color previews. The approved
+sequence is independent exp bug commits, applicable Gac ports, then capture
+integration and fresh acceptance. Existing prefix counting is not always a
+visible-text ordinal; the corrected units and detailed repair/verification gates
+are in `docs/override-selection-reuse.md`. Font policies remain host-owned, but
+font multi-row preview/Cancel/Undo is affected by the shared counting repair and
+must be verified before that repair is declared accepted.
