@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "resample_dialog_policy.h"
 #include "ui_dispatch.h"
 #include <GacUI.h>
@@ -26,15 +28,10 @@ class ResampleDialog {
 	ResampleDialogReference reference;
 	ResampleSettings settings{};
 	std::function<void(std::optional<ResampleSettings>)> completed;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	std::optional<ResampleSettings> result;
 	bool open = false, pending = false, closing = false, syncing = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	bool ReadNumbers();
 	void Refresh();
 	void SourceFromScript();

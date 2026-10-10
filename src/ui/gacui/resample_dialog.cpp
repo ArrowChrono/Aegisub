@@ -62,7 +62,8 @@ std::optional<int> Number(GuiSinglelineTextBox *field, int minimum, int maximum)
 ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<void(std::optional<ResampleSettings>)> completed)
 	: reference(reference), completed(std::move(completed)) {
 	InitializeResampleSettings(settings, reference);
-	auto layout = std::make_unique<ResampleWindow>();
+	window = std::make_unique<ResampleWindow>();
+	auto *layout = static_cast<ResampleWindow *>(window.get());
 	std::array fields{layout->sourceX, layout->sourceY, layout->destX, layout->destY, layout->marginLeft, layout->marginRight, layout->marginTop, layout->marginBottom};
 	for (std::size_t i = 0; i < fields.size(); ++i) {
 		ConfigureNumericSpinner(*fields[i]);
@@ -96,7 +97,7 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 															 : settings.margin[i - 4];
 		fields[i]->SetDefaultValue(seed);
 		numbers[i]->SetText(itow(seed));
-		Listen(numbers[i]->TextChanged, [this, i](auto *, auto&) {
+		connections.Listen(numbers[i]->TextChanged, [this, i](auto *, auto&) {
 			if (syncing)
 				return;
 			if (symmetrical->GetSelected() && (i == 4 || i == 6)) {
@@ -112,12 +113,12 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 		for (auto const& name : MatrixNames())
 			lists[i]->GetItems().Add(Ptr(new list::TextItem(Wide(name))));
 		matrices[i]->SetSelectedIndex(static_cast<int>(i == 0 ? settings.source_matrix : settings.dest_matrix));
-		Listen(matrices[i]->SelectedIndexChanged, [this](auto *, auto&) { if (!syncing) Refresh(); });
+		connections.Listen(matrices[i]->SelectedIndexChanged, [this](auto *, auto&) { if (!syncing) Refresh(); });
 	}
 	modes[0]->SetSelected(true);
 	for (std::size_t i = 0; i < modes.size(); ++i) {
 		modes[i]->SetAutoSelection(false);
-		Listen(modes[i]->Clicked, [this, i](auto *, auto&) {
+		connections.Listen(modes[i]->Clicked, [this, i](auto *, auto&) {
 			if (syncing)
 				return;
 			syncing = true;
@@ -129,7 +130,7 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 		});
 	}
 	symmetrical->SetSelected(true);
-	Listen(symmetrical->SelectedChanged, [this](auto *, auto&) {
+	connections.Listen(symmetrical->SelectedChanged, [this](auto *, auto&) {
 		if (syncing)
 			return;
 		if (symmetrical->GetSelected()) {
@@ -140,13 +141,12 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 		}
 		Refresh();
 	});
-	Listen(layout->fromScript->Clicked, [this](auto *, auto&) { SourceFromScript(); });
-	Listen(layout->fromVideo->Clicked, [this](auto *, auto&) { DestinationFromVideo(); });
-	Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
-	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
-	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Resample_resolution/", nullptr, nullptr, SW_SHOWNORMAL); });
-	window = std::move(layout);
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(layout->fromScript->Clicked, [this](auto *, auto&) { SourceFromScript(); });
+	connections.Listen(layout->fromVideo->Clicked, [this](auto *, auto&) { DestinationFromVideo(); });
+	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
+	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
+	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Resample_resolution/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.alt || args.shift || args.osSuper || args.handled)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE) {
@@ -258,7 +258,6 @@ ResampleDialog::~ResampleDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "ui_dispatch.h"
 #include "../../font_face_dialog_types.h"
 #include "../../font_family_selection_model.h"
@@ -40,7 +42,7 @@ class FontPickerDialog {
 	FontFaceDialogHooks hooks;
 	std::unique_ptr<FontVariantResolver> resolver;
 	std::vector<FontVariantChoice> variant_choices;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	std::function<void(std::optional<FontFaceDialogSelection>)> completed;
 	agi::ui::UiActivationScope activation;
 	std::optional<FontFaceDialogSelection> result;
@@ -49,11 +51,6 @@ class FontPickerDialog {
 	int implicit_base_weight = 400;
 	bool implicit_base_italic = false;
 	std::string committed_family;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void MatchFamilies(bool opening = false);
 	void CommitFamilyChoice(vl::vint index);
 	void SyncControls(bool changed_family);

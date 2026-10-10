@@ -1,4 +1,6 @@
 #pragma once
+
+#include "event_connections.h"
 #include "shift_times_settings.h"
 #include "ui_dispatch.h"
 #include <libaegisub/cajun/elements.h>
@@ -32,14 +34,9 @@ class ShiftTimesDialog {
 	std::function<void(ShiftTimesSettings const&, agi::vfr::Framerate const&)> apply;
 	std::function<void()> completed;
 	std::function<void(std::exception_ptr)> report;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	bool open = false, pending = false, closing = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Refresh();
 	bool Read();
 	void LoadHistory();

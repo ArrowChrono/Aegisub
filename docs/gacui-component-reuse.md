@@ -51,13 +51,13 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 
 ## Gac-local workstream
 
-| Order | Item | Boundary | Initial status |
+| Order | Item | Boundary | Current status |
 | --- | --- | --- | --- |
 | G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Implemented and E2E/visual accepted |
 | G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Implemented and E2E/visual accepted |
 | G3 | Font family matching | Share matching/result and list-position behavior; keep complete XML fields host-specific while selection contracts differ | Implemented behavior and E2E/visual accepted |
 | G4 | Timing input binding | Scoped input behavior for existing character, clipboard and delete handling; host retains key priority and document state | Implemented and E2E/visual accepted |
-| G5 | Event connection collection | Small attach/detach collection; retain explicit detach-before-control-destruction ordering | Planned |
+| G5 | Event connection collection | Small attach/detach collection with explicit teardown order; adopt remaining consumers incrementally | Implemented and accepted in five representative dialogs |
 
 ### G1: font-size migration
 
@@ -265,3 +265,40 @@ explicit responsibilities of each dialog.
   after the message loop returns, without changing assertions or patching SDK
   code. A debugger-attached diagnostic run is not used as acceptance; the final
   normal six-scene run includes actual successful native shutdown.
+
+- G5: `event_connections.h` provides a small Gac-local connection collection.
+  Font Picker, Style Editor, Dummy Video, Resample and Shift Times now use it
+  instead of duplicating Listen templates and detach vectors. Registrations are
+  detached in the original forward order. Explicit `DisconnectAll()` remains at
+  each dialog's previous teardown point, after its existing close/revert/focus
+  logic; the emptied collection makes subsequent destructor cleanup a no-op.
+- G5 ownership: the collection owns registrations, not event sources or windows.
+  Sources must outlive it. The five constructors now create their generated
+  window directly in the first owning member and borrow a typed layout pointer,
+  so constructor unwind cannot destroy a local layout before RAII detachment.
+  If storing a successfully attached handler fails, Listen detaches that handler
+  before rethrowing. Constructor/failure ordering and registration rollback were
+  independently source-reviewed, not tested by artificial allocation failures.
+- G5 boundaries: callback bodies, captures and registration order are unchanged.
+  No XML, numeric policy, modal completion, preview, async job or shared exp code
+  changed. This collection is not an event-dispatch-safe disposer: it must not
+  be used to justify synchronous owner destruction from an SDK event callback.
+  The native event iterator limitation documented by the G4 fixture investigation
+  still applies. Existing modal completions remain lifetime-gated and deferred.
+- G5 acceptance: eight fresh RelWithDebInfo scenes pass in
+  `build-gacui/component-reuse-events-ctest.log`: Font Picker native/HTTP,
+  Style Editor native/HTTP, Style Manager native, Shift Times HTTP, Resample HTTP
+  and Dummy Video HTTP. They retain representative preview/Cancel/commit,
+  child-dialog, close/reopen, stale-result, history and normal-exit assertions.
+  Current original Font/Style/Dummy/Resample/Shift captures received primary
+  visual review. Existing layout and field presentation remain unchanged; this
+  is not a claim of all-DPI or all-failure-path coverage.
+- G5 analysis: all five changed C++ consumers completed separate-database
+  clang-tidy in `build-tidy/component-reuse-events-*.log` without new changed-line
+  modernize/performance diagnostics or analysis errors. The new header passed
+  repository clang-format checks. Existing RelWithDebInfo `gtest-run` passed
+  2,806 tests with 23 conditional skips and no failures under a 180-second deadline;
+  results are in `build-dir/component-reuse-events-cpp-results.xml`.
+- Follow-up adoption remains incremental. Other dialogs, modeless tools and
+  workspace adapters require their own event-source ownership and dispatch
+  review before using the collection; they are not blindly migrated here.

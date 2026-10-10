@@ -185,7 +185,8 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 									 std::shared_ptr<const TransientFontSet> fonts, std::function<bool(AssStyle const&)> apply, std::function<void()> completed,
 									 std::shared_ptr<agi::NotificationSink> notifications)
 	: preview_file(std::make_unique<AssFile>()), work(std::move(initial)), font_model(std::move(model)), apply(std::move(apply)), completed(std::move(completed)), notifications(std::move(notifications)) {
-	auto layout = std::make_unique<StyleWindow>();
+	window = std::make_unique<StyleWindow>();
+	auto *layout = static_cast<StyleWindow *>(window.get());
 #define MAP(name) controls.emplace(#name, layout->name)
 	MAP(name);
 	MAP(family);
@@ -235,8 +236,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	color_swatches = {layout->color0, layout->color1, layout->color2, layout->color3, layout->previewColor};
 	preview_image = vl::Ptr(layout->previewImage);
 	preview_bounds = layout->previewBox;
-	Listen(preview_bounds->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueuePreview(); });
-	window = std::move(layout);
+	connections.Listen(preview_bounds->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueuePreview(); });
 	if (!this->notifications)
 		this->notifications = CreateNotificationSink(*window, activation.GetLifetime());
 	preview_file->LoadDefault(false);
@@ -252,7 +252,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	LoadControls();
 	for (auto const& [name, control] : controls) {
 		if (auto *text = dynamic_cast<GuiSinglelineTextBox *>(control)) {
-			Listen(text->TextChanged, [this, name](GuiGraphicsComposition *, GuiEventArgs&) {
+			connections.Listen(text->TextChanged, [this, name](GuiGraphicsComposition *, GuiEventArgs&) {
 				if (syncing)
 					return;
 				if (name == "family") {
@@ -263,10 +263,10 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 				UpdatePreview();
 			});
 			if (name == "family")
-				Listen(text->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!syncing) UpdateFamily(false); });
+				connections.Listen(text->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!syncing) UpdateFamily(false); });
 		}
 		if (auto *check = dynamic_cast<GuiSelectableButton *>(control))
-			Listen(check->SelectedChanged, [this, name](GuiGraphicsComposition *, GuiEventArgs&) {
+			connections.Listen(check->SelectedChanged, [this, name](GuiGraphicsComposition *, GuiEventArgs&) {
 				if (syncing)
 					return;
 				if (name == "bold" || name == "italic") {
@@ -289,15 +289,15 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 				UpdatePreview();
 			});
 	}
-	Listen(Combo(*this, "familyCombo")->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(Combo(*this, "familyCombo")->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (syncing)
 			return;
 		CommitFamilyChoice(Combo(*this, "familyCombo")->GetSelectedIndex());
 	});
-	Listen(Combo(*this, "familyCombo")->AfterSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { MatchFamilies(true); });
-	Listen(dynamic_cast<GuiTextList *>(GetControl("familyItems"))->ItemLeftButtonDown,
-		   [this](GuiGraphicsComposition *, GuiItemMouseEventArgs& args) { CommitFamilyChoice(args.itemIndex); });
-	Listen(Combo(*this, "variant")->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(Combo(*this, "familyCombo")->AfterSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { MatchFamilies(true); });
+	connections.Listen(dynamic_cast<GuiTextList *>(GetControl("familyItems"))->ItemLeftButtonDown,
+					   [this](GuiGraphicsComposition *, GuiItemMouseEventArgs& args) { CommitFamilyChoice(args.itemIndex); });
+	connections.Listen(Combo(*this, "variant")->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (syncing)
 			return;
 		auto index = Combo(*this, "variant")->GetSelectedIndex();
@@ -310,16 +310,16 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 		syncing = false;
 		UpdatePreview();
 	});
-	Listen(Combo(*this, "encoding")->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { if(!syncing) UpdatePreview(); });
+	connections.Listen(Combo(*this, "encoding")->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { if(!syncing) UpdatePreview(); });
 	for (int slot = 0; slot < 5; ++slot) {
 		auto *button = dynamic_cast<GuiButton *>(GetControl(slot == 4 ? "previewColor" : "color" + std::to_string(slot)));
-		Listen(button->Clicked, [this, slot](GuiGraphicsComposition *, GuiEventArgs&) { PickColor(slot); });
+		connections.Listen(button->Clicked, [this, slot](GuiGraphicsComposition *, GuiEventArgs&) { PickColor(slot); });
 	}
-	Listen(dynamic_cast<GuiButton *>(GetControl("accept"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Apply(true); });
-	Listen(dynamic_cast<GuiButton *>(GetControl("apply"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Apply(false); });
-	Listen(dynamic_cast<GuiButton *>(GetControl("cancel"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Close(); });
-	Listen(dynamic_cast<GuiButton *>(GetControl("help"))->Clicked, [](GuiGraphicsComposition *, GuiEventArgs&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/styles/", nullptr, nullptr, SW_SHOWNORMAL); });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+	connections.Listen(dynamic_cast<GuiButton *>(GetControl("accept"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Apply(true); });
+	connections.Listen(dynamic_cast<GuiButton *>(GetControl("apply"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Apply(false); });
+	connections.Listen(dynamic_cast<GuiButton *>(GetControl("cancel"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Close(); });
+	connections.Listen(dynamic_cast<GuiButton *>(GetControl("help"))->Clicked, [](GuiGraphicsComposition *, GuiEventArgs&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/styles/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.alt || args.shift || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE) {
@@ -363,8 +363,7 @@ StyleEditorDialog::~StyleEditorDialog() {
 	}
 	if ((open || pending) && owner && previous_focus)
 		owner->GetGraphicsHost()->SetFocus(previous_focus);
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 GuiControl *StyleEditorDialog::GetControl(std::string_view name) const {
 	auto item = controls.find(name);

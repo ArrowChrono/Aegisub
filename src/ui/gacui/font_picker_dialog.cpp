@@ -144,7 +144,8 @@ FontPickerDialog::FontPickerDialog(std::string face, int point_size, std::functi
 FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontFaceDialogHooks hooks,
 								   std::function<void(std::optional<FontFaceDialogSelection>)> completed)
 	: model(std::move(model)), selection(std::move(initial)), hooks(std::move(hooks)), resolver(CreatePlatformFontVariantResolver()), completed(std::move(completed)) {
-	auto layout = std::make_unique<PickerWindow>();
+	window = std::make_unique<PickerWindow>();
+	auto *layout = static_cast<PickerWindow *>(window.get());
 	font_group = layout->fontGroup;
 	information_group = layout->informationGroup;
 	face = layout->face;
@@ -165,9 +166,8 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	status = layout->status;
 	information = layout->information;
 	buttons = {layout->accept, layout->cancel, layout->copyInformation};
-	window = std::move(layout);
 	auto *information_viewport = information->GetContainerComposition()->GetParent();
-	Listen(information_viewport->CachedBoundsChanged, [this, information_viewport](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(information_viewport->CachedBoundsChanged, [this, information_viewport](GuiGraphicsComposition *, GuiEventArgs&) {
 		auto *content = information->GetContainerComposition();
 		auto minimum = content->GetPreferredMinSize();
 		minimum.x = information_viewport->GetCachedBounds().Width();
@@ -189,7 +189,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	for (auto const& choice : this->model.choices)
 		families->GetItems().Add(vl::Ptr(new list::TextItem(ToWide(choice.label))));
 	SyncControls(false);
-	Listen(face->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(face->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (syncing)
 			return;
 		selection.face_name = ToNarrow(face->GetText());
@@ -199,7 +199,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		SyncControls(false);
 		QueuePreview();
 	});
-	Listen(face->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(face->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (syncing)
 			return;
 		bool changed = selection.face_name != committed_family;
@@ -211,13 +211,13 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		SyncControls(changed);
 		QueuePreview();
 	});
-	Listen(family_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(family_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (!syncing)
 			CommitFamilyChoice(family_combo->GetSelectedIndex());
 	});
-	Listen(family_combo->AfterSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { MatchFamilies(true); });
-	Listen(families->ItemLeftButtonDown, [this](GuiGraphicsComposition *, GuiItemMouseEventArgs& args) { CommitFamilyChoice(args.itemIndex); });
-	Listen(variant_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(family_combo->AfterSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { MatchFamilies(true); });
+	connections.Listen(families->ItemLeftButtonDown, [this](GuiGraphicsComposition *, GuiItemMouseEventArgs& args) { CommitFamilyChoice(args.itemIndex); });
+	connections.Listen(variant_combo->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (syncing)
 			return;
 		auto index = variant_combo->GetSelectedIndex();
@@ -233,7 +233,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		QueuePreview();
 	});
 	for (auto *control : {bold, italic, underline, replace_explicit}) {
-		Listen(control->SelectedChanged, [this, control](GuiGraphicsComposition *, GuiEventArgs&) {
+		connections.Listen(control->SelectedChanged, [this, control](GuiGraphicsComposition *, GuiEventArgs&) {
 			if (syncing)
 				return;
 			if (control == bold || control == italic) {
@@ -250,7 +250,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 			QueuePreview();
 		});
 	}
-	Listen(vertical->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(vertical->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (syncing)
 			return;
 		selection.face_name = FontFamilyCatalog::JoinVerticalPrefix(vertical->GetSelected(), FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).second);
@@ -261,10 +261,10 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		SyncControls(false);
 		QueuePreview();
 	});
-	Listen(size->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!syncing) { SyncControls(false); QueuePreview(); } });
-	Listen(GetButton(FontPickerAction::Accept)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
-	Listen(GetButton(FontPickerAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
-	Listen(GetButton(FontPickerAction::CopyInformation)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+	connections.Listen(size->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { if (!syncing) { SyncControls(false); QueuePreview(); } });
+	connections.Listen(GetButton(FontPickerAction::Accept)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
+	connections.Listen(GetButton(FontPickerAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
+	connections.Listen(GetButton(FontPickerAction::CopyInformation)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
 		if (!writer)
 			throw std::runtime_error("Clipboard writer unavailable");
@@ -272,7 +272,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		if (!writer->Submit())
 			throw std::runtime_error("Clipboard write failed");
 	});
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.shift || args.alt || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE) {
@@ -481,8 +481,7 @@ FontPickerDialog::~FontPickerDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 void FontPickerDialog::Show(GuiWindow& owner) {
 	open = true;

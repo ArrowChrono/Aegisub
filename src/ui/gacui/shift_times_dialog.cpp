@@ -90,7 +90,8 @@ std::string HistoryText(json::Object& entry) {
 }
 ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&, agi::vfr::Framerate const&)> apply, std::function<void()> completed, std::function<void(std::exception_ptr)> report)
 	: history_filename(config::path->Decode("?user/shift_history.json")), apply(std::move(apply)), completed(std::move(completed)), report(std::move(report)) {
-	auto layout = std::make_unique<ShiftWindow>();
+	window = std::make_unique<ShiftWindow>();
+	auto *layout = static_cast<ShiftWindow *>(window.get());
 	units = {layout->byTime, layout->byFrames};
 	directions = {layout->forward, layout->backward};
 	modes = {layout->all, layout->selected, layout->onward};
@@ -119,18 +120,18 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	auto bind = [this](auto const& buttons, auto setter) {
 		for (std::size_t i = 0; i < buttons.size(); ++i) {
 			buttons[i]->SetAutoSelection(false);
-			Listen(buttons[i]->Clicked, [this, i, setter](auto *, auto&) { setter(static_cast<int>(i)); Refresh(); });
+			connections.Listen(buttons[i]->Clicked, [this, i, setter](auto *, auto&) { setter(static_cast<int>(i)); Refresh(); });
 		}
 	};
 	bind(units, [this](int i) { settings.by_time = i == 0; });
 	bind(directions, [this](int i) { settings.backward = i == 1; });
 	bind(modes, [this](int i) { settings.mode = i; });
 	bind(fields, [this](int i) { settings.fields = i; });
-	Listen(time->TextChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(frames->TextChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
-	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
-	Listen(layout->clear->Clicked, [this](auto *, auto&) {
+	connections.Listen(time->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(frames->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
+	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
+	connections.Listen(layout->clear->Clicked, [this](auto *, auto&) {
 		try {
 			agi::fs::Remove(history_filename);
 			history.clear();
@@ -141,9 +142,8 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 				this->report(std::current_exception());
 		}
 	});
-	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Shift_times/", nullptr, nullptr, SW_SHOWNORMAL); });
-	Listen(history_list->ItemLeftButtonDoubleClick, [this](auto *, auto&) { LoadEntry(); });
-	window = std::move(layout);
+	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Shift_times/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(history_list->ItemLeftButtonDoubleClick, [this](auto *, auto&) { LoadEntry(); });
 	timing_input = std::make_unique<TimingTextInput>(*time, [] { return SubtitleTimeDisplayMode::Ass; });
 	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& info) {
 		if (!info.ctrl && !info.alt && !info.shift && !info.osSuper) {
@@ -334,7 +334,6 @@ ShiftTimesDialog::~ShiftTimesDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 }

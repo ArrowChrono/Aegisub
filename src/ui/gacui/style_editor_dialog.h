@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "ass_style.h"
 #include "font_family_selection_model.h"
 #include "ui_dispatch.h"
@@ -34,7 +36,7 @@ class StyleEditorDialog {
 	vl::presentation::compositions::GuiGraphicsComposition *previous_focus = nullptr;
 	vl::presentation::compositions::GuiBoundsComposition *preview_bounds = nullptr;
 	std::map<std::string, vl::presentation::controls::GuiControl *, std::less<>> controls;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	std::unique_ptr<ColorPickerDialog> color_dialog;
 	std::array<generated::ColorSwatchButton *, 5> color_swatches{};
 	std::unique_ptr<AssFile> preview_file;
@@ -61,11 +63,6 @@ class StyleEditorDialog {
 	bool preview_failure_notified = false;
 	agi::ui::UiActivationScope activation;
 
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void LoadControls();
 	bool ReadControls();
 	void RefreshColorSwatches();

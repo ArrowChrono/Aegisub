@@ -80,7 +80,8 @@ WString FrameRateText(double value) {
 
 DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>)> completed, std::function<void(std::exception_ptr)> report)
 	: completed(std::move(completed)), report(std::move(report)), color(OPT_GET("Colour/Video Dummy/Last Colour")->GetColor()) {
-	auto layout = std::make_unique<DummyWindow>();
+	window = std::make_unique<DummyWindow>();
+	auto *layout = static_cast<DummyWindow *>(window.get());
 	numbers = {layout->width, layout->height, layout->fps, layout->frames};
 	color_swatch = layout->color;
 	resolution = layout->resolution;
@@ -103,14 +104,14 @@ DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>
 		controls.emplace(names[i], field->GetTextEditor());
 		controls.emplace(std::string(names[i]) + "Up", field->GetIncreaseButton());
 		controls.emplace(std::string(names[i]) + "Down", field->GetDecreaseButton());
-		Listen(field->TextChanged, [this](auto *, auto&) { if (!syncing) Refresh(); });
+		connections.Listen(field->TextChanged, [this](auto *, auto&) { if (!syncing) Refresh(); });
 	}
 	for (std::size_t i = 0; i < presets.size(); ++i) {
 		layout->resolutionItems->GetItems().Add(Ptr(new list::TextItem(presets[i].name)));
 		if (seeds[0] == presets[i].width && seeds[1] == presets[i].height)
 			resolution->SetSelectedIndex(static_cast<vint>(i));
 	}
-	Listen(resolution->SelectedIndexChanged, [this](auto *, auto&) {
+	connections.Listen(resolution->SelectedIndexChanged, [this](auto *, auto&) {
 		auto index = resolution->GetSelectedIndex();
 		if (index < 0 || std::cmp_greater_equal(index, presets.size()))
 			return;
@@ -127,14 +128,14 @@ DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>
 	MAP(pattern)
 	MAP(duration)
 	MAP(accept)
-	MAP(cancel) MAP(help)
+	MAP(cancel)
+	MAP(help)
 #undef MAP
-		Listen(layout->color->GetButton()->Clicked, [this](auto *, auto&) { PickColor(); });
-	Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
-	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
-	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Dummy_video/", nullptr, nullptr, SW_SHOWNORMAL); });
-	window = std::move(layout);
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
+		connections.Listen(layout->color->GetButton()->Clicked, [this](auto *, auto&) { PickColor(); });
+	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
+	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
+	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Dummy_video/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.handled || args.ctrl || args.alt || args.shift || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE || args.code == VKEY::KEY_RETURN) {
@@ -248,7 +249,7 @@ void DummyVideoDialog::Show(GuiWindow& parent) {
 				finish(std::move(filename));
 		});
 	});
-	Listen(window->WindowReadyToClose, [this](auto *, auto&) { if (pending && activation.IsActive()) owner->SetEnabled(false); });
+	connections.Listen(window->WindowReadyToClose, [this](auto *, auto&) { if (pending && activation.IsActive()) owner->SetEnabled(false); });
 	numbers[0]->GetTextEditor()->SetFocused();
 }
 DummyVideoDialog::~DummyVideoDialog() {
@@ -259,7 +260,6 @@ DummyVideoDialog::~DummyVideoDialog() {
 		SendMessageW(windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle(), WM_CLOSE, 0, 0);
 	if (pending)
 		owner->SetEnabled(owner_enabled);
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 }

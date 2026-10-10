@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "ui_dispatch.h"
 #include <GacUI.h>
 #include <libaegisub/color.h>
@@ -31,16 +33,11 @@ class DummyVideoDialog {
 	std::map<std::string, vl::presentation::controls::GuiControl *, std::less<>> controls;
 	std::function<void(std::optional<std::string>)> completed;
 	std::function<void(std::exception_ptr)> report;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	std::optional<std::string> result;
 	agi::Color color;
 	bool open = false, pending = false, closing = false, syncing = false, owner_enabled = true;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Refresh();
 	void RefreshColor();
 	void PickColor();
