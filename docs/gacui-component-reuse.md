@@ -125,7 +125,7 @@ explicit responsibilities of each dialog.
 | E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Implemented exp-first; wx/Gac acceptance recorded below |
 | E3 | Shift Times preparation | Prepared edits + selected blocks | Preserve raw endpoints, zero-frame processing, original selected blocks and host publication policy | Implemented exp-first and accepted in wx/Gac |
-| E4 | Selected-row override preparation | Byte-coordinate snapshots before operation-specific edits | Preserve active exact raw positions, nonactive ICU character-boundary mapping and host caret/preview/history policy | Independent exp repairs accepted; Gac counting port verified; capture integration remains separate |
+| E4 | Selected-row override preparation | Byte-coordinate snapshots before operation-specific edits | Preserve active exact raw positions, nonactive ICU character-boundary mapping and host caret/preview/history policy | Data-only capture accepted exp-first and integrated in Gac; font preview/history remain hosts |
 
 ### E1: preference boundary and remaining codec work
 
@@ -708,13 +708,13 @@ Primary review inspected its actual SDK color dialog image. Changed units
 received separate full-rule clang-tidy with no new modernize/performance
 diagnostics. Production AegisubGac rebuilt; automation trials remain OFF.
 
-Next is data-only position capture/remapping. Immediate toggle and color have
+Data-only position capture/remapping is accepted. Immediate toggle and color have
 operation-specific range/caret results. Font insertion-point reads,
 pristine-versus-rendered sets, identity guards and preview restore/publication
 remain separate host policies.
 
-Position capture candidates for immediate toggle/color are prepared, but not
-accepted. Verification exposed a legacy tag-interior prefix-counting defect and
+Position capture for immediate toggle/color was prepared separately.
+Verification exposed a legacy tag-interior prefix-counting defect and
 a separate wx native selection-cache defect during color previews. The approved
 sequence is independent exp bug commits, applicable Gac ports, then capture
 integration and fresh acceptance. Existing prefix counting is not always a
@@ -722,3 +722,35 @@ visible-text ordinal; the corrected units and detailed repair/verification gates
 are in `docs/override-selection-reuse.md`. Font policies remain host-owned, but
 font multi-row preview/Cancel/Undo is affected by the shared counting repair and
 must be verified before that repair is declared accepted.
+
+### E4 data-only capture acceptance
+
+Exp `4a0c352ee` supplies `OverridePosition` with an original raw/plain byte pair
+and one existing ICU projection count. Active lookup returns the frozen pair;
+other-row lookup delegates to the existing remapper. wx and Gac capture before
+their immediate toggle/color loops, without merging native conversion, write
+policy, color alpha/reset/caret handling, history or font preview ownership.
+No additional parser, callback framework or revision state was introduced.
+
+The necessary three capture tests were written before implementation and retain
+independent literals. Their tag-interior counts use the separately accepted
+repair. Exp full C++ passed 2,789 tests/two conditional skips, and both complete
+native override scenes passed. Gac full C++ passed 2,833 tests/23 conditional
+skips, with no failures and finite 180-second isolated-desktop runs after
+fixture setup. Actual configurations were RelWithDebInfo using existing caches.
+
+The entire enhanced Gac editor smoke passed in 4.20 seconds, checking Unicode
+multirow toggle/color through actual controls, raw events/Ids/metadata, source
+preservation and one-step Undo/Redo. Its fixed ranges are 9..14 -> 14..19 and
+color caret 21; these app-process events are not all independent OS input.
+The production tag-interior font HTTP/owned-input scenario also passed without
+extracting font's preview lifecycle. Production AegisubGac built; automation
+trials remain OFF. `docs/override-position-capture.md` separates wx and Gac
+evidence, current artifacts and the remaining policy boundary.
+
+The separate screenshot-infrastructure repair preserved actual pre-Present
+copying and added finite nonblocking GPU readiness handling. The original broad
+font HTTP scenario and representative font/style/color/editor scenes now pass
+without CDB; diagnostics and visual coverage are recorded in
+`docs/gacui-capture-readback.md`. No subtitle or timing algorithm belongs to that
+test-infrastructure repair.

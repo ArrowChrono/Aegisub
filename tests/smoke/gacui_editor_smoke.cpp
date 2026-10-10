@@ -211,10 +211,63 @@ class EditorSmoke {
 	bool picker_pending = false;
 	int picker_retries = 0;
 	std::string ui_failure;
+	bool unicode_color_pending = false;
+	std::vector<AssDialogueBase> unicode_override_rows;
+	std::string unicode_override_source;
 
 	void Pass(char const *name) {
 		report << "PASS " << name << '\n'
 			   << std::flush;
+	}
+
+	void OpenUnicodeOverrideFixture() {
+		WriteStyleOverrideFixture();
+		unicode_override_source = ReadBytes("style-toggle.ass");
+		std::string const first = R"({\u1}你好 🌏\N日本語, café)";
+		unicode_override_source.replace(unicode_override_source.find(first), first.size(), R"({\u1}你😀A日本é🌏 tail)");
+		unicode_override_source.replace(unicode_override_source.find("Third row"), std::string("Third row").size(), R"({\fnNoto Sans}é🌏B日本é🌏 tail)");
+		unicode_override_source.insert(unicode_override_source.find("ScriptType:"), "Title: Native Unicode overrides\nUnknownField: retained override metadata\n");
+		{
+			std::ofstream out("native-unicode-overrides.ass", std::ios::binary);
+			out << unicode_override_source;
+			Require(static_cast<bool>(out), "Could not create the native Unicode override fixture");
+		}
+		Open("native-unicode-overrides.ass");
+		PumpCompletion();
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.left = true;
+		click.itemIndex = 0;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		click.itemIndex = 2;
+		click.ctrl = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		click.itemIndex = 0;
+		click.ctrl = false;
+		click.alt = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		unicode_override_rows.assign(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+	}
+
+	void RequireUnicodeOverrideRows(std::array<std::string, 3> const& text, SubtitleTextSelection selection) {
+		Require(ui_document.RowCount() == 3 && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>({0, 2}),
+				"The native Unicode override changed the row count, active row or selection");
+		Require(ui_document.ReadOnlyFile()->GetScriptInfo("Title") == "Native Unicode overrides" &&
+					ui_document.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained override metadata",
+				"The native Unicode override changed script metadata");
+		std::size_t row = 0;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) {
+			AssDialogue expected(unicode_override_rows[row]);
+			expected.Text = text[row];
+			Require(line.Id == expected.Id && line.GetEntryData() == expected.GetEntryData(),
+					"The native Unicode override changed row " + std::to_string(row) + " text, identity or event metadata: " + line.GetEntryData());
+			++row;
+		}
+		RequireBookmark(ui_document, selection);
+		auto *body = editor->GetTextEditor();
+		Require(FromGac(body->GetText()) == text[0] && body->GetCaretBegin() == TextPos(0, selection.selection_start) && body->GetCaretEnd() == TextPos(0, selection.selection_end),
+				"The native Unicode override did not project its exact text and UTF-16 selection to the body");
+		Require(ReadBytes("native-unicode-overrides.ass") == unicode_override_source,
+				"The native Unicode override implicitly saved its source");
 	}
 
 	void ModelEditsAndBookmarks() {
@@ -1006,6 +1059,25 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		// the discard the shutdown guard will ask for.
 		Require(ui_document.IsModified(), "The style toggles left the document clean");
 		dialogs->decisions.push_back(agi::InteractionResult::No);
+		OpenUnicodeOverrideFixture();
+		std::array<std::string, 3> const unicode_original = {
+			R"({\u1}你😀A日本é🌏 tail)", "kept comment", R"({\fnNoto Sans}é🌏B日本é🌏 tail)"};
+		std::array<std::string, 3> const unicode_italic = {
+			R"({\u1}你😀A{\i1}日本é🌏{\i0} tail)", "kept comment", R"({\fnNoto Sans}é🌏B{\i1}日本é🌏{\i0} tail)"};
+		SubtitleTextSelection const before = {.insertion_point = 14, .selection_start = 9, .selection_end = 14};
+		SubtitleTextSelection const after = {.insertion_point = 19, .selection_start = 14, .selection_end = 19};
+		body->SetCaret(TextPos(0, 9), TextPos(0, 14));
+		RequireUnicodeOverrideRows(unicode_original, before);
+		Click(EditorAction::Italic);
+		RequireUnicodeOverrideRows(unicode_italic, after);
+		Click(EditorAction::Undo);
+		Require(!ui_document.CanUndo() && !ui_document.IsModified(), "One native Unicode toggle Undo did not restore the clean fixture");
+		RequireUnicodeOverrideRows(unicode_original, before);
+		Click(EditorAction::Redo);
+		Require(!ui_document.CanRedo() && ui_document.IsModified(), "One native Unicode toggle Redo did not restore its entire transaction");
+		RequireUnicodeOverrideRows(unicode_italic, after);
+		aegisub::gacui::smoke::CaptureWindow(*window, "editor-unicode-toggle.bmp");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
 		Pass("EditorStyleToggleButtonsEditSelectionAndUndo");
 	}
 
@@ -1145,12 +1217,45 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			auto *picker = editor->GetColorPickerDialog();
 			Require(picker && !picker->IsOpen(), "The colour picker stayed open after it was accepted");
 			auto *body = editor->GetTextEditor();
+			if (unicode_color_pending) {
+				std::array<std::string, 3> const original = {
+					R"({\u1}你😀A日本é🌏 tail)", "kept comment", R"({\fnNoto Sans}é🌏B日本é🌏 tail)"};
+				std::array<std::string, 3> const colored = {
+					R"({\u1}你😀A{\c&H332211&\1a&HFF&}日本é🌏 tail)", "kept comment", R"({\fnNoto Sans}é🌏B{\c&H332211&\1a&HFF&}日本é🌏 tail)"};
+				SubtitleTextSelection const before = {.insertion_point = 9, .selection_start = 9, .selection_end = 9};
+				SubtitleTextSelection const after = {.insertion_point = 21, .selection_start = 21, .selection_end = 21};
+				RequireUnicodeOverrideRows(colored, after);
+				Click(EditorAction::Undo);
+				Require(!ui_document.CanUndo() && !ui_document.IsModified(), "One native Unicode colour Undo did not restore the clean fixture");
+				RequireUnicodeOverrideRows(original, before);
+				Click(EditorAction::Redo);
+				Require(!ui_document.CanRedo() && ui_document.IsModified(), "One native Unicode colour Redo did not restore its entire transaction");
+				RequireUnicodeOverrideRows(colored, after);
+				aegisub::gacui::smoke::CaptureWindow(*window, "editor-unicode-color.bmp");
+				Click(EditorAction::Undo);
+				Open("style-toggle.ass");
+				PumpCompletion();
+				GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+				click.itemIndex = 0;
+				click.left = true;
+				editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+				body->SetCaret(TextPos(0, 0), TextPos(0, 0));
+				Pass("EditorColorButtonAppliesThroughThePicker");
+				StartFontFlow();
+				return;
+			}
 			Require(ui_document.ActiveText() == R"({\u1\c&H332211&\1a&HFF&}你好 🌏\N日本語, café)" && FromGac(body->GetText()) == ui_document.ActiveText(),
 					"The accepted colour did not reach both the shared document and the body control");
 			Click(EditorAction::Undo);
 			Require(ui_document.ActiveText() == R"({\u1}你好 🌏\N日本語, café)", "Undo did not restore the row after the picker edit");
-			Pass("EditorColorButtonAppliesThroughThePicker");
-			StartFontFlow();
+			OpenUnicodeOverrideFixture();
+			body->SetCaret(TextPos(0, 9), TextPos(0, 9));
+			RequireUnicodeOverrideRows({R"({\u1}你😀A日本é🌏 tail)", "kept comment", R"({\fnNoto Sans}é🌏B日本é🌏 tail)"},
+									   {.insertion_point = 9, .selection_start = 9, .selection_end = 9});
+			unicode_color_pending = true;
+			picker_retries = 0;
+			Click(EditorAction::ColorPrimary);
+			FillDeferredColorPicker(0);
 			return;
 		}
 		catch (std::exception const& error) {

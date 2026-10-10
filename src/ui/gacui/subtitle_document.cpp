@@ -893,10 +893,8 @@ bool SubtitleDocument::ToggleStyleOverride(StyleOverride style_override) {
 	std::string const source = active->Text.get();
 	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
 	int const raw_end = ByteOffsetOf(source, text_selection.selection_end);
-	int const norm_start = subtitle_edit_ops::NormalizePos(source, raw_start);
-	int const norm_end = subtitle_edit_ops::NormalizePos(source, raw_end);
-	auto const chars_start = subtitle_edit_ops::CharacterPos(source, raw_start);
-	auto const chars_end = subtitle_edit_ops::CharacterPos(source, raw_end);
+	auto const start = subtitle_edit_ops::CaptureOverridePosition(source, raw_start);
+	auto const end = subtitle_edit_ops::CaptureOverridePosition(source, raw_end);
 
 	// The bookmark describes the pre-edit state, so history is prepared before
 	// any row is touched.
@@ -907,24 +905,12 @@ bool SubtitleDocument::ToggleStyleOverride(StyleOverride style_override) {
 	int active_shift = 0;
 	for (int row : selected_rows) {
 		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
-		int line_raw_start = raw_start;
-		int line_raw_end = raw_end;
-		int line_norm_start = norm_start;
-		int line_norm_end = norm_end;
-		if (line != active) {
-			// Another row is addressed by the same codepoint range, not by the
-			// active row's byte offsets.
-			auto const start = subtitle_edit_ops::RemapPosForLine(line, chars_start);
-			auto const end = subtitle_edit_ops::RemapPosForLine(line, chars_end);
-			line_raw_start = start.raw;
-			line_raw_end = end.raw;
-			line_norm_start = start.plain;
-			line_norm_end = end.plain;
-		}
+		auto const line_start = start.ForLine(*line, line == active);
+		auto const line_end = end.ForLine(*line, line == active);
 		AssStyle const *style = file->GetStyle(line->Style);
 		AssStyle const& event_style = style ? *style : fallback_style;
 		std::string const before = line->Text.get();
-		int const shift = subtitle_edit_ops::ToggleStyleTag(*line, event_style, resolve_reset, details.field, tag, line_raw_start, line_raw_end, line_norm_start, line_norm_end);
+		int const shift = subtitle_edit_ops::ToggleStyleTag(*line, event_style, resolve_reset, details.field, tag, line_start.raw, line_end.raw, line_start.plain, line_end.plain);
 		if (line->Text.get() != before)
 			changed.push_back(line);
 		if (line == active)
@@ -971,8 +957,7 @@ bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
 
 	std::string const source = active->Text.get();
 	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
-	int const norm_start = subtitle_edit_ops::NormalizePos(source, raw_start);
-	auto const chars_start = subtitle_edit_ops::CharacterPos(source, raw_start);
+	auto const start = subtitle_edit_ops::CaptureOverridePosition(source, raw_start);
 
 	EnsureHistory();
 	UpdateHistoryBookmark();
@@ -982,21 +967,15 @@ bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
 	int active_shift = 0;
 	for (int row : selected_rows) {
 		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
-		int line_raw_start = raw_start;
-		int line_norm_start = norm_start;
-		if (line != active) {
-			auto const start = subtitle_edit_ops::RemapPosForLine(line, chars_start);
-			line_raw_start = start.raw;
-			line_norm_start = start.plain;
-		}
+		auto const line_start = start.ForLine(*line, line == active);
 		AssStyle const *style = file->GetStyle(line->Style);
 		AssStyle const& event_style = style ? *style : fallback_style;
 		std::string const before = line->Text.get();
 		subtitle_edit_ops::ParsedLine parsed(line);
 		// The alpha is written only when it changes, so the value in effect at this
 		// row's caret has to be read before the colour write replaces it.
-		agi::Color const previous = subtitle_edit_ops::ReadEffectiveColor(parsed, parsed.block_for_read(line_raw_start), details.target, event_style, resolve_reset);
-		auto const write = subtitle_edit_ops::ApplyColorTag(parsed, details.target, color, previous, line_norm_start, line_raw_start);
+		agi::Color const previous = subtitle_edit_ops::ReadEffectiveColor(parsed, parsed.block_for_read(line_start.raw), details.target, event_style, resolve_reset);
+		auto const write = subtitle_edit_ops::ApplyColorTag(parsed, details.target, color, previous, line_start.plain, line_start.raw);
 		if (line->Text.get() != before)
 			changed.push_back(line);
 		if (line == active) {

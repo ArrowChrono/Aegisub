@@ -46,16 +46,17 @@ Position capture must not silently repair this while claiming unchanged behavior
 
 ## Position capture and separate repair gates
 
-The prepared `OverridePosition` value retains the original raw/plain byte pair
+The accepted `OverridePosition` value retains the original raw/plain byte pair
 and computes the cross-row count once. Active-row lookup returns the captured
 pair, even after an earlier write changes the active text. Other rows use the
 existing remapping primitive. Native offset conversion, mutation, history and
 final caret publication are not responsibilities of this value.
 
-The candidate adapters cover immediate toggle and color only. They do not unify
+The adapters cover immediate toggle and color only. They do not unify
 font insertion-point reads, pristine preview snapshots, cancellation or commit
-policies. Capture acceptance is pending the independent exp repairs below and
-fresh Gac build/native acceptance; candidate source is not runtime evidence.
+policies. Exp accepted capture in `4a0c352ee` after the independent repairs;
+Gac integrates the same value with its own toggle/color adapters. Separate
+host acceptance and units are recorded in `docs/override-position-capture.md`.
 
 ### Closed-block counting repair
 
@@ -139,8 +140,8 @@ Full C++ passed 2,830 tests with 23 conditional skips and no failures within a
 the changed production/test translation units using the separate `build-tidy`
 database; new code introduces no modernize/performance diagnostics.
 
-Capture refactoring remains a separate candidate. Its unpublished source is
-preserved independently and is not part of the counting repair.
+Capture refactoring was verified and committed separately from the counting
+repair. Its acceptance is recorded in `docs/override-position-capture.md`.
 
 The existing broad `font` HTTP scenario was also attempted and failed while
 waiting for its first face-preview capture, before subsequent family/variant
