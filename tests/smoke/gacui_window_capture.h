@@ -8,9 +8,11 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <thread>
 
 namespace aegisub::gacui::smoke {
 
@@ -35,10 +37,13 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 	observer->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	observer->SetOwnedElement(element);
 	auto *parent = window.GetContainerComposition();
-	bool captured = false;
+	bool copied = false;
+	ComPtr<ID3D11Texture2D> staging;
+	ComPtr<ID3D11DeviceContext> context3d;
+	D3D11_TEXTURE2D_DESC description{};
 	std::exception_ptr failure;
 	auto rendering = element->Rendering.AttachLambda([&](auto *, elements::GuiDirect2DElementEventArgs& args) {
-		if (captured || failure)
+		if (copied || failure)
 			return;
 		try {
 			ComPtr<ID2D1DeviceContext> context2d;
@@ -54,7 +59,6 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 			check(surface.As(&texture));
 			ComPtr<ID3D11Device> device;
 			texture->GetDevice(&device);
-			D3D11_TEXTURE2D_DESC description{};
 			texture->GetDesc(&description);
 			if (description.Format != DXGI_FORMAT_B8G8R8A8_UNORM || description.SampleDesc.Count != 1)
 				throw std::runtime_error("Unexpected owned-window capture pixel format");
@@ -62,24 +66,10 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 			description.BindFlags = 0;
 			description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 			description.MiscFlags = 0;
-			ComPtr<ID3D11Texture2D> staging;
 			check(device->CreateTexture2D(&description, nullptr, &staging));
-			ComPtr<ID3D11DeviceContext> context3d;
 			device->GetImmediateContext(&context3d);
 			context3d->CopyResource(staging.Get(), texture.Get());
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			check(context3d->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
-			auto unmap = agi::make_scope_exit([&] { context3d->Unmap(staging.Get(), 0); });
-			BITMAPFILEHEADER header{.bfType = 0x4d42, .bfSize = static_cast<DWORD>(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)) + description.Width * description.Height * 4, .bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
-			BITMAPINFOHEADER info{.biSize = sizeof(BITMAPINFOHEADER), .biWidth = static_cast<LONG>(description.Width), .biHeight = -static_cast<LONG>(description.Height), .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB};
-			std::ofstream output(path, std::ios::binary);
-			output.write(reinterpret_cast<char const *>(&header), sizeof(header));
-			output.write(reinterpret_cast<char const *>(&info), sizeof(info));
-			for (UINT row = 0; row < description.Height; ++row)
-				output.write(static_cast<char const *>(mapped.pData) + static_cast<std::size_t>(row) * mapped.RowPitch, static_cast<std::streamsize>(description.Width) * 4);
-			if (!output)
-				throw std::runtime_error("Could not write the owned-window capture");
-			captured = true;
+			copied = true;
 		}
 		catch (...) {
 			failure = std::current_exception();
@@ -96,8 +86,31 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	if (failure)
 		std::rethrow_exception(failure);
-	if (!captured)
+	if (!copied)
 		throw std::runtime_error("The owned window did not render its capture observer");
+	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	context3d->Flush();
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	for (;;) {
+		if (std::chrono::steady_clock::now() >= deadline)
+			throw std::runtime_error("Timed out waiting for owned-window GPU readback");
+		HRESULT const result = context3d->Map(staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+		if (result != DXGI_ERROR_WAS_STILL_DRAWING) {
+			check(result);
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	auto unmap = agi::make_scope_exit([&] { context3d->Unmap(staging.Get(), 0); });
+	BITMAPFILEHEADER header{.bfType = 0x4d42, .bfSize = static_cast<DWORD>(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)) + description.Width * description.Height * 4, .bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
+	BITMAPINFOHEADER info{.biSize = sizeof(BITMAPINFOHEADER), .biWidth = static_cast<LONG>(description.Width), .biHeight = -static_cast<LONG>(description.Height), .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB};
+	std::ofstream output(path, std::ios::binary);
+	output.write(reinterpret_cast<char const *>(&header), sizeof(header));
+	output.write(reinterpret_cast<char const *>(&info), sizeof(info));
+	for (UINT row = 0; row < description.Height; ++row)
+		output.write(static_cast<char const *>(mapped.pData) + static_cast<std::size_t>(row) * mapped.RowPitch, static_cast<std::streamsize>(description.Width) * 4);
+	if (!output)
+		throw std::runtime_error("Could not write the owned-window capture");
 }
 
 }

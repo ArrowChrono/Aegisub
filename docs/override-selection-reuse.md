@@ -151,7 +151,14 @@ return before the existing deadline. Evidence is in
 This is not a passing scenario or proof of family/variant acceptance. Temporary
 focus changes and key/capture instrumentation were removed; the original
 scenario, capture checks and deadlines remain unchanged. Native debugging of
-this separate capture problem remains queued before broader E4 acceptance.
+this separate capture problem was queued before broader E4 acceptance.
+
+That investigation is now accepted as a Gac test-infrastructure repair:
+pre-Present copying is retained, CPU readback occurs after rendering and only
+GPU-not-ready status is waited for within a finite budget. The original broad
+font scenario, tag-interior font scenario and four representative native smokes
+passed without a debugger. `docs/gacui-capture-readback.md` records both CDB
+observations, the final contract, actual evidence and remaining boundaries.
 
 ## Existing per-line foundation
 
