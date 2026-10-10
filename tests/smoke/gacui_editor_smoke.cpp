@@ -1451,6 +1451,66 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"The font face was not added beside the existing size");
 		Require(document.Undo() && document.Undo() && document.ActiveText() == original,
 				"Font edits did not undo back to the loaded row");
+
+		std::array<std::string, 3> const font_originals = {
+			R"({\u1}你😀A日本é🌏 tail)",
+			"kept comment",
+			R"({\fnNoto Sans}é🌏B日本é🌏 tail)"};
+		std::array<std::string, 3> const font_changed = {
+			R"({\u1}你😀A{\fnNoto Sans\fs31}日本é🌏 tail)",
+			"kept comment",
+			R"({\fnNoto Sans}é🌏B{\fs31}日本é🌏 tail)"};
+		auto font_fixture = ReadBytes("style-toggle.ass");
+		font_fixture.replace(font_fixture.find(original), original.size(), font_originals[0]);
+		font_fixture.replace(font_fixture.find("Third row"), std::string("Third row").size(), font_originals[2]);
+		font_fixture.insert(font_fixture.find("ScriptType:"), "Title: Font Unicode range\nUnknownField: retained font metadata\n");
+		{
+			std::ofstream out("font-unicode-range.ass", std::ios::binary);
+			out << font_fixture;
+			Require(static_cast<bool>(out), "Could not create the Unicode font range fixture");
+		}
+		document.Load("font-unicode-range.ass");
+		document.SelectMouse(0);
+		document.SelectMouse(2, {.ctrl = true});
+		document.SelectMouse(0, {.alt = true});
+		SubtitleTextSelection const font_before = {.insertion_point = 9, .selection_start = 9, .selection_end = 14};
+		SubtitleTextSelection const font_after = {.insertion_point = 33, .selection_start = 28, .selection_end = 33};
+		document.SetTextSelection(font_before);
+		std::vector<AssDialogueBase> const font_rows(document.ReadOnlyFile()->Events.begin(), document.ReadOnlyFile()->Events.end());
+		auto require_font_rows = [&](std::array<std::string, 3> const& text) {
+			Require(document.RowCount() == 3 && document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>({0, 2}),
+					"The multi-row font edit changed row count, active row, or selected rows");
+			Require(document.ReadOnlyFile()->GetScriptInfo("Title") == "Font Unicode range" &&
+						document.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained font metadata",
+					"The multi-row font edit changed script metadata");
+			std::size_t row = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				AssDialogue expected(font_rows[row]);
+				expected.Text = text[row];
+				Require(line.Id == expected.Id,
+						"The multi-row font edit changed row " + std::to_string(row) + " identity: actual=" +
+							std::to_string(line.Id) + "; expected=" + std::to_string(expected.Id));
+				Require(line.GetEntryData() == expected.GetEntryData(),
+						"The multi-row font edit changed row " + std::to_string(row) + " raw text or event metadata: actual=" +
+							line.GetEntryData() + "; expected=" + expected.GetEntryData());
+				++row;
+			}
+			Require(ReadBytes("font-unicode-range.ass") == font_fixture, "The multi-row font edit implicitly saved the source");
+		};
+		require_font_rows(font_originals);
+		RequireBookmark(document, font_before);
+		Require(document.ApplyFontOverride("Noto Sans", 31), "The multi-row Unicode font edit was ignored");
+		require_font_rows(font_changed);
+		RequireBookmark(document, font_after);
+		Require(document.Undo() && !document.CanUndo() && !document.IsModified(),
+				"The multi-row font edit did not undo as one complete transaction");
+		require_font_rows(font_originals);
+		RequireBookmark(document, font_before);
+		Require(document.Redo() && !document.CanRedo() && document.IsModified(),
+				"The multi-row font edit did not redo as one complete transaction");
+		require_font_rows(font_changed);
+		RequireBookmark(document, font_after);
+		Pass("ModelFontOverridePreservesMultiRowUnicodeRangeAndHistory");
 		Pass("ModelColorOverrideWritesColorAlphaAndCaret");
 	}
 

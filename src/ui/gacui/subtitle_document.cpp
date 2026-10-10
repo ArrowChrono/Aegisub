@@ -832,6 +832,7 @@ bool SubtitleDocument::ApplyFontOverride(std::string const& face, int point_size
 
 	std::string const source = active->Text.get();
 	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
+	int const raw_end = ByteOffsetOf(source, text_selection.selection_end);
 	int const norm_start = subtitle_edit_ops::NormalizePos(source, raw_start);
 	auto const chars_start = subtitle_edit_ops::CharacterPos(source, raw_start);
 
@@ -869,7 +870,7 @@ bool SubtitleDocument::ApplyFontOverride(std::string const& face, int point_size
 
 	std::string const final_text = active->Text.get();
 	int const new_start = TextOffsetOf(final_text, raw_start + active_shift);
-	int const new_end = TextOffsetOf(final_text, text_selection.selection_end + active_shift);
+	int const new_end = TextOffsetOf(final_text, raw_end + active_shift);
 	text_selection = {.insertion_point = new_end, .selection_start = new_start, .selection_end = new_end};
 	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "set subtitle font");
 	UpdateHistoryBookmark();

@@ -216,6 +216,7 @@ try {
         'PASS ModelSaveRejectsExternalChangesWithoutLosingEdits',
         'PASS ModelNormalizesLineBreaksWithoutEditingEmptyDocuments',
         'PASS ModelSsaRequiresExplicitAssSaveAs',
+        'PASS ModelFontOverridePreservesMultiRowUnicodeRangeAndHistory',
         'PASS ModelColorOverrideWritesColorAlphaAndCaret',
         'PASS EditorApplyRefreshesRealizedCellsWithoutJumpingViewport',
         'PASS EditorControlsApplyUndoRedoSaveFullUnicodeText',
