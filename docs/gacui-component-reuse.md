@@ -56,7 +56,7 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 | G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Implemented and E2E/visual accepted |
 | G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Implemented and E2E/visual accepted |
 | G3 | Font family matching | Share matching/result and list-position behavior; keep complete XML fields host-specific while selection contracts differ | Implemented behavior and E2E/visual accepted |
-| G4 | Timing input binding | Small input behavior/control for existing parse, character, clipboard and delete handling | Planned |
+| G4 | Timing input binding | Scoped input behavior for existing character, clipboard and delete handling; host retains key priority and document state | Implemented and E2E/visual accepted |
 | G5 | Event connection collection | Small attach/detach collection; retain explicit detach-before-control-destruction ordering | Planned |
 
 ### G1: font-size migration
@@ -228,3 +228,40 @@ explicit responsibilities of each dialog.
   repository configuration. The existing RelWithDebInfo `gtest-run` again passed
   2,806 cases with 23 conditional skips and no failures under a 180-second
   deadline; `build-dir/component-reuse-family-cpp-results.xml` records the run.
+
+- G4: `TimingTextInput` in `timing_text_input.cpp/.h` owns one synchronous
+  character-event subscription, a dynamic display-mode callback and an optional
+  character-permission callback. Editor Start/End/Duration and Shift Times use
+  it; existing input algorithms are private implementation details. Binding
+  objects are nonmovable and detach while their controls still exist. Shift
+  transfers the generated window into member ownership before creating its
+  binding, so constructor unwinding also preserves detach-before-destruction.
+- G4 boundaries: each host retains focus selection and native key routing.
+  Clipboard remains tri-state: unrelated keys return no value, Frame paste
+  returns false to native input, and timing copy/paste returns true when consumed.
+  Editor clipboard still precedes Always hotkeys; Delete/Backspace still yields
+  to an explicit Always chord. Shift Enter/Escape still precedes focused timing
+  input. Dynamic Ass/Exact/Frame mode, insertion preference, draft linkage,
+  timing projection and history algorithms are unchanged. No XML layout or
+  shared exp code changed.
+- G4 acceptance: six fresh RelWithDebInfo scenes pass in
+  `build-gacui/component-reuse-timing-input-final-ctest.log`: Editor, Timing,
+  Media Workflow, Hotkey, Media Commands and Shift Times HTTP. Existing scenes
+  verify digit overwrite, separators, caret navigation, terminal limits,
+  insertion/mode changes, whole-value private clipboard behavior, invalid paste,
+  nondestructive Cut, shortcut priority, modal/draft guards and Undo/Redo. Current
+  Shift HTTP, Editor ASS input and Exact clipboard-draft originals were inspected.
+  The existing `gtest-run` passed 2,806 cases with 23 conditional skips and no
+  failures under a 180-second deadline; results are in
+  `build-dir/component-reuse-timing-input-cpp-results.xml`. Four changed C++ units
+  have separate-database `build-tidy/component-reuse-timing-input-*.log` analysis.
+- G4 verification exposed a separate existing Shift HTTP fixture shutdown bug
+  introduced by `331e28637c`: synchronous workspace destruction from a later
+  WindowReadyToClose handler freed an earlier handler node still referenced by
+  SDK event iteration. The failed run remains failed in
+  `build-gacui/component-reuse-timing-input-accepted-ctest.log`. WER fault offset
+  and matching-PDB CDB inspection locate the event iteration; independent source
+  review confirms the invalid node lifetime. The fixture now destroys workspace
+  after the message loop returns, without changing assertions or patching SDK
+  code. A debugger-attached diagnostic run is not used as acceptance; the final
+  normal six-scene run includes actual successful native shutdown.

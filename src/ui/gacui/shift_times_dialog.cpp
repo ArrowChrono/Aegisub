@@ -126,9 +126,6 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	bind(directions, [this](int i) { settings.backward = i == 1; });
 	bind(modes, [this](int i) { settings.mode = i; });
 	bind(fields, [this](int i) { settings.fields = i; });
-	Listen(time->GetFocusableComposition()->GetEventReceiver()->previewCharInput, [this](auto *, GuiCharEventArgs& args) {
-		HandleTimingCharacter(time, args, SubtitleTimeDisplayMode::Ass);
-	});
 	Listen(time->TextChanged, [this](auto *, auto&) { Refresh(); });
 	Listen(frames->TextChanged, [this](auto *, auto&) { Refresh(); });
 	Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
@@ -147,6 +144,7 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Shift_times/", nullptr, nullptr, SW_SHOWNORMAL); });
 	Listen(history_list->ItemLeftButtonDoubleClick, [this](auto *, auto&) { LoadEntry(); });
 	window = std::move(layout);
+	timing_input = std::make_unique<TimingTextInput>(*time, [] { return SubtitleTimeDisplayMode::Ass; });
 	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& info) {
 		if (!info.ctrl && !info.alt && !info.shift && !info.osSuper) {
 			if (info.code == VKEY::KEY_ESCAPE) {
@@ -160,9 +158,9 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 		}
 		if (window->GetGraphicsHost()->GetFocusedComposition() != time->GetFocusableComposition())
 			return false;
-		if (auto handled = HandleTimingClipboard(time, info, SubtitleTimeDisplayMode::Ass))
+		if (auto handled = timing_input->HandleClipboardKey(info))
 			return *handled;
-		return HandleTimingDelete(time, info, SubtitleTimeDisplayMode::Ass);
+		return timing_input->HandleDeleteKey(info);
 	});
 	LoadHistory();
 	Refresh();
@@ -329,6 +327,7 @@ void ShiftTimesDialog::Show(GuiWindow& parent) {
 ShiftTimesDialog::~ShiftTimesDialog() {
 	activation.Deactivate();
 	keyboard.reset();
+	timing_input.reset();
 	apply = {};
 	completed = {};
 	if (open) {

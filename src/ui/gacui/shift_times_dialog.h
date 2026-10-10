@@ -13,9 +13,11 @@
 
 namespace aegisub::gacui {
 class KeyboardShortcuts;
+class TimingTextInput;
 class ShiftTimesDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::unique_ptr<KeyboardShortcuts> keyboard;
+	std::unique_ptr<TimingTextInput> timing_input;
 	vl::presentation::controls::GuiWindow *owner = nullptr;
 	vl::presentation::compositions::GuiGraphicsComposition *previous_focus = nullptr;
 	std::map<std::string, vl::presentation::controls::GuiControl *, std::less<>> controls;

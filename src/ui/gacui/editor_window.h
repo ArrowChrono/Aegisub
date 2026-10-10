@@ -41,6 +41,7 @@ namespace aegisub::gacui {
 
 class SubtitleGrid;
 class SubtitleLoader;
+class TimingTextInput;
 class RowClipboard;
 class PasteOverDialog;
 
@@ -181,6 +182,7 @@ class EditorWindow {
 	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
 	std::shared_ptr<agi::BackgroundRunnerFactory> background_runners;
 	std::unique_ptr<KeyboardShortcuts> keyboard;
+	std::vector<std::unique_ptr<TimingTextInput>> timing_inputs;
 	std::function<std::string()> workspace_key_context;
 	std::function<bool(std::string const&, bool)> workspace_command;
 	struct CommandEntry {
@@ -386,7 +388,6 @@ class EditorWindow {
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
 	std::optional<bool> OnTimingClipboardKey(vl::presentation::NativeWindowKeyInfo const& info);
 	bool OnTimingKey(vl::presentation::NativeWindowKeyInfo const& info);
-	void BindTimingInput(vl::presentation::controls::GuiSinglelineTextBox *control);
 	void BuildMetadataControls(EditorMounts const& mounts);
 	// The read-only original text and the four commands that act on it. wx reveals
 	// both together with its Show Original checkbox.

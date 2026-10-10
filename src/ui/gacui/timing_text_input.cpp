@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <limits>
+#include <utility>
 
 namespace aegisub::gacui {
 namespace {
@@ -55,6 +56,7 @@ int ParseTimingText(vl::WString const& value, bool exact) {
 	return milliseconds;
 }
 
+namespace {
 void HandleTimingCharacter(GuiSinglelineTextBox *control, GuiCharEventArgs& args, SubtitleTimeDisplayMode mode) {
 	if (args.handled || args.ctrl || args.alt || args.osSuper || args.code < L' ' ||
 		mode == SubtitleTimeDisplayMode::Frame ||
@@ -134,4 +136,26 @@ bool HandleTimingDelete(GuiSinglelineTextBox *control, NativeWindowKeyInfo const
 
 	return true;
 }
+}
+
+TimingTextInput::TimingTextInput(GuiSinglelineTextBox& control, std::function<SubtitleTimeDisplayMode()> mode,
+								 std::function<bool()> character_allowed)
+	: control(control), mode(std::move(mode)), character_allowed(std::move(character_allowed)),
+	  character_event(control.GetFocusableComposition()->GetEventReceiver()->previewCharInput) {
+	handler = character_event.AttachLambda([this](GuiGraphicsComposition *, GuiCharEventArgs& args) {
+		if (!this->character_allowed || this->character_allowed())
+			HandleTimingCharacter(&this->control, args, this->mode());
+	});
+}
+
+TimingTextInput::~TimingTextInput() { character_event.Detach(handler); }
+
+std::optional<bool> TimingTextInput::HandleClipboardKey(NativeWindowKeyInfo const& info) {
+	return HandleTimingClipboard(&control, info, mode());
+}
+
+bool TimingTextInput::HandleDeleteKey(NativeWindowKeyInfo const& info) {
+	return HandleTimingDelete(&control, info, mode());
+}
+
 }

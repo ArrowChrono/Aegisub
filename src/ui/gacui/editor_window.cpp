@@ -501,7 +501,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->lostFocus,
 		   [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { RefreshState(false); }); });
 	for (auto *control : {start_editor, end_editor, duration_editor})
-		BindTimingInput(control);
+		timing_inputs.push_back(std::make_unique<TimingTextInput>(*control, [this] { return time_display_mode; }, [this] { return !suppress_command_char; }));
 	Listen(start_editor->TextChanged, changed);
 	Listen(end_editor->TextChanged, changed);
 	for (auto *control : {start_editor, end_editor}) {
@@ -1234,6 +1234,7 @@ EditorWindow::~EditorWindow() {
 	font_picker_dialog.reset();
 	document.CancelFontPreview();
 	keyboard.reset();
+	timing_inputs.clear();
 	translation_assistant.reset();
 	spell_checker_dialog.reset();
 	preferences_dialog.reset();
@@ -1541,23 +1542,16 @@ void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::i
 	duration_editor->LoadTextAndClearUndoRedo(range ? FormatDurationValue(range->first, range->second) : vl::WString{});
 }
 
-void EditorWindow::BindTimingInput(GuiSinglelineTextBox *control) {
-	Listen(control->GetFocusableComposition()->GetEventReceiver()->previewCharInput,
-		   [this, control](GuiGraphicsComposition *, GuiCharEventArgs& args) {
-			   if (!suppress_command_char)
-				   HandleTimingCharacter(control, args, time_display_mode);
-		   });
-}
 std::optional<bool> EditorWindow::OnTimingClipboardKey(NativeWindowKeyInfo const& info) {
-	for (auto *control : {start_editor, end_editor, duration_editor})
-		if (IsBodyEditorFocused(window, control))
-			return HandleTimingClipboard(control, info, time_display_mode);
+	for (auto const& input : timing_inputs)
+		if (IsBodyEditorFocused(window, &input->GetControl()))
+			return input->HandleClipboardKey(info);
 	return std::nullopt;
 }
 bool EditorWindow::OnTimingKey(NativeWindowKeyInfo const& info) {
-	for (auto *control : {start_editor, end_editor, duration_editor})
-		if (IsBodyEditorFocused(window, control))
-			return HandleTimingDelete(control, info, time_display_mode);
+	for (auto const& input : timing_inputs)
+		if (IsBodyEditorFocused(window, &input->GetControl()))
+			return input->HandleDeleteKey(info);
 	return false;
 }
 agi::vfr::Framerate const *EditorWindow::TimingFramerate() const {
