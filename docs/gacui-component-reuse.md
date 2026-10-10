@@ -122,7 +122,7 @@ explicit responsibilities of each dialog.
 
 | Order | Item | Proposed shared result | Risk / required distinction | Status |
 | --- | --- | --- | --- | --- |
-| E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings implemented and accepted in wx/Gac; history codec audited, not implemented |
+| E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Planned |
 | E3 | Shift Times preparation | Prepared edits + selected blocks | Gac validates overflow and prepares all results before mutation; wx currently differs at this boundary | Planned |
 | E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
@@ -142,13 +142,20 @@ local: these also carry styles, control percentages and current media inputs,
 which are not persisted preferences. No timing algorithm or Exact projection
 change belongs to this extraction.
 
-Shift history is a separate remaining part of E1. Both hosts use the same JSON
-shape, but wx retains raw amount text while Gac canonicalizes/strictly parses it;
-JSON failure handling and save/commit timing also differ. A common codec must
-preserve those host policies, localization and the existing fifty-entry limit.
-Do not introduce per-entry skipping or silently normalize malformed histories.
-The selection-block producer and JSON conversion behavior need further review
-before implementation.
+Shift history now uses `ShiftHistoryEntry` / `ShiftHistory` and a shared codec
+in `src/shift_times_history.h`. Numeric amounts are the source of truth. Existing
+JSON still stores string amounts; parsing happens once on load, and formatting
+only at serialization/presentation boundaries. The accepted policy normalizes
+legacy millisecond text to the existing wx execution rounding, rather than
+pretending to preserve text that is reinterpreted on restore. Strict required
+fields and ordered one-based inclusive selection blocks prevent null/missing
+fields from silently becoming defaults. Decode is all-or-nothing and does not
+mutate JSON. Failed loads warn and prohibit overwriting until explicit Clear.
+
+`docs/shift-times-history.md` records syntax, arithmetic, precision, publication
+and failure contracts. The integer terminal time is preserved as `.647`, not
+formatted down to `.64`; no shared Exact or rounding algorithm changed. Native
+presentation, localization, subtitle algorithms and commit policy remain hosts.
 
 ### Evidence and ownership
 
@@ -400,5 +407,60 @@ before implementation.
   23 conditional skips with no failures/errors under a 180-second deadline;
   `build-dir/component-reuse-preferences-cpp-results.xml` records the run.
   Automation trials were restored OFF and the normal production `AegisubGac`
-  target rebuilt. Shift history codec and E2 algorithm extraction remain future
-  work, not covered by this settings acceptance.
+  target rebuilt. At that settings checkpoint, history codec and E2 algorithm extraction were
+  still deferred; the subsequent history acceptance is recorded below.
+
+
+- E1 numeric history: exp `6f00de5cc` lands the DTO/codec, wx adapter and accepted
+  precision/error policy; Gac imports it as `2f1d51a51` before adapting its host.
+  New wx records use the actual pre-direction execution amount. Gac parses only
+  the edited amount on TextChanged; radio changes and Refresh read valid numeric
+  state. Programmatic history restoration suppresses input parsing with a scoped
+  guard, sets the numeric amount directly and formats for display once. Its
+  existing string-based document frame API still validates at its own boundary;
+  that is not reinterpretation of raw history JSON. Gac options persist once in
+  modal completion, including native close and Cancel.
+- History wx acceptance: the fresh private-desktop scenario in
+  `build-dir/artifacts/shift-history-numeric-accepted` passed canonical old-format
+  labels, native time/radio input, complete ASS oracles, Cancel, normal exit and
+  restart preferences. A malformed second entry publishes no partial list and
+  warns; subsequent valid processing preserves the unreadable history file.
+  Actual Clear restores recording and the next exact full-ASS shift. Four current
+  originals were visually inspected. Double-click itself remains a wx coverage
+  limitation because its GetMessagePos hit test cannot be driven by inactive
+  desktop control messages without global cursor input. No extra keyboard entry,
+  button or SDK bypass was retained merely for automation. Earlier failed
+  native attempts remain failed artifacts.
+- History math: five necessary codec tests were written before implementation
+  to fill precision/schema coverage not observable through ordinary GUI display.
+  They cover .234/.235, carry to a minute/hour, signed frame limits, malformed
+  types/ranges, overflow rejection and 2147483647ms round-trip identity. Exp's
+  full fresh RelWithDebInfo gtest-run had 2,767 passes and two conditional skips,
+  no failures/errors, within 180 seconds; results are in
+  `build-dir/shift-history-numeric-final-cpp-results.xml`.
+- History Gac acceptance: the expanded real HTTP scene passed in
+  `build-gacui/shift-history-numeric-accepted-ctest.log`. Native first-row double
+  click restores padded/comma legacy `00:00:01,254` as 1250ms without rewriting
+  the source. Existing non-contiguous selection, frame-zero/time-zero,
+  signed/overflow input, frame boundaries, complete event/identity/bookmark and
+  Undo/Redo assertions remain. A terminal 2147483647ms record restores as `.647`,
+  applies backward to the selected rows with literal clipping results, serializes
+  without losing seven milliseconds and reopens with the same numeric preference.
+  The added terminal checks use the literal zero bookmark produced by the earlier
+  selection-reset phase; earlier checks retain their original 3,1,3 bookmark.
+  The first terminal run failed this fixture-phase mismatch and remains failed.
+- Gac visuals: the accepted ordinary and terminal original BMPs were inspected;
+  the full terminal text and history label are visible. No XML layout changed.
+  Gac's separate load/write warning UI was source-reviewed, not dynamically
+  exercised in this HTTP scene; do not present wx failure coverage as native Gac
+  message coverage. The shared decoder and wx failure/recovery scene cover the
+  file contract, not every host-specific notification/lifecycle path.
+- History diagnostics: wx, codec-bearing tests, Gac adapter and fixture producer
+  completed separate-database clang-tidy, without new modernize/performance
+  diagnostics. Gac's full freshly built gtest-run passed 2,811 cases with
+  23 conditional skips and no failures/errors, recorded in
+  `build-dir/shift-history-numeric-cpp-results.xml` under the 180-second limit.
+  Its initial CMake LTO probe failed to load an MSBuild assembly; retry under the
+  existing Visual Studio developer environment succeeded without changing LTO or
+  build configuration. Automation trials were restored OFF and the production
+  AegisubGac rebuilt. E2 algorithm preparation remains the next workstream.

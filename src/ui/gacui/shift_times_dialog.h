@@ -3,7 +3,8 @@
 #include "event_connections.h"
 #include "shift_times_settings.h"
 #include "ui_dispatch.h"
-#include <libaegisub/cajun/elements.h>
+#include "shift_times_history.h"
+#include "ui_services.h"
 #include <libaegisub/fs_fwd.h>
 #include <GacUI.h>
 #include <array>
@@ -29,7 +30,10 @@ class ShiftTimesDialog {
 	vl::presentation::controls::GuiTextList *history_list = nullptr;
 	ShiftTimesSettings settings;
 	agi::vfr::Framerate fps;
-	json::Array history;
+	ShiftHistory history;
+	std::shared_ptr<agi::NotificationSink> notifications;
+	std::optional<int> frame_value;
+	bool time_valid = false, restoring_history = false, history_writable = true;
 	agi::fs::path history_filename;
 	std::function<void(ShiftTimesSettings const&, agi::vfr::Framerate const&)> apply;
 	std::function<void()> completed;
@@ -38,7 +42,9 @@ class ShiftTimesDialog {
 	agi::ui::UiActivationScope activation;
 	bool open = false, pending = false, closing = false;
 	void Refresh();
-	bool Read();
+	bool Read() const;
+	void ReadTime();
+	void ReadFrames();
 	void LoadHistory();
 	void LoadEntry();
 	void PersistOptions();

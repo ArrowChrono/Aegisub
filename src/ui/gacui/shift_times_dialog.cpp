@@ -11,6 +11,7 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
 #include <libaegisub/log.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/path.h>
 #include <GacUI.Windows.h>
 #undef GetMessage
@@ -57,40 +58,36 @@ std::string Utf8(WString const& text) {
 	auto bytes = wtou8(text);
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
-std::string HistoryText(json::Object& entry) {
-	std::string filename = entry["filename"];
-	std::string amount = entry["amount"];
-	if (filename.empty())
-		filename = "unsaved";
-	if (!static_cast<bool>(entry["is by time"]))
+std::string HistoryText(ShiftHistoryEntry const& entry) {
+	auto filename = entry.filename.empty() ? "unsaved" : entry.filename;
+	auto amount = FormatShiftHistoryAmount(entry);
+	if (!entry.by_time)
 		amount += " frames";
-	int mode = static_cast<int64_t>(entry["mode"]), fields = static_cast<int64_t>(entry["fields"]);
-	std::string rows = mode == 0 ? "all" : mode == 1 ? "sel "
-													 : "";
-	json::Array& selection = entry["selection"];
-	for (auto& value : selection) {
-		json::Object& block = value;
-		int begin = static_cast<int64_t>(block["start"]), end = static_cast<int64_t>(block["end"]);
-		if (mode == 2) {
-			rows = "from " + std::to_string(begin) + " onward";
+	std::string rows = entry.mode == 0 ? "all" : entry.mode == 1 ? "sel "
+																 : "";
+	for (auto const& [start, end] : entry.selected_blocks) {
+		if (entry.mode == 2) {
+			rows = "from " + std::to_string(start) + " onward";
 			break;
 		}
-		if (mode == 1) {
+		if (entry.mode == 1) {
 			if (rows != "sel ")
 				rows += ';';
-			rows += std::to_string(begin);
-			if (end != begin)
+			rows += std::to_string(start);
+			if (end != start)
 				rows += '-' + std::to_string(end);
 		}
 	}
-	return filename + ", " + amount + (static_cast<bool>(entry["is backward"]) ? " backward, " : " forward, ") + (fields == 0 ? "s+e, " : fields == 1 ? "s, "
-																																					  : "e, ") +
+	return filename + ", " + amount + (entry.backward ? " backward, " : " forward, ") +
+		   (entry.fields == 0 ? "s+e, " : entry.fields == 1 ? "s, "
+															: "e, ") +
 		   rows;
 }
 }
 ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&, agi::vfr::Framerate const&)> apply, std::function<void()> completed, std::function<void(std::exception_ptr)> report)
 	: history_filename(config::path->Decode("?user/shift_history.json")), apply(std::move(apply)), completed(std::move(completed)), report(std::move(report)) {
 	window = std::make_unique<ShiftWindow>();
+	notifications = CreateNotificationSink(*window, activation.GetLifetime());
 	auto *layout = static_cast<ShiftWindow *>(window.get());
 	units = {layout->byTime, layout->byFrames};
 	directions = {layout->forward, layout->backward};
@@ -109,13 +106,15 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	MAP(all)
 	MAP(selected) MAP(onward) MAP(both) MAP(start) MAP(end) MAP(history) MAP(clear) MAP(accept) MAP(cancel) MAP(help)
 #undef MAP
-		settings.time = config::GetIntOptionOrDefault("Tool/Shift Times/Time", 0);
-	settings.frames = std::to_string(config::GetIntOptionOrDefault("Tool/Shift Times/Frames", 0));
+		settings.time = static_cast<int>(agi::Time(config::GetIntOptionOrDefault("Tool/Shift Times/Time", 0)));
+	time_valid = true;
+	frame_value = config::GetIntOptionOrDefault("Tool/Shift Times/Frames", 0);
+	settings.frames = std::to_string(*frame_value);
 	settings.by_time = OPT_GET("Tool/Shift Times/ByTime")->GetBool();
 	settings.backward = OPT_GET("Tool/Shift Times/Direction")->GetBool();
 	settings.mode = std::clamp(config::GetIntOptionOrDefault("Tool/Shift Times/Affect", 1), 0, 2);
 	settings.fields = std::clamp(config::GetIntOptionOrDefault("Tool/Shift Times/Type", 0), 0, 2);
-	time->SetText(Wide(agi::Time(settings.time).GetAssFormatted()));
+	time->SetText(Wide(FormatShiftHistoryAmount({.amount = settings.time})));
 	frames->SetText(Wide(settings.frames));
 	auto bind = [this](auto const& buttons, auto setter) {
 		for (std::size_t i = 0; i < buttons.size(); ++i) {
@@ -127,8 +126,8 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	bind(directions, [this](int i) { settings.backward = i == 1; });
 	bind(modes, [this](int i) { settings.mode = i; });
 	bind(fields, [this](int i) { settings.fields = i; });
-	connections.Listen(time->TextChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(frames->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(time->TextChanged, [this](auto *, auto&) { if (!restoring_history) { ReadTime(); Refresh(); } });
+	connections.Listen(frames->TextChanged, [this](auto *, auto&) { if (!restoring_history) { ReadFrames(); Refresh(); } });
 	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
 	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
 	connections.Listen(layout->clear->Clicked, [this](auto *, auto&) {
@@ -136,6 +135,7 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 			agi::fs::Remove(history_filename);
 			history.clear();
 			history_list->GetItems().Clear();
+			history_writable = true;
 		}
 		catch (...) {
 			if (this->report)
@@ -167,17 +167,21 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	window->ForceCalculateSizeImmediately();
 	static_cast<ShiftWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
 }
-bool ShiftTimesDialog::Read() {
-	bool valid_time = true;
+void ShiftTimesDialog::ReadTime() {
 	try {
 		settings.time = ParseTimingText(time->GetText(), false);
+		time_valid = true;
 	}
 	catch (agi::InvalidInputException const&) {
-		valid_time = false;
+		time_valid = false;
 	}
+}
+void ShiftTimesDialog::ReadFrames() {
 	settings.frames = Utf8(frames->GetText());
-	auto frame = ParseShiftFrames(settings.frames);
-	auto value = settings.by_time ? (valid_time ? std::optional(settings.time) : std::nullopt) : frame;
+	frame_value = ParseShiftFrames(settings.frames);
+}
+bool ShiftTimesDialog::Read() const {
+	auto value = settings.by_time ? (time_valid ? std::optional(settings.time) : std::nullopt) : frame_value;
 	return value && dialog_shift_times_detail::ApplyDirection(*value, settings.backward).has_value();
 }
 void ShiftTimesDialog::Refresh() {
@@ -204,81 +208,79 @@ void ShiftTimesDialog::UpdateContext(bool has_selection, agi::vfr::Framerate con
 	Refresh();
 }
 void ShiftTimesDialog::LoadHistory() {
-	history_list->GetItems().Clear();
 	try {
 		json::UnknownElement root;
 		json::Reader::Read(root, *agi::io::Open(history_filename));
-		history = std::move(static_cast<json::Array&>(root));
-		for (auto& entry : history)
-			history_list->GetItems().Add(Ptr(new list::TextItem(Wide(HistoryText(entry)))));
+		auto loaded = DecodeShiftHistory(root);
+		std::vector<Ptr<list::TextItem>> items;
+		for (auto const& entry : loaded)
+			items.push_back(Ptr(new list::TextItem(Wide(HistoryText(entry)))));
+		history = std::move(loaded);
+		for (auto const& item : items)
+			history_list->GetItems().Add(item);
+	}
+	catch (agi::fs::FileNotFound const&) {
 	}
 	catch (agi::fs::FileSystemError const& e) {
-		LOG_D("gacui/shift_times/history") << e.GetMessage();
+		history_writable = false;
+		LOG_E("gacui/shift_times/history") << e.GetMessage();
 	}
 	catch (json::Exception const& e) {
-		history.clear();
-		history_list->GetItems().Clear();
-		LOG_D("gacui/shift_times/history") << e.what();
+		history_writable = false;
+		LOG_E("gacui/shift_times/history") << e.what();
 	}
 }
 void ShiftTimesDialog::LoadEntry() {
 	int index = history_list->GetSelectedItemIndex();
 	if (index < 0 || static_cast<std::size_t>(index) >= history.size())
 		return;
-	json::Object& entry = history[static_cast<std::size_t>(index)];
-	if (static_cast<bool>(entry["is by time"])) {
-		auto const amount = Wide(static_cast<std::string>(entry["amount"]));
-		try {
-			time->SetText(Wide(agi::Time(ParseTimingText(amount, false)).GetAssFormatted()));
+	auto const& entry = history[static_cast<std::size_t>(index)];
+	{
+		restoring_history = true;
+		auto reset = agi::make_scope_exit([this] { restoring_history = false; });
+		if (entry.by_time) {
+			settings.time = entry.amount;
+			time_valid = true;
+			time->SetText(Wide(FormatShiftHistoryAmount(entry)));
+			settings.by_time = true;
 		}
-		catch (agi::InvalidInputException const&) {
-			return;
+		else {
+			frame_value = entry.amount;
+			settings.frames = std::to_string(entry.amount);
+			frames->SetText(Wide(settings.frames));
+			if (fps.IsLoaded())
+				settings.by_time = false;
 		}
-		settings.by_time = true;
+		settings.backward = entry.backward;
+		settings.mode = entry.mode;
+		settings.fields = entry.fields;
 	}
-	else {
-		frames->SetText(Wide(static_cast<std::string>(entry["amount"])));
-		if (fps.IsLoaded())
-			settings.by_time = false;
-	}
-	settings.backward = entry["is backward"];
-	settings.mode = static_cast<int64_t>(entry["mode"]);
-	settings.fields = static_cast<int64_t>(entry["fields"]);
 	Refresh();
 }
 void ShiftTimesDialog::SaveHistory(std::string const& filename, ShiftTimesResult const& result) {
-	if (!result.committed)
+	if (!result.committed || !history_writable)
 		return;
-	json::Object entry;
-	entry["filename"] = filename;
-	entry["amount"] = settings.by_time ? agi::Time(settings.time).GetAssFormatted() : settings.frames;
-	entry["is by time"] = settings.by_time;
-	entry["is backward"] = settings.backward;
-	entry["fields"] = settings.fields;
-	entry["mode"] = settings.mode;
-	json::Array selection;
-	for (auto const& [start, end] : result.selected_blocks) {
-		json::Object block;
-		block["start"] = start;
-		block["end"] = end;
-		selection.emplace_back(std::move(block));
-	}
-	entry["selection"] = std::move(selection);
-	history.insert(history.begin(), std::move(entry));
+	history.insert(history.begin(), {.filename = filename,
+									 .amount = settings.by_time ? settings.time : frame_value.value(),
+									 .by_time = settings.by_time,
+									 .backward = settings.backward,
+									 .fields = settings.fields,
+									 .mode = settings.mode,
+									 .selected_blocks = result.selected_blocks});
 	if (history.size() > 50)
 		history.resize(50);
 	try {
-		agi::JsonWriter::Write(history, agi::io::Save(history_filename).Get());
+		agi::JsonWriter::Write(EncodeShiftHistory(history), agi::io::Save(history_filename).Get());
 	}
 	catch (agi::fs::FileSystemError const& e) {
 		LOG_E("gacui/shift_times/history") << e.GetMessage();
+		notifications->ShowError("Shift history", "Subtitles were shifted, but shift history could not be saved.");
 	}
 }
 void ShiftTimesDialog::PersistOptions() {
-	Read();
 	OPT_SET("Tool/Shift Times/Time")->SetInt(settings.time);
-	if (auto amount = ParseShiftFrames(settings.frames))
-		OPT_SET("Tool/Shift Times/Frames")->SetInt(*amount);
+	if (frame_value)
+		OPT_SET("Tool/Shift Times/Frames")->SetInt(*frame_value);
 	OPT_SET("Tool/Shift Times/ByTime")->SetBool(settings.by_time);
 	OPT_SET("Tool/Shift Times/Direction")->SetBool(settings.backward);
 	OPT_SET("Tool/Shift Times/Affect")->SetInt(settings.mode);
@@ -297,14 +299,12 @@ void ShiftTimesDialog::Accept() {
 		return;
 	}
 	closing = true;
-	PersistOptions();
 	window->Close();
 }
 void ShiftTimesDialog::Cancel() {
 	if (!open || closing)
 		return;
 	closing = true;
-	PersistOptions();
 	window->Close();
 }
 void ShiftTimesDialog::Show(GuiWindow& parent) {
@@ -322,6 +322,8 @@ void ShiftTimesDialog::Show(GuiWindow& parent) {
 		pending = true;
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { if (previous_focus) owner->GetGraphicsHost()->SetFocus(previous_focus); pending = false; if (completed) completed(); });
 	});
+	if (!history_writable)
+		notifications->ShowWarning("Shift history", "Shift history could not be loaded. It will not be overwritten. Clear history to start a new history file.");
 	time->SetFocused();
 }
 ShiftTimesDialog::~ShiftTimesDialog() {

@@ -199,7 +199,7 @@ class Fixture final : public INativeControllerListener {
 			auto const& settings = dialog->Settings();
 			auto *time = static_cast<GuiSinglelineTextBox *>(dialog->GetControl("timeInput"));
 			out << R"(,"time_caret":[)" << time->GetCaretBegin().column << ',' << time->GetCaretEnd().column << ']';
-			out << R"(,"settings":{"by_time":)" << (settings.by_time ? "true" : "false") << R"(,"backward":)" << (settings.backward ? "true" : "false") << R"(,"mode":)" << settings.mode << R"(,"fields":)" << settings.fields << R"(},"controls":{)";
+			out << R"(,"settings":{"by_time":)" << (settings.by_time ? "true" : "false") << R"(,"time":)" << settings.time << R"(,"backward":)" << (settings.backward ? "true" : "false") << R"(,"mode":)" << settings.mode << R"(,"fields":)" << settings.fields << R"(},"controls":{)";
 			first = true;
 			for (auto name : {"byTime", "byFrames", "timeInput", "frameInput", "forward", "backward", "all", "selected", "onward", "both", "start", "end", "history", "clear", "accept", "cancel", "help"}) {
 				if (!first)

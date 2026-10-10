@@ -1,11 +1,11 @@
 function Shift-Key([string] $Command) { Resample-Key 'timeInput' $Command }
 function Shift-Time([string] $Text) { Resample-Type 'timeInput' $Text }
-function Shift-Recall {
+function Shift-Recall([string] $Time = '0:00:01.25', [bool] $Backward = $false) {
  $s=Wait-State { param($s) $s.shift_open -and $s.targets.historyFirst }
  $target=$s.targets.historyFirst
  $id=Window-Id $false $target.bounds $target.window_title $true
  $null=Request 'IO' $id "!LeftDbClick:$($target.center[0]),$($target.center[1])"
- return Wait-State { param($s) $s.controls.timeInput.text -ceq '0:00:01.25' -and $s.settings.by_time -and !$s.settings.backward -and $s.settings.mode -eq 1 -and $s.settings.fields -eq 0 }
+ return Wait-State { param($s) $s.controls.timeInput.text -ceq $Time -and $s.settings.by_time -and $s.settings.backward -eq $Backward -and $s.settings.mode -eq 1 -and $s.settings.fields -eq 0 }
 }
 function Shift-InputScenario {
  Resample-Click 'timeInput'; Shift-Key '!KeyPress:Home'; Shift-Key '!Type:1234567'
@@ -38,10 +38,10 @@ function Shift-Close([string] $Button = 'accept') {
     Resample-Click $Button
     return Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
 }
-function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bool] $Modified) {
+function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bool] $Modified, [int[]] $TextSelection = @(3,1,3)) {
     if (($State.ids -join ',') -cne ($script:shiftIds -join ',') -or
         ($State.selected_rows -join ',') -cne '1,3' -or $State.active_row -ne 3 -or
-        ($State.text_selection -join ',') -cne '3,1,3' -or
+        ($State.text_selection -join ',') -cne ($TextSelection -join ',') -or
         $State.can_undo -ne $Undo -or $State.can_redo -ne $Redo -or $State.modified -ne $Modified) {
         throw 'Shift Times complete identity, selection, text bookmark or history mismatch.'
     }
@@ -55,10 +55,10 @@ function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bo
     }
     if (($State.events -join "`n") -cne ($expected -join "`n") -or $State.errors.Count) { throw 'Full independent ASS events or unexpected errors differ.' }
 }
-function Shift-Undo([int[][]] $Timing) {
+function Shift-Undo([int[][]] $Timing, [int[]] $TextSelection = @(3,1,3)) {
     Resample-Key 'shift' '!KeyPress:Ctrl+Z'
     $state = Wait-State { param($s) !$s.can_undo -and $s.can_redo -and !$s.modified }
-    Shift-Assert $state $Timing $false $true $false
+    Shift-Assert $state $Timing $false $true $false $TextSelection
     return $state
 }
 function Shift-Scenario {
@@ -94,6 +94,8 @@ function Shift-Scenario {
         $history[0].amount -cne '0:00:01.25' -or !$history[0].'is by time' -or $history[0].'is backward' -or
         $history[0].mode -ne 1 -or $history[0].fields -ne 0 -or
         ($history[0].selection.start -join ',') -ne '2,4' -or ($history[0].selection.end -join ',') -ne '2,4') { throw 'Persisted wx-compatible history or disjoint selection ranges mismatch.' }
+    $history[0].amount = '00:00:01,254'
+    $history | ConvertTo-Json -Depth 8 -AsArray | Set-Content -LiteralPath $historyPath -Encoding utf8NoBOM
     $null = Shift-Undo $baseTiming
     Resample-Key 'shift' '!KeyPress:Ctrl+Y'
     $redo = Wait-State { param($s) $s.can_undo -and !$s.can_redo -and $s.modified }
@@ -102,6 +104,7 @@ function Shift-Scenario {
     $null = Shift-Open
     Shift-Time '0:00:09.99'; Resample-Click 'backward'; Resample-Click 'all'; Resample-Click 'end'
     $null = Shift-Recall
+    if ((@(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json))[0].amount -cne '00:00:01,254') { throw 'Recalling numeric legacy history unexpectedly rewrote the file.' }
     Shift-Key '!KeyPress:Esc'
     $recalled = Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
     Shift-Assert $recalled $baseTiming $false $true $false
@@ -114,7 +117,7 @@ function Shift-Scenario {
     $reopen = Shift-Open
     if ($reopen.controls.timeInput.text -cne '0:00:02.50' -or !$reopen.settings.backward -or $reopen.settings.mode -ne 0 -or $reopen.settings.fields -ne 2) { throw 'Native window close did not persist current settings.' }
     $null = Shift-Close 'cancel'
-    $result.assertions += 'Real native history first-item double-click restores canonical amount/direction/range/fields; Escape and native window close preserve options without document/history mutation'
+    $result.assertions += 'Real native history first-item double-click parses padded/comma millisecond legacy data once to the actual 1250ms shift and restores canonical amount/direction/range/fields without rewriting the source; Escape and native window close preserve options without document/history mutation'
     $result.assertions += 'Production command, native input, Cancel/reopen settings, non-contiguous selected time shift, complete ASS metadata and Undo/Redo IDs/bookmark/history'
     $null = Shift-Open
     Resample-Type 'timeInput' '0:00:15.00'; Resample-Click 'start'; Resample-Click 'forward'; Resample-Click 'selected'
@@ -167,4 +170,23 @@ function Shift-Scenario {
     $final = Shift-Close 'cancel'
     if ($final.can_undo -or $final.modified -or (($final.timings | ForEach-Object { $_ -join ',' }) -join ';') -cne '1000,4000;5000,8000;9000,12000;13000,16000;17000,20000') { throw 'Final cancellation changed pristine timing/history.' }
     $result.assertions += 'Live timecode loss and selection-empty/restore follow wx policy; Clear removes persistent history; clean owner exits normally'
+    $terminalEntry = '[{"filename":"terminal.ass","amount":"596:31:23.647","is by time":true,"is backward":true,"fields":0,"mode":1,"selection":[{"start":2,"end":2},{"start":4,"end":4}]}]'
+    Set-Content -LiteralPath $historyPath -Value $terminalEntry -Encoding utf8NoBOM
+    $null = Shift-Open
+    $terminal = Shift-Recall '596:31:23.647' $true
+    if ($terminal.settings.time -ne 2147483647 -or !$terminal.controls.accept.enabled) { throw 'Terminal history lost the actual saturated integer before application.' }
+    Resample-Key 'timeInput' '!KeyPress:F10'
+    $null = Wait-State { param($s) $s.captures.Count -eq 2 }
+    $terminalApplied = Shift-Close
+    Shift-Assert $terminalApplied @(@(1000,4000),@(0,0),@(9000,12000),@(0,0),@(17000,20000)) $true $false $true @(0,0,0)
+    $terminalHistory = @(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json)
+    if ($terminalHistory.Count -ne 2 -or $terminalHistory[0].amount -cne '596:31:23.647') { throw 'Terminal applied shift lost seven milliseconds on history serialization.' }
+    $null = Shift-Undo $baseTiming @(0,0,0)
+    $terminalReopen = Shift-Open
+    if ($terminalReopen.settings.time -ne 2147483647 -or $terminalReopen.controls.timeInput.text -cne '596:31:23.647') { throw 'Terminal preference was reparsed through centisecond control text on reopen.' }
+    Resample-Click 'clear'
+    $null = Wait-State { param($s) $s.history_count -eq 0 }
+    $null = Shift-Close 'cancel'
+    $result.assertions += 'Terminal 2147483647ms history restores numerically, applies exact backward selected-row clipping, serializes all seven terminal milliseconds and reopens without text reparse; Undo preserves complete unrelated events'
+
 }
