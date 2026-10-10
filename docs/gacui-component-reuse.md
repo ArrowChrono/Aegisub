@@ -528,3 +528,29 @@ Dynamic I/O failure injection covers final replacement denied by a read-sharing
 lock, not independent physical flush/close faults. SDK notification-window/native
 IO coverage is not a claim that every production Windows dialog/DPI combination
 was tested. E2 calculation remains audit/preparation only in this batch.
+
+
+### E2 preparation audit
+
+Before extracting calculation, keep selection/style filtering and publication
+with each host. wx selection iteration is pointer-set order; Gac reproduces this
+using pointer comparison before its Start sort. Do not replace equal-Start
+ordering with a new row-index tie-breaker. A pure helper should consume the
+already ordered snapshots, not live dialogue pointers, styles or controllers.
+
+The reviewed calculations agree on lead -> adjacency -> keyframes. Lead uses
+the existing centisecond `agi::Time` integer conversion, int64 arithmetic and
+collision limits before the final range check. Moving the range check before
+collision limiting would reject currently rescued candidates. Adjacency uses
+raw millisecond distances and the existing signed expression
+`int(distance * bias + 0.5)`, including its asymmetric negative-distance behavior;
+do not silently replace it with a different rounding function. Keyframe ties
+prefer the previous frame, END uses closest-minus-one, and the appended final
+video frame is part of the reference input.
+
+wx negative-duration reporting and unconditional post-processing Commit differ
+from Gac exceptions and no-op suppression. Gac revision/media availability and
+history/preview publication are also host responsibilities. These differences
+must not be flattened into an algorithm refactor. A subsequent exp-first change
+requires arithmetic and ordering acceptance, not merely matching formulas in
+source. No E2 calculation code has been extracted by this audit.
