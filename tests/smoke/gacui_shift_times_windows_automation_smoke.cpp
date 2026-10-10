@@ -143,13 +143,21 @@ class Fixture final : public INativeControllerListener {
 		host->GetBoundsComposition()->GetEventReceiver()->keyUp.AttachLambda([this, host, generation](auto *, GuiKeyEventArgs& args) {
 			if (args.ctrl || args.alt || args.shift || args.osSuper || args.handled)
 				return;
-			if (args.code == VKEY::KEY_F6 || args.code == VKEY::KEY_F7) {
+			if (args.code == VKEY::KEY_F4 || args.code == VKEY::KEY_F6 || args.code == VKEY::KEY_F7) {
 				args.handled = true;
 				auto writer = AutomationFixturePlugin::instance->clipboard.WriteClipboard();
 				Require(static_cast<bool>(writer), "Owned clipboard writer unavailable");
-				clipboard_seed = args.code == VKEY::KEY_F7 ? 1 : 2;
-				writer->SetText(clipboard_seed == 1 ? L"0:00:01.25" : L"+0:00:01.25");
+				clipboard_seed = args.code == VKEY::KEY_F4 ? 3 : args.code == VKEY::KEY_F7 ? 1
+																						   : 2;
+				writer->SetText(clipboard_seed == 3 ? L"596:31:05.64" : clipboard_seed == 1 ? L"0:00:01.25"
+																							: L"+0:00:01.25");
 				writer->Submit();
+			}
+			else if (args.code == VKEY::KEY_F5) {
+				args.handled = true;
+				fps = agi::vfr::Framerate({0, 1000, 4000, 4800, 5000, 5070, 5190, 5400, 7800, 8000, 8090, 8250, 8500,
+										   9000, 12000, 12800, 13000, 13110, 13270, 13500, 15800, 16000, 16130, 16310, 16500, 17000, 20000, 20300});
+				workspace->Editor().RefreshVideoState();
 			}
 			else if (args.code == VKEY::KEY_F8) {
 				args.handled = true;
@@ -202,7 +210,7 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"message_shift_owned":)" << (dialog && messages.request_owner == dialog->GetWindow()->GetNativeWindow() ? "true" : "false")
 			<< R"(,"shift_enabled":)" << (open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"clipboard_seed":)" << clipboard_seed << R"(,"generation":)" << generations << R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false") << R"(,"geometry_ready":)" << (ready ? "true" : "false")
-			<< R"(,"fps_loaded":)" << (fps.IsLoaded() ? "true" : "false") << R"(,"revision":)" << document.Revision() << R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false")
+			<< R"(,"fps_vfr":)" << (fps.IsVFR() ? "true" : "false") << R"(,"fps_loaded":)" << (fps.IsLoaded() ? "true" : "false") << R"(,"revision":)" << document.Revision() << R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false")
 			<< R"(,"can_redo":)" << (document.CanRedo() ? "true" : "false") << R"(,"modified":)" << (document.IsModified() ? "true" : "false") << R"(,"active_row":)" << document.ActiveRow()
 			<< R"(,"anchor_row":)" << document.AnchorRow() << R"(,"events":[)";
 		bool first = true;
@@ -365,7 +373,15 @@ class Fixture final : public INativeControllerListener {
 		for (auto const& event : document.ReadOnlyFile()->Events)
 			ids.push_back(event.Id);
 		owner.SetClientSize(Size(1100, 900));
-		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { errors.push_back(ErrorText(e)); });
+		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, owner_activation.GetLifetime()), CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) {
+			auto error = ErrorText(e);
+			errors.push_back(error);
+			auto *dialog = workspace->Editor().GetShiftTimesDialog();
+			Require(dialog && dialog->IsOpen(), "Shift rejection lost its original dialog");
+			GetCurrentController()->DialogService()->ShowMessageBox(dialog->GetWindow()->GetNativeWindow(),
+																	u8tow(U8String::CopyFrom(reinterpret_cast<char8_t const *>(error.data()), static_cast<vint>(error.size()))), L"Invalid timing", INativeDialogService::DisplayOK,
+																	INativeDialogService::DefaultFirst, INativeDialogService::IconError);
+		});
 		workspace->SetDisplayMode(false, false);
 		workspace->Editor().SetTimecodesCallback([this] { return fps.IsLoaded() ? &fps : nullptr; });
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { running=false; owner_activation.Deactivate(); loader.CancelAndWait(); });
@@ -375,7 +391,8 @@ class Fixture final : public INativeControllerListener {
 		GetApplication()->Run(&owner);
 		workspace.reset();
 		queue.Flush();
-		Require(fatal.empty() && errors.empty(), "Shift Times fixture reported unexpected error");
+		Require(fatal.empty() && errors == std::vector<std::string>{"Shifted time exceeds the signed integer range"},
+			"Shift Times fixture did not report exactly the expected late-row rejection");
 		std::vector<int> final_ids;
 		for (auto const& event : document.ReadOnlyFile()->Events)
 			final_ids.push_back(event.Id);

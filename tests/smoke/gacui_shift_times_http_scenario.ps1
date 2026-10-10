@@ -59,7 +59,7 @@ function Shift-Close([string] $Button = 'accept') {
     Resample-Click $Button
     return Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
 }
-function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bool] $Modified, [int[]] $TextSelection = @(3,1,3)) {
+function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bool] $Modified, [int[]] $TextSelection = @(3,1,3), [string[]] $ExpectedErrors = @()) {
     if (($State.ids -join ',') -cne ($script:shiftIds -join ',') -or
         ($State.selected_rows -join ',') -cne '1,3' -or $State.active_row -ne 3 -or
         ($State.text_selection -join ',') -cne ($TextSelection -join ',') -or
@@ -74,12 +74,12 @@ function Shift-Assert($State, [int[][]] $Timing, [bool] $Undo, [bool] $Redo, [bo
         $b = '{0}:{1:00}:{2:00}.{3:00}' -f [int]$end.TotalHours, $end.Minutes, $end.Seconds, [int]($end.Milliseconds/10)
         $expected += $script:shiftRows[$i].Replace('{start}', $a).Replace('{end}', $b)
     }
-    if (($State.events -join "`n") -cne ($expected -join "`n") -or $State.errors.Count) { throw 'Full independent ASS events or unexpected errors differ.' }
+    if (($State.events -join "`n") -cne ($expected -join "`n") -or ($State.errors -join "`n") -cne ($ExpectedErrors -join "`n")) { throw 'Full independent ASS events or unexpected errors differ.' }
 }
-function Shift-Undo([int[][]] $Timing, [int[]] $TextSelection = @(3,1,3)) {
+function Shift-Undo([int[][]] $Timing, [int[]] $TextSelection = @(3,1,3), [string[]] $ExpectedErrors = @()) {
     Resample-Key 'shift' '!KeyPress:Ctrl+Z'
     $state = Wait-State { param($s) !$s.can_undo -and $s.can_redo -and !$s.modified }
-    Shift-Assert $state $Timing $false $true $false $TextSelection
+    Shift-Assert $state $Timing $false $true $false $TextSelection $ExpectedErrors
     return $state
 }
 function Shift-Scenario {
@@ -177,6 +177,22 @@ function Shift-Scenario {
     $null = Shift-Undo $baseTiming
     $result.assertions += 'Time-zero differs from frame-zero; signed frames and overflow rejection; native 25fps START/END boundary conversion uses independent 5060/8060 and 4980 expected values'
     $null = Shift-Open
+    Resample-Key 'frameInput' '!KeyPress:F5'
+    $vfrBefore = Wait-State { param($s) $s.fps_loaded -and $s.fps_vfr -and !$s.settings.by_time }
+    Resample-Type 'frameInput' '2'; Resample-Click 'both'; Resample-Click 'forward'; Resample-Click 'selected'
+    $vfr = Shift-Close
+    Shift-Assert $vfr @(@(1000,4000),@(5130,8170),@(9000,12000),@(13190,16220),@(17000,20000)) $true $false $true
+    if ($vfr.revision -ne ($vfrBefore.revision + 1) -or $vfr.history_count -ne 6) { throw 'VFR shift did not commit exactly once with one history entry.' }
+    $vfrHistory = @(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json)
+    if ($vfrHistory.Count -ne 6 -or $vfrHistory[0].amount -cne '2' -or $vfrHistory[0].'is by time' -or $vfrHistory[0].'is backward' -or
+        $vfrHistory[0].mode -ne 1 -or $vfrHistory[0].fields -ne 0) { throw 'VFR frame shift did not persist the actual frame settings.' }
+    $null = Shift-Undo $baseTiming
+    Resample-Key 'shift' '!KeyPress:Ctrl+Y'
+    $vfrRedo = Wait-State { param($s) $s.can_undo -and !$s.can_redo -and $s.modified }
+    Shift-Assert $vfrRedo @(@(1000,4000),@(5130,8170),@(9000,12000),@(13190,16220),@(17000,20000)) $true $false $true
+    $null = Shift-Undo $baseTiming
+    $result.assertions += 'Fixture-local native F5 loads nonuniform timecodes through the real editor callback; selected +2-frame START/END midpoint oracles 5130/8170 and 13190/16220 preserve all untouched fields and survive Undo/Redo'
+    $null = Shift-Open
     Resample-Key 'frameInput' '!KeyPress:F8'
     $lost = Wait-State { param($s) !$s.fps_loaded -and $s.settings.by_time -and !$s.controls.byFrames.enabled }
     if (!$lost.controls.timeInput.enabled -or $lost.controls.frameInput.enabled) { throw 'Loss of timecodes did not force time mode.' }
@@ -255,5 +271,57 @@ function Shift-Scenario {
     $null = Shift-Close 'cancel'
     $result.assertions += 'Actual SDK history load warnings block only the current modal processor; malformed second records publish no partial list, valid processing preserves the unreadable file and explicit Clear restores recording'
     $result.assertions += 'A real readable file lock rejects atomic history replacement; the SDK save-error message appears after exact subtitle commit without rollback, preserves the old history and returns to normal owner/Undo operation'
+
+    $null = Shift-Open
+    Shift-Key '!KeyPress:F4'; $null = Wait-State { param($s) $s.clipboard_seed -eq 3 }
+    Shift-Key '!KeyPress:Ctrl+V'
+    $null = Wait-State { param($s) $s.controls.timeInput.text -ceq '596:31:05.64' }
+    Resample-Click 'byTime'; Resample-Click 'forward'; Resample-Click 'all'; Resample-Click 'both'
+    $overflowBefore = Wait-State { param($s) $s.settings.time -eq 2147465640 -and $s.controls.accept.enabled -and $s.geometry_ready }
+    Shift-Assert $overflowBefore $baseTiming $false $true $false @(0,0,0)
+    if ($overflowBefore.history_count -ne 0 -or (Test-Path -LiteralPath $historyPath)) { throw 'Late-row overflow did not begin with clear shift history.' }
+    if ([long]2147465640 + 16000 -gt [int]::MaxValue -or [long]2147465640 + 17000 -gt [int]::MaxValue -or
+        [long]2147465640 + 20000 -ne 2147485640 -or [long]2147465640 + 20000 -le [int]::MaxValue) { throw 'Independent late-row overflow arithmetic is invalid.' }
+    Resample-Click 'accept'
+    $errorText = 'Shifted time exceeds the signed integer range'
+    $overflow = Wait-State { param($s) $s.message_open -and $s.targets.message_ok -and $s.geometry_ready -and $s.errors.Count -eq 1 }
+    Shift-Assert $overflow $baseTiming $false $true $false @(0,0,0) @($errorText)
+    if ($overflow.message_title -cne 'Invalid timing' -or $overflow.message_text -cne $errorText -or !$overflow.message_shift_owned -or
+        !$overflow.shift_open -or $overflow.shift_enabled -or $overflow.owner_enabled -or $overflow.message_returned -ne 3 -or
+        $overflow.revision -ne $overflowBefore.revision -or $overflow.history_count -ne 0 -or (Test-Path -LiteralPath $historyPath) -or
+        $overflow.generation -ne $overflowBefore.generation -or $overflow.targets.timeInput -or
+        $overflow.controls.timeInput.text -cne '596:31:05.64' -or $overflow.settings.time -ne 2147465640 -or
+        !$overflow.settings.by_time -or $overflow.settings.backward -or $overflow.settings.mode -ne 0 -or $overflow.settings.fields -ne 0) {
+        throw 'Late-row overflow lost original dialog/input, exact callback, atomic document/history or modal owner state.'
+    }
+    $target = $overflow.targets.message_ok
+    $id = Window-Id $false $target.bounds $target.window_title
+    $null = Request 'IO' $id '!KeyPress:F10'
+    $captured = Wait-State { param($s) $s.message_capture_error -or $s.message_captures.Count -eq 4 }
+    if ($captured.message_capture_error) { throw $captured.message_capture_error }
+    $dismissed = Shift-DismissHistoryMessage 3
+    if (!$dismissed.shift_open -or !$dismissed.shift_enabled -or $dismissed.owner_enabled -or
+        $dismissed.generation -ne $overflowBefore.generation -or $dismissed.controls.timeInput.text -cne '596:31:05.64' -or
+        $dismissed.targets.timeInput.window_id -cne $overflowBefore.targets.timeInput.window_id -or $dismissed.revision -ne $overflowBefore.revision) {
+        throw 'Dismissing the rejection did not restore the same original native dialog and draft.'
+    }
+    Resample-Click 'timeInput'
+    Shift-Key '!KeyPress:F7'; $null = Wait-State { param($s) $s.clipboard_seed -eq 1 }
+    Shift-Key '!KeyPress:Ctrl+V'
+    $null = Wait-State { param($s) $s.controls.timeInput.text -ceq '0:00:01.25' }
+    $corrected = Shift-Close
+    $allTiming = @(@(2250,5250),@(6250,9250),@(10250,13250),@(14250,17250),@(18250,21250))
+    Shift-Assert $corrected $allTiming $true $false $true @(0,0,0) @($errorText)
+    $correctedHistory = @(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json)
+    if ($corrected.revision -ne ($overflowBefore.revision + 1) -or $corrected.history_count -ne 1 -or $correctedHistory.Count -ne 1 -or
+        $correctedHistory[0].amount -cne '0:00:01.25' -or !$correctedHistory[0].'is by time' -or $correctedHistory[0].'is backward' -or
+        $correctedHistory[0].mode -ne 0 -or $correctedHistory[0].fields -ne 0) { throw 'Correcting the retained overflow dialog did not succeed exactly once.' }
+    $null = Shift-Undo $baseTiming @(0,0,0) @($errorText)
+    Resample-Key 'shift' '!KeyPress:Ctrl+Y'
+    $correctedRedo = Wait-State { param($s) $s.can_undo -and !$s.can_redo -and $s.modified }
+    Shift-Assert $correctedRedo $allTiming $true $false $true @(0,0,0) @($errorText)
+    $null = Shift-Undo $baseTiming @(0,0,0) @($errorText)
+    $result.assertions += 'All-mode forward 2147465640ms fails only at the last end (2147485640ms) after earlier valid calculations; exact callback error leaves complete document/revision/history/Undo/Redo and original native input intact, same-dialog correction commits once and Undo/Redo returns baseline'
+    $result.assertions += 'Overflow error BMP is actual SDK-hosted fixture observation routing owned by the retained Shift Times window, not proof of production application error presentation'
 
 }
