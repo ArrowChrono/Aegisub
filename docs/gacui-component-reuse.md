@@ -123,7 +123,7 @@ explicit responsibilities of each dialog.
 | Order | Item | Proposed shared result | Risk / required distinction | Status |
 | --- | --- | --- | --- | --- |
 | E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
-| E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Planned |
+| E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Implemented exp-first; wx/Gac acceptance recorded below |
 | E3 | Shift Times preparation | Prepared edits + selected blocks | Gac validates overflow and prepares all results before mutation; wx currently differs at this boundary | Planned |
 | E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
 
@@ -160,9 +160,10 @@ presentation, localization, subtitle algorithms and commit policy remain hosts.
 ### Evidence and ownership
 
 - Timing Processor: `subtitle_document_timing_processor.cpp` and
-  `src/dialog_timing_processor.cpp` repeat the core lead, adjacency and keyframe
-  calculations. Both already prepare detached dialogues. Gac's revision and media
-  generation checks remain at publication, not inside the pure algorithm.
+  `src/dialog_timing_processor.cpp` now consume `PrepareTimingProcessor` from
+  `src/timing_processor_plan.h`. Only ordered start/end values enter the shared
+  calculation. Gac's revision and media generation checks remain at publication,
+  not inside the pure algorithm.
 - Shift history: `shift_times_dialog.cpp` and `src/dialog_shift_times.cpp` read and
   write the same history schema. UI labels and localized history text remain
   host-specific.
@@ -553,4 +554,53 @@ from Gac exceptions and no-op suppression. Gac revision/media availability and
 history/preview publication are also host responsibilities. These differences
 must not be flattened into an algorithm refactor. A subsequent exp-first change
 requires arithmetic and ordering acceptance, not merely matching formulas in
-source. No E2 calculation code has been extracted by this audit.
+source. This audit preceded the implementation accepted below.
+
+### E2 implementation and acceptance
+
+The exp-first `PrepareTimingProcessor` extraction consumes host-ordered timing
+snapshots and explicit parameters, and returns detached start/end values. Both
+hosts now avoid full-dialogue clones for this calculation. See
+`docs/timing-processor-plan.md` for ownership and preserved arithmetic.
+
+The wx input-transfer bug is an independent commit: `df9f46b49` introduced a
+transfer call whose failure was ignored. The corrected apply entry keeps the
+original dialog open, reports invalid input, and performs no preference save or
+subtitle processing. It is separate from the calculation extraction; valid
+input retains its original save-before-process ordering.
+
+- exp full C++ acceptance: 2,774 passed, two conditional skips, zero failures,
+  with a 180-second process limit. Seven necessary test-first calculation cases
+  cover raw/centisecond boundaries, signed bias, supplied equal-start order,
+  CFR/VFR keyframes, late overflow atomicity and invalid enabled groups.
+- Fresh native wx acceptance in
+  `build-dir/artifacts/timing-calculation-e2-final2` checks a ten-dialogue,
+  three-style unsorted fixture plus a comment, complete literal ASS output,
+  Cancel, invalid input, unchanged preferences and normal exit. Primary review
+  inspected the actual error, retained invalid text and valid apply screenshots.
+- Gac `gacui_timing_processor_http_smoke` passed in RelWithDebInfo. A second
+  fresh run with `-CaptureDialogs` also passed, retaining literal combined
+  lead/adjacency/keyframe and keyframe-only oracles, raw signed boundaries,
+  collision-rescued lead overflow followed by atomic failure and correction,
+  edit staging, Cancel/no-op, undo/redo, stale guards and preference checks.
+  Both normal process exits are required. Primary review inspected both actual
+  SDK-rendered timing-dialog images; all groups, labels and action buttons are
+  visible. No form layout changes are included in E2.
+- Full-rule clang-tidy succeeded for the exp calculation, wx adapter, calculation
+  tests and Gac adapter through separate compilation databases. New
+  modernize/performance findings were resolved; existing unrelated diagnostics
+  remain outside the extraction.
+- Gac full C++ acceptance: 2,818 passed, 23 conditional skips, zero failures in
+  `build-dir/timing-calculation-e2-accepted-cpp-results.xml`, within the
+  180-second process limit. The accepted run uses the configured
+  `build-dir/tests-runtime` directory after the CTest fixture setup. An earlier
+  incorrectly launched repository-root run failed on missing option fixtures
+  and aborted; its log is retained, not counted as acceptance. exp was also
+  rerun with its configured runtime directory and retained the same full-suite
+  pass count. Automation trials were restored OFF and production AegisubGac
+  rebuilt in RelWithDebInfo.
+
+No Exact projection, shared rounding repair, reference-data normalization or
+equal-start tie-breaker was introduced. Filtering, error presentation, media
+snapshots, Gac no-op suppression and wx unconditional successful Commit remain
+with their respective hosts. E3 still requires its own exp-side boundary review.
