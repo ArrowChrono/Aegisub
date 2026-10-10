@@ -2,11 +2,10 @@
 
 ## Status
 
-E3 calculation reuse is in preparation, not implemented or accepted. Its
-exp-first prerequisite addresses checked frame/time conversion and wx atomic
-failure in two independent commits. Those fixes have been imported into Gac;
-the checked Gac adapter is verified separately before extracting calculation.
-No result here constitutes runtime verification of the proposed shared interface.
+E3 calculation reuse is implemented and accepted in exp and Gac. Its separate
+prerequisites repair checked frame/time conversion and wx atomic failure.
+`PrepareShiftTimes` now provides the detached calculation used by both hosts;
+`docs/shift-times-plan.md` defines the implemented API and ownership contract.
 
 The accepted failure policy is: an unrepresentable result reports an error,
 leaves the original dialog and input available for correction, and changes no
@@ -19,7 +18,8 @@ Both hosts convert each affected `agi::Time` to its existing centisecond-rounded
 integer before shifting. They construct the resulting time without a second
 rounding pass. Untouched endpoints keep their original raw milliseconds.
 
-Examples derived from this contract, not claimed executed results:
+These arithmetic examples were independently derived; actual runtime coverage
+is recorded in the acceptance sections below:
 
 | Raw start/end | Operation | Expected raw start/end |
 | --- | --- | --- |
@@ -50,18 +50,18 @@ publication remains a distinct warning, not a timing rollback.
 
 ## Why the prerequisite is separate
 
-wx adds signed integers and writes each row immediately. Its current helper
+Before the prerequisite fix, wx added signed integers and wrote each row immediately. Its old helper
 dates to `0c4eb020a4`, but its parent already has unchecked addition; this hash
 must not be presented as the original introduction of the overflow.
 
-Gac widens the outer additions, but checks time only after `TimeAtFrame` has
+The old Gac adapter widened outer additions, but checked time only after `TimeAtFrame` had
 already returned an int. This cannot detect internal multiplication overflow,
 neighbor adjustment, midpoint overflow or narrowing. A frame index that fits
 int does not establish that its conversion was safe. At ordinary 25 fps,
 frame 10,000,000 should map to 400,000,000 ms, although multiplication with the
 stored default denominator can overflow int64 before producing that result.
 
-The prerequisite must use explicit checked conversion inside Framerate, preserving
+The prerequisite uses explicit checked conversion inside Framerate, preserving
 the original formulas, signed truncation, timecode table and v1 `last` phase.
 It must not replace mapping with average FPS or normalized fractions. Existing
 legacy consumers are outside this isolated opt-in contract. Check final public
@@ -69,11 +69,11 @@ results rather than narrowing intermediate neighbors: at 1000 fps, the previous
 exact neighbor of START at INT_MIN is below INT_MIN while the resulting midpoint
 is still representable. No Exact-duration or grid-projection repair belongs here.
 
-## Proposed shared result
+## Shared result
 
-After prerequisite acceptance, the helper should consume ordered raw timing
-snapshots, selected flags, numeric directed amount, mode/fields and the actual
-Framerate. It returns prepared row timings and original-selection blocks.
+`PrepareShiftTimes` consumes ordered `ShiftTimesLine` snapshots, selected flags,
+numeric directed amount and mode/fields in `ShiftTimesParameters`, and the actual
+Framerate. Its `ShiftTimesPlan` returns row timing edits and original-selection blocks.
 It owns no dialogue pointers, options, history files, undo state or windows.
 All calculations must finish before the host publishes any endpoint.
 
@@ -90,7 +90,7 @@ complete metadata, undo/redo/bookmarks, time-zero versus frame-zero, 25 fps
 boundaries, signed input validation, terminal numeric history, Clear/load/save
 failures and unavailable timecode/selection controls.
 
-Missing calculation acceptance is not supplied by these UI state checks:
+The initial review identified these requirements beyond UI state checks:
 
 - A late-row arithmetic failure after earlier representable candidates must
   leave the complete document, revision, undo/redo and history unchanged.
@@ -152,6 +152,57 @@ and a 180-second limit. The changed adapter/fixture passed full-rule static
 analysis without new modernize/performance findings. Automation trials were
 restored OFF and production AegisubGac rebuilt.
 
-These checks accept the prerequisite fixes and checked Gac integration only.
-The pure preparation interface above is still proposed; its test-first
-implementation, host adaptations and acceptance remain the next E3 step.
+Those checks accepted the prerequisite fixes and checked Gac integration before
+the pure preparation extraction accepted below.
+
+## Pure preparation acceptance
+
+The helper landed in exp as `d49927ec4`, then was cherry-picked into Gac.
+Both hosts pass complete ordered timing/selection snapshots and publish only
+the returned edits. They retain input parsing/direction, original history
+amount, preferences, error presentation and their existing commit policies.
+Neither adapter adds an `edits.empty()` no-op guard. Gac retains affected
+identities, bookmark/history mutation and `RecordChange`; wx retains Commit,
+history save and close.
+
+Six necessary calculation tests were written before implementation. They
+exercise raw partial endpoints and clipping, all scopes with disjoint original
+blocks, time-zero/frame-zero, literal VFR and large representable CFR results,
+late failure with unpublished candidates and invalid parameters/reference.
+Raw endpoint checks fill a real gap: ASS serialization can hide milliseconds.
+Independent source/arithmetic review found no material discrepancy. Empty
+input/selection helper behavior is source-reviewed, not a new executed test.
+
+- exp RelWithDebInfo: Aegisub and gtest-run built; full C++ has 2,784 passes,
+  two conditional skips and zero failures within a 180-second limit in
+  `build-dir/shift-preparation-e3-cpp-results.xml`.
+- Fresh native wx acceptance is in
+  `build-dir/artifacts/shift-preparation-e3-native/result.json`. It covers complete
+  ASS/history, comments/scopes/blocks, time/frame rejection and same-dialog
+  retries, zero distinctions, raw untouched endpoints and normal exit. Primary
+  review inspected current error, retained-input, raw Exact-editor and final
+  saved-result images.
+- Gac RelWithDebInfo: full C++ has 2,828 passes, 23 conditional skips and zero
+  failures within a 180-second limit in
+  `build-dir/shift-preparation-e3-cpp-results.xml`.
+- `gacui_shift_times_windows_http_automation` passed in 27.48 seconds; the fresh
+  result is in
+  `build-gacui/artifacts/gacui-automation-shift-times-http-ff33c10c5f82454083d9e8f8869085c3/result.json`.
+  Every existing assertion remains, including VFR, ten-million-frame results,
+  late-row failure, retained-dialog correction, metadata, Undo/Redo, numeric
+  terminal history and history I/O failures. Primary review inspected the actual
+  standard/terminal dialog images and SDK fixture error image. The latter remains
+  an observation seam, not production application error-UI coverage.
+
+The first Gac extraction run failed in the existing F9 selection-clear fixture:
+`331e28637c` left SearchReplaceSettings scalar fields uninitialized, exposing
+`Bad field for search`. The query is now initialized as text/all with false
+Boolean flags. This is a separate fixture bug fix, not a shared search change or
+weakened selection oracle. The failed artifact and
+`build-gacui/shift-preparation-e3-http.log` are retained.
+
+Full-rule clang-tidy succeeded through separate compilation databases for the
+new helper/tests, wx adapter, Gac adapter and corrected fixture, with no new
+modernize/performance diagnostics. Automation trials were restored OFF and
+production AegisubGac rebuilt. No new worktree/build cache or hash manifest was
+created. E4 override preparation remains a separate boundary review.

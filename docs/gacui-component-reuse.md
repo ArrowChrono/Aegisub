@@ -124,7 +124,7 @@ explicit responsibilities of each dialog.
 | --- | --- | --- | --- | --- |
 | E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Implemented exp-first; wx/Gac acceptance recorded below |
-| E3 | Shift Times preparation | Prepared edits + selected blocks | Preserve raw endpoints, zero-frame processing, original selected blocks and host publication policy | Exp prerequisites and checked Gac integration accepted; pure preparation extraction next |
+| E3 | Shift Times preparation | Prepared edits + selected blocks | Preserve raw endpoints, zero-frame processing, original selected blocks and host publication policy | Implemented exp-first and accepted in wx/Gac |
 | E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
 
 ### E1: preference boundary and remaining codec work
@@ -617,8 +617,8 @@ Gac's outer int64 checks are not sufficient proof of safe frame conversion:
 the legacy Framerate API can overflow or narrow before returning int. Explicit
 checked mapping must preserve stored v1 phase and intermediate neighbors while
 checking the final result. Legacy consumers and withdrawn Exact/grid projection
-changes remain outside this opt-in scope. The calculation extraction follows
-prerequisite acceptance; it is not yet implemented by this review.
+changes remain outside this opt-in scope. The calculation extraction followed
+prerequisite acceptance and is recorded below.
 
 The prerequisites landed in exp as `92c733622` and `20e409969`, then were
 cherry-picked without unrelated exp changes. Gac opts its two frame conversions
@@ -638,3 +638,30 @@ claim. The changed Gac adapter and fixture passed separate full-rule clang-tidy,
 with no new modernize/performance diagnostics. Automation trials were restored
 OFF and production AegisubGac rebuilt. Detailed limitations and baseline failure
 records remain in `docs/shift-times-preparation.md`.
+
+### E3 shared preparation acceptance
+
+`PrepareShiftTimes` in `src/shift_times_plan.h` now consumes complete ordered
+start/end snapshots and selection flags with directed numeric settings. It
+returns row edits and original one-based inclusive blocks. The helper landed
+in exp as `d49927ec4` with wx as its first consumer, then was imported into Gac.
+Parsing, direction/history amount, preferences, error presentation, identities
+and document publication remain adapters. No empty-edit no-op policy was added.
+`docs/shift-times-plan.md` defines the API; `docs/shift-times-preparation.md`
+records preserved arithmetic, host distinctions and acceptance limits.
+
+Six test-first calculation cases cover raw partial endpoints, clipping, scopes
+and disjoint blocks, zero-time/frame distinction, VFR/large CFR results, late
+failure and invalid inputs. Fresh exp full C++ has 2,784 passes/two conditional
+skips; fresh Gac full C++ has 2,828 passes/23 conditional skips, both with zero
+failures and 180-second process limits using configured runtime fixtures.
+
+The existing native wx scene passed against the new adapter with complete
+ASS/history and normal exit. Gac's entire expanded Shift HTTP scene passed in
+27.48 seconds with normal exit. Primary review inspected this batch's current
+wx and Gac images. An initial Gac scene failure exposed an uninitialized
+selection-clear fixture query from `331e28637c`; that independent fixture bug
+was corrected without changing shared search code or weakening assertions.
+Failed evidence remains retained. Changed units passed full-rule static analysis
+without new modernize/performance diagnostics. Automation trials were restored
+OFF and production AegisubGac rebuilt. E4 is the next independently reviewed item.

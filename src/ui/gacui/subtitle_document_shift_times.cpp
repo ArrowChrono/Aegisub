@@ -3,11 +3,11 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "shift_times_input.h"
+#include "shift_times_plan.h"
 
 #include <libaegisub/exception.h>
 #include <algorithm>
 #include <charconv>
-#include <limits>
 
 namespace aegisub::gacui {
 std::optional<int> ParseShiftFrames(std::string_view text) {
@@ -40,51 +40,26 @@ ShiftTimesResult SubtitleDocument::ShiftTimes(ShiftTimesSettings const& settings
 	ShiftTimesResult result;
 	if (settings.by_time && !*amount)
 		return result;
-	int block_start = 0;
+	std::vector<ShiftTimesLine> ordered_lines;
+	ordered_lines.reserve(rows.size());
 	for (int row = 0; row < RowCount(); ++row) {
 		bool selected = std::ranges::find(selected_rows, row) != selected_rows.end();
-		if (selected && !block_start)
-			block_start = row + 1;
-		if (!selected && block_start) {
-			result.selected_blocks.emplace_back(block_start, row);
-			block_start = 0;
-		}
-	}
-	if (block_start)
-		result.selected_blocks.emplace_back(block_start, RowCount());
-	auto shift = [&](agi::Time time, agi::vfr::Time boundary) {
-		int initial = time;
-		std::int64_t shifted = static_cast<std::int64_t>(initial) + *directed;
-		if (!settings.by_time) {
-			shifted = static_cast<std::int64_t>(fps.CheckedFrameAtTime(initial, boundary)) + *directed;
-			if (shifted < std::numeric_limits<int>::min() || shifted > std::numeric_limits<int>::max())
-				throw agi::InvalidInputException("Shifted frame exceeds the signed integer range");
-			shifted = fps.CheckedTimeAtFrame(shifted, boundary);
-		}
-		if (shifted < std::numeric_limits<int>::min() || shifted > std::numeric_limits<int>::max())
-			throw agi::InvalidInputException("Shifted time exceeds the signed integer range");
-		return agi::Time(static_cast<int>(shifted));
-	};
-	std::vector<SubtitleTimingEdit> prepared;
-	std::vector<AssDialogue const *> affected;
-	for (int row = 0; row < RowCount(); ++row) {
-		bool selected = std::ranges::find(selected_rows, row) != selected_rows.end();
-		if (settings.mode == 1 && !selected)
-			continue;
-		if (settings.mode == 2 && (result.selected_blocks.empty() || row + 1 < result.selected_blocks.front().first))
-			continue;
 		auto *line = rows[static_cast<std::size_t>(row)];
-		prepared.push_back({.row = row,
-							.start_ms = settings.fields == 2 ? line->Start.GetMillisecond() : shift(line->Start, agi::vfr::START).GetMillisecond(),
-							.end_ms = settings.fields == 1 ? line->End.GetMillisecond() : shift(line->End, agi::vfr::END).GetMillisecond()});
-		affected.push_back(line);
+		ordered_lines.push_back({.start = line->Start, .end = line->End, .selected = selected});
 	}
+	auto prepared = PrepareShiftTimes(ordered_lines,
+									  {.amount = *directed, .mode = settings.mode, .fields = settings.fields, .by_time = settings.by_time}, fps);
+	result.selected_blocks = std::move(prepared.selected_blocks);
+	std::vector<AssDialogue const *> affected;
+	affected.reserve(prepared.edits.size());
+	for (auto const& edit : prepared.edits)
+		affected.push_back(rows[edit.row]);
 	EnsureHistory();
 	UpdateHistoryBookmark();
-	for (auto const& edit : prepared) {
-		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(edit.row)]);
-		line->Start = static_cast<int>(edit.start_ms);
-		line->End = static_cast<int>(edit.end_ms);
+	for (auto const& edit : prepared.edits) {
+		auto *line = const_cast<AssDialogue *>(rows[edit.row]);
+		line->Start = edit.start;
+		line->End = edit.end;
 	}
 	RecordChange(affected, AssFile::COMMIT_DIAG_TIME, "shifting");
 	result.committed = true;
