@@ -171,8 +171,9 @@ class Fixture final : public INativeControllerListener {
 					document.SelectMouse(3, {.ctrl = true});
 				}
 				else {
-					SearchReplaceSettings match;
-					match.find = "__shift_fixture_no_matching_text__";
+					SearchReplaceSettings match{.find = "__shift_fixture_no_matching_text__",
+												.field = SearchReplaceSettings::Field::TEXT,
+												.limit_to = SearchReplaceSettings::Limit::ALL};
 					document.SelectLines(match, false, true, true, SelectLinesAction::Set);
 				}
 			}
