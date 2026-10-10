@@ -881,6 +881,7 @@ set(AEGISUB_CORE_SOURCES
     src/subtitle_history.cpp
     src/subtitle_timing_ops.cpp
     src/timing_processor_plan.cpp
+    src/shift_times_plan.cpp
     # Controllers / context / services
     # context.cpp currently also constructs ContextUiState/DialogManager, so it
     # remains with the wx executable until core/UI construction is split.
