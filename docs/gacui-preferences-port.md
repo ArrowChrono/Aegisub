@@ -4,8 +4,10 @@
 
 The production `app/options` command and View → Options entry open Preferences
 without requiring a subtitle document. The ordinary dialog now presents the
-complete wx category tree, with fifteen pages and 200 readonly fields.
-Twenty-five options are editable and effective: the nine original options below, fourteen media options, and the two Grid font options described later.
+complete wx category tree, with fifteen pages and 199 readonly fields.
+Twenty-six options are editable and effective: the nine original options below,
+fourteen media options, the two Grid font options and the Grid override
+replacement described later.
 The additional pages are an inspection surface, not an expansion of the Apply or
 Restore Defaults contract.
 
@@ -360,3 +362,72 @@ reset-event reentrancy. They remain failed artifacts. Scrollbar totals are
 published through native delayed CalculateView, so Apply completion waits for
 actual font, height and extent together within the original five-second bound;
 it does not loosen the independent preservation or shrink assertions.
+## Grid override replacement
+
+The existing Interface → Grid "Hide overrides symbol" field is now editable.
+Its descriptor and automation name `previewValue114` stay in place; metadata
+indices do not move. The XML form owns its text binding and editable tooltip.
+Preferences reads and writes the complete `Subtitle/Grid/Hide Overrides Char`
+string without trimming, restricting it to one character, or substituting a
+fallback for an empty value. Apply writes only a changed value; Cancel discards
+pending edits. The exact effective Apply/Restore scope is now 26 option keys,
+with 199 readonly fields and 15 editable descriptor-backed fields.
+
+wx `GridColumnText` and Gac both pass this full string to the existing
+`FormatSubtitleGridText` replacement mode. Each override block uses the complete
+replacement; an empty replacement hides it. Show and Hide modes remain unchanged.
+The config default is U+2600 (☀). This increment does not change the shared parser,
+subtitle text, grid mode option, time conversion, or override-selection math.
+Gac already subscribes to the replacement option and updates realized grid cells
+without a document refresh, selection notification or draft reload.
+
+The bounded independent `-GridDisplay` HTTP scenario passed in 18.063 seconds:
+`build-gacui/artifacts/gacui-preferences-http-0fc152660410485caacb76bef68a74d6`.
+It loads 160 literal source rows with multiple/adjacent blocks, no blocks,
+Unicode/non-BMP text and an unterminated tail. Independent literal expectations
+are compared against actual realized `GuiSolidLabelElement` text, not against
+another formatter invocation or only the provider. It covers full `Ω😀字`, empty
+replacement, immediate persistence, Cancel/reopen, Restore No/Yes, new realized
+rows and native toolbar Hide/Show/Replace cycles. Source, IDs, revision, history,
+selection events, timing/invalid metadata drafts, UTF-16 caret, scroll metrics
+and dragged column widths remain unchanged.
+
+Eight new real frames are retained. Primary review includes the editable field,
+restored default and actual workspace rendering of `Ω😀字`, Hide, Show and Replace.
+The form stays contained with its fixed footer; Unicode replacement renders in
+every tagged row without replacing subtitle body text. Rows partially clipped at
+the scroll/header boundary are normal viewport clipping, not overlapping cells.
+No claim is made for every DPI/theme or arbitrary custom font fallback.
+
+The same RelWithDebInfo build also passed GridFont (23.076 seconds) in
+`build-gacui/artifacts/gacui-preferences-http-c5ee4001b9dc432da44b96745a293d72`,
+original Preferences (86.345 seconds) in
+`build-gacui/artifacts/gacui-preferences-http-18f02bd11d85452b865c6745f0043e70`,
+and Workspace (25 scenario groups, 9.464 seconds) in
+`build-gacui/artifacts/gacui-workspace-a4529d1306404e578d404f27e85ff085`.
+The 120-second supervisors and five-second state bounds remain unchanged; all
+GUI runs use isolated inactive desktops without global input or real clipboard.
+Production `AegisubGac` also built with automation trial OFF.
+
+The full C++ gate ran 2856 cases: 2833 passed, 23 conditional skips and zero
+failures; fresh results are `build-dir/tests-runtime/grid-display-gac-full-results.xml`
+and `build-dir/grid-display-gac-full-desktop.json`. Full-rule clang-tidy used the
+separate compile database and this build's generated Preferences interface for
+the three modified translation units; no new owned modernize/performance warning
+was introduced. Existing shared/header/analyzer warnings were not hidden.
+
+### Following Grid behavior boundaries
+
+The wx focus option applies to any mouse-button down, not just left selection
+clicks (`BaseGrid::OnMouseEvent`). Gac currently focuses valid left/right row
+clicks unconditionally; an implementation must also inspect native auto-focus,
+empty grid/header clicks and focus retention before enabling that preference.
+
+wx visible-subtitle highlighting uses the displayed frame and existing timecode
+conversion: `FrameAtTime(Start, START) <= frame` and
+`FrameAtTime(End, END) >= frame`, not an invented millisecond interval. Selected
+comment, selected and comment backgrounds take precedence over frame highlight.
+Gac has the required displayed-frame query and state-refresh hook through
+`VideoSession`, `WorkspaceWindow` and `EditorWindow`; merely enabling its readonly
+checkbox would not implement these row-state/color semantics. Shared timing
+algorithms must remain unchanged when this Gac-local consumer is ported.

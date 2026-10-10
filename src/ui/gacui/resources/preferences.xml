@@ -40,6 +40,7 @@ prop FontFace : string = "" {}
 prop FontSize : string = "" {}
 prop GridFontFace : string = "" {}
 prop GridFontSize : string = "" {}
+prop GridOverrideReplacement : string = "" {}
 prop FindHistory : string = "" {}
 
 prop WheelZoom : bool = false {}
@@ -2014,12 +2015,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel114" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Hide overrides symbol">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Replacement text for hidden override blocks; may contain Unicode or be empty." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue114" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 114 ? self.PreviewValues[114] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue114" Text-bind="self.GridOverrideReplacement">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>

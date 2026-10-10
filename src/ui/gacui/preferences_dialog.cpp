@@ -299,7 +299,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	for (auto *check : {layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
 		Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *text : {layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
+	for (auto *text : {layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
 	Listen(layout->previewValue053->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
@@ -377,6 +377,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.font_size = static_cast<int>(size.Value()),
 		.grid_font_face = Narrow(layout->gridFontFace->GetText()),
 		.grid_font_size = static_cast<int>(layout->gridFontSize->GetParsedValue().Value()),
+		.grid_override_replacement = Narrow(layout->previewValue114->GetText()),
 		.find_history = static_cast<int>(history.Value())};
 }
 void PreferencesDialog::Load() {
@@ -411,6 +412,7 @@ void PreferencesDialog::Load() {
 	layout->SetFontSize(itow(baseline.font_size));
 	layout->SetGridFontFace(Wide(baseline.grid_font_face));
 	layout->SetGridFontSize(itow(baseline.grid_font_size));
+	layout->SetGridOverrideReplacement(Wide(baseline.grid_override_replacement));
 	layout->SetFindHistory(itow(baseline.find_history));
 	syncing = false;
 	Refresh();
@@ -444,6 +446,7 @@ void PreferencesDialog::Refresh() {
 	layout->SetFontSize(layout->fontSize->GetText());
 	layout->SetGridFontFace(layout->gridFontFace->GetText());
 	layout->SetGridFontSize(layout->gridFontSize->GetText());
+	layout->SetGridOverrideReplacement(layout->previewValue114->GetText());
 	layout->SetFindHistory(layout->findHistory->GetText());
 	syncing = false;
 	auto options = ReadForm();

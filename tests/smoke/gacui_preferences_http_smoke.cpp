@@ -224,7 +224,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"find_history":)" << options.find_history
 			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -260,7 +260,7 @@ class Fixture final : public INativeControllerListener {
 		Require(columns, "Actual grid column view unavailable");
 		output << R"(,"source":)" << Json(document.Path().filename().string()) << R"(,"source_events":[)" << content_events << ',' << active_events << ',' << selected_events << ',' << text_selection_events
 			   << R"(],"grid":{"face":)" << Json(Narrow(grid->GetDisplayFont().fontFamily)) << R"(,"size":)" << grid->GetDisplayFont().size
-			   << R"(,"first":)" << snapshot.first_visible_row << R"(,"total":)" << scroll->GetTotalSize() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition() << R"(,"columns":[)";
+			   << R"(,"first":)" << snapshot.first_visible_row << R"(,"total":)" << scroll->GetTotalSize() << R"(,"override_mode":)" << OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition() << R"(,"columns":[)";
 		for (int index = 0; index < 7; ++index) {
 			if (index)
 				output << ',';
@@ -285,9 +285,23 @@ class Fixture final : public INativeControllerListener {
 				if (row_comma)
 					output << ',';
 				row_comma = true;
+
+				std::vector<GuiGraphicsComposition *> pending{style};
+				std::string realized_text;
+				vint rightmost_label = -1;
+				while (!pending.empty()) {
+					auto *node = pending.back();
+					pending.pop_back();
+					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && node->GetGlobalBounds().x1 > rightmost_label) {
+						rightmost_label = node->GetGlobalBounds().x1;
+						realized_text = Narrow(label->GetText());
+					}
+					for (auto *child : node->Children())
+						pending.push_back(child);
+				}
 				auto const& font = style->GetFont();
 				output << R"({"row":)" << row << R"(,"height":)" << style->GetCachedBounds().Height() << R"(,"face":)" << Json(Narrow(font.fontFamily))
-					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"selected":)" << style->GetSelected() << '}';
+					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << '}';
 			}
 		}
 		output << R"(],"document_ids":[)";
@@ -410,6 +424,8 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "grid", owner, grid);
+		output << ',';
+		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
 		for (int row : snapshot.visible_row_indices) {
 			if (auto *style = grid->GetArranger()->GetVisibleStyle(row)) {
 				output << ',';
