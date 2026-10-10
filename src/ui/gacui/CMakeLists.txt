@@ -33,6 +33,7 @@ add_library(aegisub_gacui_host STATIC
     editor_window.cpp
     color_picker_dialog.cpp
     font_picker_dialog.cpp
+    font_family_input.cpp
     style_editor_dialog.cpp
     style_manager_dialog.cpp
     subtitle_document_style_manager.cpp

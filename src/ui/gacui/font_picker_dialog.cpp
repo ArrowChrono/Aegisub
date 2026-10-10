@@ -5,6 +5,7 @@
 #include "AegisubFontPicker.h"
 #include "AegisubIntegerSpinner.h"
 #include "numeric_spinner.h"
+#include "font_family_input.h"
 #include "../../font_family_catalog_cache.h"
 #include "../../font_variant_policy.h"
 #include "../../gdi_font_resolver.h"
@@ -298,26 +299,9 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 void FontPickerDialog::MatchFamilies(bool opening) {
 	if (!open || closing || syncing)
 		return;
-	auto query = vl::wlower(face->GetText());
-	if (query.Length() == 0)
-		return;
-	bool const contains = config::GetBoolOptionOrDefault("Subtitle/Font/Use Contains Matching", true);
-	std::wstring needle(query.Buffer(), static_cast<std::size_t>(query.Length()));
-	vl::vint match = -1;
-	for (std::size_t index = 0; index < model.choices.size(); ++index) {
-		auto folded = vl::wlower(ToWide(model.choices[index].label));
-		std::wstring label(folded.Buffer(), static_cast<std::size_t>(folded.Length()));
-		if (match < 0 && (contains ? label.find(needle) != std::wstring::npos : label.starts_with(needle)))
-			match = static_cast<vl::vint>(index);
-	}
-	if (match < 0)
-		return;
-	if (!opening && config::GetBoolOptionOrDefault("Subtitle/Font/Auto Expand List On Input", true) && !family_combo->GetSubMenuOpening())
-		family_combo->SetSubMenuOpening(true);
-	if (!family_combo->GetSubMenuOpening())
-		return;
-	families->SetSelected(match, true);
-	families->EnsureItemVisible(match);
+	auto const match = MatchFontFamilyInput(face->GetText(), model.choices, config::GetBoolOptionOrDefault("Subtitle/Font/Use Contains Matching", true));
+	RevealFontFamilyInputMatch(*family_combo, *families, match.first_match, opening,
+							   config::GetBoolOptionOrDefault("Subtitle/Font/Auto Expand List On Input", true));
 }
 
 void FontPickerDialog::CommitFamilyChoice(vl::vint index) {

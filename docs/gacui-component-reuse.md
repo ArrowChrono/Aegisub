@@ -55,7 +55,7 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 | --- | --- | --- | --- |
 | G1 | Font size uses NumericSpinner | Replace the Font Picker's manual buttons, parse/step and key handling with the existing XML control; preserve public test accessors | Implemented and E2E/visual accepted |
 | G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Implemented and E2E/visual accepted |
-| G3 | Font family matching | Share matching/result and list-position behavior first; consider an XML family input only after contracts agree | Planned |
+| G3 | Font family matching | Share matching/result and list-position behavior; keep complete XML fields host-specific while selection contracts differ | Implemented behavior and E2E/visual accepted |
 | G4 | Timing input binding | Small input behavior/control for existing parse, character, clipboard and delete handling | Planned |
 | G5 | Event connection collection | Small attach/detach collection; retain explicit detach-before-control-destruction ordering | Planned |
 
@@ -199,3 +199,32 @@ explicit responsibilities of each dialog.
   Results are in `build-dir/component-reuse-swatch-cpp-results.xml`. Changed
   consumer C++ has separate-database `build-tidy/component-reuse-swatch-*.log`
   diagnostics. Generated C++ remains compiler output, not maintained source.
+
+- G3: `font_family_input.cpp/.h` now owns ordered case-insensitive prefix/contains
+  matching, the first exact label's optional family identity, and popup list
+  highlighting/reveal behavior. Both Font Picker and Style Editor use it without
+  filtering the choices or replacing the typed query. Empty/no-match input does
+  not change the popup/list. A zero fallback family identity remains a present
+  optional value; it is not conflated with absence.
+- G3 boundaries: only Style Editor consumes exact identity recovery, and it does
+  not overwrite an existing selected identity. Each dialog still owns its guard,
+  option lookup, explicit family commit, vertical intent, variants and preview.
+  The helper is Gac-local and keeps the existing `vl::wlower` and UTF-8-to-wide
+  conversion semantics. No platform-neutral font model or wx code changed.
+  A complete common XML font field is not introduced: identity recovery and
+  variant/preview contracts still differ, so parameterizing the entire field
+  would add policy machinery beyond the duplication removed here.
+- G3 acceptance: RelWithDebInfo Font Picker native/HTTP and Style Editor
+  native/HTTP all pass, recorded in
+  `build-gacui/component-reuse-family-ctest.log`. Existing representative native
+  scenes exercise unfiltered contains/prefix highlight, typed query preservation,
+  popup Escape/Enter, aliases and actual family/variant commitment; HTTP scenes
+  retain full multi-row draft, preview, Cancel, commit and Undo/Redo checks. No
+  unit tests or changed assertions were needed for this behavior-preserving cut.
+- G3 visuals: current ambiguous-alias chooser, final Courier New Bold Italic HTTP
+  form and edited Times New Roman Style Editor originals were inspected. No XML
+  layout changed. Separate-database clang-tidy logs are under
+  `build-tidy/component-reuse-family-*.log`; new C++ files were formatted with the
+  repository configuration. The existing RelWithDebInfo `gtest-run` again passed
+  2,806 cases with 23 conditional skips and no failures under a 180-second
+  deadline; `build-dir/component-reuse-family-cpp-results.xml` records the run.

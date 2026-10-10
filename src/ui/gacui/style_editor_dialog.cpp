@@ -6,6 +6,7 @@
 #include "ass_file.h"
 #include "color_picker_dialog.h"
 #include "font_variant_policy.h"
+#include "font_family_input.h"
 #include "font_variant_resolver.h"
 #include "include/aegisub/subtitles_provider.h"
 #include "numeric_spinner.h"
@@ -464,31 +465,12 @@ void StyleEditorDialog::CommitFamilyChoice(vl::vint index) {
 void StyleEditorDialog::MatchFamilies(bool opening) {
 	if (!open || closing || syncing)
 		return;
-	auto query = vl::wlower(Text(*this, "family")->GetText());
-	if (query.Length() == 0)
-		return;
-	bool contains = OPT_GET("Subtitle/Font/Use Contains Matching")->GetBool();
-	bool expand = OPT_GET("Subtitle/Font/Auto Expand List On Input")->GetBool();
-	std::wstring needle(query.Buffer(), static_cast<std::size_t>(query.Length()));
-	vl::vint match = -1;
-	for (std::size_t index = 0; index < font_model.choices.size(); ++index) {
-		auto folded = vl::wlower(Wide(font_model.choices[index].label));
-		std::wstring label(folded.Buffer(), static_cast<std::size_t>(folded.Length()));
-		if (label == needle && !selected_family_id)
-			selected_family_id = font_model.choices[index].family_id;
-		if (match < 0 && (contains ? label.find(needle) != std::wstring::npos : label.starts_with(needle)))
-			match = static_cast<vl::vint>(index);
-	}
-	if (match < 0)
-		return;
-	auto *combo = Combo(*this, "familyCombo");
-	if (expand && !opening && !combo->GetSubMenuOpening())
-		combo->SetSubMenuOpening(true);
-	if (!combo->GetSubMenuOpening())
-		return;
-	auto *list = dynamic_cast<GuiTextList *>(GetControl("familyItems"));
-	list->SetSelected(match, true);
-	list->EnsureItemVisible(match);
+	auto const match = MatchFontFamilyInput(Text(*this, "family")->GetText(), font_model.choices,
+											OPT_GET("Subtitle/Font/Use Contains Matching")->GetBool());
+	if (!selected_family_id && match.exact_family_id)
+		selected_family_id = match.exact_family_id;
+	RevealFontFamilyInputMatch(*Combo(*this, "familyCombo"), *dynamic_cast<GuiTextList *>(GetControl("familyItems")),
+							   match.first_match, opening, OPT_GET("Subtitle/Font/Auto Expand List On Input")->GetBool());
 }
 
 void StyleEditorDialog::UpdateFamily(bool commit) {
