@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "ui_dispatch.h"
 
 #include <GacUI.h>
@@ -21,7 +23,7 @@ class VideoJumpDialog {
 	vl::presentation::controls::GuiButton *cancel = nullptr;
 	agi::vfr::Framerate timecodes;
 	std::function<void(std::optional<int>)> completed;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	std::optional<int> result;
 	int target = 0;
@@ -32,11 +34,6 @@ class VideoJumpDialog {
 	bool pending = false;
 	bool owner_enabled = false;
 
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void UpdateFrame();
 	void UpdateTime();
 	void InputTime(vl::presentation::compositions::GuiCharEventArgs& args);

@@ -51,9 +51,9 @@ VideoAspectDialog::VideoAspectDialog(double initial, std::function<void(std::opt
 	cancel = layout->cancel;
 	window = std::move(layout);
 	aspect_input->SetText(vl::WString(std::to_wstring(initial).c_str()));
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) { Key(args); });
-	Listen(accept->Clicked, [this](auto *, auto&) { Accept(); });
-	Listen(cancel->Clicked, [this](auto *, auto&) { Cancel(); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) { Key(args); });
+	connections.Listen(accept->Clicked, [this](auto *, auto&) { Accept(); });
+	connections.Listen(cancel->Clicked, [this](auto *, auto&) { Cancel(); });
 	window->ForceCalculateSizeImmediately();
 	static_cast<AspectWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
 }
@@ -67,8 +67,7 @@ VideoAspectDialog::~VideoAspectDialog() {
 	}
 	if (pending)
 		owner->SetEnabled(owner_enabled);
-	for (auto const& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 
 void VideoAspectDialog::Key(GuiKeyEventArgs& args) {
@@ -104,7 +103,7 @@ void VideoAspectDialog::Show(GuiWindow& parent) {
 				finish(ratio);
 		});
 	});
-	Listen(window->WindowReadyToClose, [this](auto *, auto&) {
+	connections.Listen(window->WindowReadyToClose, [this](auto *, auto&) {
 		if (pending && activation.IsActive())
 			owner->SetEnabled(false);
 	});

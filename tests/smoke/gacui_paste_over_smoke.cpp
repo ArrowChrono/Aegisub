@@ -3,6 +3,7 @@
 #endif
 
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -644,6 +645,7 @@ void PasteOverSmoke::DialogPresets() {
 	for (auto *control : controls)
 		layout << FromGac(control->GetText()) << ' ' << describe_bounds(control->GetBoundsComposition()->GetGlobalBounds()) << '\n';
 	layout.close();
+	aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "paste-over-fields.bmp");
 	Require(static_cast<bool>(layout), "Cannot write actual native dialog layout evidence");
 	std::vector<std::pair<std::string, Rect>> seen;
 	seen.reserve(controls.size());

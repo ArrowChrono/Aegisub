@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "ui_dispatch.h"
 
 #include <GacUI.h>
@@ -19,7 +21,7 @@ class VideoAspectDialog {
 	vl::presentation::controls::GuiButton *accept = nullptr;
 	vl::presentation::controls::GuiButton *cancel = nullptr;
 	std::function<void(std::optional<double>)> completed;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	std::optional<double> result;
 	bool showing_error = false;
@@ -28,11 +30,6 @@ class VideoAspectDialog {
 	bool pending = false;
 	bool owner_enabled = false;
 
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Key(vl::presentation::compositions::GuiKeyEventArgs& args);
 	void Accept();
 

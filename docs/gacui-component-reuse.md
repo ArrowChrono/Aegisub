@@ -28,6 +28,27 @@ changes are outside this plan and must not be reintroduced by a refactor.
 - Avoid a universal dialog base, edit transaction, command registry or async
   framework. Existing services and shared history already provide useful seams.
 
+## Event subscription placement decision
+
+Keep `EventConnections` in the Gac layer. It is syntactically a template with only
+standard-library includes, but its AttachLambda/Detach protocol and raw event
+pointer require Gac event sources to outlive the collection. That contract is not
+equivalent to the existing source-invalidated `agi::signal::Connection` token.
+
+- Model, option and service signals continue to use shared `Connection` and
+  `UiActivationScope`, including Gac consumers of those signals.
+- Gac control events use the local collection after event-source lifetime and
+  dispatch review. Deactivate-before-close and detach-after-close are distinct
+  steps; moving Detach into `UiActivationScope::OnDeactivate` would change their
+  timing and would use reverse disposal order rather than the retained forward
+  registration order.
+- wx control events retain Bind/Unbind in wx adapters. No same-contract wx
+  consumer currently justifies moving this helper or adding a shared cleanup
+  core plus adapter. Shared activation already provides generic disposal actions.
+- Reconsider a neutral core only when an actual non-Gac consumer requires its
+  contract. Any such cross-host change must start in exp and then be imported.
+  Directory placement alone does not make a Gac-specific lifetime contract safe.
+
 ## Existing reuse to retain
 
 | Capability | Current shared boundary and consumers |
@@ -57,7 +78,7 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 | G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Implemented and E2E/visual accepted |
 | G3 | Font family matching | Share matching/result and list-position behavior; keep complete XML fields host-specific while selection contracts differ | Implemented behavior and E2E/visual accepted |
 | G4 | Timing input binding | Scoped input behavior for existing character, clipboard and delete handling; host retains key priority and document state | Implemented and E2E/visual accepted |
-| G5 | Event connection collection | Small attach/detach collection with explicit teardown order; adopt remaining consumers incrementally | Implemented and accepted in five representative dialogs |
+| G5 | Event connection collection | Small attach/detach collection with explicit teardown order; adopt remaining consumers incrementally | Implemented and accepted in eight dialogs |
 
 ### G1: font-size migration
 
@@ -302,3 +323,22 @@ explicit responsibilities of each dialog.
 - Follow-up adoption remains incremental. Other dialogs, modeless tools and
   workspace adapters require their own event-source ownership and dispatch
   review before using the collection; they are not blindly migrated here.
+
+- G5 follow-up: Paste Over, Video Aspect and Video Jump now use the existing Gac
+  collection. Their windows were already member-owned before the first event
+  subscription, so creation/ownership order did not need to change. Callback
+  bodies, modal completion, parsing and explicit post-close detachment remain
+  unchanged. Shared signal connections, activation scopes and wx bindings were
+  not migrated or modified.
+- Follow-up acceptance: RelWithDebInfo Paste Over native, Video Jump native,
+  Media Commands native and Video Aspect HTTP pass in
+  `build-gacui/component-reuse-events2-final-ctest.log`. The existing Paste Over
+  scene now also produces `paste-over-fields.bmp` beside its measured geometry,
+  preserving every field-mask, Cancel, apply, media and history assertion. Primary
+  review inspected current Paste Over, VFR Jump and custom aspect form originals.
+  No UI layout was changed as part of connection migration.
+- Follow-up diagnostics: three production consumers and the capture producer
+  have separate-database `build-tidy/component-reuse-events2-*.log` analysis.
+  The existing RelWithDebInfo `gtest-run` completed with 2,806 passes,
+  23 conditional skips and no failures under a 180-second deadline, recorded in
+  `build-dir/component-reuse-events2-cpp-results.xml`.

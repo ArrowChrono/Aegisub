@@ -49,13 +49,13 @@ PasteOverDialog::PasteOverDialog(std::vector<bool> const& initial,
 		window->AddChild(button);
 		buttons[i] = button;
 	}
-	Listen(GetButton(PasteOverAction::All)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildAllFields(true)); });
-	Listen(GetButton(PasteOverAction::None)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildAllFields(false)); });
-	Listen(GetButton(PasteOverAction::Times)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildTimesFields()); });
-	Listen(GetButton(PasteOverAction::Text)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildTextFields()); });
-	Listen(GetButton(PasteOverAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
-	Listen(GetButton(PasteOverAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+	connections.Listen(GetButton(PasteOverAction::All)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildAllFields(true)); });
+	connections.Listen(GetButton(PasteOverAction::None)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildAllFields(false)); });
+	connections.Listen(GetButton(PasteOverAction::Times)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildTimesFields()); });
+	connections.Listen(GetButton(PasteOverAction::Text)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildTextFields()); });
+	connections.Listen(GetButton(PasteOverAction::Apply)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
+	connections.Listen(GetButton(PasteOverAction::Cancel)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.shift && !args.alt) {
 			args.handled = true;
 			Cancel();
@@ -73,8 +73,7 @@ PasteOverDialog::~PasteOverDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 
 void PasteOverDialog::SetFields(std::vector<bool> const& values) {

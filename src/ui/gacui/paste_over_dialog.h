@@ -1,5 +1,7 @@
 #pragma once
 
+#include "event_connections.h"
+
 #include "paste_over_policy.h"
 #include "ui_dispatch.h"
 
@@ -26,7 +28,7 @@ class PasteOverDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::array<vl::presentation::controls::GuiSelectableButton *, paste_over_policy::FieldCount> fields{};
 	std::array<vl::presentation::controls::GuiButton *, 6> buttons{};
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	std::function<void(std::optional<std::vector<bool>>)> completed;
 	std::optional<std::vector<bool>> result;
 	agi::ui::UiActivationScope activation;
@@ -34,11 +36,6 @@ class PasteOverDialog {
 	bool closing = false;
 	bool pending = false;
 
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void SetFields(std::vector<bool> const& values);
 	void Accept();
 	void Cancel();

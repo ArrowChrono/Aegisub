@@ -77,26 +77,26 @@ VideoJumpDialog::VideoJumpDialog(int frame_count, int initial_frame, agi::vfr::F
 	window = std::move(layout);
 	frame_input->SetText(vl::itow(target));
 	time_input->SetText(FormatTime(this->timecodes.TimeAtFrame(target, agi::vfr::EXACT)));
-	Listen(frame_input->TextChanged, [this](auto *, auto&) { UpdateFrame(); });
-	Listen(time_input->TextChanged, [this](auto *, auto&) { UpdateTime(); });
-	Listen(frame_input->GetFocusableComposition()->GetEventReceiver()->previewCharInput, [this](auto *, GuiCharEventArgs& args) {
+	connections.Listen(frame_input->TextChanged, [this](auto *, auto&) { UpdateFrame(); });
+	connections.Listen(time_input->TextChanged, [this](auto *, auto&) { UpdateTime(); });
+	connections.Listen(frame_input->GetFocusableComposition()->GetEventReceiver()->previewCharInput, [this](auto *, GuiCharEventArgs& args) {
 		if (args.handled || args.ctrl || args.alt || args.osSuper || args.code < L' ')
 			return;
 		auto const selected = std::abs(frame_input->GetCaretEnd().column - frame_input->GetCaretBegin().column);
 		if (args.code < L'0' || args.code > L'9' || frame_input->GetText().Length() - selected >= frame_length)
 			args.handled = true;
 	});
-	Listen(time_input->GetFocusableComposition()->GetEventReceiver()->previewCharInput, [this](auto *, GuiCharEventArgs& args) { InputTime(args); });
-	Listen(time_input->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](auto *, auto&) {
+	connections.Listen(time_input->GetFocusableComposition()->GetEventReceiver()->previewCharInput, [this](auto *, GuiCharEventArgs& args) { InputTime(args); });
+	connections.Listen(time_input->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](auto *, auto&) {
 		if (auto time = ParseTime(time_input->GetText())) {
 			syncing = true;
 			time_input->SetText(FormatTime(*time));
 			syncing = false;
 		}
 	});
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) { Key(args); });
-	Listen(accept->Clicked, [this](auto *, auto&) { Accept(); });
-	Listen(cancel->Clicked, [this](auto *, auto&) { Cancel(); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) { Key(args); });
+	connections.Listen(accept->Clicked, [this](auto *, auto&) { Accept(); });
+	connections.Listen(cancel->Clicked, [this](auto *, auto&) { Cancel(); });
 }
 
 VideoJumpDialog::~VideoJumpDialog() {
@@ -108,8 +108,7 @@ VideoJumpDialog::~VideoJumpDialog() {
 	}
 	if (pending)
 		owner->SetEnabled(owner_enabled);
-	for (auto const& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 
 void VideoJumpDialog::UpdateFrame() {
@@ -242,7 +241,7 @@ void VideoJumpDialog::Show(GuiWindow& parent) {
 				finish(frame);
 		});
 	});
-	Listen(window->WindowReadyToClose, [this](auto *, auto&) {
+	connections.Listen(window->WindowReadyToClose, [this](auto *, auto&) {
 		if (pending && activation.IsActive())
 			owner->SetEnabled(false);
 	});
