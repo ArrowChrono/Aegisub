@@ -7,6 +7,27 @@ function Shift-Recall([string] $Time = '0:00:01.25', [bool] $Backward = $false) 
  $null=Request 'IO' $id "!LeftDbClick:$($target.center[0]),$($target.center[1])"
  return Wait-State { param($s) $s.controls.timeInput.text -ceq $Time -and $s.settings.by_time -and $s.settings.backward -eq $Backward -and $s.settings.mode -eq 1 -and $s.settings.fields -eq 0 }
 }
+function Shift-HistoryMessage([string] $Text, [int] $Returned) {
+    $message = Wait-State { param($s) $s.message_open -and $s.targets.message_ok -and $s.geometry_ready }
+    if ($message.message_title -cne 'Shift history' -or $message.message_text -cne $Text -or
+        $message.message_returned -ne $Returned -or !$message.message_shift_owned -or
+        !$message.shift_open -or $message.shift_enabled -or $message.owner_enabled) {
+        throw 'History notification did not retain the exact text, processor owner and modal blocking state.'
+    }
+    $target = $message.targets.message_ok
+    $id = Window-Id $false $target.bounds $target.window_title
+    $null = Request 'IO' $id '!KeyPress:F10'
+    $captured = Wait-State { param($s) $s.message_capture_error -or $s.message_captures.Count -eq ($Returned + 1) }
+    if ($captured.message_capture_error) { throw $captured.message_capture_error }
+    return $message
+}
+function Shift-DismissHistoryMessage([int] $Returned) {
+    $message = Wait-State { param($s) $s.message_open -and $s.targets.message_ok }
+    $target = $message.targets.message_ok
+    $id = Window-Id $false $target.bounds $target.window_title
+    $null = Request 'IO' $id "!LeftClick:$($target.center[0]),$($target.center[1])"
+    return Wait-State { param($s) !$s.message_open -and $s.message_returned -eq ($Returned + 1) }
+}
 function Shift-InputScenario {
  Resample-Click 'timeInput'; Shift-Key '!KeyPress:Home'; Shift-Key '!Type:1234567'
  $s=Wait-State { param($s) $s.controls.timeInput.text -ceq '1:23:45.67' -and ($s.time_caret -join ',') -eq '10,10' }
@@ -188,5 +209,51 @@ function Shift-Scenario {
     $null = Wait-State { param($s) $s.history_count -eq 0 }
     $null = Shift-Close 'cancel'
     $result.assertions += 'Terminal 2147483647ms history restores numerically, applies exact backward selected-row clipping, serializes all seven terminal milliseconds and reopens without text reparse; Undo preserves complete unrelated events'
+
+    $bad = '[{"filename":"valid.ass","amount":"0:00:01.00","is by time":true,"is backward":false,"fields":0,"mode":0,"selection":[]},{"amount":null}]'
+    [IO.File]::WriteAllText($historyPath, $bad)
+    Resample-Click 'shift'
+    $loadText = 'Shift history could not be loaded. It will not be overwritten. Clear history to start a new history file.'
+    $loadMessage = Shift-HistoryMessage $loadText 0
+    Shift-Assert $loadMessage $baseTiming $false $true $false @(0,0,0)
+    if ($loadMessage.history_count -ne 0) { throw 'Malformed second record published a partial history list.' }
+    $null = Shift-DismissHistoryMessage 0
+    Shift-Time '0:00:01.25'; Resample-Click 'forward'; Resample-Click 'selected'; Resample-Click 'both'
+    $protected = Shift-Close
+    Shift-Assert $protected $selectedTiming $true $false $true @(0,0,0)
+    if ([IO.File]::ReadAllText($historyPath) -cne $bad) { throw 'Valid subtitle processing overwrote unreadable history.' }
+    $null = Shift-Undo $baseTiming @(0,0,0)
+    Resample-Click 'shift'
+    $null = Shift-HistoryMessage $loadText 1
+    $null = Shift-DismissHistoryMessage 1
+    Resample-Click 'clear'
+    $null = Wait-State { param($s) $s.history_count -eq 0 -and !(Test-Path -LiteralPath $historyPath) }
+    if (Test-Path -LiteralPath $historyPath) { throw 'Explicit Clear did not remove the malformed history file.' }
+    Shift-Time '0:00:01.25'; Resample-Click 'forward'; Resample-Click 'selected'; Resample-Click 'both'
+    $recovered = Shift-Close
+    Shift-Assert $recovered $selectedTiming $true $false $true @(0,0,0)
+    $saved = [IO.File]::ReadAllText($historyPath)
+    $savedEntries = @($saved | ConvertFrom-Json)
+    if ($savedEntries.Count -ne 1 -or $savedEntries[0].amount -cne '0:00:01.25') { throw 'Explicit Clear did not restore canonical history recording.' }
+    $null = Shift-Undo $baseTiming @(0,0,0)
+    $lock = [IO.File]::Open($historyPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $null = Shift-Open
+        Resample-Click 'accept'
+        $writeMessage = Shift-HistoryMessage 'Subtitles were shifted, but shift history could not be saved.' 2
+        Shift-Assert $writeMessage $selectedTiming $true $false $true @(0,0,0)
+        if ([IO.File]::ReadAllText($historyPath) -cne $saved) { throw 'Failed atomic history replacement changed the old file.' }
+        if (@(Get-ChildItem -LiteralPath (Split-Path $historyPath) -Filter 'shift_history_tmp_*.json' -File).Count) { throw 'Failed history finalization left its temporary output behind.' }
+        $null = Shift-DismissHistoryMessage 2
+        $null = Wait-State { param($s) !$s.shift_open -and !$s.shift_pending -and $s.owner_enabled }
+    } finally { $lock.Dispose() }
+    if ([IO.File]::ReadAllText($historyPath) -cne $saved) { throw 'Write failure was reported but the original history was not preserved.' }
+    $null = Shift-Undo $baseTiming @(0,0,0)
+    $null = Shift-Open
+    Resample-Click 'clear'
+    $null = Wait-State { param($s) $s.history_count -eq 0 }
+    $null = Shift-Close 'cancel'
+    $result.assertions += 'Actual SDK history load warnings block only the current modal processor; malformed second records publish no partial list, valid processing preserves the unreadable file and explicit Clear restores recording'
+    $result.assertions += 'A real readable file lock rejects atomic history replacement; the SDK save-error message appears after exact subtitle commit without rollback, preserves the old history and returns to normal owner/Undo operation'
 
 }

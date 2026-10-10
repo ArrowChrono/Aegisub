@@ -55,6 +55,57 @@ std::string ErrorText(std::exception_ptr const& error) {
 		return FailureText(error);
 	}
 }
+class ObservedDialogs final : public FakeDialogService {
+	GuiWindow *CreateMessageBoxDialog(Ptr<IMessageBoxDialogViewModel> model) override {
+		message = FakeDialogService::CreateMessageBoxDialog(model);
+		auto *created = message;
+		message->WindowClosed.AttachLambda([this, created](auto *, auto&) { if (message == created) message = nullptr; });
+		message->GetBoundsComposition()->GetEventReceiver()->keyUp.AttachLambda([created, this](auto *, GuiKeyEventArgs& args) {
+			if (args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+				args.handled = true;
+				try {
+					auto file = "shift-history-message-" + std::to_string(returned + 1) + ".bmp";
+					CaptureWindow(*created, file);
+					captures.push_back(file);
+				}
+				catch (...) {
+					capture_error = FailureText(std::current_exception());
+				}
+			}
+		});
+		return message;
+	}
+
+	public:
+	GuiWindow *message = nullptr;
+	INativeWindow *request_owner = nullptr;
+	WString text, title;
+	int returned = 0;
+	std::vector<std::string> captures;
+	std::string capture_error;
+	MessageBoxButtonsOutput ShowMessageBox(INativeWindow *window, WString const& message_text, WString const& message_title,
+										   MessageBoxButtonsInput buttons, MessageBoxDefaultButton default_button, MessageBoxIcons icon, MessageBoxModalOptions modal) override {
+		request_owner = window;
+		text = message_text;
+		title = message_title;
+		auto result = FakeDialogService::ShowMessageBox(window, message_text, message_title, buttons, default_button, icon, modal);
+		++returned;
+		return result;
+	}
+};
+class ShiftDialogsPlugin : public Object, public IGuiPlugin {
+	public:
+	inline static ShiftDialogsPlugin *instance = nullptr;
+	ObservedDialogs dialogs;
+	GUI_PLUGIN_NAME(Custom_ShiftDialogsPlugin) { GUI_PLUGIN_DEPEND(Custom_AutomationFixturePlugin); }
+	void Load(bool, bool) override {
+		instance = this;
+		GetNativeServiceSubstitution()->Substitute(&dialogs, false);
+	}
+	void Unload(bool, bool) override { GetNativeServiceSubstitution()->Unsubstitute(&dialogs); }
+};
+GUI_REGISTER_PLUGIN(ShiftDialogsPlugin)
+
 class Fixture final : public INativeControllerListener {
 	std::string fatal, previous;
 	MainQueue queue{[this](auto const& e) { fatal = ErrorText(e); }};
@@ -134,14 +185,22 @@ class Fixture final : public INativeControllerListener {
 		Require(fatal.empty(), fatal.c_str());
 		auto *dialog = workspace->Editor().GetShiftTimesDialog();
 		bool open = dialog && dialog->GetWindow()->GetOpening();
+		auto& messages = ShiftDialogsPlugin::instance->dialogs;
+		bool message_open = messages.message && messages.message->GetOpening();
 		if (open)
 			Hook(*dialog);
-		auto& host = open ? *dialog->GetWindow() : owner;
+		auto& host = message_open ? *messages.message : open ? *dialog->GetWindow()
+															 : owner;
 		auto minimum = host.GetNativeWindow()->Convert(host.GetBoundsComposition()->GetCachedMinSize());
 		auto client = host.GetNativeWindow()->GetClientSize();
 		bool ready = client.x.value >= minimum.x.value && client.y.value >= minimum.y.value;
 		std::ostringstream out;
 		out << R"({"shift_open":)" << (open ? "true" : "false") << R"(,"shift_pending":)" << (dialog && dialog->IsOpen() && !open ? "true" : "false")
+			<< R"(,"message_open":)" << (message_open ? "true" : "false")
+			<< R"(,"message_title":)" << Json(Narrow(messages.title)) << R"(,"message_text":)" << Json(Narrow(messages.text))
+			<< R"(,"message_returned":)" << messages.returned << R"(,"message_capture_error":)" << Json(messages.capture_error)
+			<< R"(,"message_shift_owned":)" << (dialog && messages.request_owner == dialog->GetWindow()->GetNativeWindow() ? "true" : "false")
+			<< R"(,"shift_enabled":)" << (open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"clipboard_seed":)" << clipboard_seed << R"(,"generation":)" << generations << R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false") << R"(,"geometry_ready":)" << (ready ? "true" : "false")
 			<< R"(,"fps_loaded":)" << (fps.IsLoaded() ? "true" : "false") << R"(,"revision":)" << document.Revision() << R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false")
 			<< R"(,"can_redo":)" << (document.CanRedo() ? "true" : "false") << R"(,"modified":)" << (document.IsModified() ? "true" : "false") << R"(,"active_row":)" << document.ActiveRow()
@@ -186,6 +245,13 @@ class Fixture final : public INativeControllerListener {
 			first = false;
 			out << Json(capture);
 		}
+		out << R"(],"message_captures":[)";
+		first = true;
+		for (auto const& capture : messages.captures) {
+			if (!first) out << ',';
+			first = false;
+			out << Json(capture);
+		}
 		out << R"(],"errors":[)";
 		first = true;
 		for (auto const& error : errors) {
@@ -214,7 +280,23 @@ class Fixture final : public INativeControllerListener {
 			out << '}';
 		}
 		out << R"(,"targets":{)";
-		if (ready && open) {
+		if (ready && message_open) {
+			std::vector<GuiGraphicsComposition *> nodes{messages.message->GetBoundsComposition()};
+			GuiButton *ok = nullptr;
+			while (!nodes.empty()) {
+				auto *node = nodes.back();
+				nodes.pop_back();
+				if (auto *button = dynamic_cast<GuiButton *>(node->GetAssociatedControl()); button && button->GetText() == L"OK") {
+					Require(!ok || ok == button, "Shift history notification has multiple OK controls");
+					ok = button;
+				}
+				for (auto *child : node->Children())
+					nodes.push_back(child);
+			}
+			Require(ok, "Shift history notification has no OK control");
+			Target(out, "message_ok", host, ok->GetBoundsComposition());
+		}
+		else if (ready && open) {
 			first = true;
 			for (auto name : {"byTime", "byFrames", "timeInput", "frameInput", "forward", "backward", "all", "selected", "onward", "both", "start", "end", "history", "clear", "accept", "cancel", "help"}) {
 				if (!first)

@@ -7,9 +7,7 @@
 #include "shift_times_input.h"
 #include <libaegisub/ass/time.h>
 #include <libaegisub/cajun/reader.h>
-#include <libaegisub/cajun/writer.h>
 #include <libaegisub/fs.h>
-#include <libaegisub/io.h>
 #include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/path.h>
@@ -270,7 +268,7 @@ void ShiftTimesDialog::SaveHistory(std::string const& filename, ShiftTimesResult
 	if (history.size() > 50)
 		history.resize(50);
 	try {
-		agi::JsonWriter::Write(EncodeShiftHistory(history), agi::io::Save(history_filename).Get());
+		WriteShiftHistory(history_filename, history);
 	}
 	catch (agi::fs::FileSystemError const& e) {
 		LOG_E("gacui/shift_times/history") << e.GetMessage();

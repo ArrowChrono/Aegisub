@@ -464,3 +464,67 @@ presentation, localization, subtitle algorithms and commit policy remain hosts.
   existing Visual Studio developer environment succeeded without changing LTO or
   build configuration. Automation trials were restored OFF and the production
   AegisubGac rebuilt. E2 algorithm preparation remains the next workstream.
+
+
+### E1 follow-up: observable final history save failures
+
+The missing Gac notification coverage exposed a real two-host persistence bug.
+wx introduced destructor-only history saving in `214079af5`; `f92abc863` made
+Save's destructor swallow filesystem errors and provided explicit Close, but the
+history caller did not migrate. Gac port `331e28637` copied the same save path.
+Encoding and temporary writing could succeed while final replacement failed;
+the caller's error handler never ran, and the temporary file remained. This is
+not a time arithmetic or Exact bug.
+
+An independent exp session committed `b28161d7e` first, imported into Gac as
+`569a7d2eb`. `WriteShiftHistory` validates/encodes before opening output, explicitly
+closes to expose flush/close/rename errors, and cancels temporary output before
+rethrowing. The existing I/O primitive, destructor contract and ten bounded
+replacement attempts are unchanged. Both UI hosts consume this narrow helper.
+The header now supplies I/O/writer declarations, so the Gac consumer removes its
+duplicate direct includes of the unguarded vendor headers.
+
+- exp acceptance: the existing private-desktop wx scene reproduces the bug before
+  implementation and passes afterward, with all earlier cases retained. Its 56
+  checks include actual TaskDialog error text, exact full ASS processing without
+  rollback, unchanged old history, empty temporary-output set and normal exit.
+  Accepted artifacts are `build-dir/artifacts/shift-history-save-error-accepted`;
+  primary integration review inspected its result, locked-file observations and
+  original error PNG. Aegisub/gtest-run built in RelWithDebInfo; all 2,767 C++ cases
+  passed with two conditional skips and no failures.
+- Gac acceptance: `build-gacui/shift-history-warning-fixed-ctest.log` records a
+  fresh passing `gacui_shift_times_windows_http_automation`. The actual SDK-hosted
+  message service exposes native windows and observed OK controls, not automatic
+  decisions. Two load warnings verify exact text, processor ownership and modal
+  disablement; malformed second entries publish no partial list, processing
+  preserves the unreadable file and successful Clear restores recording. A real
+  readable file lock then rejects final history replacement: the save-error
+  window appears after exact subtitle commit, old history remains unchanged,
+  temporary output is cleaned and OK restores normal owner/Undo behavior.
+  All prior timing, frame, legacy-text and terminal-value assertions remain.
+- Failure evidence remains in the original run artifacts. The first added Clear
+  check observed an already-empty list before its queued action completed; it now
+  waits within the same finite deadline for both empty list and removed file.
+  No expected behavior or failing scenario was removed. The subsequent pre-fix
+  lock scenario reached correct subtitle timing but no save message and left a
+  temporary file; it remains failed, not relabeled as acceptance.
+- Primary visual review inspected all three current SDK message BMPs: complete
+  load warning text, save error text, icons and OK controls are visible. The
+  expanded scene also ends with normal native shutdown and pristine subtitle
+  history after Undo. The host's full C++ run has 2,811 passes, 23 conditional
+  skips and no failures in `build-dir/shift-history-warning-cpp-results.xml`,
+  under a 180-second limit. No new unit tests or file hash manifests were added.
+- Static analysis scope: full-rule fixture clang-tidy succeeded before importing
+  the shared save helper. Fresh full-rule analysis then ran out of system commit
+  memory. Separate serial runs succeeded for the consumer with only path-sensitive
+  analyzer checks excluded, and for the fixture with analyzer/readability checks
+  excluded; configured modernize/performance checks found no new diagnostics.
+  Full-rule fresh Gac analysis is not claimed. The helper itself received exp's
+  full-rule changed-line analysis. A link attempt also failed with code 1102;
+  the bounded developer-environment retry succeeded without changing configuration.
+  Automation trials were restored OFF and production AegisubGac rebuilt.
+
+Dynamic I/O failure injection covers final replacement denied by a read-sharing
+lock, not independent physical flush/close faults. SDK notification-window/native
+IO coverage is not a claim that every production Windows dialog/DPI combination
+was tested. E2 calculation remains audit/preparation only in this batch.
