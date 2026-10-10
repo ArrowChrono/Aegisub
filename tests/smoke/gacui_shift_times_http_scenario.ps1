@@ -194,6 +194,31 @@ function Shift-Scenario {
     $result.assertions += 'Fixture-local native F5 loads nonuniform timecodes through the real editor callback; selected +2-frame START/END midpoint oracles 5130/8170 and 13190/16220 preserve all untouched fields and survive Undo/Redo'
     $null = Shift-Open
     Resample-Key 'frameInput' '!KeyPress:F8'
+    $null = Wait-State { param($s) !$s.fps_loaded -and $s.settings.by_time -and !$s.controls.byFrames.enabled }
+    Resample-Key 'timeInput' '!KeyPress:F8'
+    $null = Wait-State { param($s) $s.fps_loaded -and !$s.fps_vfr -and $s.controls.byFrames.enabled }
+    Resample-Click 'byFrames'; Resample-Click 'selected'; Resample-Click 'both'; Resample-Click 'forward'
+    Resample-Type 'frameInput' '10000000'
+    $wideBefore = Wait-State { param($s) !$s.settings.by_time -and $s.controls.accept.enabled -and $s.controls.frameInput.text -ceq '10000000' }
+    Shift-Assert $wideBefore $baseTiming $false $true $false
+    $wideTiming = @(@(1000,4000),@(400004980,400007980),@(9000,12000),@(400012980,400015980),@(17000,20000))
+    $wide = Shift-Close
+    Shift-Assert $wide $wideTiming $true $false $true
+    if ($wide.revision -ne ($wideBefore.revision + 1) -or $wide.history_count -ne 7) { throw 'Representable wide frame shift did not commit exactly once with one history entry.' }
+    $wideHistory = @(Get-Content -LiteralPath $historyPath -Raw | ConvertFrom-Json)
+    if ($wideHistory.Count -ne 7 -or $wideHistory[0].filename -cne 'shift-times-input.ass' -or $wideHistory[0].amount -cne '10000000' -or
+        $wideHistory[0].'is by time' -or $wideHistory[0].'is backward' -or $wideHistory[0].mode -ne 1 -or $wideHistory[0].fields -ne 0 -or
+        ($wideHistory[0].selection.start -join ',') -cne '2,4' -or ($wideHistory[0].selection.end -join ',') -cne '2,4') {
+        throw 'Representable wide frame shift lost exact frame settings or disjoint selection history.'
+    }
+    $null = Shift-Undo $baseTiming
+    Resample-Key 'shift' '!KeyPress:Ctrl+Y'
+    $wideRedo = Wait-State { param($s) $s.can_undo -and !$s.can_redo -and $s.modified }
+    Shift-Assert $wideRedo $wideTiming $true $false $true
+    $null = Shift-Undo $baseTiming
+    $result.assertions += 'Native selected +10000000 frames at 25fps remains representable: independent 40ms midpoint oracles 400004980/400007980 and 400012980/400015980 expose internal conversion overflow despite fitting outer frame/time bounds; complete ASS metadata/history/Undo/Redo remain exact'
+    $null = Shift-Open
+    Resample-Key 'frameInput' '!KeyPress:F8'
     $lost = Wait-State { param($s) !$s.fps_loaded -and $s.settings.by_time -and !$s.controls.byFrames.enabled }
     if (!$lost.controls.timeInput.enabled -or $lost.controls.frameInput.enabled) { throw 'Loss of timecodes did not force time mode.' }
     Resample-Key 'timeInput' '!KeyPress:F9'

@@ -2,10 +2,11 @@
 
 ## Status
 
-E3 is in preparation, not implemented or accepted. The exp-first prerequisite
-fix addresses checked frame/time conversion and wx atomic failure. Gac must
-import that fix before sharing calculation. No result here constitutes runtime
-verification of the proposed shared interface.
+E3 calculation reuse is in preparation, not implemented or accepted. Its
+exp-first prerequisite addresses checked frame/time conversion and wx atomic
+failure in two independent commits. Those fixes have been imported into Gac;
+the checked Gac adapter is verified separately before extracting calculation.
+No result here constitutes runtime verification of the proposed shared interface.
 
 The accepted failure policy is: an unrepresentable result reports an error,
 leaves the original dialog and input available for correction, and changes no
@@ -105,3 +106,52 @@ Do not claim that coverage without a corresponding observable scenario.
 Use fresh bounded E2E artifacts and actual window captures. Any necessary new
 calculation unit tests must precede their implementation. Import only the
 specific exp fix commits, not unrelated concurrent work from exp.
+
+## Prerequisite evidence
+
+exp commits `92c733622` and `20e409969` provide additive
+`CheckedFrameAtTime` / `CheckedTimeAtFrame` methods and detached wx publication.
+The methods accept int64 input and check final int results; their internal
+int256 arithmetic permits wide neighbors before midpoint calculation. Shift
+Times separately requires the shifted frame to fit int. Legacy methods remain
+unchanged. Boost.Multiprecision is a header-only manifest dependency, not a new
+runtime library.
+
+exp accepted 2,778 C++ tests with two conditional skips and zero failures.
+The fresh native scene in `tests/gui-automation/shift-overflow-native.md`
+checks time/frame rejection, late-row atomicity, same-dialog correction, scopes,
+comments, selected blocks, zero-time/frame distinctions and raw untouched fields
+with full ASS/history oracles and normal exit. An initial file-picker driver
+identification failure remains a failed artifact, not acceptance.
+
+The expanded Gac HTTP scene first accepted nonuniform VFR literal results and
+late-row All-mode time failure, preserved document/history/undo state, then
+corrected the retained input through actual native focus and owned clipboard
+paste. The actual SDK error image is fixture callback observation routing;
+it does not prove production application error presentation. Two initial
+fixture failures (duplicate dialog titles and missing input focus) were corrected
+without widening window matching, changing parser behavior or relaxing timeouts.
+
+A subsequent ten-million-frame scene against the legacy Gac adapter fails with
+both affected rows clamped to zero instead of the representable literal results
+400004980/400007980 and 400012980/400015980. This establishes why widening only
+the outer addition is insufficient. Its rejected baseline is retained in
+`build-gacui/shift-checked-frame-baseline-http.log`. Checked integration changes
+only the two conversion calls, not filtering, time-zero policy, frame-int limits,
+preferences or publication ordering.
+
+The fresh checked Gac run passed `gacui_shift_times_windows_http_automation`
+in RelWithDebInfo with all original and expanded assertions and normal exit.
+Its result is in
+`build-gacui/artifacts/gacui-automation-shift-times-http-70b0cb0ea2a74b0cbe968e70b3dbd6f7/result.json`.
+Primary review inspected both actual Shift Times dialog images and the SDK
+overflow-error image from that run. Full C++ acceptance has 2,822 passes,
+23 conditional skips and zero failures in
+`build-dir/shift-checked-frame-cpp-results.xml`, using configured runtime fixtures
+and a 180-second limit. The changed adapter/fixture passed full-rule static
+analysis without new modernize/performance findings. Automation trials were
+restored OFF and production AegisubGac rebuilt.
+
+These checks accept the prerequisite fixes and checked Gac integration only.
+The pure preparation interface above is still proposed; its test-first
+implementation, host adaptations and acceptance remain the next E3 step.

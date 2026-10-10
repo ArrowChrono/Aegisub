@@ -56,10 +56,10 @@ ShiftTimesResult SubtitleDocument::ShiftTimes(ShiftTimesSettings const& settings
 		int initial = time;
 		std::int64_t shifted = static_cast<std::int64_t>(initial) + *directed;
 		if (!settings.by_time) {
-			shifted = static_cast<std::int64_t>(fps.FrameAtTime(initial, boundary)) + *directed;
+			shifted = static_cast<std::int64_t>(fps.CheckedFrameAtTime(initial, boundary)) + *directed;
 			if (shifted < std::numeric_limits<int>::min() || shifted > std::numeric_limits<int>::max())
 				throw agi::InvalidInputException("Shifted frame exceeds the signed integer range");
-			shifted = fps.TimeAtFrame(static_cast<int>(shifted), boundary);
+			shifted = fps.CheckedTimeAtFrame(shifted, boundary);
 		}
 		if (shifted < std::numeric_limits<int>::min() || shifted > std::numeric_limits<int>::max())
 			throw agi::InvalidInputException("Shifted time exceeds the signed integer range");
