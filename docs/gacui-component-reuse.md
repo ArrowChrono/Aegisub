@@ -124,7 +124,7 @@ explicit responsibilities of each dialog.
 | --- | --- | --- | --- | --- |
 | E1 | Shift history codec and Timing Processor settings | Neutral DTO / JSON codec and option mapping | Preserve schema, malformed-file handling, localization boundary and disabled-keyframe preference writes | Settings and numeric history implemented and accepted in wx/Gac |
 | E2 | Timing Processor preparation | Ordered dialogue values + settings + timecodes/keyframes -> prepared timing edits | Preserve equal-Start ordering, bias, rounding, end-keyframe boundary and host no-op commit policy | Implemented exp-first; wx/Gac acceptance recorded below |
-| E3 | Shift Times preparation | Prepared edits + selected blocks | Gac validates overflow and prepares all results before mutation; wx currently differs at this boundary | Planned |
+| E3 | Shift Times preparation | Prepared edits + selected blocks | Gac validates outer overflow and prepares all results before mutation; frame conversion also needs checked internals | Boundary reviewed; exp prerequisite fix in progress |
 | E4 | Selected-row override preparation | Changed text + active byte selection/caret + changed identities | UTF-16 adapter, style/reset resolution, preview and history semantics require independent review | Deferred until earlier items settle |
 
 ### E1: preference boundary and remaining codec work
@@ -604,3 +604,18 @@ No Exact projection, shared rounding repair, reference-data normalization or
 equal-start tie-breaker was introduced. Filtering, error presentation, media
 snapshots, Gac no-op suppression and wx unconditional successful Commit remain
 with their respective hosts. E3 still requires its own exp-side boundary review.
+
+### E3 prerequisite and preparation review
+
+`docs/shift-times-preparation.md` records the reviewed arithmetic, selection,
+zero-time/frame, untouched-field and publication contracts. The approved
+prerequisite is an exp-first overflow/atomic-failure repair: reject an
+unrepresentable result, retain the original dialog/input, and change neither
+subtitles nor shift history. Existing valid-input rounding remains unchanged.
+
+Gac's outer int64 checks are not sufficient proof of safe frame conversion:
+the legacy Framerate API can overflow or narrow before returning int. Explicit
+checked mapping must preserve stored v1 phase and intermediate neighbors while
+checking the final result. Legacy consumers and withdrawn Exact/grid projection
+changes remain outside this opt-in scope. The calculation extraction follows
+prerequisite acceptance; this review does not claim E3 implementation or tests.
