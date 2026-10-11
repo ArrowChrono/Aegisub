@@ -351,6 +351,7 @@ class EditorWindow {
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
 	void ApplyGridFont();
+	void RefreshGridFrameHighlight();
 	void LoadEditor();
 	// The three time fields are authoritative only as a set: the duration is
 	// derived from the range, so a load that moved start or end has to move it too.

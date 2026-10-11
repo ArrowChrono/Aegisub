@@ -2548,6 +2548,22 @@ class WorkspaceSmoke {
 		auto accepted = workspace->Video().DebugAcceptedFrameCount();
 		dialogs->open_path.clear();
 		Click(workspace->Audio().GetButton(aegisub::gacui::AudioAction::Open));
+		std::ofstream state("workspace-audio-mount-cancel-state.tsv");
+		auto const& video = workspace->Video().Snapshot();
+		state << "field\tbefore\tafter\n"
+			  << "open-requests\t" << requests << '\t' << dialogs->open_requests << '\n'
+			  << "audio-opening\t\t" << workspace->Audio().Snapshot().opening << '\n'
+			  << "audio-loaded\t\t" << workspace->Audio().Snapshot().loaded << '\n'
+			  << "revision\t" << revision << '\t' << document.Revision() << '\n'
+			  << "active-text\t" << InitialText << '\t' << document.ActiveText() << '\n'
+			  << "accepted-frames\t" << accepted << '\t' << workspace->Video().DebugAcceptedFrameCount() << '\n'
+			  << "video-pending\t\t" << video.frame_pending << '\n'
+			  << "subtitles-pending\t\t" << video.subtitles_pending << '\n'
+			  << "errors-count\t\t" << errors.size() << '\n';
+		for (auto const& error : errors)
+			state << "error\t\t" << error << '\n';
+		state.flush();
+
 		Require(dialogs->open_requests == requests + 1 && !workspace->Audio().Snapshot().opening &&
 					!workspace->Audio().Snapshot().loaded && document.Revision() == revision && document.ActiveText() == InitialText &&
 					workspace->Video().DebugAcceptedFrameCount() == accepted && Capture() == initial_pixels && errors.empty(),

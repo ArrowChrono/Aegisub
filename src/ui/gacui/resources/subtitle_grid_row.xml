@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Xml name="Metadata"><ResourceMetadata Name="AegisubSubtitleGridRow" Version="1.0" /></Xml>
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubSubtitleGridRow</Text>
+      <Text name="CppResource">AegisubSubtitleGridRowResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Controls">
+    <Instance name="SubtitleGridRowBackgroundResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridRowBackground">
+        <ref.Members><![CDATA[
+          prop Comment : bool = false {}
+          prop VisibleAtCurrentFrame : bool = false {}
+          prop HighlightColor : Color = cast Color "#FFFDEA40" {}
+
+          func GetTintColor() : Color
+          {
+            return {r:HighlightColor.r g:HighlightColor.g b:HighlightColor.b a:(cast UInt8 64)};
+          }
+          prop TintColor : Color {GetTintColor : HighlightColorChanged}
+
+          @cpp:Private
+          var theme : GuiSelectableButtonTemplate* = null;
+
+          @cpp:Private
+          func SyncTheme() : void
+          {
+            if (theme is not null)
+            {
+              theme.Selected = self.Selected;
+              theme.State = self.State;
+              theme.VisuallyEnabled = self.VisuallyEnabled;
+              theme.Font = self.Font;
+              theme.Focused = self.Focused;
+              theme.Text = self.Text;
+              theme.Context = self.Context;
+            }
+          }
+
+          func InstallTheme(value : GuiSelectableButtonTemplate*) : void
+          {
+            theme = value;
+            theme.AlignmentToParent = {left:0 top:0 right:0 bottom:0};
+            themeSite.AddChild(theme);
+            self.FocusableComposition = theme.FocusableComposition;
+            SyncTheme();
+          }
+        ]]></ref.Members>
+        <SelectableButtonTemplate ref.Name="self" ContainerComposition-ref="content" MinSizeLimitation="LimitToElementAndChildren">
+          <Bounds ref.Name="themeSite" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true" />
+          <Bounds ref.Name="highlight" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true" Visible-bind="not self.Selected and not self.Comment and self.VisibleAtCurrentFrame">
+            <SolidBackground Color-bind="self.TintColor" />
+          </Bounds>
+          <Bounds ref.Name="content" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+          <ev.SelectedChanged-eval>self.SyncTheme();</ev.SelectedChanged-eval>
+          <ev.StateChanged-eval>self.SyncTheme();</ev.StateChanged-eval>
+          <ev.VisuallyEnabledChanged-eval>self.SyncTheme();</ev.VisuallyEnabledChanged-eval>
+          <ev.FontChanged-eval>self.SyncTheme();</ev.FontChanged-eval>
+          <ev.FocusedChanged-eval>self.SyncTheme();</ev.FocusedChanged-eval>
+          <ev.TextChanged-eval>self.SyncTheme();</ev.TextChanged-eval>
+          <ev.ContextChanged-eval>self.SyncTheme();</ev.ContextChanged-eval>
+        </SelectableButtonTemplate>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

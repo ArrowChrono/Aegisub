@@ -33,6 +33,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	SubtitleDocument& document;
 	Provider *provider;
 	std::function<void()> selection_changed;
+	std::function<bool(int, int)> frame_visible;
 	int line_height = 24;
 
 	SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed);
@@ -68,6 +69,8 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	// loaded timecodes; without them the shared formatter leaves the cells empty.
 	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options, bool timecodes_changed = false);
 	void ApplyDisplayFont(vl::presentation::FontProperties const& font);
+	void SetFrameVisibilityQuery(std::function<bool(int, int)> query);
+	void RefreshFrameHighlight();
 	// Notify structural row-count changes before refreshing native properties.
 	// Same-count edits preserve native rows; neither path resets the viewport.
 	void RefreshRows(bool ensure_active_visible = false);

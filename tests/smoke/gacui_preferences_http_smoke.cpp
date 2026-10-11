@@ -1,6 +1,9 @@
 #include "gacui_automation_fixture.h"
 #include "gacui_window_capture.h"
 #include "AegisubIntegerSpinner.h"
+#include "AegisubSubtitleGridRow.h"
+#include "ui/gacui/dummy_video_dialog.h"
+#include "ui/gacui/video_jump_dialog.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -144,6 +147,8 @@ class Fixture final : public INativeControllerListener {
 	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
 	int body_navigation_keys = 0, grid_navigation_keys = 0;
 	FontPickerDialog *observed_picker = nullptr;
+	DummyVideoDialog *observed_dummy = nullptr;
+	VideoJumpDialog *observed_jump = nullptr;
 	std::vector<agi::signal::Connection> document_connections;
 	int preference_chars = 0;
 	void Target(std::ostream& output, char const *name, GuiWindow& host, GuiGraphicsComposition *composition) {
@@ -171,7 +176,9 @@ class Fixture final : public INativeControllerListener {
 		host.GetBoundsComposition()->GetEventReceiver()->keyUp.AttachLambda([this, &host](auto *, GuiKeyEventArgs& args) {
 			if (args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
-				CaptureWindow(host, "preferences-" + std::to_string(++captures) + ".bmp");
+				auto const next = captures + 1;
+				CaptureWindow(host, "preferences-" + std::to_string(next) + ".bmp");
+				captures = next;
 			}
 		});
 	}
@@ -225,7 +232,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"find_history":)" << options.find_history
 			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -289,6 +296,7 @@ class Fixture final : public INativeControllerListener {
 
 				std::vector<GuiGraphicsComposition *> pending{style};
 				std::string realized_text;
+				Color foreground;
 				vint rightmost_label = -1;
 				while (!pending.empty()) {
 					auto *node = pending.back();
@@ -296,13 +304,28 @@ class Fixture final : public INativeControllerListener {
 					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && node->GetGlobalBounds().x1 > rightmost_label) {
 						rightmost_label = node->GetGlobalBounds().x1;
 						realized_text = Narrow(label->GetText());
+						foreground = label->GetColor();
 					}
 					for (auto *child : node->Children())
 						pending.push_back(child);
 				}
+
+				auto *button = dynamic_cast<GuiSelectableButton *>(style->GetRelatedControl());
+				auto *background = dynamic_cast<generated::SubtitleGridRowBackground *>(button->GetControlTemplateObject());
+				Require(background && background->Children().Count() == 3, "Actual frame-highlight row template unavailable");
+				auto *overlay = background->Children()[1];
+				auto tint = overlay->GetOwnedElement().Cast<elements::GuiSolidBackgroundElement>();
+				auto *native_theme = dynamic_cast<templates::GuiSelectableButtonTemplate *>(background->Children()[0]->Children()[0]);
+				Require(tint && native_theme, "Actual tint layer or original native theme missing");
+				auto tint_color = tint->GetColor();
+				auto row_bounds = style->GetGlobalBounds();
 				auto const& font = style->GetFont();
 				output << R"({"row":)" << row << R"(,"height":)" << style->GetCachedBounds().Height() << R"(,"face":)" << Json(Narrow(font.fontFamily))
-					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << '}';
+					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << R"(,"comment":)" << background->GetComment() << R"(,"overlay":)" << overlay->GetVisible()
+					   << R"(,"theme_selected":)" << native_theme->GetSelected() << R"(,"theme_focused":)" << native_theme->GetFocused() << R"(,"background_focused":)" << background->GetFocused() << R"(,"theme_state":)" << static_cast<int>(native_theme->GetState()) << R"(,"background_state":)" << static_cast<int>(background->GetState())
+					   << R"(,"tint":[)" << static_cast<int>(tint_color.r) << ',' << static_cast<int>(tint_color.g) << ',' << static_cast<int>(tint_color.b) << ',' << static_cast<int>(tint_color.a)
+					   << R"(],"foreground":[)" << static_cast<int>(foreground.r) << ',' << static_cast<int>(foreground.g) << ',' << static_cast<int>(foreground.b) << ',' << static_cast<int>(foreground.a)
+					   << R"(],"sample":[)" << row_bounds.x2 - 16 << ',' << (row_bounds.y1 + row_bounds.y2) / 2 << "]}";
 			}
 		}
 		output << R"(],"document_ids":[)";
@@ -325,6 +348,34 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"parameter":)" << parameter_spinners.at("parameter")->GetTextEditor()->GetFocused()
 			   << R"(,"host_body":)" << (focused == editor->GetTextEditor()->GetFocusableComposition()) << R"(,"host_grid":)" << (focused == grid->GetFocusableComposition())
 			   << R"(,"body_navigation_keys":)" << body_navigation_keys << R"(,"grid_navigation_keys":)" << grid_navigation_keys << '}';
+
+		auto const& video_state = workspace->Video().Snapshot();
+		auto *dummy = workspace->Video().GetDummyDialog();
+		auto *jump = workspace->Video().GetJumpDialog();
+		bool dummy_open = dummy && dummy->GetWindow()->GetOpening();
+		bool jump_open = jump && jump->GetWindow()->GetOpening();
+		if (dummy_open && observed_dummy != dummy) {
+			observed_dummy = dummy;
+			CaptureKey(*dummy->GetWindow());
+		}
+		if (jump_open && observed_jump != jump) {
+			observed_jump = jump;
+			CaptureKey(*jump->GetWindow());
+		}
+		auto owner_bounds = owner.GetBoundsComposition()->GetGlobalBounds();
+		output << R"(,"capture_size":[)" << owner_bounds.Width() << ',' << owner_bounds.Height() << R"(],"video":{"loaded":)" << video_state.loaded << R"(,"opening":)" << video_state.opening
+			   << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
+			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
+			   << R"(,"vfr":)" << video_state.summary.timecodes.IsVFR() << R"(,"phase":)" << static_cast<int>(workspace->Playback().Snapshot().phase)
+			   << R"(,"dummy_open":)" << dummy_open << R"(,"jump_open":)" << jump_open << '}';
+
+		output << R"(,"dummy_fields":{)";
+		if (dummy_open) {
+			output << R"("accept_enabled":)" << dummy->GetControl("accept")->GetEnabled();
+			for (auto name : {"width", "height", "fps", "frames"})
+				output << ',' << Json(name) << ':' << Json(Narrow(dummy->GetControl(name)->GetText()));
+		}
+		output << R"(},"jump_field":)" << Json(jump_open ? Narrow(jump->GetFrameInput()->GetText()) : "");
 		output << R"(,"parameters":{)";
 		bool parameter_comma = false;
 		for (auto const& [name, spinner] : parameter_spinners) {
@@ -453,6 +504,35 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 				Target(output, ("gridRow" + std::to_string(row)).c_str(), owner, grid->GetArranger()->GetCallback()->GetItemBounds(style));
 			}
+		}
+
+		if (dummy_open) {
+			for (auto name : {"width", "height", "fps", "frames", "accept", "cancel"}) {
+				output << ',';
+				Target(output, (std::string{"dummy"} + name).c_str(), *dummy->GetWindow(), dummy->GetControl(name));
+			}
+		}
+		if (jump_open) {
+			output << ',';
+			Target(output, "jumpFrame", *jump->GetWindow(), jump->GetFrameInput());
+			output << ',';
+			Target(output, "jumpAccept", *jump->GetWindow(), jump->GetAcceptButton());
+		}
+		output << ',';
+		Target(output, "videoMenu", owner, workspace->MediaCommands().GetMenuButton(false));
+		output << ',';
+		Target(output, "videoDisplay", owner, workspace->Video().GetDisplayComposition());
+		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 4>{{{"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
+			auto *item = workspace->MediaCommands().GetMenuItem(command);
+			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
+				auto *host = dynamic_cast<GuiWindow *>(item->GetRelatedControlHost());
+				output << ',';
+				Target(output, name, *host, item);
+			}
+		}
+		for (auto const& [name, action] : std::array<std::pair<char const *, VideoAction>, 4>{{{"videoNext", VideoAction::Next}, {"videoPrevious", VideoAction::Previous}, {"videoPlay", VideoAction::Play}, {"videoStop", VideoAction::Stop}}}) {
+			output << ',';
+			Target(output, name, owner, workspace->Video().GetButton(action));
 		}
 		if (picker_open) {
 			for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"pickerFace", picker->GetFaceEditor()}, {"pickerSize", picker->GetSizeEditor()}, {"pickerUp", picker->GetSizeStepButton(true)}, {"pickerDown", picker->GetSizeStepButton(false)}, {"pickerAccept", picker->GetButton(FontPickerAction::Accept)}, {"pickerCancel", picker->GetButton(FontPickerAction::Cancel)}}) {

@@ -366,6 +366,26 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BuildMetadataControls(mounts);
 	BuildOriginalControls(mounts);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
+	grid->SetFrameVisibilityQuery([this, weak = activation.GetLifetime()](int start, int end) {
+		if (weak.expired() || !displayed_video)
+			return false;
+		auto const frame = displayed_video();
+		if (!frame || frame->opening || frame->frame < 0 || !frame->timecodes || !frame->timecodes->IsLoaded())
+			return false;
+		try {
+			if (frame->timecodes->CheckedFrameAtTime(start, agi::vfr::START) > frame->frame)
+				return false;
+		}
+		catch (std::overflow_error const&) {
+			return false;
+		}
+		try {
+			return frame->timecodes->CheckedFrameAtTime(end, agi::vfr::END) >= frame->frame;
+		}
+		catch (std::overflow_error const&) {
+			return true;
+		}
+	});
 	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 180, 12, 250));
 	this->container.AddChild(grid);
 	if (mounts.grid)
@@ -592,6 +612,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 		for (auto const *option : {"Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyGridFont, this));
+		for (auto const *option : {"Subtitle/Grid/Highlight Subtitles in Frame", "Colour/Subtitle Grid/Background/Inframe"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshGridFrameHighlight, this));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
 	}
@@ -1734,7 +1756,12 @@ void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<Display
 	RefreshVideoState();
 }
 
+void EditorWindow::RefreshGridFrameHighlight() {
+	grid->RefreshFrameHighlight();
+}
+
 void EditorWindow::RefreshVideoState() {
+	RefreshGridFrameHighlight();
 	if (shift_times_dialog && shift_times_dialog->IsOpen())
 		shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
 	RefreshVideoCommandState();

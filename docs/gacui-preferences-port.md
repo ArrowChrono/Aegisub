@@ -521,13 +521,122 @@ preparation waits for real body key delivery and selection-event progress, withi
 the same bounds; preservation assertions remain strict. The failure remains a
 failed artifact, not a production fix or an accepted run.
 
-### Visible-frame background prerequisite
+### Visible-frame background
 
-Native Gac list-row backgrounds currently consume only Selected; the framework's
-shared selectable-button background factory does not receive per-row comment or
-visible-frame data. The existing grid adds active bold but has no comment or
-visible background consumer. A subsequent highlight port therefore needs an
-XML-owned row/background state template before its checkbox can become effective.
-The displayed-frame query/refresh hook is already available, but enabling a
-checkbox or coloring only selected rows would not implement wx's interval and
-background-priority behavior. This prerequisite remains separate from mouse focus.
+The current-frame checkbox is now connected to the existing
+`Subtitle/Grid/Highlight Subtitles in Frame` option. Its default is true; Apply
+updates the displayed grid immediately, Cancel discards only pending changes,
+and Restore Defaults includes it in the exact 28-key effective scope. Metadata
+remains 214 fields: 197 readonly and 17 editable descriptor-backed fields. The
+existing independent font, override-replacement and mouse-focus settings retain
+their contracts.
+
+Per user decision, the grid retains the Gac dark native theme rather than
+consuming wx's full grid palette. Existing `Colour/Subtitle Grid/Background/Inframe`
+RGB supplies a tint whose fixed alpha 64 is owned by the XML row background.
+`subtitle_grid_row.xml` decorates the existing selectable-row theme, forwards
+Selected/State/Focused/VisuallyEnabled/Font/Text/Context, and retains its content
+container and focusable composition. XML suppresses the overlay for selected or
+comment rows. Ordinary labels, header/splitter/scroll controls and the virtual
+Detail arranger remain native. This preserves their theme behavior, although a
+hovered highlighted row naturally has a blended rather than pixel-identical base.
+
+Editor queries the actually displayed video frame, not merely a requested seek,
+and uses existing checked START/END frame projection with an inclusive last END
+frame. No video, opening sources and unloaded timelines suppress highlighting.
+Realized styles alone update for displayed-frame changes; there is no document
+refresh, selection callback or full-table per-frame scan. New realized styles
+receive the same state. Row projection caching remains bounded, but style
+iteration around cache-window edges can cause multiple cache queries.
+
+No shared time math, rounding or timecode-state format changes are included.
+The interval proof applies to the actual monotonic CFR/VFR sources used by Gac;
+arbitrary malformed serialized `Framerate::FromState` inputs are not claimed.
+Independent E2E literals cover an actual 25fps/80-frame Dummy source and an
+irregular VFR v2 file, including START/last-END/after, comments, selection and
+zero-duration rows, not every extreme overflow state.
+
+The two prerequisite Gac timing-source corrections are in `017454002` (preserve
+pending metadata) and `ac06ee6e1` (re-read actual realized native Frame labels on
+same-address timeline replacement). Their native acceptance is documented in
+`gacui-associated-media.md`; this feature does not reinterpret pending exact
+millisecond ranges during a display-only switch.
+### Visible-frame acceptance
+
+The fresh independent `-GridFrame` HTTP scenario passes in 40.016 seconds:
+`build-gacui/artifacts/gacui-preferences-http-2ba88849075548339870d2d142a6df40`.
+Actual stock Dummy, Jump, playback/Stop, irregular VFR file opening, native Video
+Right/Left stepping and Video Close exercise the displayed-frame path. Its
+isolated profile adds only the two source-default Video key bindings, retaining
+the existing Default/Subtitle Edit Box fixture bindings; it does not directly
+call Seek as a substitute for input.
+
+The scenario verifies actual XML overlay visibility and background RGBA,
+Selected/State/Focused forwarding to the original native theme and unchanged
+label foreground. Final-composition pixels for the same actual unselected row
+at frame 10 change from `37,37,38` (disabled) to `92,91,87` (enabled), with tint
+`255,253,234,64`. Primary review of the original fresh enable/disable, checkbox,
+playback, VFR, new-realized-row and Video Close BMPs confirms dark readable cells,
+blue selected rows without tint, no tint for comments, and clearing after close.
+Test-only probe controls at the bottom of the fixture are not production UI.
+
+Apply/Cancel/OK/reopen and Restore No/Yes retain exact 28-key persistence.
+Independent source bytes/entries/IDs/history/revision, selection/events, raw
+Unicode actor/effect and invalid layer/margin, pending start/end text, UTF-16 body
+selection, native columns and viewport are checked across nonselecting actions.
+Video Close explicitly permits the existing media-layout change, not arbitrary
+scroll resets. Duration remains the existing separately staged field and timing
+source re-projection behavior; this feature does not change timing editing.
+
+Failed captures and preparation remain failed evidence. The F10 fixture formerly
+published its capture counter before reentrant render/capture completed; it now
+publishes only after the BMP write returns. Initial step targets referred to
+hidden legacy XML buttons, and the isolated fixture lacked Video bindings. The
+accepted run uses the actual video display and formal source-default commands.
+No assertions, independent intervals, deadlines or failed scenes were removed;
+no read-image retry was added.
+
+A broader native workspace gate exposed a real frame-consumer lifecycle error:
+structural Undo restores fewer document rows and synchronously updates video
+before the native arranger removes old styles. CDB with matching PDBs caught four
+`std::vector<SubtitleGridRow>::at` exceptions through Provider::Row, ApplyRowStyle
+and the frame refresh entered by RestoreHistory/SetSubtitles/seek notifications.
+Reproduction log:
+`build-gacui/artifacts/gacui-grid-frame-debug-2fd69fae724e4eea801293f333414274/cdb.log`.
+The new frame-only consumer now skips pending-removal styles outside the current
+document row domain. Provider errors, ordinary selection refresh and document
+observer ordering remain unchanged; no fake empty rows, exception swallowing or
+forced document refresh is used.
+
+Final integrated RelWithDebInfo acceptance:
+
+| Scenario | Fresh artifact under `build-gacui/artifacts` | Result |
+| --- | --- | --- |
+| GridFrame | `gacui-preferences-http-2ba88849075548339870d2d142a6df40` | 40.016s, normal exit |
+| GridFont | `gacui-preferences-http-23f859e50dbf4ce49bacde09353463b3` | 27.895s, normal exit |
+| GridDisplay | `gacui-preferences-http-379b988572e244629653ed116bedca77` | 18.666s, normal exit |
+| GridFocus | `gacui-preferences-http-ee6df024dcc4424688b607c9da98f6c6` | 35.533s, normal exit |
+| Workspace | `gacui-workspace-f4dc0bdcff974847888ff464f2ebf32f` | 26 PASS, 10.155s |
+| Existing Grid | `gacui-grid-d833298d89554102a0310917100b5853` | 20 PASS, 3.007s |
+
+The workspace audio-cancel TSV now records zero accumulated errors, alongside
+unchanged revision/active text/accepted frames and exactly one chooser request.
+Its actual Start/End-label timecode scene still reads CFR `25/69`, VFR `24/68`
+and restored CFR `25/69`, with pending exact range `1370..2430` ms throughout.
+Primary review includes the final fresh row tint, unchanged selected blue,
+checkbox, new realized rows, playback and cleared Video Close frames.
+
+HTTP supervisors remain 120s, workers 110s and individual waits 5s. Existing Grid
+retains its 60s runner limit. All GUI runs use inactive owned desktops and fake
+clipboard, never global input. The original full Preferences scenario's earlier
+deadline failures are not erased or covered by these independent modes; its
+redundant window-tree request overhead remains a separate automation task.
+
+Fresh full C++ acceptance uses the existing wx/C++ cache and `gtest-run` target:
+`build-dir/tests-runtime/grid-frame-integrated-full-results.xml` and
+`build-dir/grid-frame-integrated-full-desktop.json`. It reports 2856 cases,
+2833 passes, 23 conditional skips and zero failures/errors in 38.806 seconds on
+an isolated desktop under a finite 180-second limit. All six modified CPPs have
+full-rule clang-tidy evidence in the separate `build-tidy` cache; no new owned
+modernize/performance warnings were introduced. Production automation trial is
+restored to OFF before the final `AegisubGac` RelWithDebInfo build.

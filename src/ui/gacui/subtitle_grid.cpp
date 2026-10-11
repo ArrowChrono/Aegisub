@@ -1,4 +1,5 @@
 #include "subtitle_grid.h"
+#include "AegisubSubtitleGridRow.h"
 
 #include "subtitle_document.h"
 #include "options.h"
@@ -52,6 +53,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 		display_options = value;
 		return true;
 	}
+	presentation::SubtitleGridRow const& GetRow(int index) { return Row(index); }
 	int CachedRows() const { return static_cast<int>(cache.rows.size()); }
 	bool RowCountChanged() const { return notified_rows != document.RowCount(); }
 	void RefreshDocument() {
@@ -115,6 +117,22 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, std::function<void()> sel
 
 SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed)
 	: GuiVirtualListView(theme::ThemeName::ListView, provider), document(document), provider(provider), selection_changed(std::move(selection_changed)) {
+	auto original = TypedControlTemplateObject(true)->GetBackgroundTemplate();
+	if (!original) {
+		auto factory = theme::GetCurrentTheme()->CreateStyle(theme::ThemeName::ListItemBackground);
+		original = [factory](vl::reflection::description::Value const& value) {
+			return dynamic_cast<templates::GuiSelectableButtonTemplate *>(factory(value));
+		};
+	}
+	TypedControlTemplateObject(true)->SetBackgroundTemplate([original](vl::reflection::description::Value const& value) {
+		auto *theme_background = original(value);
+		if (!theme_background)
+			throw vl::Error(L"SubtitleGrid requires a selectable row background theme.");
+		auto *background = new generated::SubtitleGridRowBackground;
+		background->InstallTheme(theme_background);
+		return background;
+	});
+	ReloadVisibleStyles();
 	// Release 1.4.1.2 installs its nonvirtual selection handlers in these three
 	// public events and no other handlers there. Replace them before clients can
 	// subscribe, preserving their compositions. Native scroll, focus, headers and
@@ -152,8 +170,34 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 	auto const& selected = document.SelectedRows();
 	style->SetSelected(std::ranges::binary_search(selected, row));
 	auto display_font = GetDisplayFont();
+	auto const& item = provider->GetRow(row);
+	auto *button = dynamic_cast<GuiSelectableButton *>(style->GetRelatedControl());
+	auto *background = button ? dynamic_cast<generated::SubtitleGridRowBackground *>(button->GetControlTemplateObject()) : nullptr;
+	if (!background)
+		throw vl::Error(L"SubtitleGrid row background template is not installed.");
+	background->SetComment(item.comment);
+	bool const enabled = !config::opt || OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
+	background->SetVisibleAtCurrentFrame(enabled && frame_visible && frame_visible(item.start_ms, item.end_ms));
+	if (config::opt) {
+		auto const color = OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor();
+		background->SetHighlightColor(Color(color.r, color.g, color.b));
+	}
 	display_font.bold = row == document.ActiveRow();
 	style->SetFont(display_font);
+}
+
+void SubtitleGrid::SetFrameVisibilityQuery(std::function<bool(int, int)> query) {
+	frame_visible = std::move(query);
+	RefreshFrameHighlight();
+}
+
+void SubtitleGrid::RefreshFrameHighlight() {
+	auto const row_count = document.RowCount();
+	for (auto *style : visibleStyles.Keys()) {
+		auto const row = style->GetIndex();
+		if (row >= 0 && row < row_count)
+			ApplyRowStyle(static_cast<int>(row), style);
+	}
 }
 
 void SubtitleGrid::OnStyleInstalled(vint item_index, ItemStyle *style, bool refresh_properties_only) {
