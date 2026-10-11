@@ -11,6 +11,7 @@
 #include "options.h"
 #include "ui_timer.h"
 #include "wx_runtime_facilities.h"
+#include "wx_automation_runtime.h"
 
 #ifdef WITH_PLUGIN_BRIDGE
 #include "coreclr/dotnet_automation_engine.h"
@@ -105,7 +106,7 @@ RuntimeOptionalFacilityHost BuildWxRuntimeOptionalFacilityHost() {
 	};
 	host.register_automation_script_factory = [] {
 		if (!Automation4::AutomationEngineRegistry::FindEngine("Lua"))
-			Automation4::AutomationEngineRegistry::Register(std::make_unique<Automation4::LuaAutomationEngine>());
+			Automation4::AutomationEngineRegistry::Register(std::make_unique<Automation4::LuaAutomationEngine>(Automation4::CreateWxAutomationRuntimeServices()));
 #ifdef WITH_PLUGIN_BRIDGE
 		if (!Automation4::AutomationEngineRegistry::FindEngine("Plugin Bridge"))
 			Automation4::AutomationEngineRegistry::Register(std::make_unique<Automation4::DotNetAutomationEngine>());
