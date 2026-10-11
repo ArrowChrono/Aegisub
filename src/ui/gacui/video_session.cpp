@@ -133,6 +133,14 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		std::shared_ptr<AssFile> subtitles;
 		std::stop_source cancellation;
 	};
+	struct KeyPointOperation {
+		AsyncVideoProvider *provider = nullptr;
+		KeyPointRangeScanRequest request;
+		std::uint64_t generation = 0;
+		std::uint64_t timing_revision = 0;
+		std::stop_source cancellation;
+		VideoKeyPointScanCallback callback;
+	};
 
 	struct SceneChangeOperation {
 		enum class Publication : std::uint8_t { Working,
@@ -171,6 +179,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t next_frame_revision = 0;
 	std::uint64_t keyframe_revision = 0;
 	std::shared_ptr<SceneChangeOperation> current_scenechange;
+	std::shared_ptr<KeyPointOperation> current_keypoint;
 	std::optional<VideoRenderDeliveryVersion> accepted_frame_version;
 	bool shut_down = false;
 	std::shared_ptr<AssFile> subtitles;
@@ -184,6 +193,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<OpenOperation> pending_open;
 	std::shared_ptr<RendererOperation> pending_renderer;
 	std::shared_ptr<SceneChangeOperation> pending_scenechange;
+	std::shared_ptr<KeyPointOperation> pending_keypoint;
 	std::vector<std::unique_ptr<AsyncVideoProvider>> retired_providers;
 	std::jthread worker;
 
@@ -206,15 +216,19 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				std::shared_ptr<OpenOperation> operation;
 				std::shared_ptr<RendererOperation> renderer;
 				std::shared_ptr<SceneChangeOperation> scenechange;
+				std::shared_ptr<KeyPointOperation> keypoint;
 				std::vector<std::unique_ptr<AsyncVideoProvider>> retiring;
 				{
 					std::unique_lock lock(work_mutex);
-					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || pending_scenechange || !retired_providers.empty(); });
+					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || pending_scenechange || pending_keypoint || !retired_providers.empty(); });
 					retiring.swap(retired_providers);
 					operation = std::move(pending_open);
 					renderer = std::move(pending_renderer);
 					scenechange = std::move(pending_scenechange);
+					keypoint = std::move(pending_keypoint);
 				}
+				if (!stop.stop_requested() && keypoint)
+					RunKeyPoint(keypoint);
 				if (!stop.stop_requested() && scenechange)
 					RunSceneChange(scenechange);
 				// The target of a queued renderer operation can also be retiring.
@@ -238,6 +252,66 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void Notify() {
 		if (!shut_down && callbacks.on_state_changed)
 			callbacks.on_state_changed(snapshot);
+	}
+
+	void CompleteKeyPoint(std::shared_ptr<KeyPointOperation> const& operation,
+						  std::optional<KeyPointRangeScanResult> result, std::exception_ptr error) {
+		if (current_keypoint != operation)
+			return;
+		if (operation->cancellation.stop_requested() || shut_down || provider.get() != operation->provider || accepted_generation != operation->generation || snapshot.timing_revision != operation->timing_revision) {
+			result.reset();
+			error = std::make_exception_ptr(agi::UserCancelException("KeyPoint scan cancelled"));
+		}
+		current_keypoint.reset();
+		snapshot.keypoint_pending = false;
+		snapshot.keypoint_progress = {};
+		auto callback = std::move(operation->callback);
+		Notify();
+		if (callback)
+			callback({.request = operation->request, .source_generation = operation->generation, .timing_revision = operation->timing_revision, .result = result, .error = error});
+	}
+
+	void RunKeyPoint(std::shared_ptr<KeyPointOperation> const& operation) {
+		std::optional<KeyPointRangeScanResult> result;
+		std::exception_ptr error;
+		try {
+			OpenProgressRunner runner(operation->cancellation.get_token(), [](VideoOpenProgress const&) {});
+			runner.Run([&](agi::ProgressSink *) { result = operation->provider->FindKeyPointRange(operation->request); });
+		}
+		catch (...) {
+			error = std::current_exception();
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, result, error]() mutable {
+			if (auto owner = weak.lock())
+				owner->CompleteKeyPoint(operation, result, error);
+		});
+	}
+
+	bool FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback) {
+		if (shut_down || !provider || snapshot.opening || snapshot.scenechange_pending || current_keypoint || !callback)
+			return false;
+		CancelPlaybackFrames();
+		auto operation = std::make_shared<KeyPointOperation>();
+		operation->provider = provider.get();
+		operation->request = request;
+		operation->generation = accepted_generation;
+		operation->timing_revision = snapshot.timing_revision;
+		operation->callback = std::move(callback);
+		current_keypoint = operation;
+		snapshot.keypoint_pending = true;
+		snapshot.keypoint_progress = {.title = "Scanning KeyPoint range", .message = "Scanning video frames"};
+		{
+			std::scoped_lock lock(work_mutex);
+			pending_keypoint = operation;
+		}
+		work_changed.notify_one();
+		Notify();
+		return true;
+	}
+
+	void CancelKeyPointRange() {
+		if (current_keypoint)
+			current_keypoint->cancellation.request_stop();
 	}
 
 	void PublishProgress(std::shared_ptr<OpenOperation> const& operation, VideoOpenProgress progress) {
@@ -410,7 +484,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void GenerateSceneChangeKeyframes(bool reuse_cache) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
-		if (!provider || snapshot.opening || !snapshot.scenechange_available)
+		if (!provider || snapshot.opening || !snapshot.scenechange_available || current_keypoint)
 			return;
 		if (current_scenechange)
 			current_scenechange->Cancel();
@@ -664,6 +738,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void RetireProvider() {
+		CancelKeyPointRange();
 		if (current_scenechange)
 			current_scenechange->Cancel();
 		current_scenechange.reset();
@@ -743,6 +818,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void Open(agi::fs::path path, std::string preferred_provider) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
+		CancelKeyPointRange();
 		if (current_open)
 			current_open->cancellation.request_stop();
 		if (current_scenechange)
@@ -766,6 +842,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void ApplyTimecodes(agi::vfr::Framerate const& timecodes, agi::fs::path path) {
+		if (current_keypoint)
+			throw std::logic_error("Cannot change timecodes while a KeyPoint scan is pending");
 		if (callbacks.on_timecodes_changing)
 			callbacks.on_timecodes_changing();
 		if (shut_down)
@@ -793,6 +871,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void LoadTimecodes(agi::fs::path path) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
+		if (current_keypoint)
+			throw std::logic_error("Cannot change timecodes while a KeyPoint scan is pending");
 		auto timecodes = agi::vfr::Framerate(path);
 		ApplyTimecodes(timecodes, std::move(path));
 	}
@@ -806,6 +886,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void LoadKeyframes(agi::fs::path path) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
+		if (current_keypoint)
+			throw std::logic_error("Cannot change keyframes while a KeyPoint scan is pending");
 		auto keyframes = agi::keyframe::Load(path);
 		if (current_scenechange)
 			current_scenechange->Cancel();
@@ -819,6 +901,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void CloseKeyframes() {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
+		if (current_keypoint)
+			throw std::logic_error("Cannot change keyframes while a KeyPoint scan is pending");
 		if (current_scenechange)
 			current_scenechange->Cancel();
 		AdvanceKeyframeRevision();
@@ -850,7 +934,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	std::optional<SourceFrameGeometry> FrameGeometry() const {
-		if (!provider || shut_down)
+		if (!provider || shut_down || current_keypoint)
 			return std::nullopt;
 		return provider->GetFrameGeometry();
 	}
@@ -858,7 +942,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	// The time comes from the session's own timecodes so the frame and time
 	// handed to the provider cannot disagree with what is on screen.
 	std::shared_ptr<VideoFrame> RawFrame(int frame) {
-		if (!provider || shut_down || snapshot.scenechange_pending || frame < 0)
+		if (!provider || shut_down || snapshot.scenechange_pending || current_keypoint || frame < 0)
 			return nullptr;
 		return provider->GetFrameBgra(frame, snapshot.summary.timecodes.TimeAtFrame(frame), true);
 	}
@@ -923,6 +1007,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		auto const open_revision = snapshot.open_revision + 1;
 		snapshot = {};
 		snapshot.open_revision = open_revision;
+		snapshot.keypoint_pending = current_keypoint != nullptr;
+		if (current_keypoint)
+			snapshot.keypoint_progress = {.title = "Scanning KeyPoint range", .message = "Waiting for video scan to finish"};
 		snapshot.summary.timecodes = timecodes;
 		snapshot.summary.keyframes = std::move(keyframes);
 		snapshot.timecodes_file = std::move(timecodes_file);
@@ -946,6 +1033,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		work_changed.notify_one();
 		if (worker.joinable())
 			worker.join();
+		if (auto operation = current_keypoint)
+			CompleteKeyPoint(operation, {}, {});
 		lifetime.reset();
 	}
 };
@@ -1012,6 +1101,18 @@ void VideoSession::CancelSceneChangeKeyframes() {
 	owner->CancelSceneChangeKeyframes();
 }
 
+bool VideoSession::FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->FindKeyPointRange(request, std::move(callback));
+}
+
+void VideoSession::CancelKeyPointRange() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CancelKeyPointRange();
+}
+
 void VideoSession::Seek(int frame) {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
@@ -1063,7 +1164,7 @@ VideoSessionSnapshot const& VideoSession::Snapshot() const {
 std::optional<VideoSessionDetails> VideoSession::Details() const {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
-	if (!owner->provider || owner->shut_down || owner->snapshot.opening)
+	if (!owner->provider || owner->shut_down || owner->snapshot.opening || owner->current_keypoint)
 		return std::nullopt;
 	auto const& provider = *owner->provider;
 	return VideoSessionDetails{.fps = provider.GetFPS(),

@@ -466,3 +466,14 @@ set_target_properties(aegisub_gacui_ebu_options_layout PROPERTIES CXX_CLANG_TIDY
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_ebu_options_layout)
 target_sources(aegisub_gacui_host PRIVATE ebu_export_options_dialog.cpp)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_ebu_options_layout>)
+
+add_library(aegisub_gacui_align_layout OBJECT)
+target_link_libraries(aegisub_gacui_align_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_align_layout
+    resources/align_to_video.xml AegisubAlignToVideo DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
+target_compile_options(aegisub_gacui_align_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_align_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_video_surface PRIVATE aegisub_gacui_align_layout)
+target_sources(aegisub_gacui_video_surface PRIVATE align_to_video_dialog.cpp)
+target_sources(aegisub_gacui_video_surface INTERFACE $<TARGET_OBJECTS:aegisub_gacui_align_layout>)

@@ -282,6 +282,9 @@ class VideoWindow {
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
 	std::vector<unsigned char> CaptureRgba();
 	CompositedVideoFrameImage CaptureFrameRgba(bool raw = false);
+	std::shared_ptr<VideoFrame> AlignmentPreviewFrame(int frame);
+	bool FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback);
+	void CancelKeyPointRange();
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *GetContextMenu() const;
 	[[nodiscard]] vl::presentation::controls::GuiMenuButton *GetContextButton(std::size_t index) const;
 	[[nodiscard]] SingleChoiceDialog *GetChoiceDialog() const { return choice_dialog.get(); }

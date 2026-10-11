@@ -1089,6 +1089,31 @@ bool SubtitleDocument::ShiftTimingToCurrentFrame(int frame, agi::vfr::Framerate 
 	return true;
 }
 
+bool SubtitleDocument::ApplyVideoAlignment(presentation::Revision expected_revision, int expected_line_id, int start_ms, int end_ms, std::string const& text) {
+	auto *line = const_cast<AssDialogue *>(ActiveLine());
+	if (!line || revision != expected_revision || line->Id != expected_line_id)
+		throw agi::InvalidInputException("The active subtitle has changed. Reopen the align tool and select the key point again.");
+	auto const start = agi::Time(start_ms);
+	auto const end = agi::Time(end_ms);
+	ValidateTimingRange(start.GetMillisecond(), end.GetMillisecond());
+	bool const text_changed = line->Text.get() != text;
+	if (!text_changed && line->Start.GetMillisecond() == start.GetMillisecond() && line->End.GetMillisecond() == end.GetMillisecond())
+		return false;
+	auto prepared_text = line->Text;
+	if (text_changed)
+		prepared_text = text;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	line->Start = start;
+	line->End = end;
+	if (text_changed) {
+		line->Text = prepared_text;
+		text_selection = {};
+	}
+	RecordChange({line}, AssFile::COMMIT_DIAG_TIME | (text_changed ? AssFile::COMMIT_DIAG_TEXT : 0), "Align to video by key point");
+	return true;
+}
+
 bool SubtitleDocument::InsertLine(bool before) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active)

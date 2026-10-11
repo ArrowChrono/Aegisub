@@ -840,9 +840,22 @@ void VideoWindow::RequestSceneChangeConfirmation(bool cache_exists, std::functio
 }
 
 bool VideoWindow::IsDialogOpen() const {
-	return scenechange_confirmation || Snapshot().scenechange_pending ||
+	return scenechange_confirmation || Snapshot().scenechange_pending || Snapshot().keypoint_pending ||
 		   (aspect_dialog && aspect_dialog->IsOpen()) || IsJumpDialogOpen() ||
 		   (dummy_dialog && dummy_dialog->IsOpen()) || (details_dialog && details_dialog->IsOpen());
+}
+
+std::shared_ptr<VideoFrame> VideoWindow::AlignmentPreviewFrame(int frame) {
+	return session->RawFrame(frame);
+}
+
+bool VideoWindow::FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback) {
+	CancelColorPick();
+	return session->FindKeyPointRange(request, std::move(callback));
+}
+
+void VideoWindow::CancelKeyPointRange() {
+	session->CancelKeyPointRange();
 }
 
 void VideoWindow::RequestChoice(agi::SingleChoiceInteractionRequest const& request,

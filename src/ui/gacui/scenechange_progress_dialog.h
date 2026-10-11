@@ -3,6 +3,7 @@
 #include <GacUI.h>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace aegisub::gacui {
@@ -18,6 +19,8 @@ class SceneChangeProgressDialog {
 	std::vector<std::function<void()>> disconnect;
 	bool open = false;
 	bool cancelling = false;
+	bool can_cancel = true;
+	std::string default_message;
 	bool allow_close = false;
 
 	template <class Event, class Callback>
@@ -28,7 +31,8 @@ class SceneChangeProgressDialog {
 	void RequestCancel();
 
 	public:
-	explicit SceneChangeProgressDialog(std::function<void()> cancel);
+	explicit SceneChangeProgressDialog(std::function<void()> cancel, bool can_cancel = true,
+									   std::string const& window_title = "Generating keyframes", std::string message = "Generating keyframes...");
 	~SceneChangeProgressDialog();
 	SceneChangeProgressDialog(SceneChangeProgressDialog const&) = delete;
 	SceneChangeProgressDialog& operator=(SceneChangeProgressDialog const&) = delete;

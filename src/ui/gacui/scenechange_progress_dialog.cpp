@@ -43,9 +43,11 @@ vl::WString ToWide(std::string const& text) {
 }
 }
 
-SceneChangeProgressDialog::SceneChangeProgressDialog(std::function<void()> cancel_callback)
-	: request_cancel(std::move(cancel_callback)) {
+SceneChangeProgressDialog::SceneChangeProgressDialog(std::function<void()> cancel_callback, bool can_cancel, std::string const& window_title, std::string initial_message)
+	: request_cancel(std::move(cancel_callback)), can_cancel(can_cancel), default_message(std::move(initial_message)) {
 	auto layout = std::make_unique<ProgressWindow>();
+	layout->SetCanCancel(can_cancel);
+	layout->SetWindowTitle(ToWide(window_title));
 	cancel = layout->cancel;
 	message = layout->message;
 	progress = layout->progress;
@@ -85,30 +87,33 @@ void SceneChangeProgressDialog::Show(GuiWindow& owner) {
 	auto size = window->GetNativeWindow()->GetBounds().GetSize();
 	window->SetLocation(NativePoint(bounds.Left() + (bounds.Width() - size.x) / 2, bounds.Top() + (bounds.Height() - size.y) / 2));
 	window->ShowModal(&owner, [this] { open = false; });
-	cancel->SetFocused();
+	if (can_cancel)
+		cancel->SetFocused();
 }
 
 void SceneChangeProgressDialog::Update(VideoOpenProgress const& state, bool is_cancelling) {
-	cancelling = cancelling || is_cancelling;
-	cancel->SetEnabled(!cancelling);
-	message->SetText(cancelling ? L"Cancelling..." : ToWide(state.message.empty() ? "Generating keyframes..." : state.message));
+	cancelling = can_cancel && (cancelling || is_cancelling);
+	auto *layout = static_cast<ProgressWindow *>(window.get());
+	layout->SetCancelling(cancelling);
+	layout->SetMessageText(cancelling ? L"Cancelling..." : ToWide(state.message.empty() ? default_message : state.message));
 	bool determinate = state.fraction && std::isfinite(*state.fraction);
-	progress->SetVisible(determinate);
+	layout->SetProgressVisible(determinate);
 	if (determinate) {
 		auto fraction = std::clamp(*state.fraction, 0.0, 1.0);
-		progress->SetPosition(static_cast<vl::vint>(std::lround(fraction * 1000)));
-		progress_label->SetText(vl::WString((std::to_wstring(static_cast<int>(std::lround(fraction * 100))) + L"%").c_str()));
+		layout->SetProgressPosition(static_cast<vl::vint>(std::lround(fraction * 1000)));
+		layout->SetProgressText(vl::WString((std::to_wstring(static_cast<int>(std::lround(fraction * 100))) + L"%").c_str()));
 	}
 	else
-		progress_label->SetText(cancelling ? L"Waiting for cancellation..." : L"Working...");
+		layout->SetProgressText(cancelling ? L"Waiting for cancellation..." : L"Working...");
 }
 
 void SceneChangeProgressDialog::RequestCancel() {
-	if (!open || cancelling || allow_close)
+	if (!open || !can_cancel || cancelling || allow_close)
 		return;
 	cancelling = true;
-	cancel->SetEnabled(false);
-	message->SetText(L"Cancelling...");
+	auto *layout = static_cast<ProgressWindow *>(window.get());
+	layout->SetCancelling(true);
+	layout->SetMessageText(L"Cancelling...");
 	if (request_cancel)
 		request_cancel();
 }

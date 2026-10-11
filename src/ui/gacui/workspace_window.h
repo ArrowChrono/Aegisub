@@ -18,6 +18,8 @@ class WorkspaceMediaCommands;
 class WorkspaceLayout;
 class KeyboardShortcuts;
 class ResizeRepaint;
+class AlignToVideoDialog;
+struct AlignToVideoParameters;
 
 // A workspace for the existing document/history and media adapters.
 // Video can move to an owned secondary host without replacing its session.
@@ -83,6 +85,10 @@ class WorkspaceWindow {
 	std::unique_ptr<EditorWindow> editor;
 	std::unique_ptr<PlaybackController> playback;
 	std::unique_ptr<WorkspaceMediaCommands> media_commands;
+	std::unique_ptr<AlignToVideoDialog> align_dialog;
+	std::uint64_t align_intent = 0;
+	void ShowAlignToVideo();
+	bool CanAlignToVideo() const;
 	std::vector<agi::signal::Connection> connections;
 	bool video_available = false;
 	bool audio_available = false;
@@ -145,6 +151,7 @@ class WorkspaceWindow {
 	[[nodiscard]] AudioWindow& Audio() const { return *audio; }
 	[[nodiscard]] PlaybackController& Playback() const { return *playback; }
 	[[nodiscard]] WorkspaceMediaCommands& MediaCommands() const { return *media_commands; }
+	[[nodiscard]] AlignToVideoDialog *GetAlignToVideoDialog() const { return align_dialog.get(); }
 };
 
 }

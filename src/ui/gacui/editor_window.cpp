@@ -488,6 +488,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("time/shift", shift_button, [this] { ShowShiftTimes(); });
 	else
 		RegisterCommand("time/shift", nullptr, [this] { ShowShiftTimes(); });
+	if (auto *align_button = mounts.toolbar_buttons[13])
+		BindCommand("time/align", align_button, [this] { if (align_to_video) align_to_video(); });
+	else
+		RegisterCommand("time/align", nullptr, [this] { if (align_to_video) align_to_video(); });
 	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
 	if (auto *button = mounts.toolbar_buttons[11])
@@ -1756,6 +1760,24 @@ void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<Display
 	RefreshVideoState();
 }
 
+void EditorWindow::SetAlignToVideoCallbacks(std::function<void()> execute, std::function<bool()> enabled) {
+	align_to_video = std::move(execute);
+	can_align_to_video = std::move(enabled);
+	RefreshVideoCommandState();
+}
+
+bool EditorWindow::CanAlignToVideoInput() const {
+	return !loader.IsLoading() && document.ActiveLine() && !HasUncommittableInput() && !HasDraft();
+}
+
+void EditorWindow::RefreshAfterVideoAlignment() {
+	refreshing_rows = true;
+	auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+	grid->RefreshRows(false);
+	LoadEditor();
+	RefreshState(false);
+}
+
 void EditorWindow::RefreshGridFrameHighlight() {
 	grid->RefreshFrameHighlight();
 }
@@ -1778,6 +1800,11 @@ void EditorWindow::RefreshVideoCommandState() {
 	bool const enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
 						 frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
 	bool const blocked = CommandsBlocked();
+	if (auto command = commands.find("time/align"); command != commands.end()) {
+		command->second.enabled = [this] { return can_align_to_video && can_align_to_video(); };
+		if (command->second.button)
+			command->second.button->SetEnabled(!blocked && command->second.enabled());
+	}
 	if (auto command = commands.find("subtitle/select/visible"); command != commands.end() && command->second.button)
 		command->second.button->SetEnabled(command->second.enabled && command->second.enabled() && !blocked);
 	GetButton(EditorAction::SnapStart)->SetEnabled(enabled && !blocked);

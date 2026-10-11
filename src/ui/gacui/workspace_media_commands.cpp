@@ -76,7 +76,7 @@ class WorkspaceMediaCommands::Impl final {
 
 	[[nodiscard]] bool VideoReady() const {
 		auto const& state = video.Snapshot();
-		return state.loaded && !state.opening && !state.scenechange_pending && !video.HasPresentationFailed();
+		return state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !video.HasPresentationFailed();
 	}
 
 	[[nodiscard]] bool AudioReady() const {

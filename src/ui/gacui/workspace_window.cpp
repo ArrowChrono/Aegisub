@@ -1,5 +1,7 @@
 #include "workspace_window.h"
 #include "styling_assistant_dialog.h"
+#include "align_to_video_dialog.h"
+#include "align_video_fade.h"
 
 #include "workspace_layout.h"
 #include "keyboard_shortcuts.h"
@@ -12,6 +14,7 @@
 #include "ass_file.h"
 #include "audio_waveform.h"
 #include <libaegisub/util.h>
+#include <libaegisub/exception.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -149,6 +152,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		return state.loaded && details ? std::optional(VideoResolution{.source_generation = state.source_generation, .width = state.width, .height = state.height, .source_matrix = details->source_matrix}) : std::nullopt;
 	});
 	editor->SetStopVideoCallback([this] { playback->Stop(); });
+	editor->SetAlignToVideoCallbacks([this] { ShowAlignToVideo(); }, [this] { return CanAlignToVideo(); });
 	editor->SetDisplayedVideoCallback([this]() -> std::optional<DisplayedVideoFrame> {
 		auto const& state = video->Snapshot();
 		if (!state.loaded || state.displayed_frame < 0)
@@ -266,8 +270,94 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	SetDisplayMode(false, false);
 }
 
+bool WorkspaceWindow::CanAlignToVideo() const {
+	auto const& state = video->Snapshot();
+	return editor->CanAlignToVideoInput() &&
+		   state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending &&
+		   state.requested_frame >= 0 && state.summary.timecodes.IsLoaded() && !video->HasPresentationFailed() &&
+		   (!align_dialog || !align_dialog->IsOpen());
+}
+
+void WorkspaceWindow::ShowAlignToVideo() {
+	if (!CanAlignToVideo())
+		return;
+	playback->Stop();
+	video->CancelColorPick();
+	auto const& state = video->Snapshot();
+	auto const frame = state.requested_frame;
+	auto const source_generation = state.source_generation;
+	auto const timing_revision = state.timing_revision;
+	auto const fps = state.summary.timecodes;
+	fps.CheckedTimeAtFrame(frame, agi::vfr::EXACT);
+	auto preview = video->AlignmentPreviewFrame(frame);
+	if (!preview)
+		throw agi::InvalidInputException("Could not retrieve a CPU-readable frame for key-point alignment.");
+	auto const revision = document.Revision();
+	auto const line_id = document.ActiveLine()->Id;
+	auto const text = document.ActiveText();
+	auto const intent = ++align_intent;
+	auto const weak = timeline_activation.GetLifetime();
+	align_dialog = std::make_unique<AlignToVideoDialog>(std::move(preview), [this, weak, intent, frame, source_generation, timing_revision, fps, revision, line_id, text](AlignToVideoParameters const& parameters) {
+			if (weak.expired() || intent != align_intent)
+				return false;
+			auto const& current = video->Snapshot();
+			if (!current.loaded || current.opening || current.source_generation != source_generation || current.timing_revision != timing_revision) {
+				align_dialog->Finish("The video has changed. Reopen the align tool and select the key point again.");
+				return false;
+			}
+			KeyPointRangeScanRequest request{.frame = frame, .x = parameters.x, .y = parameters.y,
+				.r = parameters.color.r, .g = parameters.color.g, .b = parameters.color.b,
+				.tolerance = static_cast<unsigned char>(parameters.tolerance), .scan_step = 1, .bounds_tolerance = 5,
+				.detect_fade = parameters.detect_fade};
+			if (parameters.detect_fade) {
+				auto const anchor = static_cast<std::int64_t>(fps.CheckedTimeAtFrame(frame, agi::vfr::EXACT));
+				auto const before = static_cast<std::int64_t>(frame) - fps.CheckedFrameAtTime(anchor - 2000, agi::vfr::EXACT);
+				auto const after = static_cast<std::int64_t>(fps.CheckedFrameAtTime(anchor + 2000, agi::vfr::EXACT)) - frame;
+				request.max_fade_frames = static_cast<int>(std::clamp(std::max({before, after, std::int64_t{1}}), std::int64_t{1}, std::int64_t{240}));
+			}
+			return video->FindKeyPointRange(request,
+				[this, weak, intent, source_generation, timing_revision, fps, revision, line_id, text, round = parameters.round_fade_times](VideoKeyPointScanCompletion completion) {
+					if (weak.expired() || intent != align_intent || !align_dialog || !align_dialog->IsOpen())
+						return;
+					try {
+						if (completion.error)
+							std::rethrow_exception(completion.error);
+						auto const& current = video->Snapshot();
+						if (!current.loaded || current.source_generation != source_generation || current.timing_revision != timing_revision ||
+							completion.source_generation != source_generation || completion.timing_revision != timing_revision)
+							throw agi::InvalidInputException("The video has changed. Reopen the align tool and select the key point again.");
+						if (!completion.result || completion.result->status != KeyPointRangeScanStatus::Success) {
+							auto const status = completion.result ? completion.result->status : KeyPointRangeScanStatus::InvalidRequest;
+							throw agi::InvalidInputException(status == KeyPointRangeScanStatus::AnchorMismatch
+								? "Selected position and color are not within tolerance!"
+								: status == KeyPointRangeScanStatus::FrameUnavailable
+								? "Could not retrieve a CPU-readable frame for key-point alignment."
+								: "Could not scan the requested key point range.");
+						}
+						auto const& scan = *completion.result;
+						auto const timing = align_video_fade::BuildAssFadeTiming(fps, scan.left, scan.right, scan.fade_in_end, scan.fade_out_start, scan.fade_in_detected, scan.fade_out_detected);
+						auto updated_text = text;
+						if (completion.request.detect_fade && (scan.fade_in_detected || scan.fade_out_detected)) {
+							auto const tags = round ? align_video_fade::RoundAssFadeTimingToCentiseconds(timing) : timing;
+							updated_text = align_video_fade::ApplyAssFade(text, tags.end_ms - tags.start_ms, tags.fade_in_ms, tags.fade_out_ms).text;
+						}
+						document.ApplyVideoAlignment(revision, line_id, timing.start_ms, timing.end_ms, updated_text);
+						editor->RefreshAfterVideoAlignment();
+						align_dialog->Finish({});
+					}
+					catch (agi::Exception const& error) { align_dialog->Finish(error.GetMessage()); }
+					catch (std::exception const& error) { align_dialog->Finish(error.what()); }
+					catch (...) { align_dialog->Finish("Could not align the subtitle to the video."); }
+				}); }, [this, weak, intent] { if (!weak.expired() && intent == align_intent) editor->RefreshVideoCommandState(); }, report_error);
+	align_dialog->Show(window);
+	editor->RefreshVideoCommandState();
+}
+
 WorkspaceWindow::~WorkspaceWindow() {
 	timeline_activation.Deactivate();
+	editor->SetAlignToVideoCallbacks({}, {});
+	video->CancelKeyPointRange();
+	align_dialog.reset();
 	editor->SetBeforeSaveCallback({});
 	for (auto const& disconnect : window_disconnect)
 		disconnect();

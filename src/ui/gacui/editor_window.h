@@ -298,6 +298,8 @@ class EditorWindow {
 	std::vector<std::string> style_names;
 	bool updating_metadata = false;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;
+	std::function<void()> align_to_video;
+	std::function<bool()> can_align_to_video;
 	std::function<void()> stop_video;
 	std::function<void(vl::vint)> editor_height_request;
 	std::function<void()> timing_state_changed;
@@ -524,6 +526,9 @@ class EditorWindow {
 	[[nodiscard]] FontPortabilityAuditDialog *GetFontPortabilityAuditDialog() const { return font_portability_audit_dialog.get(); }
 	[[nodiscard]] ShiftTimesDialog *GetShiftTimesDialog() const { return shift_times_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
+	void SetAlignToVideoCallbacks(std::function<void()> execute, std::function<bool()> enabled);
+	[[nodiscard]] bool CanAlignToVideoInput() const;
+	void RefreshAfterVideoAlignment();
 	void SetStopVideoCallback(std::function<void()> callback) { stop_video = std::move(callback); }
 	// Mounts the video pane's pick operations for a double-clicked colour button.
 	// The standalone edit box has none, and its buttons say so instead of going

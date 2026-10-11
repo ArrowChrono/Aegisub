@@ -1,11 +1,13 @@
 #pragma once
 
 #include "media_open_contract.h"
+#include "async_video_provider.h"
 #include "ui_services.h"
 #include "video_render_packet.h"
 #include "video_session_core_ops.h"
 
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -25,6 +27,16 @@ struct VideoOpenProgress {
 	std::optional<double> fraction;
 };
 
+struct VideoKeyPointScanCompletion {
+	KeyPointRangeScanRequest request;
+	std::uint64_t source_generation = 0;
+	std::uint64_t timing_revision = 0;
+	std::optional<KeyPointRangeScanResult> result;
+	std::exception_ptr error;
+};
+
+using VideoKeyPointScanCallback = std::function<void(VideoKeyPointScanCompletion)>;
+
 enum class SceneChangeOutcome { NotStarted,
 								Cancelled,
 								Failed,
@@ -36,6 +48,8 @@ struct VideoSessionSnapshot {
 	bool opening = false;
 	bool scenechange_available = false;
 	bool scenechange_pending = false;
+	bool keypoint_pending = false;
+	VideoOpenProgress keypoint_progress;
 	VideoOpenProgress scenechange_progress;
 	std::string scenechange_error;
 	SceneChangeOutcome scenechange_outcome = SceneChangeOutcome::NotStarted;
@@ -123,6 +137,8 @@ class VideoSession {
 	void CloseKeyframes();
 	void GenerateSceneChangeKeyframes(bool reuse_cache = false);
 	void CancelSceneChangeKeyframes();
+	bool FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback);
+	void CancelKeyPointRange();
 	void Seek(int frame);
 	// Playback does not supersede its in-flight decode: intermediate clock
 	// targets coalesce and the latest target is requested after acceptance.

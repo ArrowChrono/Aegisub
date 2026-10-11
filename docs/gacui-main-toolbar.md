@@ -1,7 +1,7 @@
 # Main toolbar command bindings
 
 The 29 wx main-toolbar commands retain their existing XML order, eight separators,
-icons and tooltip text. 26 of the 29 routes are implemented: 21 Editor commands
+icons and tooltip text. 27 of the 29 routes are implemented: 22 Editor commands
 and five Media commands, including Video Jump. Properties, Attachments, Styling
 Assistant, Preferences, Video Jump, Snap to Scene and Shift to Current Frame no
 longer remain dead toolbar entries.
@@ -44,7 +44,7 @@ Ctrl+1 and pending timing preservation. Real grid clicks prepare the active line
 and require the edit-box text to match that committed line. Screenshots and
 `main-toolbar-video-navigation.tsv` are produced by the workspace scenario.
 
-Three routes remain disabled: timing alignment, Automation metadata, and ASSDraw.
+Two routes remain disabled: Automation metadata and ASSDraw. Key-point timing alignment is documented in `gacui-align-to-video.md`.
 The redundant workspace Tools menu has been removed. Editor actions and sort
 controls are owned by the regular File, Edit and Subtitle menus; the standalone
 editor retains its lazy Tools fallback when those controls are not mounted.

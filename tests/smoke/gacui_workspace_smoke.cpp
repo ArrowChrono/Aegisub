@@ -4,6 +4,9 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ui/gacui/attachment_manager_dialog.h"
+#include "ui/gacui/align_to_video_dialog.h"
+#include "ui/gacui/color_picker_dialog.h"
+#include "ui/gacui/scenechange_progress_dialog.h"
 #include "ui/gacui/preferences_dialog.h"
 #include "ui/gacui/styling_assistant_dialog.h"
 #include "ui/gacui/subtitle_properties_dialog.h"
@@ -211,6 +214,106 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 		++discard_requests;
 		auto result = decisions.front();
 		decisions.pop_front();
+		return result;
+	}
+};
+
+class AlignObservedDialogs final : public FakeDialogService {
+	struct CaptureState {
+		GuiWindow *message = nullptr;
+		vl::Ptr<IGuiGraphicsEventHandler> settled_handler, closed_handler;
+		vl::Ptr<INativeDelay> capture_delay, deadline_delay;
+		Clock::time_point deadline = Clock::now() + std::chrono::seconds(5);
+		bool scheduled = false, capturing = false, captured = false;
+		std::exception_ptr error;
+
+		void Disconnect() {
+			if (message) {
+				message->ControlSignalTrigerred.Detach(settled_handler);
+				message->WindowClosed.Detach(closed_handler);
+			}
+			settled_handler = nullptr;
+			closed_handler = nullptr;
+			if (capture_delay)
+				capture_delay->Cancel();
+			if (deadline_delay)
+				deadline_delay->Cancel();
+			capture_delay = nullptr;
+			deadline_delay = nullptr;
+		}
+		~CaptureState() { Disconnect(); }
+		void Close() {
+			if (message)
+				SendMessageW(windows::GetWindowsForm(message->GetNativeWindow())->GetWindowHandle(), WM_CLOSE, 0, 0);
+		}
+	};
+	std::shared_ptr<CaptureState> capture;
+
+	GuiWindow *CreateMessageBoxDialog(vl::Ptr<IMessageBoxDialogViewModel> model) override {
+		Require(!capture, "Alignment mismatch fixture attempted a second stock message capture");
+		auto *message = FakeDialogService::CreateMessageBoxDialog(model);
+		capture = std::make_shared<CaptureState>();
+		capture->message = message;
+		std::weak_ptr<CaptureState> weak = capture;
+		capture->closed_handler = message->WindowClosed.AttachLambda([weak](auto *, auto&) {
+			if (auto state = weak.lock())
+				state->message = nullptr;
+		});
+		capture->settled_handler = message->ControlSignalTrigerred.AttachLambda([weak](auto *, GuiControlSignalEventArgs& args) {
+			if (args.controlSignal != ControlSignal::UpdateFullfilled)
+				return;
+			auto state = weak.lock();
+			if (!state || !state->message || state->scheduled)
+				return;
+			state->scheduled = true;
+			state->capture_delay = GetApplication()->DelayExecuteInMainThread([weak] {
+				auto state = weak.lock();
+				if (!state || !state->message)
+					return;
+				state->capturing = true;
+				try {
+					Require(Clock::now() < state->deadline, "Stock mismatch dialog did not settle within five seconds");
+					aegisub::gacui::smoke::CaptureWindow(*state->message, "main-toolbar-align-mismatch.bmp");
+					Require(!state->error && Clock::now() < state->deadline, "Stock mismatch capture exceeded its five-second deadline");
+					state->captured = true;
+					state->deadline_delay->Cancel();
+					aegisub::gacui::smoke::OwnedKeyIo input(*state->message);
+					input.Run(L"!KeyPress:Enter");
+				}
+				catch (...) {
+					state->error = std::current_exception();
+					state->Close();
+				}
+				state->capturing = false;
+			},
+																			  0);
+		});
+		capture->deadline_delay = GetApplication()->DelayExecuteInMainThread([weak] {
+			auto state = weak.lock();
+			if (!state || !state->message || state->captured)
+				return;
+			state->error = std::make_exception_ptr(std::runtime_error("Stock mismatch dialog did not settle and capture within five seconds"));
+			if (!state->capturing)
+				state->Close();
+		},
+																			 5000);
+		return message;
+	}
+
+	public:
+	int returned = 0;
+	INativeWindow *owner = nullptr;
+	vl::WString text;
+	MessageBoxButtonsOutput ShowMessageBox(INativeWindow *window, vl::WString const& message, vl::WString const& title,
+										   MessageBoxButtonsInput buttons, MessageBoxDefaultButton default_button, MessageBoxIcons icon, MessageBoxModalOptions modal) override {
+		owner = window;
+		text = message;
+		auto result = FakeDialogService::ShowMessageBox(window, message, title, buttons, default_button, icon, modal);
+		capture->Disconnect();
+		if (capture->error)
+			std::rethrow_exception(capture->error);
+		Require(capture->captured, "Stock mismatch dialog closed without publishing its settled capture");
+		++returned;
 		return result;
 	}
 };
@@ -1010,7 +1113,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 3 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 2 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -1980,6 +2083,356 @@ class WorkspaceSmoke {
 		WaitFrame(accepted, 0);
 		Require(static_cast<bool>(trace) && errors.empty(), "Shift timing failed to write current evidence or raised errors");
 		Pass("WorkspaceNativeShiftTimingRetainsCfrVfrFrameOffsetsAndHistory");
+	}
+
+	void MainToolbarAlignToVideo() {
+		auto& video = workspace->Video();
+		auto& editor = workspace->Editor();
+		auto *entry = editor.GetMainToolbarButtons()[13].second;
+		auto const original = CommittedTimingRows();
+		auto const original_tolerance = OPT_GET("Tool/Align to Video/Tolerance")->GetInt();
+		auto const original_detect = OPT_GET("Tool/Align to Video/Detect Fade")->GetBool();
+		auto const original_round = OPT_GET("Tool/Align to Video/Round Fade Times")->GetBool();
+		auto const original_maximized = OPT_GET("Tool/Align to Video/Maximized")->GetBool();
+		OPT_SET("Tool/Align to Video/Maximized")->SetBool(false);
+		OPT_SET("Tool/Align to Video/Tolerance")->SetInt(0);
+		OPT_SET("Tool/Align to Video/Detect Fade")->SetBool(false);
+		OPT_SET("Tool/Align to Video/Round Fade Times")->SetBool(false);
+		std::ifstream source("workspace.ass", std::ios::binary);
+		std::string const source_bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
+		std::array<int, 2> const ids{document.ReadOnlyFile()->Events.front().Id, document.ReadOnlyFile()->Events.back().Id};
+		std::array<std::string, 2> const entries{document.ReadOnlyFile()->Events.front().GetEntryData(), document.ReadOnlyFile()->Events.back().GetEntryData()};
+		auto unchanged_metadata = [&] {
+			int index = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				Require(index < 2 && line.Id == ids[index] &&
+							line.GetEntryData(agi::Time(original[index].first).GetAssFormatted(), agi::Time(original[index].second).GetAssFormatted()) == entries[index],
+						"Alignment changed stable line order, IDs, text bytes or unrelated metadata");
+				++index;
+			}
+			Require(index == 2, "Alignment changed the number of source lines");
+		};
+		auto write_video = [&](char const *name, int first) {
+			std::ofstream output(name, std::ios::binary);
+			output << "YUV4MPEG2 W320 H180 F25:1 Ip A1:1 C420jpeg\n";
+			std::string const chroma(320 * 180 / 2, static_cast<char>(128));
+			for (int frame = 0; frame < 75; ++frame) {
+				std::string luma(320 * 180, 16);
+				if (frame >= first && frame <= 8)
+					for (int y = 30; y < 150; ++y)
+						for (int x = 40; x < 280; ++x)
+							luma[y * 320 + x] = static_cast<char>(235);
+				output << "FRAME\n"
+					   << luma << chroma;
+			}
+			output.close();
+			Require(static_cast<bool>(output), "Could not write real key-point plateau video");
+		};
+		write_video("align-interior.y4m", 4);
+		write_video("align-first.y4m", 0);
+		auto open_source = [&](char const *path) {
+			video.Open(path);
+			queue.Until([&] { return video.Snapshot().loaded && !video.Snapshot().opening && video.Snapshot().path == path; });
+			auto accepted = video.DebugAcceptedFrameCount();
+			video.Seek(6);
+			WaitFrame(accepted, 6);
+			Capture();
+		};
+		auto click = [&](GuiWindow& target, GuiControl *control) {
+			target.ForceCalculateSizeImmediately();
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && bounds.Width() > 0 && bounds.Height() > 0, "Align native input addressed a disabled or empty control");
+			aegisub::gacui::smoke::OwnedKeyIo input(target);
+			input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto drain_close = [&](HWND handle) {
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Align native close exceeded its finite bound");
+			for (int phase = 0; phase < 4; ++phase)
+				queue.Flush();
+		};
+		auto open_dialog = [&] {
+			Require(entry->GetEnabled() && editor.QueryCommand("time/align").enabled, "Loaded committed inputs did not enable Align to Video");
+			NativeToolbarClick(entry);
+			auto *dialog = workspace->GetAlignToVideoDialog();
+			Require(dialog && dialog->IsOpen() && !window->GetEnabled(), "Native time/align toolbar did not open its owned modal dialog");
+			return dialog;
+		};
+		auto field = [](aegisub::gacui::AlignToVideoDialog *dialog, char const *name) {
+			auto *text = dynamic_cast<GuiSinglelineTextBox *>(dialog->GetControl(name));
+			Require(text != nullptr, "Align dialog did not expose a numeric text control");
+			return text;
+		};
+		auto edit = [&](aegisub::gacui::AlignToVideoDialog *dialog, char const *name, wchar_t const *text) {
+			auto *control = field(dialog, name);
+			click(*dialog->GetWindow(), control);
+			aegisub::gacui::smoke::OwnedKeyIo input(*dialog->GetWindow());
+			input.Run(L"!KeyPress:Ctrl+A");
+			input.Run(vl::WString(L"!Type:") + text);
+			Require(control->GetText() == text, "Native Align numeric edit lost entered text");
+		};
+		auto cancel = [&](aegisub::gacui::AlignToVideoDialog *dialog) {
+			auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+			click(*dialog->GetWindow(), dialog->GetControl("cancel"));
+			drain_close(handle);
+			Require(!dialog->IsOpen() && window->GetEnabled(), "Align Cancel did not restore the workspace owner");
+		};
+		open_source("align-interior.y4m");
+		NativeGridSelectRow(0);
+		NativeGridSelectRow(1, true);
+		auto accepted = video.DebugAcceptedFrameCount();
+		video.Seek(6);
+		WaitFrame(accepted, 6);
+		Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>({0, 1}), "Align fixture requires nonfirst active line inside a multiselection");
+		auto const revision_before_cancel = document.Revision();
+		auto const undo_before_cancel = document.CanUndo(), redo_before_cancel = document.CanRedo();
+		auto *dialog = open_dialog();
+		Require(field(dialog, "x")->GetText() == L"0" && field(dialog, "y")->GetText() == L"0" && field(dialog, "tolerance")->GetText() == L"0", "Align defaults did not initialize all numeric fields");
+		Require(!dialog->GetControl("roundFadeTimes")->GetEnabled(), "Round Fade Times must start disabled without Detect Fade");
+		edit(dialog, "x", L"159");
+		click(*dialog->GetWindow(), dialog->GetControl("xUp"));
+		Require(field(dialog, "x")->GetText() == L"160", "Native Align coordinate spinner did not increase by one pixel");
+		edit(dialog, "y", L"90");
+		edit(dialog, "tolerance", L"4");
+		click(*dialog->GetWindow(), dialog->GetControl("toleranceDown"));
+		Require(field(dialog, "tolerance")->GetText() == L"3", "Native Align tolerance spinner did not decrease by one");
+		click(*dialog->GetWindow(), dialog->GetControl("detectFade"));
+		Require(dialog->GetControl("roundFadeTimes")->GetEnabled(), "Detect Fade did not enable dependent rounding");
+		click(*dialog->GetWindow(), dialog->GetControl("roundFadeTimes"));
+		aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-options.bmp");
+		cancel(dialog);
+		Require(OPT_GET("Tool/Align to Video/Tolerance")->GetInt() == 3 && OPT_GET("Tool/Align to Video/Detect Fade")->GetBool() && OPT_GET("Tool/Align to Video/Round Fade Times")->GetBool(), "Align Cancel did not persist user scan options");
+		Require(document.Revision() == revision_before_cancel && document.CanUndo() == undo_before_cancel && document.CanRedo() == redo_before_cancel, "Align Cancel changed document or history");
+		RequireTimingProjection(original);
+		Require(editor.SetTimingDraft(1200, 2500), "Could not stage valid timing draft for Align entry guard");
+		Require(!entry->GetEnabled() && !editor.QueryCommand("time/align").enabled, "Align incorrectly admitted a valid uncommitted timing draft");
+		NativeToolbarClick(entry);
+		Require(!workspace->GetAlignToVideoDialog()->IsOpen() && editor.HasDraft() && document.Revision() == revision_before_cancel, "Disabled Align native click consumed the timing draft");
+		editor.DiscardDraft();
+		std::ofstream trace("main-toolbar-align-timing.tsv");
+		trace << "mode\tgate-first\tgate-last\tactive-id\tstart-ms\tend-ms\tselected-count\tcommit-count\tchanged-lines\n";
+		int commits = 0, commit_type = 0;
+		std::size_t changed_lines = 0;
+		agi::signal::Connection commit_connection = document.AddCommitDetailsListener([&](AssFileCommitDetails const& details) {
+			++commits;
+			commit_type = details.type;
+			changed_lines = details.changed_lines.size();
+		});
+		for (int mode = 0; mode < 5; ++mode) {
+			if (mode == 1) {
+				WriteToolbarTimingVfr();
+				video.LoadTimecodes("toolbar-timing-vfr.txt");
+			}
+			if (mode == 3)
+				open_source("align-interior.y4m");
+			if (mode == 2) {
+				video.CloseTimecodes();
+				open_source("align-first.y4m");
+			}
+			auto count = video.DebugAcceptedFrameCount();
+			video.Seek(6);
+			WaitFrame(count, 6);
+			dialog = open_dialog();
+			if (mode == 0) {
+				Require(field(dialog, "tolerance")->GetText() == L"3" && dynamic_cast<GuiSelectableButton *>(dialog->GetControl("detectFade"))->GetSelected() && dynamic_cast<GuiSelectableButton *>(dialog->GetControl("roundFadeTimes"))->GetSelected(), "Reopened Align did not restore Cancel-persisted options");
+				click(*dialog->GetWindow(), dialog->GetControl("detectFade"));
+				Require(!dialog->GetControl("roundFadeTimes")->GetEnabled(), "Disabling Detect Fade did not disable rounding");
+			}
+			if (mode == 3) {
+				click(*dialog->GetWindow(), dialog->GetControl("detectFade"));
+				click(*dialog->GetWindow(), dialog->GetControl("roundFadeTimes"));
+			}
+			if (mode == 4)
+				click(*dialog->GetWindow(), dialog->GetControl("roundFadeTimes"));
+			edit(dialog, "tolerance", L"0");
+			dialog->GetWindow()->ForceCalculateSizeImmediately();
+			auto const preview = dialog->GetPreviewComposition()->GetGlobalBounds();
+			auto scale = std::min(static_cast<double>(preview.Width()) / 320., static_cast<double>(preview.Height()) / 180.);
+			auto width = static_cast<vl::vint>(320. * scale), height = static_cast<vl::vint>(180. * scale);
+			auto const image_x = preview.x1 + (preview.Width() - width) / 2, image_y = preview.y1 + (preview.Height() - height) / 2;
+			aegisub::gacui::smoke::OwnedKeyIo input(*dialog->GetWindow());
+			auto mouse = [&](wchar_t const *action, vl::vint x, vl::vint y) { input.Run(vl::WString(action) + vl::itow(x) + L"," + vl::itow(y)); };
+			auto const target_x = image_x + static_cast<vl::vint>(std::ceil(160.5 * static_cast<double>(width) / 320.));
+			auto const target_y = image_y + static_cast<vl::vint>(std::ceil(90.5 * static_cast<double>(height) / 180.));
+			mouse(L"!LeftDown:", image_x + width / 4, image_y + height / 3);
+			mouse(L"!MouseMove:", target_x, target_y);
+			mouse(L"!LeftUp:", target_x, target_y);
+			std::ofstream point_trace("main-toolbar-align-point-geometry-" + std::to_string(mode) + ".tsv");
+			point_trace << "preview-x1\tpreview-y1\tpreview-x2\tpreview-y2\timage-x\timage-y\timage-width\timage-height\ttarget-x\ttarget-y\tsource-pixel-x\tsource-pixel-y\tactual-x\tactual-y\n"
+						<< preview.x1 << '\t' << preview.y1 << '\t' << preview.x2 << '\t' << preview.y2 << '\t'
+						<< image_x << '\t' << image_y << '\t' << width << '\t' << height << '\t'
+						<< target_x << '\t' << target_y << "\t[160,161)\t[90,91)\t"
+						<< FromGac(field(dialog, "x")->GetText()) << '\t' << FromGac(field(dialog, "y")->GetText()) << '\n';
+			point_trace.close();
+			aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-point-after-drag-" + std::to_string(mode) + ".bmp");
+			Require(field(dialog, "x")->GetText() == L"160" && field(dialog, "y")->GetText() == L"90", "Aspect-fit native point drag did not map preview center to source coordinates: actual=" + FromGac(field(dialog, "x")->GetText()) + "," + FromGac(field(dialog, "y")->GetText()));
+			Require(image_y > preview.y1 || image_x > preview.x1, "Align preview fixture did not expose a letterbox rejection partition");
+			mouse(L"!LeftClick:", preview.x1 + 1, preview.y1 + 1);
+			Require(field(dialog, "x")->GetText() == L"160" && field(dialog, "y")->GetText() == L"90", "Letterbox click changed the sampled key point");
+			if (mode == 0) {
+				click(*dialog->GetWindow(), dialog->GetControl("color"));
+				auto *color = dialog->GetColorDialog();
+				Require(color && color->IsOpen() && color->GetColor() == agi::Color(255, 255, 255), "Point drag did not sample decoded white rectangle color");
+				auto color_handle = windows::GetWindowsForm(color->GetWindow()->GetNativeWindow())->GetWindowHandle();
+				click(*color->GetWindow(), color->GetHtmlEditor());
+				aegisub::gacui::smoke::OwnedKeyIo color_input(*color->GetWindow());
+				color_input.Run(L"!KeyPress:Ctrl+A");
+				color_input.Run(L"!Type:#000000");
+				click(*color->GetWindow(), color->GetButton(aegisub::gacui::ColorPickerAction::Cancel));
+				drain_close(color_handle);
+				click(*dialog->GetWindow(), dialog->GetControl("color"));
+				color = dialog->GetColorDialog();
+				Require(color && color->GetColor() == agi::Color(255, 255, 255), "Color child Cancel changed the key-point color");
+				color_handle = windows::GetWindowsForm(color->GetWindow()->GetNativeWindow())->GetWindowHandle();
+				click(*color->GetWindow(), color->GetButton(aegisub::gacui::ColorPickerAction::Accept));
+				drain_close(color_handle);
+			}
+			aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-point-" + std::to_string(mode) + ".bmp");
+			auto const before = commits;
+			auto const revision = document.Revision();
+			auto const source_generation = video.Snapshot().source_generation;
+			auto const timing_revision = video.Snapshot().timing_revision;
+			auto const handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+			click(*dialog->GetWindow(), dialog->GetControl("accept"));
+			Require(video.Snapshot().keypoint_pending && !dialog->GetControl("cancel")->GetEnabled() && !dialog->GetControl("accept")->GetEnabled(), "Accepted Align did not retain physical pending ownership and disable reentry/cancel");
+			Require(document.Revision() == revision && CommittedTimingRows() == original && video.Snapshot().source_generation == source_generation && video.Snapshot().timing_revision == timing_revision, "Pending Align changed document or video metadata before completion publication");
+			auto *progress = dialog->GetScanProgressDialog();
+			Require(progress && progress->IsOpen() && (!progress->GetCancelButton()->GetVisible() || !progress->GetCancelButton()->GetEnabled()), "Align scan did not show a noncancelable native progress dialog");
+			aegisub::gacui::smoke::CaptureWindow(*progress->GetWindow(), "main-toolbar-align-progress-" + std::to_string(mode) + ".bmp");
+			aegisub::gacui::smoke::OwnedKeyIo progress_input(*progress->GetWindow());
+			progress_input.Run(L"!KeyPress:Esc");
+			SendMessageW(windows::GetWindowsForm(progress->GetWindow()->GetNativeWindow())->GetWindowHandle(), WM_CLOSE, 0, 0);
+			Require(progress->IsOpen() && video.Snapshot().keypoint_pending, "ESC or native close canceled the noncancelable Align scan");
+			queue.Until([&] { return !video.Snapshot().keypoint_pending; });
+			drain_close(handle);
+			TimingRows const expected = (mode == 0 || mode >= 3) ? TimingRows{{original[0], {140, 340}}} : mode == 1 ? TimingRows{{original[0], {153, 353}}}
+																													 : TimingRows{{original[0], {0, 340}}};
+			RequireTimingProjection(expected);
+			unchanged_metadata();
+			Require(!dialog->IsOpen() && window->GetEnabled() && document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>({0, 1}) && commits == before + 1 && commit_type == AssFile::COMMIT_DIAG_TIME && changed_lines == 1, "Align did not publish exactly one active-line transaction while preserving the selected set");
+			Capture();
+			aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-align-result-" + std::to_string(mode) + ".bmp");
+			trace << mode << '\t' << (mode == 2 ? 0 : 4) << "\t8\t" << ids[1] << '\t' << expected[1].first << '\t' << expected[1].second << "\t2\t" << commits - before << '\t' << changed_lines << '\n';
+			trace.flush();
+			NativeEditorMenuClick("Edit", EditorAction::Undo);
+			RequireTimingProjection(original);
+			NativeEditorMenuClick("Edit", EditorAction::Redo);
+			RequireTimingProjection(expected);
+			unchanged_metadata();
+			NativeEditorMenuClick("Edit", EditorAction::Undo);
+			RequireTimingProjection(original);
+		}
+		{
+			AlignObservedDialogs observed;
+			GetNativeServiceSubstitution()->Substitute(&observed, false);
+			auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&observed); });
+			dialog = open_dialog();
+			edit(dialog, "x", L"160");
+			edit(dialog, "y", L"90");
+			edit(dialog, "tolerance", L"0");
+			click(*dialog->GetWindow(), dialog->GetControl("color"));
+			auto *color = dialog->GetColorDialog();
+			auto const color_handle = windows::GetWindowsForm(color->GetWindow()->GetNativeWindow())->GetWindowHandle();
+			click(*color->GetWindow(), color->GetHtmlEditor());
+			aegisub::gacui::smoke::OwnedKeyIo color_input(*color->GetWindow());
+			color_input.Run(L"!KeyPress:Ctrl+A");
+			color_input.Run(L"!Type:#000000");
+			Require(color->GetColor() == agi::Color(0, 0, 0), "Native child color input did not select mismatch black");
+			click(*color->GetWindow(), color->GetButton(aegisub::gacui::ColorPickerAction::Accept));
+			drain_close(color_handle);
+			auto const mismatch_revision = document.Revision();
+			auto const mismatch_undo = document.CanUndo(), mismatch_redo = document.CanRedo();
+			click(*dialog->GetWindow(), dialog->GetControl("accept"));
+			queue.Until([&] { return observed.returned == 1 && !video.Snapshot().keypoint_pending; });
+			Require(observed.owner == dialog->GetWindow()->GetNativeWindow() && observed.text == L"Selected position and color are not within tolerance!" &&
+						dialog->IsOpen() && dialog->GetControl("accept")->GetEnabled() && document.Revision() == mismatch_revision && document.CanUndo() == mismatch_undo && document.CanRedo() == mismatch_redo,
+					"Real anchor mismatch did not keep the Align dialog retryable while preserving document/history");
+			RequireTimingProjection(original);
+			cancel(dialog);
+		}
+		std::ofstream gradient("align-gradient.y4m", std::ios::binary);
+		gradient << "YUV4MPEG2 W24 H24 F24000:1001 Ip A1:1 C420jpeg\n";
+		std::string const gradient_chroma(24 * 24 / 2, static_cast<char>(128));
+		for (int frame = 0; frame < 90; ++frame) {
+			int const visibility = frame < 5 ? 0 : frame < 25 ? (frame - 5) * 5
+											   : frame <= 45  ? 100
+											   : frame < 66   ? (65 - frame) * 5
+															  : 0;
+			std::string luma(24 * 24, 16);
+			for (int y = 8; y < 15; ++y)
+				for (int x = 8; x < 15; ++x)
+					luma[y * 24 + x] = static_cast<char>(16 + 219 * visibility / 100);
+			gradient << "FRAME\n"
+					 << luma << gradient_chroma;
+		}
+		gradient.close();
+		Require(static_cast<bool>(gradient), "Could not publish real gradual-fade Y4M fixture");
+		video.Open("align-gradient.y4m");
+		queue.Until([&] { return video.Snapshot().loaded && !video.Snapshot().opening && video.Snapshot().path == "align-gradient.y4m"; });
+		auto gradient_frame = video.DebugAcceptedFrameCount();
+		video.Seek(35);
+		WaitFrame(gradient_frame, 35);
+		std::string const original_active_text = document.ActiveText();
+		std::ofstream fade_trace("main-toolbar-align-fade.tsv");
+		fade_trace << "round\tfirst-visible\tfull-in\tfull-out\tlast-visible\tstart-ms\tend-ms\tfade-in-ms\tfade-out-ms\ttext\n";
+		for (int round = 0; round < 2; ++round) {
+			auto const anchor_count = video.DebugAcceptedFrameCount();
+			video.Seek(35);
+			WaitFrame(anchor_count, 35);
+			dialog = open_dialog();
+			Require(dynamic_cast<GuiSelectableButton *>(dialog->GetControl("detectFade"))->GetSelected(), "Real gradual fade must use enabled Detect Fade");
+			click(*dialog->GetWindow(), dialog->GetControl("roundFadeTimes"));
+			Require(dynamic_cast<GuiSelectableButton *>(dialog->GetControl("roundFadeTimes"))->GetSelected() == static_cast<bool>(round), "Native fade rounding option did not select the requested precision");
+			edit(dialog, "x", L"10");
+			edit(dialog, "y", L"10");
+			edit(dialog, "tolerance", L"20");
+			aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-gradient-" + std::to_string(round) + ".bmp");
+			auto const before = commits;
+			auto const handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+			click(*dialog->GetWindow(), dialog->GetControl("accept"));
+			Require(video.Snapshot().keypoint_pending, "Gradual fade Accept did not launch real decoder scan");
+			queue.Until([&] { return !video.Snapshot().keypoint_pending; });
+			drain_close(handle);
+			TimingRows const expected{{original[0], {230, 2690}}};
+			RequireTimingProjection(expected);
+			std::string const fade_tag = round ? "\\fad(810,810)" : "\\fad(813,813)";
+			std::string const expected_text = original_active_text.substr(0, 1) + fade_tag + original_active_text.substr(1);
+			Require(document.ActiveText() == expected_text && commits == before + 1 && changed_lines == 1 && document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>({0, 1}), "Real gradual fade did not insert the exact independent raw/rounded ASS fade while preserving active-only scope");
+			AssDialogue normalized(static_cast<AssDialogueBase const&>(document.ReadOnlyFile()->Events.back()));
+			normalized.Text = original_active_text;
+			Require(normalized.Id == ids[1] && normalized.GetEntryData(agi::Time(original[1].first).GetAssFormatted(), agi::Time(original[1].second).GetAssFormatted()) == entries[1] && document.ReadOnlyFile()->Events.front().Id == ids[0] && document.ReadOnlyFile()->Events.front().GetEntryData() == entries[0], "Gradual fade changed unrelated source metadata, order or the nonactive selected line");
+			Capture();
+			aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-align-fade-result-" + std::to_string(round) + ".bmp");
+			fade_trace << round << "\t6\t25\t45\t64\t230\t2690\t" << (round ? 810 : 813) << '\t' << (round ? 810 : 813) << '\t' << document.ActiveText() << '\n';
+			fade_trace.flush();
+			NativeEditorMenuClick("Edit", EditorAction::Undo);
+			RequireTimingProjection(original);
+			Require(document.ActiveText() == original_active_text, "Gradual-fade Undo did not restore original raw text bytes");
+			NativeEditorMenuClick("Edit", EditorAction::Redo);
+			RequireTimingProjection(expected);
+			Require(document.ActiveText() == expected_text, "Gradual-fade Redo did not restore exact fade precision");
+			NativeEditorMenuClick("Edit", EditorAction::Undo);
+			RequireTimingProjection(original);
+			unchanged_metadata();
+		}
+		Require(static_cast<bool>(fade_trace), "Could not publish exact gradual fade evidence");
+		video.Open("workspace.y4m");
+		queue.Until([&] { return video.Snapshot().loaded && !video.Snapshot().opening && video.Snapshot().path == "workspace.y4m"; });
+		NativeGridSelectRow(0);
+		auto restored = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(restored, 0);
+		OPT_SET("Tool/Align to Video/Tolerance")->SetInt(original_tolerance);
+		OPT_SET("Tool/Align to Video/Detect Fade")->SetBool(original_detect);
+		OPT_SET("Tool/Align to Video/Round Fade Times")->SetBool(original_round);
+		OPT_SET("Tool/Align to Video/Maximized")->SetBool(original_maximized);
+		std::ifstream source_after("workspace.ass", std::ios::binary);
+		std::string const bytes_after{std::istreambuf_iterator<char>(source_after), std::istreambuf_iterator<char>()};
+		Require(source_bytes == bytes_after && Capture() == initial_pixels && errors.empty() && static_cast<bool>(trace), "Align scenario changed source bytes, failed to restore actual original video or failed artifact publication");
+		Pass("WorkspaceNativeAlignToVideoCfrVfrActiveLineHistoryAndFirstFrame");
+		Pass("WorkspaceNativeAlignToVideoRealGradientRawAndRoundedFade");
 	}
 
 	void MainToolbarSave() {
@@ -3025,6 +3478,7 @@ class WorkspaceSmoke {
 				MainToolbarSnapActions();
 				MainToolbarSceneTiming();
 				MainToolbarShiftTiming();
+				MainToolbarAlignToVideo();
 				MainMenuRowActions();
 				EditBoxFontFollowsOptions();
 				TooltipsWrapAndRefitToTheirText();

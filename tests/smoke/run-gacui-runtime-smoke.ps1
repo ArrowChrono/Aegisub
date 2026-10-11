@@ -256,6 +256,8 @@ try {
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',
         'PASS WorkspaceNativeSceneTimingPublishesCfrVfrSelectedSetAndHistory',
         'PASS WorkspaceNativeShiftTimingRetainsCfrVfrFrameOffsetsAndHistory',
+        'PASS WorkspaceNativeAlignToVideoCfrVfrActiveLineHistoryAndFirstFrame',
+        'PASS WorkspaceNativeAlignToVideoRealGradientRawAndRoundedFade',
         'PASS WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',

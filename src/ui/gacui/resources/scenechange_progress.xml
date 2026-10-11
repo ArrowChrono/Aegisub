@@ -6,23 +6,32 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="SceneChangeProgressResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SceneChangeProgressWindow">
-      <Window Text="Generating keyframes" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
+      <ref.Members><![CDATA[
+        prop CanCancel : bool = true {}
+        prop Cancelling : bool = false {}
+        prop WindowTitle : string = "Generating keyframes" {}
+        prop MessageText : string = "Generating keyframes..." {}
+        prop ProgressText : string = "Working..." {}
+        prop ProgressVisible : bool = false {}
+        prop ProgressPosition : int = 0 {}
+      ]]></ref.Members>
+      <Window ref.Name="self" Text-bind="self.WindowTitle" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
         <att.BoundsComposition-set PreferredMinSize="x:480 y:0" MinSizeLimitation="LimitToElementAndChildren"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
           <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="8" Border="false">
             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
-              <Label ref.Name="message" Text="Generating keyframes...">
+              <Label ref.Name="message" Text-bind="self.MessageText">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
               </Label>
             </ez:Column></ez:Row>
             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
-              <ProgressBar ref.Name="progress" TotalSize="1000" PageSize="0" AutoFocus="false">
+              <ProgressBar ref.Name="progress" Visible-bind="self.ProgressVisible" Position-bind="self.ProgressPosition" TotalSize="1000" PageSize="0" AutoFocus="false">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:22"/>
               </ProgressBar>
             </ez:Column></ez:Row>
             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
-              <Label ref.Name="progressLabel" Text="Working...">
+              <Label ref.Name="progressLabel" Text-bind="self.ProgressText">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24" MinSizeLimitation="LimitToElementAndChildren"/>
               </Label>
             </ez:Column></ez:Row>
@@ -32,7 +41,7 @@
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
                     <ez:Column CellOption="composeType:Absolute absolute:96">
-                      <Button ref.Name="cancel" Text="Cancel">
+                      <Button ref.Name="cancel" Text="Cancel" Visible-bind="self.CanCancel" Enabled-bind="self.CanCancel and not self.Cancelling">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
                       </Button>
                     </ez:Column>
