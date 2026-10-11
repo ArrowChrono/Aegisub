@@ -287,7 +287,8 @@ std::string Narrow(WString const& text) {
 
 }
 PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(std::move(changed)) {
-	auto layout = std::make_unique<PreferencesWindow>();
+	window = std::make_unique<PreferencesWindow>();
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	ConfigureNumericSpinner(*layout->fontSize);
 	ConfigureNumericSpinner(*layout->gridFontSize);
 	ConfigureNumericSpinner(*layout->findHistory);
@@ -299,24 +300,23 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	for (auto *check : {layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
-		Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
+		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
-		Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->previewValue004->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->previewValue053->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->previewValue055->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->previewValue056->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(false); });
-	Listen(layout->chooseGridFont->Clicked, [this](auto *, auto&) { PickFont(true); });
-	Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
-	Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
-	Listen(layout->restore->Clicked, [this](auto *, auto&) { RestoreDefaults(); });
-	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Close(); });
-	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Options/", nullptr, nullptr, SW_SHOWNORMAL); });
-	window = std::move(layout);
-	Listen(window->WindowClosed, [this](auto *, auto&) { open = false; });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
+		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue004->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue053->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue055->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue056->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(false); });
+	connections.Listen(layout->chooseGridFont->Clicked, [this](auto *, auto&) { PickFont(true); });
+	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
+	connections.Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
+	connections.Listen(layout->restore->Clicked, [this](auto *, auto&) { RestoreDefaults(); });
+	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Close(); });
+	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Options/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(window->WindowClosed, [this](auto *, auto&) { open = false; });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 			args.handled = true;
 			Close();
@@ -328,8 +328,7 @@ PreferencesDialog::~PreferencesDialog() {
 	font_picker.reset();
 	if (window->GetOpening())
 		window->Close();
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());

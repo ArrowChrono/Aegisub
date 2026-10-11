@@ -1,4 +1,5 @@
 #pragma once
+#include "event_connections.h"
 #include "preferences_options.h"
 #include "ui_dispatch.h"
 #include <GacUI.h>
@@ -6,7 +7,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 namespace agi {
 class NotificationSink;
 class InteractionSink;
@@ -23,13 +23,8 @@ class PreferencesDialog {
 	agi::ui::UiActivationScope activation;
 	PreferencesOptions baseline;
 	std::function<void()> changed;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	bool open = false, syncing = false, reopen = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	std::optional<PreferencesOptions> ReadForm() const;
 	void Load();
 	void Refresh();

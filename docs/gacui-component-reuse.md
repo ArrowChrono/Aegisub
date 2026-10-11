@@ -784,3 +784,40 @@ before the real native click. CDB and observations confirmed a live UI message
 loop, not a GPU deadlock. All menu, modal, 48-line content and active-owner teardown
 assertions remain unchanged. Original About image and intact footer were reviewed.
 The consumers remain separate atomic reuse commits, not a shared-layer change.
+### G5 Preferences event ownership
+
+PreferencesDialog now uses the existing Gac-local EventConnections collection.
+The generated PreferencesWindow enters member ownership before the first event
+subscription; constructor unwinding can therefore detach against live sources.
+The connection member follows the owning window and font picker, so reverse
+member destruction detaches before source disposal. The normal destructor keeps
+its original deactivate, font-picker reset, close, then disconnect order. All
+callback bodies, registration order, saving/default-restoration rules and XML
+layout remain unchanged; the shared helper itself is unchanged.
+
+Fresh RelWithDebInfo native evidence under
+`build-gacui/artifacts/g5-preferences-manager`:
+
+- `gacui-preferences-http-d7ab9002d0fa4a289f3c454a4e8d0907`: complete Preferences,
+  invalid input, Apply/Cancel/OK/reopen, Restore No/Yes, readonly pages and complete
+  persisted-tree/document/draft/selection preservation; normal exit.
+- `gacui-preferences-http-81eb67d90d6240f7b770c00ac44b2c5b`: actual ASS/Exact/Frame
+  and Jump time consumers, raw metadata and UTF-16 selection; normal exit.
+- `gacui-preferences-http-8b2266b7c0764d48b1a9bc7b4a056ba7`: native linked-media
+  labels, checkboxes, save/cancel/reopen and default restoration; normal exit.
+- `gacui-preferences-http-0d31d1134f924a72ad9676618acd9567`: actual child font
+  picker Accept/Cancel and return to grid preferences, realized fonts, viewport
+  anchoring and complete owner invariants; normal exit.
+
+Primary original-image review covered General, scrolled Interface, the child
+font chooser and returned grid-font form. Controls and footer remain contained;
+this is a connection-ownership change, not new font catalog capability. The
+Preferences chooser still uses its existing unavailable catalog model; accepting
+raw face/size here does not prove family-catalog integration.
+
+Production and affected native targets build. Full-rule clang-tidy on the changed
+Preferences CPP exits zero with 28 owned warnings and no owned modernize/performance
+findings. The full fresh isolated-desktop C++ run passes 2866 cases with 23
+conditional skips and no failures, recorded in
+`build-dir/g5-preferences-manager-full-desktop.json` and its result XML. Tests were
+not changed or relaxed, and no new unit tests were added for this reuse.
