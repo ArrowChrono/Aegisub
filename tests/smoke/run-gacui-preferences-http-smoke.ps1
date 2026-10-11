@@ -332,9 +332,11 @@ function Key([string] $Name, [string] $Key) {
     $null = Request 'IO' $resolved.id "!KeyPress:$Key"
 }
 function Text([string] $Name, [string] $Value) {
-    Click $Name
-    Key $Name 'Ctrl+A'
+    if (Scroll-Target $Name) { $null = Ensure-Target $Name }
     $resolved = Resolve-Target $Name
+    $target = $resolved.target
+    $null = Request 'IO' $resolved.id "!LeftClick:$($target.center[0]),$($target.center[1])"
+    $null = Request 'IO' $resolved.id '!KeyPress:Ctrl+A'
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {

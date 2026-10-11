@@ -630,7 +630,8 @@ HTTP supervisors remain 120s, workers 110s and individual waits 5s. Existing Gri
 retains its 60s runner limit. All GUI runs use inactive owned desktops and fake
 clipboard, never global input. The original full Preferences scenario's earlier
 deadline failures are not erased or covered by these independent modes; its
-redundant window-tree request overhead remains a separate automation task.
+redundant window-tree overhead at that checkpoint is addressed by the bounded
+automation follow-up below.
 
 Fresh full C++ acceptance uses the existing wx/C++ cache and `gtest-run` target:
 `build-dir/tests-runtime/grid-frame-integrated-full-results.xml` and
@@ -640,3 +641,42 @@ an isolated desktop under a finite 180-second limit. All six modified CPPs have
 full-rule clang-tidy evidence in the separate `build-tidy` cache; no new owned
 modernize/performance warnings were introduced. Production automation trial is
 restored to OFF before the final `AegisubGac` RelWithDebInfo build.
+
+### Bounded full Preferences automation
+
+The isolated text-input helper now resolves the real owner window once after
+ensuring the target is visible, then queues the same Click/Ctrl+A/Type (or
+Backspace) sequence against that owner. The previous helper resolved the same
+window three times within one edit, each dumping the entire native control tree.
+Only this single operation reuses its owner ID: rolling scroll geometry,
+close/reopen and the next operation still resolve fresh state. No scenario,
+assertion, explicit wait or deadline changes are included.
+
+The complete original Preferences scenario with `-CaptureDialogs` now finishes
+normally in 82.240 seconds under the unchanged 110s worker/120s supervisor:
+`build-gacui/artifacts/gacui-preferences-http-b3d35533cf074097be47deca9c4fa54d`.
+All 13 assertion groups execute, including shared integer/decimal spinner input,
+14 editable media fields, 214 metadata projections, 28-key immediate disk reset,
+rollback/reopen and raw owner/UTF-16 preservation. Thirteen fresh BMPs are
+successfully decoded; primary review includes expanded General and compact
+Interface/footer states.
+
+It issues 1161 HTTP requests, including 466 Controls requests totaling 46.202s.
+Earlier CaptureDialogs timed out after 581 Controls requests totaling 70.512s;
+that failed run was incomplete, so this is not an equal-length benchmark or a
+claim about universal timing. Historical failures remain recorded. The complete
+scene is now accepted without increasing limits or dropping work.
+
+The same final helper passes all four independent grid modes:
+
+| Scenario | Artifact under `build-gacui/artifacts` | Time |
+| --- | --- | --- |
+| GridFrame | `gacui-preferences-http-54c93373320d418bb73eeedf59a4910b` | 32.430s |
+| GridFont | `gacui-preferences-http-1cfa0c0d890d4949bc552b6a4dba5811` | 18.113s |
+| GridDisplay | `gacui-preferences-http-35c7c42cad3847f69d4600d3da089118` | 15.416s |
+| GridFocus | `gacui-preferences-http-980466d17f3541cfba2327ea2f8b7e75` | 35.065s |
+
+All exit normally on inactive owned desktops, with fake clipboard and no global
+input. Native Workspace/Grid and full C++ evidence above remain applicable:
+this follow-up changes only PowerShell input orchestration and documentation,
+not C++ or XML. Production automation trial stays OFF.
