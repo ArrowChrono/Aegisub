@@ -86,3 +86,45 @@ menu coverage. All-platform/backend/DPI matrices, owner teardown inside modal
 loops, failed Save As publication and every simultaneous manual-operation
 combination are not claimed. Tools compatibility-menu removal and unimplemented
 main commands remain separate work.
+
+## Timing-display refresh and pending metadata
+
+Changing the edit-box time display or loading/closing timecodes must not reload
+pending actor/effect/layer/margin text from committed subtitle metadata. The
+refresh chain previously used the default metadata-refreshing `RefreshState()`:
+`timecodes_changing` -> `RefreshTimingSource()` -> `RefreshMetadata()`. Display
+mode changes had the same boundary mistake. The two timing-only refreshes now
+use `RefreshState(false)` after reprojecting their timing fields.
+
+The timecode path was introduced by `fd4588cd48` (timecode/keyframe commands);
+the display-mode path by `2259c0049a` (edit-box display modes). This correction
+is Gac-only: it changes neither shared time arithmetic nor document publication,
+save, history or subtitle-grid committed timing.
+
+`WorkspaceTimecodesDraftPreservation` exercises native Unicode body editing and
+UTF-16 selection, pending Unicode metadata and invalid integer text, native
+ASS/Frame switching and actual irregular VFR timecode load/close. Display-only
+switches retain the exact pending `1370..2430` ms range: CFR displays `35/60/26`,
+VFR displays `34/59/26`, and returning to ASS displays `1.37/2.43/1.06`. They do
+not reinterpret displayed frame numbers as new input. The committed second row
+remains `1000..2800` ms (`25/69` CFR, `24/68` VFR). Source bytes, entries, IDs,
+active/anchor/selection, independent events, history and video pixels are checked;
+explicit discard plus native Undo restores the initial document body.
+
+Fresh native acceptance: `build-gacui/artifacts/gacui-workspace-87d28cba7b424e5ba2fa981f874b6afe`,
+26 exact PASS groups including `WorkspaceTimecodesDraftPreservation`, normal
+exit in 10.196 seconds under the unchanged 120-second supervisor. Its seven
+`timecodes-draft-*.bmp` phases and preservation/actual/events TSVs were produced
+on an inactive owned desktop without global input. Production and workspace
+RelWithDebInfo targets build successfully; full-rule analysis introduces no
+owned modernize/performance warnings.
+
+Limits: two separate Preferences HTTP runs (with and without extra dialog
+captures) reached their unchanged 110-second worker deadline; they are failures,
+not acceptance. This native scene does not establish full Preferences coverage.
+Visual review also exposed an existing, separate grid defect: after an in-place
+VFR timeline replacement, provider cells project `24/68` but realized native
+labels still show `25/69`, even after bounded render synchronization. This does
+not alter or invalidate the metadata-draft preservation result; the native grid
+label refresh needs its own correction and actual-label acceptance before the
+frame-highlighting batch can be completed.

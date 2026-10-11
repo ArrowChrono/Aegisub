@@ -250,6 +250,7 @@ try {
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
         'PASS WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft',
+        'PASS WorkspaceTimecodesDraftPreservation',
         'PASS WorkspaceNativeVisibleSelectionPreservesHistoryAndDraft',
         'PASS WorkspaceNativeTagModesPreserveHistoryAndDraft',
         'PASS WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming',

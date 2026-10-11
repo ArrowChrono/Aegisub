@@ -48,6 +48,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -1314,6 +1315,166 @@ class WorkspaceSmoke {
 				"Video toolbar navigation did not restore source timing, zoom and original overlay pixels");
 		Require(static_cast<bool>(trace), "Could not write video toolbar navigation evidence");
 		Pass("WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft");
+	}
+
+	void TimecodesDraftPreservation() {
+		auto& editor = workspace->Editor();
+		auto& video = workspace->Video();
+		NativeGridSelectRow(1);
+		queue.Until([&] { return video.Snapshot().displayed_frame == 25 && !video.Snapshot().frame_pending; });
+		Require(editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass && video.Snapshot().timecodes_file.empty(),
+				"Timecodes draft scenario did not start from the original ASS/CFR source");
+		auto const original_body = document.ActiveText();
+		auto const original_pixels = Capture();
+		auto read_source = [] {
+			std::ifstream source("workspace.ass", std::ios::binary);
+			Require(static_cast<bool>(source), "Could not read persisted subtitle source");
+			return std::string{std::istreambuf_iterator<char>{source}, std::istreambuf_iterator<char>{}};
+		};
+		auto const source_bytes = read_source();
+		std::ofstream timecodes("timecodes-draft-vfr.txt");
+		timecodes << "# timecode format v2\n";
+		for (int frame = 0; frame < 75; ++frame)
+			timecodes << frame * 40 + (frame >= 24 ? 40 : 0) << '\n';
+		timecodes.close();
+		Require(static_cast<bool>(timecodes), "Could not write real irregular timecodes");
+		auto native_click = [&](GuiControl *control) {
+			window->ForceCalculateSizeImmediately();
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetVisuallyEnabled() && control->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+					"Timecodes draft native input addressed a hidden or disabled control");
+			io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto native_text = [&](GuiControl *control, vl::WString const& text) {
+			native_click(control);
+			io->Run(L"!KeyPress:Ctrl+A");
+			io->Run(vl::WString(L"!Type:") + text);
+		};
+		auto *body = editor.GetTextEditor();
+		auto const unicode_body = original_body + " Ω😀";
+		native_text(body, ToGac(unicode_body));
+		Require(document.ActiveText() == unicode_body && body->GetText() == ToGac(unicode_body) && document.CanUndo(),
+				"Native Unicode body input did not reach the live document and real undo history");
+		queue.Until([&] { return !video.Snapshot().frame_pending && !video.Snapshot().subtitles_pending; });
+		auto const unicode_pixels = Capture();
+		std::array<int, 4> events{};
+		agi::signal::Connection content_connection = document.AddContentChangedListener([&] { ++events[0]; });
+		agi::signal::Connection active_connection = document.AddActiveLineChangedListener([&] { ++events[1]; });
+		agi::signal::Connection selected_connection = document.AddSelectedSetChangedListener([&] { ++events[2]; });
+		agi::signal::Connection caret_connection = document.AddTextSelectionChangedListener([&] { ++events[3]; });
+		auto entries = [&] {
+			std::vector<std::string> result;
+			for (auto const& line : document.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		auto const committed_entries = entries();
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow(), anchor = document.AnchorRow();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto const path = document.Path();
+		auto const ids = document.QueryRows(0, 2).rows;
+		auto const video_generation = video.Snapshot().source_generation;
+		std::ofstream trace("timecodes-draft-preservation.tsv");
+		std::ofstream event_trace("timecodes-draft-events.tsv");
+		std::ofstream actual_trace("timecodes-draft-actual.tsv");
+		actual_trace << "phase\tmode\tstart\tend\tduration\trange-start-ms\trange-end-ms\n";
+		trace << "phase\tmode\tstart\tend\tduration\tactor\teffect\tlayer\tmargin\tcaret-begin\tcaret-end\tframe\trevision\tcontent-events\tactive-events\tselected-events\tcaret-events\n";
+		event_trace << "phase\trow\tid\tevent\n";
+		auto stage = [&](wchar_t const *start, wchar_t const *end, wchar_t const *duration) {
+			native_text(editor.GetStartEditor(), vl::WString(start));
+			native_text(editor.GetEndEditor(), vl::WString(end));
+			native_text(editor.GetDurationEditor(), vl::WString(duration));
+			native_text(editor.GetActorEditor(), L"Pending Actor Ω");
+			native_text(editor.GetEffectEditor(), L"Pending Effect café");
+			native_text(editor.GetLayerEditor(), L"-");
+			native_text(editor.GetMarginEditor(0), L"oops");
+			native_click(body);
+			io->Run(L"!KeyPress:Ctrl+Home");
+			io->Run(L"!KeyPress:Ctrl+Shift+End");
+			auto const selection = document.TextSelection();
+			Require(body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, ToGac(unicode_body).Length()) &&
+						selection.insertion_point == ToGac(unicode_body).Length() && selection.selection_start == 0 && selection.selection_end == ToGac(unicode_body).Length(),
+					"Native Unicode body selection did not cover the exact UTF-16 range");
+		};
+		auto verify = [&](char const *phase, wchar_t const *start, wchar_t const *end, wchar_t const *duration,
+						  std::pair<std::int64_t, std::int64_t> range, std::array<int, 4> const& expected_events, aegisub::gacui::SubtitleTextSelection const& selection) {
+			Require(Capture() == unicode_pixels, std::string(phase) + ": settled timecode/display refresh changed actual Unicode subtitle pixels");
+			auto const actual_range = editor.GetTimingRange();
+			auto const actual_start = FromGac(editor.GetStartEditor()->GetText());
+			auto const actual_end = FromGac(editor.GetEndEditor()->GetText());
+			auto const actual_duration = FromGac(editor.GetDurationEditor()->GetText());
+			auto const actual_mode = static_cast<int>(editor.GetTimeDisplayMode());
+			auto const actual_range_text = actual_range ? std::to_string(actual_range->first) + "," + std::to_string(actual_range->second) : "unavailable";
+			actual_trace << phase << '	' << actual_mode << '	' << actual_start << '	' << actual_end << '	' << actual_duration << '	'
+						 << (actual_range ? std::to_string(actual_range->first) : "unavailable") << '	' << (actual_range ? std::to_string(actual_range->second) : "unavailable") << '\n'
+						 << std::flush;
+			Require(editor.HasDraft() && editor.GetStartEditor()->GetText() == vl::WString(start) && editor.GetEndEditor()->GetText() == vl::WString(end) &&
+						editor.GetDurationEditor()->GetText() == vl::WString(duration) && actual_range == std::optional{range},
+					std::string(phase) + ": timecodes changed pending timing or its independent CFR/VFR projection: actual mode=" + std::to_string(actual_mode) +
+						" start=" + actual_start + " end=" + actual_end + " duration=" + actual_duration + " range=" + actual_range_text);
+			Require(editor.GetActorEditor()->GetText() == L"Pending Actor Ω" && editor.GetEffectEditor()->GetText() == L"Pending Effect café" &&
+						editor.GetLayerEditor()->GetText() == L"-" && editor.GetMarginEditor(0)->GetText() == L"oops",
+					std::string(phase) + ": timecode callback reloaded raw metadata or invalid integer input");
+			auto const current_selection = document.TextSelection();
+			Require(body->GetText() == ToGac(unicode_body) && document.ActiveText() == unicode_body && body->GetCaretBegin() == TextPos(0, 0) &&
+						body->GetCaretEnd() == TextPos(0, ToGac(unicode_body).Length()) && current_selection.insertion_point == selection.insertion_point &&
+						current_selection.selection_start == selection.selection_start && current_selection.selection_end == selection.selection_end && events == expected_events,
+					std::string(phase) + ": callback changed Unicode body, UTF-16 caret/selection or independent document events");
+			auto rows = document.QueryRows(0, 2).rows;
+			Require(document.Path() == path && read_source() == source_bytes && entries() == committed_entries && document.Revision() == revision &&
+						document.SelectedRows() == selected && document.ActiveRow() == active && document.AnchorRow() == anchor && document.IsModified() == modified &&
+						document.CanUndo() == undo && document.CanRedo() == redo && rows[0].line_id == ids[0].line_id && rows[1].line_id == ids[1].line_id &&
+						rows[1].start_ms == 1000 && rows[1].end_ms == 2800 && video.Snapshot().source_generation == video_generation &&
+						video.Snapshot().displayed_frame == 25 && errors.empty(),
+					std::string(phase) + ": callback changed committed source/IDs/selection/history or original video frame");
+			trace << phase << '\t' << static_cast<int>(editor.GetTimeDisplayMode()) << '\t' << FromGac(editor.GetStartEditor()->GetText()) << '\t' << FromGac(editor.GetEndEditor()->GetText())
+				  << '\t' << FromGac(editor.GetDurationEditor()->GetText()) << '\t' << FromGac(editor.GetActorEditor()->GetText()) << '\t' << FromGac(editor.GetEffectEditor()->GetText())
+				  << '\t' << FromGac(editor.GetLayerEditor()->GetText()) << '\t' << FromGac(editor.GetMarginEditor(0)->GetText()) << "\t0,0\t0," << ToGac(unicode_body).Length()
+				  << '\t' << video.Snapshot().displayed_frame << '\t' << document.Revision();
+			for (int count : events)
+				trace << '\t' << count;
+			trace << '\n';
+			for (std::size_t row = 0; row < rows.size(); ++row)
+				event_trace << phase << '\t' << row << '\t' << rows[row].line_id << '\t' << committed_entries[row] << '\n';
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::CaptureWindow(*window, std::string("timecodes-draft-") + phase + ".bmp");
+		};
+		stage(L"0:00:01.37", L"0:00:02.43", L"0:00:01.06");
+		auto expected_events = events;
+		auto selection = document.TextSelection();
+		verify("ass-native-draft", L"0:00:01.37", L"0:00:02.43", L"0:00:01.06", {1370, 2430}, expected_events, selection);
+		video.LoadTimecodes("timecodes-draft-vfr.txt");
+		Require(video.Snapshot().timecodes_file == "timecodes-draft-vfr.txt" && video.Snapshot().summary.timecodes.IsVFR(), "Real VFR load did not replace source timing");
+		verify("ass-vfr-loaded", L"0:00:01.37", L"0:00:02.43", L"0:00:01.06", {1370, 2430}, expected_events, selection);
+		video.CloseTimecodes();
+		Require(video.Snapshot().timecodes_file.empty() && !video.Snapshot().summary.timecodes.IsVFR(), "Close timecodes did not restore actual provider CFR");
+		verify("ass-cfr-restored", L"0:00:01.37", L"0:00:02.43", L"0:00:01.06", {1370, 2430}, expected_events, selection);
+		native_click(editor.GetTimeModeButton(SubtitleTimeDisplayMode::Frame));
+		Require(editor.GetTimeDisplayMode() == SubtitleTimeDisplayMode::Frame, "Native Frame mode did not become active");
+		verify("frame-native-draft", L"35", L"60", L"26", {1370, 2430}, expected_events, selection);
+		video.LoadTimecodes("timecodes-draft-vfr.txt");
+		verify("frame-vfr-loaded", L"34", L"59", L"26", {1370, 2430}, expected_events, selection);
+		auto *cells = dynamic_cast<list::IListViewItemView *>(editor.GetGrid()->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+		Require(cells && cells->GetSubItem(1, 1) == L"24" && cells->GetSubItem(1, 2) == L"68", "Frame-mode grid projection used draft timing instead of unchanged committed VFR boundaries");
+		video.CloseTimecodes();
+		verify("frame-cfr-restored", L"35", L"60", L"26", {1370, 2430}, expected_events, selection);
+		Require(cells->GetSubItem(1, 1) == L"25" && cells->GetSubItem(1, 2) == L"69", "Close-timecodes grid projection failed to restore literal committed CFR boundaries");
+		native_click(editor.GetTimeModeButton(SubtitleTimeDisplayMode::Ass));
+		verify("ass-after-frame", L"0:00:01.37", L"0:00:02.43", L"0:00:01.06", {1370, 2430}, expected_events, selection);
+		editor.DiscardDraft();
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		Require(!editor.HasDraft() && document.ActiveText() == original_body && body->GetText() == ToGac(original_body) && read_source() == source_bytes,
+				"Explicit discard/Undo did not restore the original source body after the focused scenario");
+		queue.Until([&] { return !video.Snapshot().frame_pending && !video.Snapshot().subtitles_pending; });
+		Require(Capture() == original_pixels, "Timecode draft cleanup did not restore original actual subtitle pixels");
+		NativeGridSelectRow(0);
+		auto before = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(before, 0);
+		Require(Capture() == initial_pixels && static_cast<bool>(trace) && static_cast<bool>(event_trace), "Timecode draft scenario failed original viewport restoration or artifact writes");
+		Pass("WorkspaceTimecodesDraftPreservation");
 	}
 
 	void MainToolbarVisibleSelection() {
@@ -2794,6 +2955,7 @@ class WorkspaceSmoke {
 				VideoInputInteraction();
 				NativeTrackChoiceInteraction();
 				MainToolbarVideoNavigation();
+				TimecodesDraftPreservation();
 				MainToolbarVisibleSelection();
 				MainToolbarTagDisplay();
 				MainToolbarSnapActions();

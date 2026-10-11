@@ -1649,7 +1649,7 @@ void EditorWindow::ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode) {
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 		LoadTimingFields(range);
 	}
-	RefreshState();
+	RefreshState(false);
 }
 
 void EditorWindow::SyncTimeDisplayModeFromFile(bool force) {
@@ -1778,7 +1778,7 @@ void EditorWindow::RefreshTimingSource(std::optional<std::pair<std::int64_t, std
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 		LoadTimingFields(range);
 	}
-	RefreshState();
+	RefreshState(false);
 }
 
 void EditorWindow::SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback) {
