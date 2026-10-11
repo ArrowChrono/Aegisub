@@ -1720,7 +1720,7 @@ void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
 							end_editor->GetText() != FormatTimingValue(line->End.GetMillisecond(), true));
 	timing_draft = timing_draft || !audio_timing_drafts.empty();
 	SetActivity({});
-	RefreshState();
+	RefreshState(false);
 }
 
 bool EditorWindow::HasUncommittableInput() const {
