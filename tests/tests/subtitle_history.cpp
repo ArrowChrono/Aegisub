@@ -4,9 +4,15 @@
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_info.h"
+#include "../../src/ass_io_core.h"
 #include "../../src/ass_style.h"
 #include "../../src/subtitle_history.h"
 
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -316,4 +322,101 @@ TEST(subtitle_history_empty, preserve_policy_restores_empty_baseline_and_inserte
 	EXPECT_EQ((std::vector<int>{first_id, second_id}), bookmark.selected_line_ids);
 	EXPECT_EQ(first_id, bookmark.active_line_id);
 	EXPECT_TRUE(history.IsModified());
+}
+
+TEST(subtitle_history_empty, preserves_loaded_empty_sections_through_baseline_undo_and_redo) {
+	auto const path = agi::fs::UniquePath(
+		std::filesystem::temp_directory_path() / "aegisub-history-empty-%%%%%%%%.ass");
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code error;
+		std::filesystem::remove(path, error);
+	});
+	{
+		std::ofstream source(path);
+		source << "[Script Info]\nScriptType: v4.00+\nTitle: empty baseline\n"
+			   << "[V4+ Styles]\n[Events]\n";
+		ASSERT_TRUE(source.good());
+	}
+	AssFile file = ReadAssFileForCore(path, "UTF-8");
+	ASSERT_TRUE(file.Styles.empty());
+	ASSERT_TRUE(file.Events.empty());
+	SubtitleHistory history;
+	SubtitleHistoryBookmark bookmark{.selected_line_ids = {}, .active_line_id = -1};
+	int captures = 0;
+	auto capture = [&] {
+		++captures;
+		return bookmark;
+	};
+	auto restore = [&](SubtitleHistoryBookmark const& value) { bookmark = value; };
+	auto connection = agi::signal::Connection(file.AddUndoManager([&](AssFileCommit commit) {
+		history.Record(file, commit, capture, 10, SubtitleHistory::EmptyDialoguePolicy::Preserve,
+					   SubtitleHistory::EmptyStylePolicy::Preserve);
+	}));
+	int const baseline = file.Commit("", AssFile::COMMIT_NEW);
+	history.MarkSaved(baseline);
+	EXPECT_TRUE(file.Styles.empty());
+	EXPECT_TRUE(file.Events.empty());
+	EXPECT_EQ("empty baseline", file.GetScriptInfo("Title"));
+	EXPECT_FALSE(history.IsModified());
+	EXPECT_FALSE(history.CanUndo());
+	EXPECT_FALSE(history.CanRedo());
+	file.Commit("", AssFile::COMMIT_NEW);
+	EXPECT_EQ(baseline, history.CurrentRevision());
+	EXPECT_EQ(1, captures);
+	EXPECT_EQ(1u, history.UndoDepth());
+	EXPECT_TRUE(file.Styles.empty());
+	EXPECT_TRUE(file.Events.empty());
+
+	file.Styles.push_back(*new AssStyle);
+	file.Styles.back().name = "Generated";
+	file.Styles.back().font = "Generated Font";
+	file.Events.push_back(*new AssDialogue);
+	file.Events.push_back(*new AssDialogue);
+	file.Events.front().Text = "first generated row";
+	file.Events.back().Text = "second generated row";
+	file.Events.front().Style = "Generated";
+	file.Events.back().Style = "Generated";
+	int const first_id = file.Events.front().Id;
+	int const second_id = file.Events.back().Id;
+	bookmark = {.selected_line_ids = {first_id, second_id}, .active_line_id = second_id};
+	int const edit = file.Commit("generate subtitles", AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_ADDREM);
+	EXPECT_GT(edit, baseline);
+	EXPECT_TRUE(history.IsModified());
+	EXPECT_EQ(2u, history.UndoDepth());
+
+	ASSERT_TRUE(history.Undo(file, restore));
+	EXPECT_TRUE(file.Styles.empty());
+	EXPECT_TRUE(file.Events.empty());
+	EXPECT_EQ(baseline, history.CurrentRevision());
+	EXPECT_FALSE(history.IsModified());
+	EXPECT_TRUE(bookmark.selected_line_ids.empty());
+	EXPECT_EQ(-1, bookmark.active_line_id);
+	EXPECT_EQ(2, captures);
+
+	ASSERT_TRUE(history.Redo(file, restore));
+	ASSERT_EQ(1u, file.Styles.size());
+	EXPECT_EQ("Generated", file.Styles.front().name);
+	EXPECT_EQ("Generated Font", file.Styles.front().font);
+	ASSERT_EQ(2u, file.Events.size());
+	EXPECT_EQ(first_id, file.Events.front().Id);
+	EXPECT_EQ(second_id, file.Events.back().Id);
+	EXPECT_EQ("first generated row", file.Events.front().Text.get());
+	EXPECT_EQ("second generated row", file.Events.back().Text.get());
+	EXPECT_EQ(0, file.Events.front().Row);
+	EXPECT_EQ(1, file.Events.back().Row);
+	EXPECT_EQ((std::vector<int>{first_id, second_id}), bookmark.selected_line_ids);
+	EXPECT_EQ(second_id, bookmark.active_line_id);
+	EXPECT_EQ(edit, history.CurrentRevision());
+	EXPECT_TRUE(history.IsModified());
+	EXPECT_EQ(2, captures);
+
+	file.Styles.clear_and_dispose([](AssStyle *style) { delete style; });
+	file.Commit("remove generated style", AssFile::COMMIT_STYLES);
+	EXPECT_TRUE(file.Styles.empty());
+	ASSERT_TRUE(history.Undo(file, restore));
+	ASSERT_EQ(1u, file.Styles.size());
+	EXPECT_EQ("Generated", file.Styles.front().name);
+	ASSERT_TRUE(history.Redo(file, restore));
+	EXPECT_TRUE(file.Styles.empty());
+	EXPECT_EQ(2u, file.Events.size());
 }

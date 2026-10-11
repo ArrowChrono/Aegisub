@@ -40,6 +40,8 @@ class SubtitleHistory {
 	using RestoreBookmark = std::function<void(SubtitleHistoryBookmark const&)>;
 	enum class EmptyDialoguePolicy { AddDefault,
 									 Preserve };
+	enum class EmptyStylePolicy { AddDefault,
+								  Preserve };
 
 	SubtitleHistory();
 	~SubtitleHistory();
@@ -52,7 +54,8 @@ class SubtitleHistory {
 	// Undo. The default keeps the existing wx normalization behavior.
 	void Record(AssFile& file, AssFileCommit const& commit,
 				CaptureBookmark const& capture_bookmark, int depth,
-				EmptyDialoguePolicy empty_dialogues = EmptyDialoguePolicy::AddDefault);
+				EmptyDialoguePolicy empty_dialogues = EmptyDialoguePolicy::AddDefault,
+				EmptyStylePolicy empty_styles = EmptyStylePolicy::AddDefault);
 	// Empty COMMIT_NEW notifications precede bookmark restoration. Replaced
 	// dialogue/style objects survive both the notification and restore callback.
 	bool Undo(AssFile& file, RestoreBookmark const& restore_bookmark);

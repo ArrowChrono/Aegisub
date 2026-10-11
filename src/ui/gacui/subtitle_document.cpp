@@ -375,7 +375,7 @@ void SubtitleDocument::EnsureHistory() {
 	auto prepared = std::make_unique<SubtitleHistory>();
 	file->Commit("", AssFile::COMMIT_NEW);
 	int commit = -1;
-	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve, SubtitleHistory::EmptyStylePolicy::Preserve);
 	prepared->MarkSaved(prepared->CurrentRevision());
 	history = std::move(prepared);
 }
