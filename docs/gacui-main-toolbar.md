@@ -135,10 +135,10 @@ values and regular-menu restoration evidence on an inactive private desktop.
 The full C++ gate records 2,806 passes and 23 conditional skips in
 `build-dir/timing-tools-cpp-results.xml`. Shared timing algorithms are unchanged.
 
-## Current disabled-route audit
+## Historical disabled-route audit before key-point alignment
 
-The current coverage remains 26 of 29. `time/align`, `am/meta` and `tool/assdraw`
-are genuinely unimplemented routes, not a stale documentation count.
+At this checkpoint coverage was 26 of 29. `time/align`, `am/meta` and `tool/assdraw`
+were unimplemented routes. The later key-point alignment port supersedes this count; current coverage is 27 of 29.
 `tool/time/kanji` is a different, implemented command and must not be counted as
 `time/align`.
 

@@ -3603,3 +3603,22 @@ while retaining202 readonly previews and exactly23-key default scope; the curren
 native form, persistence and preservation acceptance is in
 `docs/gacui-preferences-port.md`. ZIP, Automation host and Tools compatibility-menu
 removal remain separate work; this batch is not total Gac/wx parity sign-off.
+
+### Current-status reconciliation after key-point alignment
+
+The preceding checkpoint entries are historical records, not a current missing-
+feature inventory. Current main-toolbar coverage is 27 of 29, with only `am/meta`
+and `tool/assdraw` unimplemented; the key-point alignment native scene verifies
+that current inventory. See `gacui-main-toolbar.md` and `gacui-align-to-video.md`.
+Manual and automatic SceneChange are accepted separately in their dedicated
+frontend documents. The workspace redundant Tools menu is removed, while the
+standalone editor retains its deliberate fallback (`gacui-tools-menu-audit.md`).
+Those items must not be reintroduced as gaps by quoting an earlier checkpoint.
+
+Automation is the next host-port workstream. The engine registry is already
+shared, but real Lua loading and feature/UI adapters remain wx-coupled. The
+exp-first dependency sequence and management contract are recorded in
+`gacui-automation-port.md`; no Automation entry is enabled by this audit.
+Font collector ZIP and ASSDraw remain separate deferred capabilities. Dedicated
+acceptance documents retain their actual lifecycle, DPI and backend coverage
+limits; toolbar registration counts do not imply complete Gac/wx parity.
