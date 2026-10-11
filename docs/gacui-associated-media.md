@@ -210,8 +210,8 @@ generation/rate/sample facts; `associated-media-results.json` retains the origin
 restoration/persistence facts. Original General/Video settings and settled media
 captures received primary review; remaining confirmation/chooser captures received
 focused visual screening. Main controls and dialog footers are contained. The
-legacy verbose loaded status is still truncated in the workspace and is a separate
-presentation cleanup, not evidence of a media-loading failure.
+legacy verbose loaded status observed in this checkpoint is addressed by the
+separate concise-status presentation follow-up below.
 
 The shared export fixture's complete built-in Export scene also passes normally:
 `build-gacui/artifacts/gac-linked-media-consumers/gacui-automation-export-http-675aea83c02e4949a6d5e8caf892e025`.
@@ -220,3 +220,14 @@ zero owned modernize/performance findings. Existing other warning classes remain
 No production consumer, shared arithmetic, SDK or wx behavior changed in this
 verification increment. Applying preferences during an already active media
 operation and audible playback remain outside this acceptance.
+### Concise loaded status follow-up
+
+The successful document-load caption is now `Loaded.`. Only the activity string
+changed; adoption, raw editor input, timing math, immediate body edits and error
+paths are unchanged. Fresh actual media/provider acceptance after that source
+change passes with normal exit in
+`build-gacui/artifacts/gac-linked-media-consumers/gacui-automation-associated-media-http-014e38eb89724cba859e8db248504c39`.
+Primary review of `export-capture-14.bmp` confirms the complete short caption,
+visible last-command field and no footer text clipping. The complete 28-case
+Workspace smoke also passes in
+`build-gacui/artifacts/gac-linked-media-consumers/gacui-workspace-bcc3473209ed4b9394d9798928cd254b`.

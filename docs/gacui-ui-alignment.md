@@ -3622,3 +3622,25 @@ exp-first dependency sequence and management contract are recorded in
 Font collector ZIP and ASSDraw remain separate deferred capabilities. Dedicated
 acceptance documents retain their actual lifecycle, DPI and backend coverage
 limits; toolbar registration counts do not imply complete Gac/wx parity.
+
+## Concise successful-load status
+
+Visual review of the real linked-media scene exposed the legacy activity message
+`Loaded. Body edits are written to the document immediately.`. The second sentence
+explained implementation behavior and was truncated in the status column. The
+successful `EditorWindow::Open` callback now reports only `Loaded.`; document
+adoption and editing/save policy remain unchanged, as do diagnostic error messages.
+The verbose caption originated in `dd245b37ace921bda1bc99cd8afff41833966be3`.
+
+The affected RelWithDebInfo production and native targets build. The complete
+28-case Workspace smoke passes, including
+`WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes`, real subtitle adoption,
+row/history actions and Save. The real associated-media/Preferences scene also
+passes after the caption change. Fresh original settled media capture
+`build-gacui/artifacts/gac-linked-media-consumers/gacui-automation-associated-media-http-014e38eb89724cba859e8db248504c39/export-capture-14.bmp`
+shows the full `Loaded.` caption beside `Open Video...` with intact footer layout.
+
+Changed-line formatting and full-rule separate-database clang-tidy were run on
+EditorWindow. The changed caption line introduces no modernize/performance
+finding; the existing Shift Times exception-pointer-copy warning remains outside
+this change. No SDK, shared timing algorithm or XML layout changed.

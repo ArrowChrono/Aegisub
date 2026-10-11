@@ -2804,7 +2804,7 @@ void EditorWindow::Open() {
 			}
 			else {
 				document.Adopt(std::move(*result.document));
-				SetActivity(L"Loaded. Body edits are written to the document immediately.");
+				SetActivity(L"Loaded.");
 				// Line ids are per file, so a replaced document must not inherit the
 				// original text captured for the one it replaced.
 				initial_line_id = 0;
