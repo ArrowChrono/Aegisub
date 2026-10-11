@@ -1,0 +1,115 @@
+# GacUI SDK known issues
+
+## UI Automation shutdown misinterprets WM_QUIT
+
+### Decision and scope
+
+Recorded, not repaired locally. The user requested that the SDK remain unchanged
+and that this issue be reevaluated after an upstream update. Do not introduce the
+Gac SDK into exp, suppress the failure, consume quit as a test workaround, or
+report this shutdown boundary as accepted.
+
+`vendor/gacui` is a Gac-only submodule of
+<https://github.com/vczh-libraries/Release>. The exp branch does not contain it.
+The pinned release is **1.5.0.0**, commit
+`1351fc7fba67c467a058023a58abff1d1f4f6a83`. It was imported by the Gac repository
+commit `5aac6279f` (`gacui: Upgrade the Windows host to release 1.5.0.0`).
+
+Local upstream history identifies the unchecked dispatcher drains as introduced
+by [`be3f6bd7a836b5487b8d9ebae447aebc47562504`](https://github.com/vczh-libraries/Release/commit/be3f6bd7a836b5487b8d9ebae447aebc47562504),
+`Publish easy layout and prepare tutorial automation baselines`. Both blame and
+`git log -S 'void WindowsUIAutomationDispatcher::Stop()'` identify this commit;
+the function is absent from its parent. The locally available `origin/master`
+contains the commit. No upstream fetch or SDK modification was performed.
+
+### Root cause
+
+`Import/GacUI.Windows.cpp`, `WindowsUIAutomationDispatcher::Stop`, has two
+range-filtered queue drains:
+
+- Lines 15127-15131 filter `UiaIdleMessage`, then interpret `message.lParam` as a
+  pointer to an idle request and dereference it.
+- Lines 15136-15140 filter `UiaQueueMessage`, then interpret `message.lParam` as a
+  pointer to an action and invoke it.
+
+Win32 `PeekMessage` retrieves `WM_QUIT` regardless of the specified message range.
+A range filter is therefore not a proof of the payload type. A pending quit with
+zero `lParam` enters the first drain and produces a null dereference. The second
+drain has the same unchecked message-type boundary, although it was not the
+observed crash site.
+
+### Observed trigger and evidence
+
+The complete Automation macro diagnostic run reached fifteen cases, including
+real success/Undo/Redo, cancellation/error rollback and empty-style cases. A
+subsequent F10 capture reached the existing five-second GPU-readback deadline
+and raised `Timed out waiting for owned-window GPU readback`.
+
+The application loop then unwound. Destruction of the fixture's main native
+window posted quit through `WM_DESTROY` (`GacUI.Windows.cpp:2015-2044`). No
+application loop remained to consume that new quit. Renderer teardown called
+UI Automation listener/context/dispatcher Stop (`2992-2995`, `15165-15179`,
+`17229-17246`), which misinterpreted it as an idle request and entered WER.
+
+Evidence is retained under:
+
+`build-gacui/artifacts/automation-resume-diagnostic/gacui-automation-http-6923433e79884f94bb10001ea3f10d13/`
+
+- `fixture-error.json` and `fixture-result.txt`: original GPU-readback failure.
+- `result.json`: fifteen completed cases followed by failure, not a passing suite.
+- `failure-stack.log`: the UI thread in WER with
+  `WindowsUIAutomationDispatcher::Stop+0x85` on its original failure stack.
+- `failure.dmp`: small live-attach snapshot of the failed process.
+- `sdk-stop-locals.log`: CDB inspection with the then-matching binary/PDB.
+
+CDB frame/local evidence:
+
+```text
+~0s
+.frame /r 0xb
+dv /t
+
+WindowsUIAutomationDispatcher::Stop+0x85
+mov rcx,qword ptr [rbx+8]
+rbx = 0
+message = {msg=0x12 wp=0x0 lp=0x0}
+request = 0
+```
+
+`0x12` is `WM_QUIT`. This identifies the bad payload dynamically, rather than
+attributing all subsequent failures to graphics. The snapshot was obtained by
+live attach after failure: its latest exception record is the debugger's attach
+breakpoint, not an original second-chance AV record. The WER stack, frame,
+registers and locals provide the evidence above. The original graphics timeout
+was recorded independently; this SDK diagnosis does not establish its driver
+root cause.
+
+The owned fixture used an inactive private desktop, isolated profile and SDK
+clipboard substitution. CDB attached only to that fixture. No input desktop
+switch, global mouse/keyboard input, GPU reset or driver setting change was used.
+
+### HTTP ownership is a separate boundary
+
+Stopping the HTTP service before destruction of the windows it serves is a
+reasonable ownership order, but **not a fix for this crash**. The HTTP stop
+function only stops/deletes the server. The renderer owns the UI Automation
+listener, and its later Stop can still retrieve the pending quit.
+
+An ownership cleanup must also consider pending HTTP callbacks waiting for the
+UI thread; moving a blocking join alone is not proof of safe exceptional exit.
+Do not use a scope-order-only change to claim the dispatcher issue is repaired.
+
+### Future upstream acceptance
+
+Review both queue drains in a newer upstream version. A correct repair must
+identify the message type before interpreting its payload, preserve quit and its
+exit code, and avoid immediately reposting quit inside the same PeekMessage
+loop, which would create an unbounded loop. Dispatcher cleanup must still finish
+and signal its actual pending requests.
+
+After upgrading, repeat the actual capture-error teardown and parameter nested
+loop terminal-quit scenarios, require bounded normal termination, and verify
+that cancelled parameter execution does not publish subtitle edits or history.
+Normal Manager/parameter passes alone do not cover this boundary. Keep the
+original artifacts and report new runs separately; no deadline increase or
+assertion weakening should be needed to accept the SDK fix.
