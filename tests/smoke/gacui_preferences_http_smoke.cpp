@@ -55,6 +55,11 @@ std::string Json(std::string const& text) {
 	}
 	return result + '"';
 }
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+constexpr bool spectrum_cache_available = true;
+#else
+constexpr bool spectrum_cache_available = false;
+#endif
 std::string ControlValue(GuiControl *control) {
 	if (auto *choice = dynamic_cast<GuiComboBoxListControl *>(control))
 		return std::to_string(choice->GetSelectedIndex());
@@ -206,7 +211,7 @@ class Fixture final : public INativeControllerListener {
 		auto options = ReadPreferencesOptions();
 		std::ostringstream output;
 		output << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
-			   << R"(,"preference_chars":)" << preference_chars
+			   << R"(,"preference_chars":)" << preference_chars << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
 			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading()
 			   << R"(,"modified":)" << document.IsModified() << R"(,"can_undo":)" << document.CanUndo() << R"(,"can_redo":)" << document.CanRedo()
@@ -397,6 +402,14 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(},"fields":{)";
 		if (open) {
+			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue193"));
+			Require(cache, "Actual spectrum cache NumericSpinner unavailable");
+			output << R"("spectrumCacheMemory":)" << Json(Narrow(cache->GetText()))
+				   << R"(,"spectrumCacheValid":)" << cache->GetValid() << R"(,"spectrumCacheMinimum":)" << cache->GetMinimum()
+				   << R"(,"spectrumCacheMaximum":)" << cache->GetMaximum() << R"(,"spectrumCacheStep":)" << cache->GetStepValue()
+				   << R"(,"spectrumCacheDefault":)" << cache->GetDefaultValue() << R"(,"spectrumCachePlaces":)" << cache->GetDecimalPlaces()
+				   << R"(,"spectrumCacheUp_enabled":)" << cache->GetIncreaseButton()->GetEnabled()
+				   << R"(,"spectrumCacheDown_enabled":)" << cache->GetDecreaseButton()->GetEnabled() << ',';
 			output << R"("apply_enabled":)" << preferences->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << preferences->GetControl("accept")->GetEnabled() << R"(,"choose_enabled":)" << preferences->GetControl("chooseFont")->GetEnabled();
 			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups << R"(,"grid_font_key_ups":)" << grid_font_key_ups << R"(,"choose_grid_enabled":)" << preferences->GetControl("chooseGridFont")->GetEnabled();
 			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown", "gridFontUp", "gridFontDown"})
@@ -569,6 +582,13 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 					auto *spinner = dynamic_cast<generated::NumericSpinner *>(control);
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
+				}
+			}
+			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown"}) {
+				auto *control = preferences->GetControl(name);
+				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
+					output << ',';
+					Target(output, name, *preferences->GetWindow(), control);
 				}
 			}
 			for (auto name : {"pages", "accept", "cancel", "apply", "restore", "help"}) {

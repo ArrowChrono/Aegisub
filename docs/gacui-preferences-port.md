@@ -680,3 +680,60 @@ All exit normally on inactive owned desktops, with fake clipboard and no global
 input. Native Workspace/Grid and full C++ evidence above remain applicable:
 this follow-up changes only PowerShell input orchestration and documentation,
 not C++ or XML. Production automation trial stays OFF.
+
+### Spectrum cache budget continuation
+
+Advanced Audio now exposes the existing `Audio/Renderer/Spectrum/Memory Max`
+option through NumericSpinner: integer 2..1024 MB, step 1, default 128. Capability
+is gated by `AEGISUB_WITH_GACUI_SKIA_AUDIO`, not the separate wx Skia switch.
+Without that capability the field remains gray, and save/default reset do not
+include its key. No extra cache implementation or renderer framework was added:
+AudioSkiaView already subscribes to this option and recalculates its budget.
+
+Supported builds now have 18 editable fields in the 214-field preview inventory
+and 29 keys in the exact Restore Defaults scope; unsupported builds retain the
+previous 17 fields/28 keys. Other previews, unknown/unavailable models and Hotkeys
+remain excluded. The same ordinary modal form and ez layout are retained.
+
+The independent `-SpectrumCache` mode of the existing Preferences HTTP runner
+verifies native invalid Unicode/fraction/out-of-range input, retained raw text,
+disabled Apply/OK/arrows, inclusive endpoints, up/down steps, Cancel/reopen,
+one-key 257 MB Apply, immediate default restoration to 128 and later Cancel.
+The input ASS, Unicode selection, owner drafts, invalid layer/margin text, row
+identities, events and history must remain unchanged. It writes applied/restored
+configuration, final ASS and original images with finite 110s worker/120s
+supervisor bounds on an inactive desktop. It neither uses the user clipboard nor
+claims an audio allocation/renderer-memory measurement.
+
+Accepted independent run:
+`build-gacui/artifacts/gacui-preferences-http-130aa055c1eb4c44a464701db40b9ff6`.
+It passes with normal exit in 11.64s. Primary review of both original Advanced
+Audio images confirms the field's compact attached arrows, readable label/value,
+unchanged gray placeholders and unclipped footer. The existing complete
+Preferences scene is also rerun rather than replaced by this focused mode.
+
+Changed production/fixture CPPs use full-rule clang-tidy with the existing
+separate compile database and fresh generated includes. Final three-TU reports
+are in `build-gacui/artifacts/preferences-budget-static`, with zero clang errors
+and no new owned modernize/performance finding. Feature-off behavior is gated
+and source-reviewed; this checkpoint does not claim a second feature-off build.
+
+The complete existing Preferences regression also passes:
+`build-gacui/artifacts/gacui-preferences-http-fcb0eec6cbe44f4998d73d362cfe946e`,
+all 13 assertion groups, normal exit in 85.26s within the original limits. Primary
+review of current General, Interface, Audio and Colors originals confirms no
+footer loss or overlap; viewport-edge clipping in scrolled pages is ordinary
+scroll clipping, not acceptance of missing content. The focused Advanced Audio
+originals above supply the actual new-control visual evidence.
+
+Workspace regression:
+`build-gacui/artifacts/preferences-budget-regression/gacui-workspace-d00bf1dc72094b02a6b3baae67c5453e`,
+28 native PASS entries including the current key-point alignment scenes. Normal
+production automation-OFF configuration/build logs use
+`build-gacui/preferences-budget-production-configure.log` and
+`build-gacui/preferences-budget-production-build.log`.
+
+The full C++ run before this settings commit uses
+`build-dir/tests-runtime/preferences-budget-full-results.xml` and
+`build-dir/preferences-budget-full-desktop.json`: 2861 cases, zero failures/errors,
+23 conditional skips, normal exit within the 180s inactive-desktop bound.

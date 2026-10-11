@@ -16,6 +16,7 @@ struct PreferencesOptions {
 	bool grid_focus_on_click = true;
 	bool grid_frame_highlight = true;
 	std::int64_t find_history = 16;
+	std::int64_t spectrum_cache_memory = 128;
 	bool operator==(PreferencesOptions const&) const = default;
 };
 PreferencesOptions ReadPreferencesOptions();

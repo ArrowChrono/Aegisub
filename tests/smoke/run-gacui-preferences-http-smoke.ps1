@@ -8,14 +8,15 @@ param(
     [switch] $GridDisplay,
     [switch] $GridFocus,
     [switch] $GridFrame,
+    [switch] $SpectrumCache,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent -gt 1) { throw 'Select one independent grid scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent -gt 1) { throw 'Select one independent grid scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -43,6 +44,7 @@ if (!$Worker) {
     if ($GridDisplay) { $start.ArgumentList.Add('-GridDisplay') }
     if ($GridFocus) { $start.ArgumentList.Add('-GridFocus') }
     if ($GridFrame) { $start.ArgumentList.Add('-GridFrame') }
+    if ($SpectrumCache) { $start.ArgumentList.Add('-SpectrumCache') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -253,6 +255,7 @@ function Wait-State([scriptblock] $Predicate) {
             Sort-Object Name -Descending | Select-Object -First 1
         if ($published) {
             $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
+            $script:spectrumCacheAvailable = [bool]$state.spectrum_cache_available
             if (& $Predicate $state) { return $state }
         }
         Start-Sleep -Milliseconds 16
@@ -340,7 +343,7 @@ function Text([string] $Name, [string] $Value) {
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {
-    return $Name -like 'previewValue*' -or $Name -in @('localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation')
+    return $Name -like 'previewValue*' -or $Name -in @('spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation')
 }
 function Ensure-Target([string] $Name) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -408,6 +411,7 @@ function Disk-Defaults {
         $config.Audio.'Start Drag Sensitivity' -ne 8 -or $config.Audio.'Drag Dead Zone' -ne 5 -or $config.Audio.Snap.Distance -ne 8 -or
         $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
         $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
+    if ($script:spectrumCacheAvailable -and $config.Audio.Renderer.Spectrum.'Memory Max' -ne 128) { throw 'Supported spectrum cache Restore did not persist independent default 128 MB.' }
     return $raw
 }
 function Without-LiveOptions([string] $Raw) {
@@ -426,6 +430,7 @@ function Without-LiveOptions([string] $Raw) {
     $null=$config.Audio.Display.Draw.Remove('Video Position')
     foreach ($key in @('Subtitle Sync','Scroll Action','Ctrl Scroll Action','Shift Scroll Action','Default Zoom')) { $null=$config.Video.Remove($key) }
     $null=$config.Path.Remove('Screenshot')
+    if ($script:spectrumCacheAvailable) { $null=$config.Audio.Renderer.Spectrum.Remove('Memory Max') }
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
@@ -520,7 +525,9 @@ function Select-Page([int] $Page) {
 }
 function Check-Readonly($State) {
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
-    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 214 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($script:mediaNames -join ',')) { throw 'Complete 15-page tree or 197 disabled and 17 editable actual fields differs.' }
+    $editable = @($script:mediaNames)
+    if ($State.spectrum_cache_available) { $editable += 'previewValue193' }
+    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 214 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($editable -join ',')) { throw 'Complete 15-page tree or capability-gated exact editable field inventory differs.' }
     for ($index=0; $index -lt 15; $index++) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
@@ -602,6 +609,100 @@ function Grid-Scroll([int] $Amount) {
     $null = Request 'IO' $target.id "!MouseMove:$($target.target.center[0]),$($target.target.center[1])"
     $null = Request 'IO' $target.id "!MouseWheelDown:$Amount"
 }
+function Without-SpectrumCache([string] $Raw) {
+    $config=$Raw | ConvertFrom-Json -AsHashtable
+    $null=$config.Audio.Renderer.Spectrum.Remove('Memory Max')
+    return $config | ConvertTo-Json -Depth 100 -Compress
+}
+function Spectrum-Unchanged($State, $Baseline, $Events) {
+    Same-Draft $State $Baseline $Events
+    if ($State.source -cne 'input.ass' -or ($State.source_events -join ',') -cne ($Baseline.source_events -join ',') -or
+        ($State.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or ($State.grid.columns -join ',') -cne ($Baseline.grid.columns -join ',')) {
+        throw 'Spectrum cache preferences altered document/source events, IDs or native columns.'
+    }
+}
+function Run-SpectrumCache {
+    $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if ($initial.spectrum_cache_memory -ne 128) { throw 'Independent spectrum cache startup default must be 128 MB.' }
+    $store=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $null -ne $s.targets.fileName}
+    Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'
+    $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count -gt 0}
+    $events=@(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    Same-Document $s $events
+    Click 'body'; Key 'body' 'Ctrl+Home'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'
+    Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $baseline=Wait-State {param($s) $s.draft -and $s.owner_fields.actor -ceq 'Pending Actor Ω' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops'}
+    $null=Open-Preferences; $null=Select-Preview 'advanced' 12 'Advanced'
+    $s=Select-Preview 'advancedAudio' 13 'Audio'
+    Spectrum-Unchanged $s $baseline $events
+    if (!$s.spectrum_cache_available) {
+        $s=Attempt-Readonly 'advancedAudio' 13 'Audio' 'Audio/Renderer/Spectrum/Memory Max'
+        if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store -or $s.spectrum_cache_memory -ne 128) { throw 'Unsupported spectrum cache native input changed options/store.' }
+        $result.assertions += 'Unsupported build keeps actual spectrum cache preview disabled and processed native typing cannot persist it; exact 15-page/214-field inventory and document draft preserved'
+    } else {
+        $s=Ensure-Target 'spectrumCacheMemory'
+        if ($s.fields.spectrumCacheMemory -cne '128' -or !$s.fields.spectrumCacheValid -or $s.fields.spectrumCacheMinimum -ne 2 -or
+            $s.fields.spectrumCacheMaximum -ne 1024 -or $s.fields.spectrumCacheDefault -ne 128 -or $s.fields.spectrumCacheStep -ne 1 -or $s.fields.spectrumCachePlaces -ne 0) { throw 'Actual NumericSpinner configuration differs from independent 2..1024 integer MB literals.' }
+        foreach ($invalid in @('invalid Ω','128.5','1','1025')) {
+            Text 'spectrumCacheMemory' $invalid
+            $s=Wait-State {param($s) $s.fields.spectrumCacheMemory -ceq $invalid -and !$s.fields.spectrumCacheValid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+            Click 'apply'
+            $s=Wait-State {param($s) $s.open -and $s.fields.spectrumCacheMemory -ceq $invalid}
+            if ($s.applied -ne 0 -or $s.spectrum_cache_memory -ne 128 -or $s.fields.spectrumCacheUp_enabled -or $s.fields.spectrumCacheDown_enabled -or
+                (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Invalid raw integer text was rewritten, allowed arrows/Apply or persisted.' }
+            Spectrum-Unchanged $s $baseline $events
+        }
+        Text 'spectrumCacheMemory' '2'; $s=Wait-State {param($s) $s.fields.spectrumCacheValid -and !$s.fields.spectrumCacheDown_enabled -and $s.fields.spectrumCacheUp_enabled}
+        Click 'spectrumCacheUp'; $null=Wait-State {param($s) $s.fields.spectrumCacheMemory -ceq '3'}
+        Click 'spectrumCacheDown'; $null=Wait-State {param($s) $s.fields.spectrumCacheMemory -ceq '2'}
+        Text 'spectrumCacheMemory' '1024'; $s=Wait-State {param($s) $s.fields.spectrumCacheValid -and !$s.fields.spectrumCacheUp_enabled -and $s.fields.spectrumCacheDown_enabled}
+        Click 'spectrumCacheDown'; $null=Wait-State {param($s) $s.fields.spectrumCacheMemory -ceq '1023'}
+        Click 'spectrumCacheUp'; $null=Wait-State {param($s) $s.fields.spectrumCacheMemory -ceq '1024'}
+        Text 'spectrumCacheMemory' '257'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}
+        Spectrum-Unchanged $s $baseline $events
+        if ($s.spectrum_cache_memory -ne 128 -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Cancel persisted spectrum cache draft.' }
+        $null=Open-Preferences; $s=Ensure-Target 'spectrumCacheMemory'
+        if ($s.fields.spectrumCacheMemory -cne '128') { throw 'Cancel/reopen retained unapplied spectrum cache draft.' }
+        Text 'spectrumCacheMemory' '256'; Click 'spectrumCacheUp'
+        $null=Wait-State {param($s) $s.fields.spectrumCacheMemory -ceq '257' -and $s.fields.apply_enabled}
+        Click 'apply'; $s=Wait-State {param($s) $s.applied -eq 1 -and !$s.fields.apply_enabled -and $s.spectrum_cache_memory -eq 257}
+        $applied=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+        if (($applied | ConvertFrom-Json).Audio.Renderer.Spectrum.'Memory Max' -ne 257 -or (Without-SpectrumCache $applied) -cne (Without-SpectrumCache $store)) { throw 'Spectrum cache Apply did not persist exactly its one key.' }
+        [IO.File]::WriteAllText((Join-Path $outputPath 'spectrum-cache-applied-config.json'),$applied)
+        Spectrum-Unchanged $s $baseline $events
+        $s=Capture-Layout $s
+        Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences
+        $s=Ensure-Target 'spectrumCacheMemory'
+        if ($s.fields.spectrumCacheMemory -cne '257' -or $s.fields.apply_enabled) { throw 'Applied spectrum cache did not survive Cancel/reopen.' }
+        Text 'spectrumCacheMemory' '300'
+        Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
+        $s=Wait-State {param($s) !$s.confirm -and $s.fields.spectrumCacheMemory -ceq '300'}
+        if ($s.spectrum_cache_memory -ne 257 -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $applied) { throw 'Declining Restore changed spectrum cache draft/store.' }
+        $restoreScope=Without-LiveOptions $applied
+        Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
+        $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.spectrum_cache_memory -eq 128 -and $s.fields.spectrumCacheMemory -ceq '128' -and !$s.fields.apply_enabled}
+        $restored=Disk-Defaults
+        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 29-key scope.' }
+        [IO.File]::WriteAllText((Join-Path $outputPath 'spectrum-cache-restored-config.json'),$restored)
+        Spectrum-Unchanged $s $baseline $events
+        Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences
+        $s=Ensure-Target 'spectrumCacheMemory'
+        if ($s.spectrum_cache_memory -ne 128 -or $s.fields.spectrumCacheMemory -cne '128' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate spectrum cache defaults.' }
+        $result.assertions += 'Actual native Preferences NumericSpinner rejects invalid Unicode text/fraction/adjacent out-of-range values without rewriting or Apply; inclusive 2/1024 boundaries and one-MB up/down; Cancel discard, one-key 257 MB Apply/persistence/reopen; Restore No preserves draft and Yes immediately restores 128 with exact29key scope that later Cancel cannot undo; complete source ASS/history/selection/UTF16 caret and pending invalid metadata/timing preserved; UI/config oracle only, no renderer-memory claim'
+    }
+    $s=Capture-Layout $s
+    Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Spectrum-Unchanged $s $baseline $events
+    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}
+    Click 'finish'
+    if ($session.WaitForExit(5000) -ne 0) { throw 'Spectrum cache fixture exited unsuccessfully.' }
+    $fixtureResult=Read-SharedText (Join-Path $outputPath 'fixture-result.txt')
+    if (!$fixtureResult.StartsWith('STATUS passed',[StringComparison]::Ordinal)) { throw $fixtureResult }
+    $finalEvents=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final spectrum cache source ASS differs from independent literals.' }
+    $result.status='passed'; $result.normal_exit=$true
+}
 function Run-GridFont {
     $initial = Wait-State {param($s) !$s.open -and $s.geometry_ready}
     if ($initial.grid.face -cne 'Arial' -or $initial.grid.size -ne 27) { throw 'Isolated startup option seed did not reach the actual grid before document load.' }
@@ -673,7 +774,7 @@ function Run-GridFont {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
     Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 28 effective preference keys.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 28 (29 with spectrum cache support) effective preference keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
@@ -791,7 +892,7 @@ function Run-GridDisplay {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
     if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 28 effective keys, including changing display mode.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 28 (29 with spectrum cache support) effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $baseline.grid.first}; Grid-Texts $new '☀'; Grid-Unchanged $new $baseline
@@ -808,7 +909,7 @@ function Run-GridDisplay {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
-    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly28keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly28 (29 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -945,7 +1046,7 @@ function Run-GridFocus {
     Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
     Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly28effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly28 (29 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
@@ -1084,7 +1185,7 @@ function Run-GridFrame {
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
     Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly28effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly28 (29 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
@@ -1103,6 +1204,7 @@ try {
     if ($GridDisplay) { Run-GridDisplay; return }
     if ($GridFocus) { Run-GridFocus; return }
     if ($GridFrame) { Run-GridFrame; return }
+    if ($SpectrumCache) { Run-SpectrumCache; return }
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
     Same-Options $initial @($true,$true,$true,$false,$true,$true) '' 10 16
     if ($initial.options_menu_caption -cne 'Options...') { throw 'Actual View app/options leaf must retain the wx Options... caption.' }
@@ -1303,7 +1405,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and 197 disabled and 17 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 196/197 disabled and 18/17 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
@@ -1467,7 +1569,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 28 approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 28 (29 with spectrum cache support) approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -1479,13 +1581,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 28 default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 28 (29 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 28 defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 28 (29 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }

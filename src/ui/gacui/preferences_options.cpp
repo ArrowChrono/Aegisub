@@ -33,6 +33,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_focus_on_click = OPT_GET("Subtitle/Grid/Focus Allow")->GetBool();
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
 	result.find_history = OPT_GET("Limits/Find Replace")->GetInt();
+	result.spectrum_cache_memory = OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt();
 	return result;
 }
 void ResetPreferencesOptions() {
@@ -45,6 +46,9 @@ void ResetPreferencesOptions() {
 	OPT_SET("Path/Screenshot")->Reset();
 	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace"})
 		OPT_SET(option)->Reset();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	OPT_SET("Audio/Renderer/Spectrum/Memory Max")->Reset();
+#endif
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
@@ -75,6 +79,10 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
 	if (OPT_GET("Limits/Find Replace")->GetInt() != options.find_history)
 		OPT_SET("Limits/Find Replace")->SetInt(options.find_history);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt() != options.spectrum_cache_memory)
+		OPT_SET("Audio/Renderer/Spectrum/Memory Max")->SetInt(options.spectrum_cache_memory);
+#endif
 	config::opt->Flush();
 }
 }
