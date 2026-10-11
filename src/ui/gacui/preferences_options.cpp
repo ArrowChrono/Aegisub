@@ -30,6 +30,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_font_face = OPT_GET("Subtitle/Grid/Font Face")->GetString();
 	result.grid_font_size = OPT_GET("Subtitle/Grid/Font Size")->GetInt();
 	result.grid_override_replacement = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
+	result.grid_focus_on_click = OPT_GET("Subtitle/Grid/Focus Allow")->GetBool();
 	result.find_history = OPT_GET("Limits/Find Replace")->GetInt();
 	return result;
 }
@@ -41,7 +42,7 @@ void ResetPreferencesOptions() {
 	for (auto const *option : media_value_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("Path/Screenshot")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Limits/Find Replace"})
+	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Limits/Find Replace"})
 		OPT_SET(option)->Reset();
 	config::opt->Flush();
 }
@@ -67,6 +68,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Subtitle/Grid/Font Size")->SetInt(options.grid_font_size);
 	if (OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() != options.grid_override_replacement)
 		OPT_SET("Subtitle/Grid/Hide Overrides Char")->SetString(options.grid_override_replacement);
+	if (OPT_GET("Subtitle/Grid/Focus Allow")->GetBool() != options.grid_focus_on_click)
+		OPT_SET("Subtitle/Grid/Focus Allow")->SetBool(options.grid_focus_on_click);
 	if (OPT_GET("Limits/Find Replace")->GetInt() != options.find_history)
 		OPT_SET("Limits/Find Replace")->SetInt(options.find_history);
 	config::opt->Flush();

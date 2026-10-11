@@ -6,14 +6,15 @@ param(
     [switch] $CaptureDialogs,
     [switch] $GridFont,
     [switch] $GridDisplay,
+    [switch] $GridFocus,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} else {'preferences'})
-if ($GridFont -and $GridDisplay) { throw 'Select one independent grid scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent -gt 1) { throw 'Select one independent grid scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -39,6 +40,7 @@ if (!$Worker) {
     if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
     if ($GridFont) { $start.ArgumentList.Add('-GridFont') }
     if ($GridDisplay) { $start.ArgumentList.Add('-GridDisplay') }
+    if ($GridFocus) { $start.ArgumentList.Add('-GridFocus') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -169,10 +171,11 @@ New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-config.json.in' -Destination (Join-Path $outputPath 'profile/user/config.json')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in' -Destination (Join-Path $outputPath 'profile/user/hotkey.json')
 
-if ($GridFont -or $GridDisplay) {
+if ($GridFont -or $GridDisplay -or $GridFocus) {
     $config = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
     if (!$config.Subtitle.ContainsKey('Grid')) { $config.Subtitle.Grid = @{} }
     $config.Subtitle.Grid.'Font Face' = $(if ($GridFont) {'Arial'} else {'Tahoma'}); $config.Subtitle.Grid.'Font Size' = $(if ($GridFont) {20} else {8})
+    if ($GridFocus) { $config.Subtitle.Grid.'Focus Allow'=$false }
     if ($GridDisplay) { $config.Subtitle.Grid.'Hide Overrides'=1; $config.Subtitle.Grid.'Hide Overrides Char'='old◇' }
     $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     $header = @(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -notmatch '^(Dialogue|Comment):'})
@@ -327,7 +330,7 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
-$script:mediaNames=@('previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue114')
+$script:mediaNames=@('previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue112','previewValue114')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
         ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
@@ -370,7 +373,7 @@ function Disk-Defaults {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Lock Scroll on Cursor' -ne $true -or
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Lock Scroll on Cursor' -ne $true -or
         $config.Audio.Cache.HD.Location -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
         $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
@@ -387,6 +390,7 @@ function Without-LiveOptions([string] $Raw) {
     foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
     foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.Grid.Remove($key) }
     $null=$config.Subtitle.Grid.Remove('Hide Overrides Char')
+    $null=$config.Subtitle.Grid.Remove('Focus Allow')
     $null=$config.Limits.Remove('Find Replace')
     foreach ($key in @('Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
     $null=$config.Audio.Snap.Remove('Enable'); $null=$config.Audio.Snap.Remove('Distance')
@@ -488,7 +492,7 @@ function Select-Page([int] $Page) {
 }
 function Check-Readonly($State) {
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
-    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 214 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($script:mediaNames -join ',')) { throw 'Complete 15-page tree or 199 disabled and 15 editable actual fields differs.' }
+    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 214 -or (@($State.previews | Where-Object enabled).name -join ',') -cne ($script:mediaNames -join ',')) { throw 'Complete 15-page tree or 198 disabled and 16 editable actual fields differs.' }
     for ($index=0; $index -lt 15; $index++) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
@@ -641,7 +645,7 @@ function Run-GridFont {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
     Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 26 effective preference keys.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 27 effective preference keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
@@ -655,7 +659,7 @@ function Run-GridFont {
     if (!(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'Grid font fixture did not publish passed completion.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete grid-font ASS events differ from independent source oracle.' }
-    $result.assertions += 'Isolated startup seed; actual View/Options, grid font spinner bounds and key-up, native font picker Accept/Cancel, Apply/Cancel/reopen and immediate 26-key Restore No/Yes; actual realized row fonts/active bold/selection, 20pt=27px to 8pt=11px row/scroll shrink, middle-row anchor/custom column widths, new realized rows, independent ASS/history/source/revision/selection events and pending metadata/timing/UTF-16 selection; F10 frames and complete state retained'
+    $result.assertions += 'Isolated startup seed; actual View/Options, grid font spinner bounds and key-up, native font picker Accept/Cancel, Apply/Cancel/reopen and immediate 27-key Restore No/Yes; actual realized row fonts/active bold/selection, 20pt=27px to 8pt=11px row/scroll shrink, middle-row anchor/custom column widths, new realized rows, independent ASS/history/source/revision/selection events and pending metadata/timing/UTF-16 selection; F10 frames and complete state retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -759,7 +763,7 @@ function Run-GridDisplay {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
     if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 26 effective keys, including changing display mode.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 27 effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $baseline.grid.first}; Grid-Texts $new '☀'; Grid-Unchanged $new $baseline
@@ -776,13 +780,160 @@ function Run-GridDisplay {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
-    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly26keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly27keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.status='passed'; $result.normal_exit=$true
+}
+
+function Native-Click([string] $Name, [string] $Button = 'Left', [string] $Modifiers = '') {
+    $target=Resolve-Target $Name
+    $suffix=$(if ($Modifiers) {",$Modifiers"} else {''})
+    $null=Request 'IO' $target.id "!${Button}Click:$($target.target.center[0]),$($target.target.center[1])$suffix"
+}
+function Focus-Preference {
+    Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}
+    Click 'page:interface'; return Ensure-Target 'previewValue112'
+}
+function Grid-HeaderFocus([bool] $Expected, [string] $Previous) {
+    foreach ($button in @('Left','Right','Middle')) {
+        Click $Previous
+        $null=Wait-State {param($s) $s.focus.$Previous}
+        Native-Click 'gridHeader' $button
+        $s=Wait-State {param($s) $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.$Previous)}
+        if ($s.focus.host_grid -ne $Expected) { throw 'Actual owner host composition disagrees with native header focus contract.' }
+    }
+    return $s
+}
+function Grid-EmptyFocus([bool] $Expected) {
+    foreach ($button in @('Left','Right','Middle')) {
+        Click 'parameter'; $null=Wait-State {param($s) $s.focus.parameter}
+        $target=Resolve-Target 'grid'
+        $null=Request 'IO' $target.id "!${button}Click:$($target.target.center[0]),$($target.target.center[1])"
+        $s=Wait-State {param($s) $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.parameter)}
+        Same-Document $s @()
+        if ($s.focus.host_grid -ne $Expected) { throw 'Native empty-grid focus disagrees with owner host composition.' }
+    }
+    return $s
+}
+function Grid-FocusBodySelection {
+    $previous=Wait-State {param($s) $s.geometry_ready}; $selectionEvents=$previous.source_events[3]
+    Click 'body'; Key 'body' 'Ctrl+Home'
+    for ($step=0; $step -lt 3; $step++) { Key 'body' 'Shift+Right' }
+    return Wait-State {param($s) $s.focus.body -and $s.focus.host_body -and $s.source_events[3] -gt $selectionEvents -and ($s.body_caret -join ',') -ceq '0,0,0,3'}
+}
+function Grid-FocusSplitter([bool] $Expected, $Baseline) {
+    $target=Resolve-Target 'grid'; $tree=(Request 'Controls') | ConvertFrom-Json
+    $pending=[Collections.Generic.Stack[object]]::new(); $pending.Push($tree.MainWindow.composition)
+    $splitters=@(while ($pending.Count) {
+        $node=$pending.Pop()
+        if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
+        foreach ($child in $node.children) { $pending.Push($child) }
+    }) | Sort-Object {$_.bounds.x1}
+    if ($splitters.Count -ne 7) { throw 'Actual grid must expose seven native header splitters.' }
+    $b=$splitters[0].bounds; $x=[int](($b.x1+$b.x2)/2); $y=[int](($b.y1+$b.y2)/2); $width=$Baseline.grid.columns[0]
+    $null=Request 'IO' $target.id "!LeftDown:$x,$y"
+    $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
+    $null=Request 'IO' $target.id "!LeftUp:$($x+35),$y"
+    $s=Wait-State {param($s) $s.grid.columns[0] -gt $width -and $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.body)}
+    Same-Draft $s $Baseline $script:gridEvents
+    if (($s.source_events -join ',') -cne ($Baseline.source_events -join ',') -or ($s.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or
+        ($s.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($s.grid.columns[1..6] -join ',') -cne ($Baseline.grid.columns[1..6] -join ',') -or $s.grid.first -ne $Baseline.grid.first) { throw 'Native splitter focus changed draft/document/selection/anchor or unrelated columns.' }
+    return $s
+}
+function Grid-FocusDraftHeaders([bool] $Expected, $Baseline) {
+    foreach ($button in @('Left','Right','Middle')) {
+        $before=Grid-FocusBodySelection
+        Same-Draft $before $Baseline $script:gridEvents
+        Native-Click 'gridHeader' $button
+        $s=Wait-State {param($s) $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.body)}
+        Grid-Unchanged $s $before
+        if ($s.grid.first -ne $before.grid.first -or $s.grid.size -ne 11) { throw 'Header focus changed viewport or font.' }
+        $Baseline=$s
+    }
+    return $s
+}
+
+function Grid-ScrollFocus([bool] $Expected) {
+    $previous=Wait-State {param($s) $s.geometry_ready}; $keys=$previous.focus.body_navigation_keys
+    Click 'body'; Key 'body' 'Up'; $before=Wait-State {param($s) $s.focus.body -and $s.focus.host_body -and $s.focus.body_navigation_keys -eq ($keys+1)}
+    Native-Click 'gridScroll'
+    $s=Wait-State {param($s) $s.grid.position -ne $before.grid.position -and $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.host_body)}
+    Same-Document $s $script:gridEvents; Grid-Font $s 'Tahoma' 11
+    if ($s.active -ne $before.active -or ($s.grid.selected -join ',') -cne ($before.grid.selected -join ',') -or
+        ($s.source_events -join ',') -cne ($before.source_events -join ',') -or ($s.grid.document_ids -join ',') -cne ($before.grid.document_ids -join ',')) { throw 'Native scrollbar track changed row selection, source IDs or document events.' }
+    $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath "grid-focus-scroll-$Expected.json") -Encoding utf8NoBOM
+    $target=Resolve-Target 'grid'; $null=Request 'IO' $target.id "!MouseMove:$($target.target.center[0]),$($target.target.center[1])"; $null=Request 'IO' $target.id '!MouseWheelUp:50'
+    return Wait-State {param($s) $s.grid.first -eq 0}
+}
+function Run-GridFocus {
+    $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if ($initial.options.grid_focus_on_click) { throw 'Isolated Focus Allow=false seed did not load.' }
+    $s=Grid-EmptyFocus $false; $s=Grid-HeaderFocus $false 'parameter'; Same-Document $s @()
+    $s=Focus-Preference; Check-Readonly $s
+    if (@($s.previews | Where-Object name -ceq 'previewValue112')[0].value -cne 'false') { throw 'Actual checkbox did not load false seed.' }
+    Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; $s=Capture-Layout $s
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s=Grid-EmptyFocus $true; $s=Grid-HeaderFocus $true 'parameter'; Same-Document $s @()
+    $s=Focus-Preference; Click 'previewValue112'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}
+    if (!$s.options.grid_focus_on_click) { throw 'Cancel applied the staged focus checkbox.' }
+    $s=Focus-Preference
+    if (@($s.previews | Where-Object name -ceq 'previewValue112')[0].value -cne 'true') { throw 'Reopen retained cancelled false draft.' }
+    Click 'previewValue112'; $s=Capture-Layout (Wait-State {param($s) $s.fields.apply_enabled}); Click 'accept'
+    $s=Wait-State {param($s) !$s.open -and !$s.options.grid_focus_on_click}
+    Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $null -ne $s.targets.fileName}
+    Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'; $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count -gt 0}
+    Click 'body'; Native-Click 'gridRow3'; $s=Wait-State {param($s) $s.active -eq 3 -and $s.focus.body -and $s.focus.host_body}
+    Native-Click 'gridRow5' 'Left' 'ctrl'; $s=Wait-State {param($s) $s.active -eq 5 -and ($s.grid.selected -join ',') -ceq '3,5' -and $s.focus.body}
+    Native-Click 'gridRow7' 'Left' 'shift'; $s=Wait-State {param($s) $s.active -eq 7 -and ($s.grid.selected -join ',') -ceq '5,6,7' -and $s.focus.body}
+    Native-Click 'gridRow9' 'Left' 'ctrl,shift'; $s=Wait-State {param($s) $s.active -eq 9 -and ($s.grid.selected -join ',') -ceq '5,6,7,8,9' -and $s.focus.body}
+    Same-Document $s $script:gridEvents; Grid-Font $s 'Tahoma' 11
+    $keys=$s.focus.body_navigation_keys; $gridKeys=$s.focus.grid_navigation_keys
+    Key 'body' 'Ctrl+Home'; Key 'body' 'Down'; Key 'body' 'Up'
+    $s=Wait-State {param($s) $s.focus.body_navigation_keys -eq ($keys+2)}
+    if ($s.active -ne 9 -or $s.focus.grid_navigation_keys -ne $gridKeys -or !$s.focus.host_body -or ($s.body_caret -join ',') -cne '0,0,0,0') { throw 'False click policy redirected actual body navigation into grid.' }
+    $before=$s.captureDone; Key 'body' 'F10'; $null=Wait-State {param($s) $s.captureDone -eq ($before+1)}
+    $s=Grid-ScrollFocus $false
+    for ($step=0; $step -lt 48 -and !$s.focus.grid; $step++) { $focus=$s.focus.host_id; Key 'body' 'Tab'; $s=Wait-State {param($s) $s.focus.host_id -ne $focus} }
+    if (!$s.focus.grid -or !$s.focus.host_grid) { throw 'Focus Allow=false incorrectly prevented explicit native Tab focus.' }
+    $keys=$s.focus.grid_navigation_keys; Key 'grid' 'Down'; $s=Wait-State {param($s) $s.active -eq 10 -and $s.focus.grid_navigation_keys -eq ($keys+1)}
+    $s=Focus-Preference; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Click 'body'; Native-Click 'gridRow3'; $s=Wait-State {param($s) $s.active -eq 3 -and $s.focus.grid -and $s.focus.host_grid}
+    $keys=$s.focus.grid_navigation_keys; Key 'grid' 'Down'; $s=Wait-State {param($s) $s.active -eq 4 -and $s.focus.grid_navigation_keys -eq ($keys+1)}
+    $s=Grid-HeaderFocus $true 'body'; Same-Document $s $script:gridEvents; $s=Grid-ScrollFocus $true
+    $s=Focus-Preference; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Click 'body'; Native-Click 'gridRow2'; $s=Wait-State {param($s) $s.active -eq 2 -and $s.focus.body}
+    Native-Click 'gridRow4' 'Left' 'shift'; $s=Wait-State {param($s) $s.active -eq 4 -and ($s.grid.selected -join ',') -ceq '2,3,4' -and $s.focus.body}
+    Grid-Scroll 12; $s=Wait-State {param($s) $s.grid.first -ge 20 -and $s.grid.first -lt 130}
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'; Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $baseline=Grid-FocusBodySelection
+    if (!$baseline.draft -or $baseline.owner_fields.margin -cne 'oops') { throw 'Complex GridFocus draft baseline not reached.' }
+    $s=Grid-FocusDraftHeaders $false $baseline; $baseline=Grid-FocusBodySelection; $baseline=Grid-FocusSplitter $false $baseline
+    $s=Focus-Preference; Grid-Unchanged $s $baseline; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Grid-Unchanged $s $baseline
+    $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
+    $s=Grid-FocusDraftHeaders $true $baseline; $baseline=Grid-FocusBodySelection; $baseline=Grid-FocusSplitter $true $baseline
+    $s=Focus-Preference; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Grid-Unchanged $s $baseline
+    $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$s.generation
+    Click 'previewValue112'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if ($s.options.grid_focus_on_click -or $s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'previewValue112')[0].value -cne 'true') { throw 'Restore No changed runtime false policy or pending true checkbox.' }
+    Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
+    Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly27effective keys.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
+    Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
+    $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
+    $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-focus-final-state.json') -Encoding utf8NoBOM
+    Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
+    Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFocus fixture did not complete normally.' }
+    $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFocus final complete events differ from independent source.' }
+    $result.assertions += 'Actual Focus Allow checkbox seed false, Apply/Cancel/OK/reopen/Restore NoYes with exact27key scope; native scrollbar track and left/right/middle empty/header clicks respect true/false actual control and owner-host focus; false row clicks still select including ctrl/shift/ctrlshift while body receives UpDown, explicit Tab still focuses grid and Down navigates; true runtime Apply focuses grid; complex invalid metadata/timing/UTF16 draft/selection/IDs/history/source/events/rowfont/viewport survive nonselecting headers/splitter drags and preference operations; fresh frames and full states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($GridFont) { Run-GridFont; return }
     if ($GridDisplay) { Run-GridDisplay; return }
+    if ($GridFocus) { Run-GridFocus; return }
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
     Same-Options $initial @($true,$true,$true,$false,$true,$true) '' 10 16
     if ($initial.options_menu_caption -cne 'Options...') { throw 'Actual View app/options leaf must retain the wx Options... caption.' }
@@ -983,7 +1134,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and 199 disabled and 15 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and 198 disabled and 16 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
@@ -1147,7 +1298,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 26 approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 27 approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -1159,13 +1310,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 26 default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 27 default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 26 defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 27 defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }
@@ -1176,7 +1327,7 @@ try {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Final persisted Hotkeys bytes changed.' }
     $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }

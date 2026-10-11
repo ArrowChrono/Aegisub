@@ -41,6 +41,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void RefreshSelection();
 	void ApplyRowStyle(int row, ItemStyle *style);
 	int RealizedLineHeight() const;
+	void FocusOnMouseDown(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiMouseEventArgs& args);
 	void OnMouse(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiItemMouseEventArgs& args);
 	void OnKey(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiKeyEventArgs& args);
 

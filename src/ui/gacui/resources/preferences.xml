@@ -41,6 +41,7 @@ prop FontSize : string = "" {}
 prop GridFontFace : string = "" {}
 prop GridFontSize : string = "" {}
 prop GridOverrideReplacement : string = "" {}
+prop GridFocusOnClick : bool = true {}
 prop FindHistory : string = "" {}
 
 prop WheelZoom : bool = false {}
@@ -1987,14 +1988,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel112" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Focus grid on click">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Move keyboard focus to the grid when clicking a subtitle row." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue112" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 112 ? self.PreviewValues[112] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue112" Selected-bind="self.GridFocusOnClick">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

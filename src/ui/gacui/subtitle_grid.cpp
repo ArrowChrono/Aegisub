@@ -1,6 +1,7 @@
 #include "subtitle_grid.h"
 
 #include "subtitle_document.h"
+#include "options.h"
 #include "grid_core/grid_layout.h"
 
 #include <algorithm>
@@ -126,6 +127,22 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 	ItemLeftButtonDown.AttachMethod(this, &SubtitleGrid::OnMouse);
 	ItemRightButtonDown.AttachMethod(this, &SubtitleGrid::OnMouse);
 	key_down.AttachMethod(this, &SubtitleGrid::OnKey);
+	auto& mouse_down = GetBoundsComposition()->GetEventReceiver()->mouseDown;
+	mouse_down = GuiMouseEvent(mouse_down.GetAssociatedComposition());
+	mouse_down.AttachMethod(this, &SubtitleGrid::FocusOnMouseDown);
+	auto *resize_cursor = GetCurrentController()->ResourceService()->GetSystemCursor(INativeCursor::SizeWE);
+	std::vector<GuiGraphicsComposition *> pending;
+	for (auto *child : GetContainerComposition()->Children())
+		if (!dynamic_cast<GuiVirtualRepeatCompositionBase *>(child))
+			pending.push_back(child);
+	while (!pending.empty()) {
+		auto *node = pending.back();
+		pending.pop_back();
+		if (node->GetAssociatedCursor() == resize_cursor)
+			node->GetEventReceiver()->mouseDown.AttachMethod(this, &SubtitleGrid::FocusOnMouseDown);
+		for (auto *child : node->Children())
+			pending.push_back(child);
+	}
 	RefreshSelection();
 }
 
@@ -226,13 +243,18 @@ void SubtitleGrid::RefreshRows(bool ensure_active_visible) {
 		selection_changed();
 }
 
+void SubtitleGrid::FocusOnMouseDown(GuiGraphicsComposition *, GuiMouseEventArgs&) {
+	if (GetVisuallyEnabled() && (!config::opt || OPT_GET("Subtitle/Grid/Focus Allow")->GetBool()))
+		SetFocused();
+}
+
 void SubtitleGrid::OnMouse(GuiGraphicsComposition *, GuiItemMouseEventArgs& args) {
 	if (!GetVisuallyEnabled())
 		return;
 	auto plan = document.SelectMouse(static_cast<int>(args.itemIndex), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
 	if (!plan.handled)
 		return;
-	SetFocused();
+	FocusOnMouseDown(nullptr, args);
 	RefreshSelection();
 	if (plan.make_active_visible)
 		EnsureItemVisible(document.ActiveRow());

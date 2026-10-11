@@ -142,6 +142,7 @@ class Fixture final : public INativeControllerListener {
 	int sequence = 0, applied = 0, captures = 0, stable_layout_frames = 0;
 	int history_key_ups = 0, font_key_ups = 0, grid_font_key_ups = 0;
 	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
+	int body_navigation_keys = 0, grid_navigation_keys = 0;
 	FontPickerDialog *observed_picker = nullptr;
 	std::vector<agi::signal::Connection> document_connections;
 	int preference_chars = 0;
@@ -224,7 +225,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"find_history":)" << options.find_history
 			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -318,6 +319,12 @@ class Fixture final : public INativeControllerListener {
 			CaptureKey(*picker->GetWindow());
 		}
 		output << R"(,"picker":{"open":)" << picker_open << R"(,"face":)" << Json(picker_open ? Narrow(picker->GetFaceEditor()->GetText()) : "") << R"(,"size":)" << Json(picker_open ? Narrow(picker->GetSizeEditor()->GetText()) : "") << '}';
+
+		auto *focused = owner.GetGraphicsHost()->GetFocusedComposition();
+		output << R"(,"focus":{"host_id":)" << reinterpret_cast<std::uintptr_t>(focused) << R"(,"body":)" << editor->GetTextEditor()->GetFocused() << R"(,"grid":)" << grid->GetFocused()
+			   << R"(,"parameter":)" << parameter_spinners.at("parameter")->GetTextEditor()->GetFocused()
+			   << R"(,"host_body":)" << (focused == editor->GetTextEditor()->GetFocusableComposition()) << R"(,"host_grid":)" << (focused == grid->GetFocusableComposition())
+			   << R"(,"body_navigation_keys":)" << body_navigation_keys << R"(,"grid_navigation_keys":)" << grid_navigation_keys << '}';
 		output << R"(,"parameters":{)";
 		bool parameter_comma = false;
 		for (auto const& [name, spinner] : parameter_spinners) {
@@ -424,6 +431,21 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "grid", owner, grid);
+		output << ',';
+		Target(output, "gridScroll", owner, grid->GetVerticalScroll());
+		std::vector<GuiGraphicsComposition *> grid_nodes{grid->GetBoundsComposition()};
+		while (!grid_nodes.empty()) {
+			auto *node = grid_nodes.back();
+			grid_nodes.pop_back();
+			if (auto *header = dynamic_cast<GuiListViewColumnHeader *>(node->GetAssociatedControl()); header && header->GetText() == L"Line") {
+				output << ',';
+				Target(output, "gridHeader", owner, header);
+				break;
+			}
+			for (auto *child : node->Children())
+				grid_nodes.push_back(child);
+		}
+
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
 		for (int row : snapshot.visible_row_indices) {
@@ -594,6 +616,13 @@ class Fixture final : public INativeControllerListener {
 		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) { error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
 		editor = &workspace->Editor();
+		for (auto const& [control, counter] : std::array<std::pair<GuiControl *, int *>, 2>{{{editor->GetTextEditor(), &body_navigation_keys}, {editor->GetGrid(), &grid_navigation_keys}}}) {
+			control->GetFocusableComposition()->GetEventReceiver()->keyDown.AttachLambda([counter](auto *, GuiKeyEventArgs& args) {
+				if (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)
+					++*counter;
+			});
+		}
+
 		document_connections.emplace_back(document.AddContentChangedListener([this] { ++content_events; }));
 		document_connections.emplace_back(document.AddActiveLineChangedListener([this] { ++active_events; }));
 		document_connections.emplace_back(document.AddSelectedSetChangedListener([this] { ++selected_events; }));

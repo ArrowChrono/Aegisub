@@ -4,10 +4,10 @@
 
 The production `app/options` command and View → Options entry open Preferences
 without requiring a subtitle document. The ordinary dialog now presents the
-complete wx category tree, with fifteen pages and 199 readonly fields.
-Twenty-six options are editable and effective: the nine original options below,
+complete wx category tree, with fifteen pages and 198 readonly fields.
+Twenty-seven options are editable and effective: the nine original options below,
 fourteen media options, the two Grid font options and the Grid override
-replacement described later.
+replacement and mouse-focus policy described later.
 The additional pages are an inspection surface, not an expansion of the Apply or
 Restore Defaults contract.
 
@@ -431,3 +431,103 @@ Gac has the required displayed-frame query and state-refresh hook through
 `VideoSession`, `WorkspaceWindow` and `EditorWindow`; merely enabling its readonly
 checkbox would not implement these row-state/color semantics. Shared timing
 algorithms must remain unchanged when this Gac-local consumer is ported.
+## Grid mouse-focus policy
+
+Interface → Grid "Focus grid on click" is a real XML CheckBox bound to the
+existing `Subtitle/Grid/Focus Allow` boolean. Its descriptor and automation name
+`previewValue112` stay stable; no metadata indexes move. Apply/OK write only a
+changed value, Cancel discards pending changes, and Restore Defaults includes
+this true-default key. Current effective scope is 27 option keys, with 198
+readonly and 16 editable descriptor-backed fields.
+
+The policy is consumed on each mouse-button down, so no duplicate option cache,
+Editor subscription or refresh is required. It controls mouse focus only, not
+whether grid rows can be selected, whether columns resize/scroll, or whether Tab
+can explicitly focus the grid. With no config model, standalone probes retain the
+previous enabled default. Keyboard navigation and the document selection model
+are otherwise unchanged; existing row selection may reload the editor, so this
+increment does not claim to preserve pending drafts across row changes.
+
+Native GuiListControl installs an unconditional bounds mouse-down focus handler,
+and the Gac selection handler also formerly focused every handled row click.
+The grid replaces only that early SDK bounds handler, preserving its composition,
+and routes handled row clicks through the same option-aware focus function.
+Native header and scrollbar buttons disable their own AutoFocus. Column resize
+splitters consume left-button routing before it reaches the grid bounds, so their
+own mouse-down events also receive the focus policy without replacing resize
+handlers or clearing handled. This covers left/right/middle input rather than
+merely adding a condition to the row-selection path.
+
+Splitter registrations rely on the current fixed Detail arranger and seven
+columns. Column-width changes, document/style refreshes and template updates keep
+the same header compositions. Future dynamic column counts or view/arranger
+replacement must recheck these registrations; no speculative observer/rebinding
+framework is added for unsupported changes.
+
+The bounded independent `-GridFocus` HTTP scenario is prepared for unloaded
+empty/header clicks, live Apply/Cancel/OK/Restore, loaded row selection and actual
+keyboard delivery, explicit Tab, native scrollbar and splitter operations, plus
+complex draft preservation for clicks that do not change selection.
+
+### Mouse-focus acceptance
+
+Current RelWithDebInfo production and Preferences/Workspace/Grid smoke targets
+built successfully with production automation trial OFF. The GridFocus HTTP
+scenario passed in 33.187 seconds:
+`build-gacui/artifacts/gacui-preferences-http-a09418831b95481a88091af3a3d5ed56`.
+It checks actual control and owner-host focused composition plus native keyboard
+delivery, rather than treating the option value or a colored screenshot as proof
+of focus. With false, rows still select (including Ctrl/Shift/Ctrl+Shift) while
+the body receives Up/Down; explicit Tab can still focus the grid and Down navigates.
+With true, clicks focus the grid. Empty/header left/right/middle input, live
+Apply/Cancel/OK/reopen, Restore No/Yes and exact 27-key persistence all pass.
+
+Native scrollbar track clicks moved the actual position to 427 under both
+policies: false retained body focus and true focused the grid. Header splitter
+drags retained all document/draft state and changed only the requested column
+width (65 → 134 across the two drags). Complex timing/invalid metadata/Unicode
+and UTF-16 selection are checked only in nonselecting header/splitter/preference
+phases, not across the existing row-selection editor-reload boundary.
+All six fresh original frames received primary review: the enabled checkbox,
+false body focus with multirow selection, restored true policy and grid focus,
+readable resized columns and intact pending actor/effect/layer/margin/timing.
+This is not an all-DPI/theme or future dynamic-column/view claim.
+
+The same build also passed GridDisplay (17.846 seconds) in
+`build-gacui/artifacts/gacui-preferences-http-40c3901252024d9289bf5f91c79c24dc`,
+GridFont (24.575 seconds) in
+`build-gacui/artifacts/gacui-preferences-http-1e697fc81a634b6cb8220c876cfe57c4`,
+and original Preferences (97.710 seconds) in
+`build-gacui/artifacts/gacui-preferences-http-c1e73877183c4335830254414fa55cc4`.
+Workspace passed 25 native groups in 9.789 seconds:
+`build-gacui/artifacts/gacui-workspace-1fca7de300a34837acf9dcf21a11f017`.
+Existing Grid passed 20 native groups in 3.119 seconds:
+`build-gacui/artifacts/gacui-grid-fcea33b7217b4ac29e66ca971c57c9c3`.
+The Grid runner kept its existing 60-second deadline (registered CTest outer
+limit is 75 seconds); it was run directly, not reported as a CTest invocation.
+Other supervisors retain 120 seconds and HTTP/state waits retain five seconds.
+GUI runs use inactive isolated desktops without global input or real clipboard.
+
+The full C++ gate passed 2833 cases with 23 conditional skips and zero failures:
+`build-dir/tests-runtime/grid-focus-gac-full-results.xml` and
+`build-dir/grid-focus-gac-full-desktop.json`. Full-rule clang-tidy analyzed all
+four modified translation units using the separate compile database and the
+current generated Preferences header. No new owned modernize/performance warning
+was introduced; existing shared/header/analyzer warnings were not hidden.
+
+The first failed runner counted a preceding body click as a scrollbar event by
+accepting an already-true focus flag before queued input completed. The corrected
+preparation waits for real body key delivery and selection-event progress, within
+the same bounds; preservation assertions remain strict. The failure remains a
+failed artifact, not a production fix or an accepted run.
+
+### Visible-frame background prerequisite
+
+Native Gac list-row backgrounds currently consume only Selected; the framework's
+shared selectable-button background factory does not receive per-row comment or
+visible-frame data. The existing grid adds active bold but has no comment or
+visible background consumer. A subsequent highlight port therefore needs an
+XML-owned row/background state template before its checkbox can become effective.
+The displayed-frame query/refresh hook is already available, but enabling a
+checkbox or coloring only selected rows would not implement wx's interval and
+background-priority behavior. This prerequisite remains separate from mouse focus.

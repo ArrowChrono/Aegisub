@@ -13,6 +13,7 @@ struct PreferencesOptions {
 	std::string grid_font_face;
 	std::int64_t grid_font_size = 8;
 	std::string grid_override_replacement;
+	bool grid_focus_on_click = true;
 	std::int64_t find_history = 16;
 	bool operator==(PreferencesOptions const&) const = default;
 };
