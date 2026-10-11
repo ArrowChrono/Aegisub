@@ -587,7 +587,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	}));
 	if (config::opt) {
 		for (auto const *option : {"Subtitle/Grid/Hide Overrides", "Subtitle/Grid/Hide Overrides Char"})
-			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshTimeModeControls, this));
+			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 		for (auto const *option : {"Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size"})
@@ -1666,7 +1666,7 @@ void EditorWindow::SyncTimeDisplayModeFromFile(bool force) {
 		ApplyTimeDisplayMode(default_mode);
 }
 
-void EditorWindow::RefreshTimeModeControls() {
+void EditorWindow::RefreshTimeModeControls(bool timecodes_changed) {
 	auto const *fps = TimingFramerate();
 	for (std::size_t index = 0; index < mode_buttons.size(); ++index) {
 		auto const mode = static_cast<SubtitleTimeDisplayMode>(index);
@@ -1677,7 +1677,8 @@ void EditorWindow::RefreshTimeModeControls() {
 	grid->SetDisplayOptions({.time_display_mode = time_display_mode,
 							 .timecodes = fps,
 							 .override_mode = static_cast<presentation::SubtitleGridOverrideMode>(override_mode),
-							 .override_replacement = config::opt ? OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() : ""});
+							 .override_replacement = config::opt ? OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() : ""},
+							timecodes_changed);
 }
 
 void EditorWindow::UpdateDraft(bool clear_audio_ranges) {
@@ -1773,6 +1774,7 @@ void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const 
 
 void EditorWindow::RefreshTimingSource(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
 	RefreshVideoState();
+	RefreshTimeModeControls(true);
 	if (range) {
 		updating_editor = true;
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });

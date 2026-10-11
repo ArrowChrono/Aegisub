@@ -368,7 +368,7 @@ class EditorWindow {
 	[[nodiscard]] agi::vfr::Framerate const *TimingFramerate() const;
 	void ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode);
 	void SyncTimeDisplayModeFromFile(bool force);
-	void RefreshTimeModeControls();
+	void RefreshTimeModeControls(bool timecodes_changed = false);
 	void UpdateDraft(bool clear_audio_ranges = true);
 	void UpdateBody();
 	bool HasUncommittableInput() const;

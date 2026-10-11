@@ -1379,6 +1379,8 @@ class WorkspaceSmoke {
 		std::ofstream trace("timecodes-draft-preservation.tsv");
 		std::ofstream event_trace("timecodes-draft-events.tsv");
 		std::ofstream actual_trace("timecodes-draft-actual.tsv");
+		std::ofstream cell_trace("timecodes-draft-realized-cells.tsv");
+		cell_trace << "phase\tstart\tend\n";
 		actual_trace << "phase\tmode\tstart\tend\tduration\trange-start-ms\trange-end-ms\n";
 		trace << "phase\tmode\tstart\tend\tduration\tactor\teffect\tlayer\tmargin\tcaret-begin\tcaret-end\tframe\trevision\tcontent-events\tactive-events\tselected-events\tcaret-events\n";
 		event_trace << "phase\trow\tid\tevent\n";
@@ -1398,9 +1400,55 @@ class WorkspaceSmoke {
 						selection.insertion_point == ToGac(unicode_body).Length() && selection.selection_start == 0 && selection.selection_end == ToGac(unicode_body).Length(),
 					"Native Unicode body selection did not cover the exact UTF-16 range");
 		};
+		auto realized_times = [&] {
+			auto *grid = editor.GetGrid();
+			std::array<Rect, 2> columns;
+			std::vector<GuiGraphicsComposition *> pending{grid->GetBoundsComposition()};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (auto *header = dynamic_cast<GuiListViewColumnHeader *>(node->GetAssociatedControl()); header && (header->GetText() == L"Start" || header->GetText() == L"End"))
+					columns[header->GetText() == L"Start" ? 0 : 1] = header->GetBoundsComposition()->GetGlobalBounds();
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			auto *style = grid->GetArranger()->GetVisibleStyle(1);
+			Require(style && columns[0].Width() > 0 && columns[1].Width() > 0, "Actual selected row or native time-column headers missing");
+			pending = {style};
+			std::array<vl::WString, 2> text;
+			std::array<bool, 2> found{};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				auto const bounds = node->GetGlobalBounds();
+				if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && node->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0) {
+					for (std::size_t column = 0; column < columns.size(); ++column) {
+						if (bounds.x1 < columns[column].x1 || bounds.x1 >= columns[column].x2)
+							continue;
+						Require(!found[column], "Actual time column contains ambiguous realized labels");
+						found[column] = true;
+						text[column] = label->GetText();
+					}
+				}
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			Require(found[0] && found[1], "Actual realized Start/End labels unavailable");
+			return text;
+		};
 		auto verify = [&](char const *phase, wchar_t const *start, wchar_t const *end, wchar_t const *duration,
 						  std::pair<std::int64_t, std::int64_t> range, std::array<int, 4> const& expected_events, aegisub::gacui::SubtitleTextSelection const& selection) {
 			Require(Capture() == unicode_pixels, std::string(phase) + ": settled timecode/display refresh changed actual Unicode subtitle pixels");
+			auto const grid_text = realized_times();
+			bool const frame_mode = std::string_view(phase).starts_with("frame-");
+			bool const vfr_phase = std::string_view(phase) == "frame-vfr-loaded";
+			vl::WString const committed_start = frame_mode ? (vfr_phase ? L"24" : L"25") : L"0:00:01.00";
+			vl::WString const committed_end = frame_mode ? (vfr_phase ? L"68" : L"69") : L"0:00:02.80";
+			cell_trace << phase << '\t' << FromGac(grid_text[0]) << '\t' << FromGac(grid_text[1]) << '\n'
+					   << std::flush;
+			Require(editor.GetTimeDisplayMode() == (frame_mode ? SubtitleTimeDisplayMode::Frame : SubtitleTimeDisplayMode::Ass) &&
+						grid_text[0] == committed_start && grid_text[1] == committed_end,
+					std::string(phase) + ": actual realized time labels differ from independent committed ASS/CFR/VFR literals: " + FromGac(grid_text[0]) + "," + FromGac(grid_text[1]));
 			auto const actual_range = editor.GetTimingRange();
 			auto const actual_start = FromGac(editor.GetStartEditor()->GetText());
 			auto const actual_end = FromGac(editor.GetEndEditor()->GetText());
@@ -1473,7 +1521,7 @@ class WorkspaceSmoke {
 		auto before = video.DebugAcceptedFrameCount();
 		video.Seek(0);
 		WaitFrame(before, 0);
-		Require(Capture() == initial_pixels && static_cast<bool>(trace) && static_cast<bool>(event_trace), "Timecode draft scenario failed original viewport restoration or artifact writes");
+		Require(Capture() == initial_pixels && static_cast<bool>(trace) && static_cast<bool>(event_trace) && static_cast<bool>(cell_trace), "Timecode draft scenario failed original viewport restoration or artifact writes");
 		Pass("WorkspaceTimecodesDraftPreservation");
 	}
 

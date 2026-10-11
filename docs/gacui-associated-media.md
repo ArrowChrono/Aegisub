@@ -125,6 +125,41 @@ not acceptance. This native scene does not establish full Preferences coverage.
 Visual review also exposed an existing, separate grid defect: after an in-place
 VFR timeline replacement, provider cells project `24/68` but realized native
 labels still show `25/69`, even after bounded render synchronization. This does
-not alter or invalidate the metadata-draft preservation result; the native grid
-label refresh needs its own correction and actual-label acceptance before the
-frame-highlighting batch can be completed.
+not alter or invalidate the metadata-draft preservation result. Its independent
+native-label correction and acceptance are described below.
+
+## Native frame labels after timeline replacement
+
+`2259c0049a` introduced the grid display-options identity comparison. The later
+`fd4588cd48` timecode load/close path can replace the contents of the existing
+`Framerate` object without replacing its address. The provider then formats new
+CFR/VFR values, but the unchanged-pointer fast path prevents realized native
+labels from re-reading those values. The settled screenshot/provider mismatch
+above confirms the complete consumer-visible failure chain.
+
+The timing-source callback now explicitly tells the grid that timecodes changed.
+Only Frame mode bypasses the unchanged-options fast path for this notification.
+Existing realized native cells re-read their properties without replacing the
+arranger, reloading the document, changing selection or resetting scroll. Ordinary
+seek/play notifications retain the fast path; no timecode copy, hash or extra
+persisted revision is needed. Shared timing math and exact pending ranges remain
+unchanged.
+
+`WorkspaceTimecodesDraftPreservation` now reads actual visible solid-label
+text from the realized row composition, positioned by the native Start/End header
+bounds. It requires unique visible cells and literal committed ASS `1.00/2.80`,
+CFR `25/69` and VFR `24/68`, never falling back to provider values. The independent
+metadata, exact-range, document, event, Unicode selection and video-pixel checks
+remain in place. `timecodes-draft-realized-cells.tsv` records the actual labels.
+
+Fresh corrected native acceptance:
+`build-gacui/artifacts/gacui-workspace-4dfa6816fbe84681b8c6314ec6da4681`.
+The 26-group workspace gate exits normally in 9.505 seconds under its unchanged
+120-second supervisor. Actual realized-cell TSV and the settled VFR screenshot
+both show `24/68`; close restores `25/69`, and ASS restores `1.00/2.80`.
+All seven exact pending ranges remain `1370..2430` ms. Source/history/events,
+Unicode caret selection, metadata drafts and real video pixels remain unchanged.
+The production/workspace RelWithDebInfo targets build; full-rule clang-tidy on
+Editor, Grid and the workspace fixture reports no new owned modernize/performance
+warnings. This closes the realized-label defect, not the separate Preferences
+HTTP deadline failures or the still-pending frame-highlighting acceptance.

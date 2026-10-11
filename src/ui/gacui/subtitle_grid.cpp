@@ -198,10 +198,11 @@ void SubtitleGrid::RefreshDocument() {
 		selection_changed();
 }
 
-void SubtitleGrid::SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options) {
+void SubtitleGrid::SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options, bool timecodes_changed) {
 	// Re-read the realized cells only. A row refresh would notify the selection
 	// listener, and a display mode is not a document change.
-	if (!provider->SetDisplayOptions(options))
+	auto const options_changed = provider->SetDisplayOptions(options);
+	if (!options_changed && !(timecodes_changed && options.time_display_mode == SubtitleTimeDisplayMode::Frame))
 		return;
 	for (auto *style : visibleStyles.Keys())
 		OnStyleInstalled(style->GetIndex(), style, true);

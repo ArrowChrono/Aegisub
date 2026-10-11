@@ -66,7 +66,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void RefreshDocument();
 	// Start and End follow the edit box's time display mode. Frame mode needs the
 	// loaded timecodes; without them the shared formatter leaves the cells empty.
-	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options);
+	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options, bool timecodes_changed = false);
 	void ApplyDisplayFont(vl::presentation::FontProperties const& font);
 	// Notify structural row-count changes before refreshing native properties.
 	// Same-count edits preserve native rows; neither path resets the viewport.
