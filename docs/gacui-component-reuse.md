@@ -775,8 +775,12 @@ Undo/Redo and persistence. Their artifacts are respectively under
 `build-gacui/artifacts/gacui-about-http-61f28cfef27f408dab66ca1fcd6da824`
 and `build-gacui/artifacts/gac-restored-validation/gacui-automation-txt-http-c8099f4b89414ea39be412c9ad26797a`.
 
-The separate actual Workspace About route currently fails before publishing its
-first state and has not reached the About menu. A real file service was supplied
-for the new Automation constructor contract; startup diagnosis remains open.
-Standalone modal acceptance is not evidence that this Workspace scene passes.
-The consumers are separate atomic reuse commits, not a shared-layer change.
+The fresh actual Workspace About route also passes:
+`build-gacui/artifacts/gacui-about-workspace-http-dc5d05154cd1455a85bd66d01a74388e/result.json`.
+The fixture supplies the real file service required by Automation integration.
+Its startup waits for the owner rather than an unopened menu's cached disabled
+item; actual Help opening still must refresh and expose an enabled About item
+before the real native click. CDB and observations confirmed a live UI message
+loop, not a GPU deadlock. All menu, modal, 48-line content and active-owner teardown
+assertions remain unchanged. Original About image and intact footer were reviewed.
+The consumers remain separate atomic reuse commits, not a shared-layer change.

@@ -60,6 +60,7 @@ class WorkspaceMediaCommands final {
 
 	// Known disabled/repeated commands are consumed without execution.
 	void RefreshState();
+	void SetAutomationRefresh(std::function<void()> refresh);
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
 	[[nodiscard]] AboutDialog *GetAboutDialog() const;

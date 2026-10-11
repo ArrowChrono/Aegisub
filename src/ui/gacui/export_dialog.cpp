@@ -1,6 +1,8 @@
 #include "export_dialog.h"
 #include "AegisubExport.h"
 #include "ass_file.h"
+#include "automation_parameter_dialog.h"
+#include "automation/automation_ui.h"
 #include "ebu_export_options_dialog.h"
 #include "keyboard_shortcuts.h"
 #include "single_choice_dialog.h"
@@ -49,6 +51,7 @@ class ExportWindow final : public generated::ExportWindow {
 	EXPOSE(cancel);
 	EXPOSE(help);
 	EXPOSE(framerateGroup);
+	EXPOSE(scriptGroup);
 #undef EXPOSE
 	void FitClientSize(Size size) {
 		auto *native = GetNativeWindow();
@@ -139,8 +142,8 @@ std::optional<EbuExportSettings> RequestEbuSettings(std::stop_token const& stop,
 }
 }
 ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fps,
-						   std::function<std::shared_ptr<AssFile>()> prepare, std::function<void(ExportSettings const&, bool)> persist, std::function<void()> completed)
-	: settings(std::move(initial)), project_fps(fps), prepare(std::move(prepare)), persist(std::move(persist)), completed(std::move(completed)) {
+						   std::function<std::shared_ptr<AssFile>()> prepare, std::function<void(ExportSettings const&, bool)> persist, std::function<void()> completed, AutomationExportContext automation)
+	: settings(std::move(initial)), accepted_automation_settings(settings.automation_settings), automation(std::move(automation)), project_fps(fps), prepare(std::move(prepare)), persist(std::move(persist)), completed(std::move(completed)) {
 	auto layout = std::make_unique<ExportWindow>();
 #define MAP(name) controls.emplace(#name, layout->name)
 	MAP(filters);
@@ -161,6 +164,7 @@ ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fp
 	MAP(cancel);
 	MAP(help);
 	MAP(framerateGroup);
+	MAP(scriptGroup);
 #undef MAP
 	for (auto const& encoding : agi::charset::GetEncodingsList<std::vector<std::string>>())
 		layout->encodings->GetItems()
@@ -182,7 +186,7 @@ ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fp
 	interactions = CreateInteractionSink(*window, activation.GetLifetime());
 	auto *form = static_cast<ExportWindow *>(window.get());
 	for (auto const& entry : settings.filters) {
-		auto item = vl::Ptr(new list::TextItem(Wide(ExportFilterName(entry.filter))));
+		auto item = vl::Ptr(new list::TextItem(Wide(ExportFilterName(entry))));
 		item->SetChecked(entry.checked);
 		form->filters->GetItems().Add(item);
 	}
@@ -233,6 +237,8 @@ ExportDialog::~ExportDialog() {
 	choice.reset();
 	if (worker.joinable())
 		worker.join();
+	script_forms.clear();
+	script_models.clear();
 	completed = {};
 	if (open) {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
@@ -243,6 +249,11 @@ ExportDialog::~ExportDialog() {
 	keyboard.reset();
 	for (auto& detach : disconnect)
 		detach();
+}
+void ExportDialog::PersistPreferences(bool attempted) {
+	auto preferences = settings;
+	preferences.automation_settings = accepted_automation_settings;
+	persist(preferences, attempted);
 }
 void ExportDialog::Read() {
 	auto *f = static_cast<ExportWindow *>(window.get());
@@ -259,7 +270,7 @@ void ExportDialog::Read() {
 void ExportDialog::Refresh() {
 	auto *f = static_cast<ExportWindow *>(window.get());
 	auto index = f->filters->GetSelectedItemIndex();
-	auto const description = index >= 0 ? Wide(ExportFilterDescription(settings.filters.at(index).filter)) : vl::WString();
+	auto const description = index >= 0 ? Wide(ExportFilterDescription(settings.filters.at(index))) : vl::WString();
 	if (f->description->GetText() != description) {
 		f->description->LoadTextAndClearUndoRedo(description);
 		f->description->SetCaret(TextPos(0, 0), TextPos(0, 0));
@@ -269,6 +280,8 @@ void ExportDialog::Refresh() {
 	f->down->SetEnabled(!busy && !child && index >= 0 && index + 1 < static_cast<int>(settings.filters.size()));
 	bool checked = std::ranges::any_of(settings.filters, [](auto const& e) { return e.checked && e.filter == ExportFilter::TransformFramerate; });
 	f->framerateGroup->SetVisible(checked);
+	RefreshScriptConfiguration();
+	f->scriptGroup->SetEnabled(!busy && !child);
 	f->filters->SetEnabled(!busy && !child);
 	f->all->SetEnabled(!busy && !child);
 	f->none->SetEnabled(!busy && !child);
@@ -278,6 +291,73 @@ void ExportDialog::Refresh() {
 	f->cancel->SetEnabled(!busy && !child);
 	window->ForceCalculateSizeImmediately();
 	f->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
+}
+void ExportDialog::CreateScriptConfiguration(Automation4::AutomationExportFilter& filter) {
+	if (script_models.contains(&filter))
+		return;
+	if (!automation.context.host || !automation.lifetime)
+		throw agi::InvalidInputException("Automation export session is unavailable");
+	if (!configuration_snapshot) {
+		if (!automation.configuration_snapshot)
+			throw agi::InvalidInputException("Automation export configuration snapshot is unavailable");
+		configuration_snapshot = automation.configuration_snapshot();
+		if (!configuration_snapshot)
+			throw agi::InvalidInputException("Automation export configuration snapshot is unavailable");
+		configuration_snapshot->Properties.automation_settings = settings.automation_settings;
+	}
+	auto context = automation.context;
+	context.ass = configuration_snapshot.get();
+	auto model = filter.GenerateConfigDialog(context);
+	if (!model) {
+		script_models.emplace(&filter, model);
+		return;
+	}
+	filter.LoadSettings(*configuration_snapshot, *model);
+	auto form = std::make_unique<AutomationParameterDialog>(*model);
+	auto *container = new GuiBoundsComposition;
+	container->SetMinSizeLimitation(GuiGraphicsComposition::MinSizeLimitation::LimitToElementAndChildren);
+	container->SetAlignmentToParent(Margin(8, 8, 8, 8));
+	container->SetVisible(false);
+	static_cast<ExportWindow *>(window.get())->scriptGroup->GetContainerComposition()->AddChild(container);
+	form->Embed(*window, *container);
+	script_containers.emplace(&filter, container);
+	script_forms.emplace(&filter, std::move(form));
+	script_models.emplace(&filter, std::move(model));
+}
+void ExportDialog::RefreshScriptConfiguration() {
+	auto *f = static_cast<ExportWindow *>(window.get());
+	auto index = f->filters->GetSelectedItemIndex();
+	auto *script = index >= 0 ? settings.filters.at(index).script : nullptr;
+	if (script && !busy && !child) {
+		try {
+			CreateScriptConfiguration(*script);
+		}
+		catch (...) {
+			Error(std::current_exception());
+			script = nullptr;
+		}
+	}
+	visible_script = script && script_forms.contains(script) ? script : nullptr;
+	for (auto const& [filter, container] : script_containers)
+		container->SetVisible(filter == visible_script);
+	f->scriptGroup->SetVisible(visible_script != nullptr);
+	if (visible_script)
+		f->scriptGroup->SetText(Wide(visible_script->Name()));
+}
+void ExportDialog::ReadScriptConfiguration() {
+	for (auto const& entry : settings.filters) {
+		if (!entry.checked || !entry.script)
+			continue;
+		CreateScriptConfiguration(*entry.script);
+		auto const& model = script_models.at(entry.script);
+		if (!model)
+			continue;
+		if (!script_forms.at(entry.script)->ReadBack())
+			throw agi::InvalidInputException("Automation export parameters are invalid");
+		entry.script->SaveSettings(*configuration_snapshot, *model);
+	}
+	if (configuration_snapshot)
+		settings.automation_settings = configuration_snapshot->Properties.automation_settings;
 }
 void ExportDialog::Move(int direction) {
 	if (busy || child)
@@ -292,7 +372,7 @@ void ExportDialog::Move(int direction) {
 	syncing = true;
 	f->filters->GetItems().Clear();
 	for (auto const& entry : settings.filters) {
-		auto item = vl::Ptr(new list::TextItem(Wide(ExportFilterName(entry.filter))));
+		auto item = vl::Ptr(new list::TextItem(Wide(ExportFilterName(entry))));
 		item->SetChecked(entry.checked);
 		f->filters->GetItems().Add(item);
 	}
@@ -323,6 +403,7 @@ void ExportDialog::Accept() {
 		return;
 	try {
 		Read();
+		ReadScriptConfiguration();
 		auto transform = ResolveExportFramerate(settings, project_fps);
 		child = true;
 		Refresh();
@@ -342,7 +423,11 @@ void ExportDialog::Accept() {
 			return;
 		}
 		auto snapshot = prepare();
-		persist(settings, true);
+		PersistPreferences(true);
+		if (automation.refresh_context)
+			automation.context = automation.refresh_context();
+		else if (std::ranges::any_of(settings.filters, [](auto const& entry) { return entry.checked && entry.filter == ExportFilter::Automation; }))
+			throw agi::InvalidInputException("Automation export context refresh is unavailable");
 		busy = true;
 		outcome = "exporting";
 		Refresh();
@@ -362,7 +447,7 @@ void ExportDialog::Accept() {
 			try {
 				if (stop.stop_requested())
 					throw agi::UserCancelException("Export cancelled");
-				output = ExportSubtitleSnapshot(*snapshot, path, selected, fps, transform, choices, [&](ExportFilter filter) { applied.push_back(filter); }, [this, weak, stop] { return RequestEbuSettings(stop, weak, [this, stop](auto const& reply) { ShowEbuOptions(stop, reply); }); });
+				output = ExportSubtitleSnapshot(*snapshot, path, selected, fps, transform, choices, [&](ExportFilter filter) { applied.push_back(filter); }, [this, weak, stop] { return RequestEbuSettings(stop, weak, [this, stop](auto const& reply) { ShowEbuOptions(stop, reply); }); }, [this](auto& filter, auto& subs) { filter.ProcessSubs(&subs, automation.context.host, {.native_parent = window.get()}); }, [&] { return stop.stop_requested() || choices->cancelled.load(); });
 				cancelled = choices->cancelled.load();
 			}
 			catch (agi::UserCancelException const&) {
@@ -371,14 +456,20 @@ void ExportDialog::Accept() {
 			catch (...) {
 				error = std::current_exception();
 			}
-			agi::ui::MainAsyncIfAlive(weak, [this, error, cancelled, stop, applied, output] {
-				export_output = output;
-				applied_filters = applied;
+			agi::ui::MainAsyncIfAlive(weak, [this, error, cancelled, stop, applied, output, selected] {
 				busy = false;
 				if (stop.stop_requested())
 					return;
 				outcome = error ? "failed" : cancelled ? "cancelled"
 													   : "exported";
+				if (!error && !cancelled) {
+					export_output = output;
+					applied_filters = applied;
+					if (accepted_automation_settings != selected.automation_settings) {
+						accepted_automation_settings = selected.automation_settings;
+						persist(selected, true);
+					}
+				}
 				if (error)
 					Error(error);
 				window->Close();
@@ -432,7 +523,15 @@ void ExportDialog::Show(GuiWindow& owner) {
 		if (!activation.IsActive())
 			return;
 		Read();
-		persist(settings, false);
+		PersistPreferences(false);
+		if (worker.joinable())
+			worker.join();
+		script_forms.clear();
+		script_models.clear();
+		visible_script = nullptr;
+		for (auto& entry : settings.filters)
+			entry.script = nullptr;
+		automation = {};
 		pending = true;
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {pending=false;auto finish=std::move(completed);if(finish)finish(); });
 	});

@@ -4,6 +4,10 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    subtitle_document_automation.cpp
+    automation_manager_dialog.cpp
+    automation_parameter_dialog.cpp
+    automation_session.cpp
     subtitle_document_export.cpp
     subtitle_export.cpp
     export_dialog.cpp
@@ -477,3 +481,22 @@ set_target_properties(aegisub_gacui_align_layout PROPERTIES
 target_link_libraries(aegisub_gacui_video_surface PRIVATE aegisub_gacui_align_layout)
 target_sources(aegisub_gacui_video_surface PRIVATE align_to_video_dialog.cpp)
 target_sources(aegisub_gacui_video_surface INTERFACE $<TARGET_OBJECTS:aegisub_gacui_align_layout>)
+
+add_library(aegisub_gacui_automation_manager_layout OBJECT)
+target_link_libraries(aegisub_gacui_automation_manager_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_automation_manager_layout
+    resources/automation_manager.xml AegisubAutomationManager)
+target_compile_options(aegisub_gacui_automation_manager_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_automation_manager_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PRIVATE aegisub_gacui_automation_manager_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_automation_manager_layout>)
+add_library(aegisub_gacui_automation_parameter_layout OBJECT)
+target_link_libraries(aegisub_gacui_automation_parameter_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_automation_parameter_layout
+    resources/automation_parameter.xml AegisubAutomationParameter DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
+target_compile_options(aegisub_gacui_automation_parameter_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_automation_parameter_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PRIVATE aegisub_gacui_automation_parameter_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_automation_parameter_layout>)

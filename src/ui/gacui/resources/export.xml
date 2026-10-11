@@ -45,33 +45,48 @@
                     </GroupBox>
                   </ez:Column>
                   <ez:Column CellOption="composeType:Percentage percentage:1">
-                    <GroupBox ref.Name="framerateGroup" Text="Transform Framerate">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
-                      <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-                      <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
-                        <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                          <ez:Row CellOption="composeType:MinSize">
-                            <ez:Column CellOption="composeType:MinSize"><Label Text="Input framerate:"/></ez:Column>
-                            <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="input" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
-                              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="fromVideo" Text="From video"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
-                            </ez:Row></ez:Layout></ez:Column>
-                          </ez:Row>
-                          <ez:Row CellOption="composeType:MinSize">
-                            <ez:Column CellOption="composeType:MinSize"><Label Text="Output:"/></ez:Column>
-                            <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="4" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                              <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="variable" Text="Variable"/></ez:Column></ez:Row>
-                              <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
-                                <ez:Column CellOption="composeType:MinSize"><RadioButton ref.Name="constant" Text="Constant:"/></ez:Column>
-                                <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="output" AcceptTabInput="false" Enabled-bind="constant.Selected"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
-                              </ez:Row></ez:Layout></ez:Column></ez:Row>
-                            </ez:Layout></ez:Column>
-                          </ez:Row>
-                          <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="reverse" Text="Reverse transformation"/></ez:Column></ez:Row>
-                          <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"/></ez:Row>
-                        </ez:Layout>
-                      </Bounds>
-                    </GroupBox>
+                    <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                      <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation-bind="framerateGroup.Visible ? presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::LimitToElementAndChildren : presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::NoLimit">
+                          <GroupBox ref.Name="framerateGroup" Text="Transform Framerate">
+                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                            <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+                            <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                              <ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                <ez:Row CellOption="composeType:MinSize">
+                                  <ez:Column CellOption="composeType:MinSize"><Label Text="Input framerate:"/></ez:Column>
+                                  <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="input" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
+                                    <ez:Column CellOption="composeType:MinSize"><Button ref.Name="fromVideo" Text="From video"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+                                  </ez:Row></ez:Layout></ez:Column>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:MinSize">
+                                  <ez:Column CellOption="composeType:MinSize"><Label Text="Output:"/></ez:Column>
+                                  <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="4" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="variable" Text="Variable"/></ez:Column></ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:MinSize"><RadioButton ref.Name="constant" Text="Constant:"/></ez:Column>
+                                      <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="output" AcceptTabInput="false" Enabled-bind="constant.Selected"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
+                                    </ez:Row></ez:Layout></ez:Column></ez:Row>
+                                  </ez:Layout></ez:Column>
+                                </ez:Row>
+                                <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="reverse" Text="Reverse transformation"/></ez:Column></ez:Row>
+                                <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"/></ez:Row>
+                              </ez:Layout>
+                            </Bounds>
+                          </GroupBox>
+                        </Bounds>
+                      </ez:Column></ez:Row>
+                      <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
+                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation-bind="scriptGroup.Visible ? presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::LimitToElementAndChildren : presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::NoLimit">
+                          <GroupBox ref.Name="scriptGroup" Text="Automation filter options" Visible="false">
+                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+                            <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+                          </GroupBox>
+                        </Bounds>
+                      </ez:Column></ez:Row>
+                      <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1"/></ez:Row>
+                    </ez:Layout>
                   </ez:Column>
                 </ez:Row>
               </ez:Layout>

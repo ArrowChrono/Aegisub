@@ -4,6 +4,7 @@
 #include "audio_window.h"
 #include "playback_controller.h"
 #include "video_window.h"
+#include "automation_session.h"
 
 #include <libaegisub/signal.h>
 
@@ -20,6 +21,7 @@ class KeyboardShortcuts;
 class ResizeRepaint;
 class AlignToVideoDialog;
 struct AlignToVideoParameters;
+class AutomationParameterDialog;
 
 // A workspace for the existing document/history and media adapters.
 // Video can move to an owned secondary host without replacing its session.
@@ -86,6 +88,26 @@ class WorkspaceWindow {
 	std::unique_ptr<PlaybackController> playback;
 	std::unique_ptr<WorkspaceMediaCommands> media_commands;
 	std::unique_ptr<AlignToVideoDialog> align_dialog;
+	std::unique_ptr<AutomationSession> automation;
+	std::unique_ptr<AutomationManagerDialog> automation_manager;
+	std::unique_ptr<AutomationParameterDialog> automation_parameters;
+	AutomationSessionUiServices automation_base_services;
+	std::vector<std::pair<vl::presentation::controls::GuiWindow *, agi::ui::WeakLifetime>> automation_progress_windows;
+	std::function<void(vl::presentation::controls::GuiWindow *, agi::ui::WeakLifetime)> automation_progress_observer;
+	std::pair<vl::presentation::controls::GuiWindow *, agi::ui::WeakLifetime> AutomationOwner(Automation4::AutomationUiAnchor anchor = {});
+	AutomationSessionUiServices AutomationUiServices(Automation4::AutomationUiAnchor anchor);
+	std::vector<AutomationMacroRow> automation_menu_rows;
+	std::vector<AutomationMacroRow> automation_macros;
+	bool automation_validation_pending = true;
+	bool automation_initialized = false;
+	bool automation_initialization_queued = false;
+	void QueueAutomationInitialize();
+	AssFile const *automation_document = nullptr;
+	bool automation_refresh_queued = false;
+	void RefreshAutomationMenu(bool validate = false);
+	void QueueAutomationRefresh();
+	void ShowAutomationManager();
+	void ShowAutomationParameters(Automation4::AutomationDialog& model);
 	std::uint64_t align_intent = 0;
 	void ShowAlignToVideo();
 	bool CanAlignToVideo() const;
@@ -152,6 +174,13 @@ class WorkspaceWindow {
 	[[nodiscard]] PlaybackController& Playback() const { return *playback; }
 	[[nodiscard]] WorkspaceMediaCommands& MediaCommands() const { return *media_commands; }
 	[[nodiscard]] AlignToVideoDialog *GetAlignToVideoDialog() const { return align_dialog.get(); }
+	bool ExecuteAutomationCommand(std::string const& name, bool repeat = false);
+	[[nodiscard]] AutomationSession *GetAutomationSession() const { return automation.get(); }
+	[[nodiscard]] bool IsAutomationInitialized() const { return automation_initialized; }
+	[[nodiscard]] AutomationManagerDialog *GetAutomationManagerDialog() const { return automation_manager.get(); }
+	[[nodiscard]] AutomationParameterDialog *GetAutomationParameterDialog() const { return automation_parameters.get(); }
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetAutomationMenu() const;
+	[[nodiscard]] std::vector<AutomationMacroRow> const& GetAutomationMenuRows() const { return automation_menu_rows; }
 };
 
 }

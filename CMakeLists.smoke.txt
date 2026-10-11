@@ -2021,6 +2021,84 @@ if(TARGET aegisub_gacui_video_surface AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     endif()
 endif()
 
+if(TARGET aegisub_gacui_video_surface AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_executable(gacui-automation-http-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_automation_http_smoke.cpp)
+    target_compile_features(gacui-automation-http-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-automation-http-smoke PRIVATE /W4 /utf-8)
+    target_include_directories(gacui-automation-http-smoke PRIVATE "${PROJECT_BINARY_DIR}/src")
+    target_link_libraries(gacui-automation-http-smoke PRIVATE
+        aegisub_gacui_video_surface aegisub_core_features)
+    aegisub_stage_libass_runtime(gacui-automation-http-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-automation-http-smoke)
+    set_target_properties(gacui-automation-http-smoke PROPERTIES
+        CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    if(BUILD_TESTING)
+        set(_gacui_automation_port 8930)
+        foreach(_gacui_automation_suite IN ITEMS manager macro dialog export startup media)
+            add_test(NAME gacui_automation_${_gacui_automation_suite}_http_smoke
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-automation-http-smoke.ps1"
+                    -Executable $<TARGET_FILE:gacui-automation-http-smoke>
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite ${_gacui_automation_suite} -Port ${_gacui_automation_port})
+            set_tests_properties(gacui_automation_${_gacui_automation_suite}_http_smoke PROPERTIES
+                TIMEOUT 190 RUN_SERIAL TRUE
+                LABELS "smoke;gacui;automation;lua;${_gacui_automation_suite};process;windows"
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+            math(EXPR _gacui_automation_port "${_gacui_automation_port} + 1")
+        endforeach()
+        unset(_gacui_automation_port)
+        unset(_gacui_automation_suite)
+    endif()
+endif()
+
+if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_executable(gacui-automation-parameter-http-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_automation_parameter_http_smoke.cpp)
+    target_compile_features(gacui-automation-parameter-http-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-automation-parameter-http-smoke PRIVATE /W4 /utf-8)
+    target_include_directories(gacui-automation-parameter-http-smoke PRIVATE "${PROJECT_BINARY_DIR}/src")
+    target_link_libraries(gacui-automation-parameter-http-smoke PRIVATE aegisub_gacui_host aegisub_core_features luajit)
+    aegisub_stage_libass_runtime(gacui-automation-parameter-http-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-automation-parameter-http-smoke)
+    set_target_properties(gacui-automation-parameter-http-smoke PROPERTIES
+        CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    if(BUILD_TESTING)
+        add_test(NAME gacui_automation_parameter_owner_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-automation-parameter-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-automation-parameter-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8936)
+        set_tests_properties(gacui_automation_parameter_owner_http_smoke PROPERTIES
+            TIMEOUT 110 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;automation;lua;parameter;owner-only;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()
+
+if(TARGET aegisub_gacui_host AND TARGET luajit)
+    add_executable(gacui-automation-session-e2e EXCLUDE_FROM_ALL
+        tests/smoke/gacui_automation_session_e2e.cpp)
+    target_compile_features(gacui-automation-session-e2e PRIVATE cxx_std_20)
+    target_compile_options(gacui-automation-session-e2e PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-automation-session-e2e PRIVATE
+        aegisub_gacui_host aegisub_core_features luajit)
+    aegisub_stage_libass_runtime(gacui-automation-session-e2e)
+    aegisub_stage_xaudio2_runtime(gacui-automation-session-e2e)
+    set_target_properties(gacui-automation-session-e2e PROPERTIES
+        CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    if(BUILD_TESTING)
+        add_test(NAME gacui_automation_session_process_e2e
+            COMMAND gacui-automation-session-e2e
+                "${PROJECT_BINARY_DIR}/artifacts/gacui-automation-session/e2e")
+        set_tests_properties(gacui_automation_session_process_e2e PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE
+            LABELS "e2e;gacui;automation;session;cpu;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()
+
 if(TARGET aegisub_gacui_host)
     add_executable(gacui-preferences-options-e2e EXCLUDE_FROM_ALL
         tests/smoke/gacui_preferences_options_e2e.cpp)

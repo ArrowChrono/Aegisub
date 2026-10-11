@@ -5,6 +5,7 @@
 #include "audio_window.h"
 #include "video_window.h"
 #include "workspace_media_commands.h"
+#include "automation_session.h"
 
 #include <array>
 #include <functional>
@@ -39,6 +40,8 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 
 	public:
 	WorkspaceLayout();
+	void SetAutomationItems(std::vector<AutomationMacroRow> const& rows, std::function<void(std::string const&)> const& execute);
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetAutomationMenu() const { return automationMenu; }
 	[[nodiscard]] EditorMounts GetEditorMounts() const;
 	[[nodiscard]] EditorStatusView GetStatusView() const;
 	[[nodiscard]] AudioPanelView GetAudioPanelView() const;

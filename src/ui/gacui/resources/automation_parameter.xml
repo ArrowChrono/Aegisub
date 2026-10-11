@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+<Folder name="GacGenConfig"><Folder name="Cpp"><Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text><Text name="Name">AegisubAutomationParameter</Text><Text name="CppResource">AegisubAutomationParameterResource.cpp</Text></Folder></Folder>
+<Folder name="Fields">
+<Instance name="AutomationLabelResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationLabel">
+<ref.Members><![CDATA[func GetFieldControl() : GuiLabel* { return fieldControl; }]]></ref.Members>
+<CustomControl ref.Name="self"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:26" MinSizeLimitation="LimitToElementAndChildren"/><att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<Label ref.Name="fieldControl"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label>
+</CustomControl></Instance></Instance>
+<Instance name="AutomationEditResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationEdit">
+<ref.Members><![CDATA[func GetFieldControl() : GuiSinglelineTextBox* { return fieldControl; }]]></ref.Members>
+<CustomControl ref.Name="self"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:120 y:28" MinSizeLimitation="LimitToElementAndChildren"/><att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<SinglelineTextBox ref.Name="fieldControl" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox>
+</CustomControl></Instance></Instance>
+<Instance name="AutomationMultilineResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationMultiline">
+<ref.Members><![CDATA[func GetFieldControl() : GuiMultilineTextBox* { return fieldControl; }]]></ref.Members>
+<CustomControl ref.Name="self"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:160 y:70" MinSizeLimitation="LimitToElementAndChildren"/><att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<MultilineTextBox ref.Name="fieldControl" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:160 y:70"/></MultilineTextBox>
+</CustomControl></Instance></Instance>
+<Instance name="AutomationColorResource"><Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationColor"><common:ColorSwatchButton><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:100 y:28"/></common:ColorSwatchButton></Instance></Instance>
+<Instance name="AutomationNumberResource"><Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationNumber"><common:NumericSpinner><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:120 y:28"/></common:NumericSpinner></Instance></Instance>
+<Instance name="AutomationDropdownResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationDropdown">
+<ref.Members><![CDATA[func GetFieldControl() : GuiComboBoxListControl* { return fieldControl; } func GetItemsControl() : GuiTextList* { return items; }]]></ref.Members>
+<CustomControl ref.Name="self"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:120 y:28" MinSizeLimitation="LimitToElementAndChildren"/><att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<ComboBox ref.Name="fieldControl"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.ListControl><TextList ref.Name="items"/></att.ListControl></ComboBox>
+</CustomControl></Instance></Instance>
+<Instance name="AutomationCheckboxResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationCheckbox">
+<ref.Members><![CDATA[func GetFieldControl() : GuiSelectableButton* { return fieldControl; }]]></ref.Members>
+<CustomControl ref.Name="self"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:28" MinSizeLimitation="LimitToElementAndChildren"/><att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<CheckBox ref.Name="fieldControl"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></CheckBox>
+</CustomControl></Instance></Instance>
+<Instance name="AutomationButtonResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationButton">
+<ref.Members><![CDATA[func GetFieldControl() : GuiButton* { return fieldControl; } prop Valid : bool = true {} prop IsCancel : bool = false {}]]></ref.Members>
+<CustomControl ref.Name="self"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" MinSizeLimitation="LimitToElementAndChildren"/><att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<Button ref.Name="fieldControl" Enabled-bind="self.Valid or self.IsCancel"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button>
+</CustomControl></Instance></Instance>
+</Folder>
+<Folder name="Dialogs"><Instance name="AutomationParameterResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationParameterWindow">
+<ref.Members><![CDATA[prop Invalid : bool = false {} prop HasButtons : bool = true {}]]></ref.Members>
+<Window ref.Name="self" Text="Automation" Font="size:12" MaximizedBox="false" MinimizedBox="false" ShowInTaskBar="false">
+<att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:340 y:0"/>
+<att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+<ez:Layout ref.Name="formBody" Padding="8" Border="false" AlignmentToParent="left:8 top:8 right:8 bottom:8">
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Table ref.Name="fields" MinSizeLimitation="LimitToElementAndChildren" CellPadding="6" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label Text="Invalid numeric value" Visible-bind="self.Invalid"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Table ref.Name="footer" Visible-bind="self.HasButtons" MinSizeLimitation="LimitToElementAndChildren" CellPadding="8" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>
+</ez:Layout></Window></Instance></Instance></Folder></Resource>

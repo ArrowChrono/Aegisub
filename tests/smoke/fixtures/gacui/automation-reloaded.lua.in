@@ -1,0 +1,5 @@
+script_name='Reloaded fixture'
+script_description='Replacement actual Lua feature'
+script_author='E2E fixture'
+script_version='2.0'
+aegisub.register_macro('Native replacement','Replacement help',function(subs,selected) for _,i in ipairs(selected) do local l=subs[i]; l.text=l.text..'|replacement'; subs[i]=l end end)

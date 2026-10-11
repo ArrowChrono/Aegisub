@@ -424,12 +424,14 @@ namespace {
 class BackgroundRunner final : public agi::BackgroundRunner {
 	GuiWindow& owner;
 	agi::ui::WeakLifetime lifetime;
+	ProgressWindowObserver observer;
 	std::string title, message;
 	std::atomic<bool> running{false};
 
 	public:
-	BackgroundRunner(GuiWindow& owner, agi::ui::WeakLifetime lifetime, std::string title, std::string message)
-		: owner(owner), lifetime(std::move(lifetime)), title(std::move(title)), message(std::move(message)) {}
+	BackgroundRunner(GuiWindow& owner, agi::ui::WeakLifetime lifetime, ProgressWindowObserver observer,
+					 std::string title, std::string message)
+		: owner(owner), lifetime(std::move(lifetime)), observer(std::move(observer)), title(std::move(title)), message(std::move(message)) {}
 	void Run(std::function<void(agi::ProgressSink *)> task) override {
 		if (lifetime.expired())
 			throw agi::UserCancelException("Progress owner is unavailable");
@@ -440,6 +442,13 @@ class BackgroundRunner final : public agi::BackgroundRunner {
 			if (lifetime.expired() || !owner.GetEnabled())
 				throw agi::UserCancelException("Progress owner is unavailable");
 			ProgressDialog dialog(owner, lifetime, title, message);
+			agi::ui::UiActivationScope activation;
+			auto clear_progress = agi::make_scope_exit([&] {
+				if (observer)
+					observer(nullptr, {});
+			});
+			if (observer)
+				observer(dialog.GetWindow(), activation.GetLifetime());
 			dialog.Run(std::move(task));
 		});
 	}
@@ -448,18 +457,20 @@ class BackgroundRunner final : public agi::BackgroundRunner {
 class BackgroundRunnerFactory final : public agi::BackgroundRunnerFactory {
 	GuiWindow& owner;
 	agi::ui::WeakLifetime lifetime;
+	ProgressWindowObserver observer;
 
 	public:
-	BackgroundRunnerFactory(GuiWindow& owner, agi::ui::WeakLifetime lifetime)
-		: owner(owner), lifetime(std::move(lifetime)) {}
+	BackgroundRunnerFactory(GuiWindow& owner, agi::ui::WeakLifetime lifetime, ProgressWindowObserver observer)
+		: owner(owner), lifetime(std::move(lifetime)), observer(std::move(observer)) {}
 	std::unique_ptr<agi::BackgroundRunner> Create(std::string const& title, std::string const& message) override {
-		return std::make_unique<BackgroundRunner>(owner, lifetime, title, message);
+		return std::make_unique<BackgroundRunner>(owner, lifetime, observer, title, message);
 	}
 };
 }
 
-std::shared_ptr<agi::BackgroundRunnerFactory> CreateBackgroundRunnerFactory(GuiWindow& owner, agi::ui::WeakLifetime lifetime) {
-	return std::make_shared<BackgroundRunnerFactory>(owner, std::move(lifetime));
+std::shared_ptr<agi::BackgroundRunnerFactory> CreateBackgroundRunnerFactory(GuiWindow& owner, agi::ui::WeakLifetime lifetime,
+																	ProgressWindowObserver observer) {
+	return std::make_shared<BackgroundRunnerFactory>(owner, std::move(lifetime), std::move(observer));
 }
 
 }

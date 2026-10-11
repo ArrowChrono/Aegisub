@@ -25,6 +25,7 @@
                 prop Label : string = "" {}
                 prop Alt : string = "" {}
                 prop Enabled : bool = false {}
+                prop Checked : bool = false {}
                 var action : (func () : void) = func() : void {};
 
                 new(label : string, alt : string, enabled : bool, execute : (func () : void))
@@ -49,7 +50,7 @@
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::RecentMenuItemTemplate">
         <ref.Parameter Name="ViewModel" Class="aegisub::gacui::generated::RecentMenuItem"/>
         <ControlTemplate MinSizeLimitation="LimitToElementAndChildren">
-          <MenuItemButton Text-bind="ViewModel.Label" Alt-bind="ViewModel.Alt" Enabled-bind="ViewModel.Enabled" AutoSelection="false" ev.Clicked-eval="ViewModel.Execute();">
+          <MenuItemButton Text-bind="ViewModel.Label" Alt-bind="ViewModel.Alt" Enabled-bind="ViewModel.Enabled" Selected-bind="ViewModel.Checked" AutoSelection="false" ev.Clicked-eval="ViewModel.Execute();">
             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
           </MenuItemButton>
         </ControlTemplate>
@@ -86,6 +87,15 @@
           var keyframeRecentItems : observe RecentMenuItem^[] = {};
           var audioRecentItems : observe RecentMenuItem^[] = {};
           var videoRecentItems : observe RecentMenuItem^[] = {};
+          var automationItems : observe RecentMenuItem^[] = {};
+
+          func ClearAutomationItems() : void { automationItems.Clear(); }
+          func AddAutomationItem(label : string, enabled : bool, checked : bool, action : (func () : void)) : void
+          {
+            var item = new RecentMenuItem^(label, "", enabled, action);
+            item.Checked = checked;
+            automationItems.Add(item);
+          }
 
           func ClearRecentItems(category : string) : void
           {
@@ -481,8 +491,14 @@
                       </MenuItemButton>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="automationMenu" Text="Automation" Alt="U" Enabled="false">
+                  <MenuBarButton ref.Name="automationMenu" Text="Automation" Alt="U">
                     <att.SubMenu-set>
+                      <CustomControl>
+                        <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
+                          <att.ItemSource-eval>self.automationItems</att.ItemSource-eval>
+                          <att.ItemTemplate>aegisub::gacui::generated::RecentMenuItemTemplate</att.ItemTemplate>
+                        </RepeatStack>
+                      </CustomControl>
                     </att.SubMenu-set>
                   </MenuBarButton>
                   <MenuBarButton ref.Name="viewMenu" Text="View" Alt="W">

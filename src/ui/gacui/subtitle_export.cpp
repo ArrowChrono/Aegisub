@@ -1,6 +1,7 @@
 #include "subtitle_export.h"
 
 #include "ass_file.h"
+#include "automation/automation_features.h"
 #include "ass_fixstyle_core.h"
 #include "export_framerate_file.h"
 #include "subtitle_format.h"
@@ -36,13 +37,28 @@ std::string ExportFilterDescription(ExportFilter filter) {
 			   ? "Transform subtitle times, including those in override tags, from an input framerate to an output framerate.\n\nThis is useful for converting regular time subtitles to VFRaC time subtitles for hardsubbing.\nIt can also be used to convert subtitles to a different speed video, such as NTSC to PAL speedup."
 			   : "Fixes styles by replacing any style that isn't available on file with Default.";
 }
-ExportSettings BuildExportSettings(AssFile const& file, agi::vfr::Framerate const& project_fps, agi::vfr::Framerate const& video_fps) {
+std::string ExportFilterName(ExportFilterSelection const& selection) {
+	return selection.filter == ExportFilter::Automation ? selection.script_name : ExportFilterName(selection.filter);
+}
+std::string ExportFilterDescription(ExportFilterSelection const& selection) {
+	return selection.filter == ExportFilter::Automation ? selection.script_description : ExportFilterDescription(selection.filter);
+}
+ExportSettings BuildExportSettings(AssFile const& file, agi::vfr::Framerate const& project_fps, agi::vfr::Framerate const& video_fps, std::vector<Automation4::AutomationExportFilter *> const& scripts) {
 	ExportSettings result;
 	result.filters = {{.filter = ExportFilter::TransformFramerate, .checked = false}, {.filter = ExportFilter::FixStyles, .checked = false}};
+	result.automation_settings = file.Properties.automation_settings;
+	for (auto *script : scripts)
+		if (script && std::ranges::none_of(result.filters, [&](auto const& entry) { return ExportFilterName(entry) == script->Name(); }))
+			result.filters.push_back({.filter = ExportFilter::Automation, .checked = false, .script = script, .script_name = script->Name(), .script_description = script->Description()});
+	std::ranges::stable_sort(result.filters, [](auto const& a, auto const& b) {
+		auto priority = [](auto const& entry) { return entry.script ? entry.script->Priority() : entry.filter == ExportFilter::TransformFramerate ? 1000
+																																				  : -5000; };
+		return priority(a) > priority(b);
+	});
 	for (auto token : agi::Split(file.Properties.export_filters, '|')) {
 		if (token.empty())
 			continue;
-		auto found = std::ranges::find_if(result.filters, [&](auto const& entry) { return ExportFilterName(entry.filter) == token; });
+		auto found = std::ranges::find_if(result.filters, [&](auto const& entry) { return ExportFilterName(entry) == token; });
 		if (found != result.filters.end())
 			found->checked = true;
 		else
@@ -63,7 +79,7 @@ std::string ExportFilterPreferences(ExportSettings const& settings) {
 	auto append = [&](std::string const& name) { if (!result.empty()) result += '|'; result += name; };
 	for (auto const& entry : settings.filters)
 		if (entry.checked)
-			append(ExportFilterName(entry.filter));
+			append(ExportFilterName(entry));
 	for (auto const& name : settings.opaque_filters)
 		append(name);
 	return result;
@@ -90,25 +106,39 @@ ExportFramerate ResolveExportFramerate(ExportSettings const& settings, agi::vfr:
 }
 ExportOutput ExportSubtitleSnapshot(AssFile snapshot, agi::fs::path const& path, ExportSettings const& settings,
 									agi::vfr::Framerate fps, ExportFramerate const& transform, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::function<void(ExportFilter)> const& applied,
-									std::function<std::optional<EbuExportSettings>()> const& ebu_settings) {
+									std::function<std::optional<EbuExportSettings>()> const& ebu_settings,
+									std::function<void(Automation4::AutomationExportFilter&, AssFile&)> const& process_script, std::function<bool()> const& cancelled) {
+	auto check_cancelled = [&] {
+		if (cancelled && cancelled())
+			throw agi::UserCancelException("Export cancelled");
+	};
+	snapshot.Properties.automation_settings = settings.automation_settings;
 	for (auto const& entry : settings.filters) {
 		if (!entry.checked)
 			continue;
-		if (entry.filter == ExportFilter::FixStyles)
+		check_cancelled();
+		if (entry.filter == ExportFilter::Automation) {
+			if (!entry.script || !process_script)
+				throw agi::InvalidInputException("Automation export host is unavailable");
+			process_script(*entry.script, snapshot);
+		}
+		else if (entry.filter == ExportFilter::FixStyles)
 			aegisub::ass_fixstyle::ReplaceMissingStylesWithDefault(&snapshot);
 		else {
 			TransformAssFileFramerateForExport(snapshot, transform.source, transform.destination);
 			fps = transform.destination;
 		}
-		if (applied)
+		if (applied && entry.filter != ExportFilter::Automation)
 			applied(entry.filter);
 	}
+	check_cancelled();
 	auto const *writer = SubtitleFormat::GetWriter(path);
 	std::unique_ptr<EbuExportWriter> ebu_writer;
 	if (ebu_settings && dynamic_cast<Ebu3264SubtitleFormat const *>(writer)) {
 		ebu_writer = std::make_unique<EbuExportWriter>(ebu_settings);
 		writer = ebu_writer.get();
 	}
+	check_cancelled();
 	writer->ExportFile(&snapshot, path, fps, settings.encoding, std::move(choices));
 	return {.writer = writer->GetName(), .fps = fps};
 }

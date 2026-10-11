@@ -221,6 +221,12 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 		.set_recent_enabled = [this](std::string const& type, bool enabled) { SetRecentEnabled(vl::atow(type.c_str()), enabled); }};
 }
 
+void WorkspaceLayout::SetAutomationItems(std::vector<AutomationMacroRow> const& rows, std::function<void(std::string const&)> const& execute) {
+	ClearAutomationItems();
+	for (auto const& row : rows)
+		AddAutomationItem(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(row.name.data()), static_cast<vl::vint>(row.name.size()))), row.enabled, row.checked, vl::Func<void()>{[execute, id = row.id] { execute(id); }});
+}
+
 std::map<std::string, vl::presentation::compositions::GuiBoundsComposition *, std::less<>> WorkspaceLayout::GetMenuSelectionMarks() const {
 	return {
 		{"audio/opt/autocommit", mediaAudioOptAutocommitMark},

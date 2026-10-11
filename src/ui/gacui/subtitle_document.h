@@ -18,7 +18,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <map>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -204,6 +206,12 @@ class SubtitleDocument {
 	// Borrowed until the next document mutation. Media consumers copy into their
 	// existing worker-owned snapshots; they never mutate this document.
 	[[nodiscard]] AssFile const *ReadOnlyFile() const { return file.get(); }
+	bool RunAutomation(presentation::Revision expected_revision, std::function<void(AssFile&)> const& run);
+	bool ApplyAutomationSelection(std::vector<int> selected, int active);
+	[[nodiscard]] std::string AutomationScriptReferences() const;
+	void SetAutomationScriptReferences(std::string references);
+	[[nodiscard]] std::map<std::string, std::string> AutomationSettings() const;
+	void SetAutomationSettings(std::map<std::string, std::string> settings);
 	[[nodiscard]] AssDialogue const *ActiveLine() const;
 	DEFINE_SIGNAL_ADDERS(content_changed, AddContentChangedListener)
 	DEFINE_SIGNAL_ADDERS(commit_details, AddCommitDetailsListener)

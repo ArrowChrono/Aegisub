@@ -167,7 +167,7 @@ class Fixture final : public INativeControllerListener {
 		});
 		owner.SetText(L"Automation about workspace owner");
 		owner.SetClientSize(Size(1280, 800));
-		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, nullptr, CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& e) { error = FailureText(e); });
+		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& e) { error = FailureText(e); });
 		Require(!document.HasDocument(), "Constructing the workspace created a subtitle document");
 		CaptureKey(owner);
 		owner.WindowClosing.AttachLambda([this](auto *, GuiRequestEventArgs& args) {

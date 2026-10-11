@@ -1,0 +1,100 @@
+script_name = 'Native automation Ω'
+script_description = 'Real registry, controls and transaction fixture'
+script_author = 'E2E fixture'
+script_version = '1.0'
+local function suffix(subs, selected, value)
+  for _, i in ipairs(selected) do local line = subs[i]; line.text = line.text .. value; subs[i] = line end
+end
+local function enabled(subs, selected, active)
+  return #selected == 2 and subs[active].comment, 'Select two rows with active comment'
+end
+local function checked(subs, selected, active) return subs[active].comment end
+local function success(subs, selected, active)
+  assert(#selected == 2 and subs[active].comment)
+  suffix(subs, selected, '|one'); aegisub.set_undo_point('automation one')
+  suffix(subs, selected, '|two'); aegisub.set_undo_point('automation two')
+  suffix(subs, selected, '|final')
+  return {selected[2]}, selected[2]
+end
+local function fields()
+  return {
+    {class='label', label='Unicode Ω😀', x=0,y=0,width=2},
+    {class='edit', name='single', value='café Ω😀',x=0,y=1,width=2},
+    {class='textbox', name='multi', value='first\nsecond',x=0,y=2,width=2,height=2},
+    {class='intedit', name='integer', value=7,min=-9,max=99,x=0,y=4},
+    {class='floatedit', name='decimal', value=0.2,min=-100,max=100,step=0.1,x=1,y=4},
+    {class='dropdown', name='choice', value='unmatched Ω',items={'first','second'},x=0,y=5},
+    {class='checkbox', name='check', label='Toggle Ω',value=true,x=1,y=5},
+    {class='color', name='rgb',value='#123456',x=0,y=6},
+    {class='coloralpha', name='rgba',value='#78563412',x=1,y=6}
+  }
+end
+local function parameters(subs, selected)
+  local button, values = aegisub.dialog.display(fields(), {'Apply Ω','Abort Ω'}, {ok='Apply Ω',cancel='Abort Ω'})
+  if button ~= 'Apply Ω' then aegisub.cancel() end
+  local value = values.single .. '|' .. values.multi:gsub('\n','~') .. '|' .. values.integer .. '|' .. string.format('%.15g', values.decimal) .. '|' .. values.choice .. '|' .. tostring(values.check) .. '|' .. values.rgb .. '|' .. values.rgba
+  suffix(subs, selected, '|' .. value)
+end
+local function defaults(subs, selected)
+  local button, values = aegisub.dialog.display({{class='edit',name='default',value='default Ω',x=0,y=0}})
+  if not button then aegisub.cancel() end
+  suffix(subs, selected, '|' .. values.default)
+end
+local function staged(subs, selected) suffix(subs,selected,'|MUST-NOT-PUBLISH') end
+local function cancelled(subs,selected) staged(subs,selected); aegisub.cancel() end
+local function failed(subs,selected) staged(subs,selected); error('fixture runtime failure Ω') end
+local function nilfailed(subs,selected) staged(subs,selected); error(nil) end
+local function progress(subs,selected)
+  staged(subs,selected)
+  aegisub.progress.task('Native positive cancellation Ω')
+  local started = os.clock()
+  repeat
+    aegisub.progress.set(35)
+    if aegisub.progress.is_cancelled() then aegisub.cancel() end
+  until os.clock()-started > 20
+  error('Progress cancellation deadline was not met')
+end
+local function chooser(subs,selected)
+  local opened = aegisub.dialog.open('Fixture open Ω','','','All files (*.*)|*.*',false,true)
+  if opened then error('Open chooser was not cancelled') end
+  local saved = aegisub.dialog.save('Fixture save Ω','','','All files (*.*)|*.*',false)
+  if saved then error('Save chooser was not cancelled') end
+end
+for _, item in ipairs({{'Native success',success,enabled,checked},{'Native parameters',parameters},{'Native defaults',defaults},{'Native cancel',cancelled},{'Native error',failed},{'Native nil error',nilfailed},{'Native progress',progress},{'Native chooser',chooser},{'Native noop',function() end}}) do
+  aegisub.register_macro(item[1],item[1]..' help',item[2],item[3],item[4])
+end
+local function escape_roles(subs, selected)
+  local button, values = aegisub.dialog.display({{class='intedit',name='roleInteger',value=7,min=-9,max=99,x=0,y=0}}, {'Proceed Ω','Close Ω','No Ω'}, {ok='Proceed Ω',close='Close Ω',no='No Ω'})
+  if not button then aegisub.cancel() end
+  assert(button == 'No Ω', 'Escape did not choose the final mapped No role')
+  suffix(subs, selected, '|role:'..button..':'..values.roleInteger)
+end
+local function lifecycle(subs, selected, active)
+  local path = aegisub.decode_path('?script'):gsub('\\','/'):match('([^/]+)/*$')
+  suffix(subs, selected, '|context:'..path..':'..#selected..':'..tostring(subs[active].comment))
+end
+aegisub.register_macro('Native escape roles','Custom Close/No Escape roles',escape_roles)
+aegisub.register_macro('Native lifecycle','Fresh host snapshot per invocation',lifecycle)
+aegisub.register_filter('Native export','Embedded real Lua export configuration',2000,
+ function(subs, config)
+  assert(config.exportText and config.exportDecimal)
+  local path = aegisub.decode_path('?script'):gsub('\\','/'):match('([^/]+)/*$')
+  for i=1,#subs do local line=subs[i]; if line.class=='dialogue' then line.text=line.text..'|export:'..config.exportText..':'..string.format('%.15g',config.exportDecimal)..':'..path;subs[i]=line end end
+ end,
+ function(subs, config)
+  return {{class='edit',name='exportText',value=config.exportText or 'export Ω',x=0,y=0}, {class='floatedit',name='exportDecimal',value=config.exportDecimal or 0.2,min=-10,max=10,step=0.1,x=0,y=1}}
+ end)
+local function mappings(subs, selected)
+  local milliseconds = {0,1,39,40,41,99,100,101,179,180,181,219,220,221}
+  local frames, times = {}, {}
+  for _, value in ipairs(milliseconds) do frames[#frames+1] = tostring(aegisub.frame_from_ms(value)) end
+  for frame=1,5 do times[#times+1] = tostring(aegisub.ms_from_frame(frame)) end
+  suffix(subs, selected, '|mapping:' .. table.concat(frames, ',') .. ':' .. table.concat(times, ','))
+end
+local function mapping_overflow(subs, selected)
+  staged(subs, selected)
+  local milliseconds = aegisub.ms_from_frame(2147483647)
+  error('Extreme frame mapping unexpectedly returned ' .. tostring(milliseconds))
+end
+aegisub.register_macro('Native mappings','Actual loaded media START mapping',mappings)
+aegisub.register_macro('Native mapping overflow','Checked frame result overflow rollback',mapping_overflow)

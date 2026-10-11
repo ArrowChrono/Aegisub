@@ -51,6 +51,7 @@ class StyleEditorDialog;
 class StyleManagerDialog;
 class SubtitlePropertiesDialog;
 class ExportDialog;
+struct AutomationExportContext;
 class ResampleDialog;
 class FontCollectorDialog;
 class FontPortabilityAuditDialog;
@@ -196,6 +197,8 @@ class EditorWindow {
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
 	std::function<void()> before_save;
+	std::function<void(agi::fs::path const&)> save_as_callback;
+	std::function<bool()> external_commands_blocked;
 	std::function<void(std::exception_ptr)> report_error;
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
@@ -211,6 +214,7 @@ class EditorWindow {
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::unique_ptr<ExportDialog> export_dialog;
 	std::function<agi::vfr::Framerate()> export_video_fps;
+	std::function<AutomationExportContext()> automation_export;
 	std::function<std::optional<VideoResolution>()> video_resolution;
 	std::unique_ptr<SpellCheckerDialog> spell_checker_dialog;
 	std::unique_ptr<PreferencesDialog> preferences_dialog;
@@ -476,6 +480,7 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetStyleEditButton() const { return style_edit; }
 	bool Save(bool save_as = false);
 	void SetExportVideoFramerate(std::function<agi::vfr::Framerate()> callback) { export_video_fps = std::move(callback); }
+	void SetAutomationExport(std::function<AutomationExportContext()> callback) { automation_export = std::move(callback); }
 	[[nodiscard]] ExportDialog *GetExportDialog() const { return export_dialog.get(); }
 	// Compatibility command for committing only the audio timing draft.
 	bool ApplyText();
@@ -563,6 +568,12 @@ class EditorWindow {
 	// re-publish through this callback while it is set.
 	void SetCommandChangedCallback(std::function<void()> callback);
 	void SetBeforeSaveCallback(std::function<void()> callback) { before_save = std::move(callback); }
+	void SetSaveAsCallback(std::function<void(agi::fs::path const&)> callback) { save_as_callback = std::move(callback); }
+	void SetExternalCommandsBlocked(std::function<bool()> callback) { external_commands_blocked = std::move(callback); }
+	[[nodiscard]] bool CanRunAutomation() const;
+	void RefreshAfterAutomation();
+	bool SetAutomationSelection(int start, int stop);
+	[[nodiscard]] std::pair<int, int> GetAutomationSelection() const;
 
 	[[nodiscard]] std::shared_ptr<agi::hotkey::Hotkey> GetHotkeys() const { return hotkeys; }
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }

@@ -15,6 +15,8 @@ class BackgroundRunnerFactory;
 
 namespace aegisub::gacui {
 
+using ProgressWindowObserver = std::function<void(vl::presentation::controls::GuiWindow *, agi::ui::WeakLifetime)>;
+
 // Construct, run and destroy on the UI thread. The owner and this controller
 // must outlive an active Run. Cancellation is cooperative: Run never detaches
 // the worker or returns while it can still access the progress sink.
@@ -42,6 +44,5 @@ class ProgressDialog {
 // Runners marshal UI or worker callers through the installed MainQueue.
 // Expired/disabled owners cancel instead of silently running without progress.
 [[nodiscard]] std::shared_ptr<agi::BackgroundRunnerFactory> CreateBackgroundRunnerFactory(
-	vl::presentation::controls::GuiWindow& owner, agi::ui::WeakLifetime lifetime);
-
+	vl::presentation::controls::GuiWindow& owner, agi::ui::WeakLifetime lifetime, ProgressWindowObserver observer = {});
 }

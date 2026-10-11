@@ -36,6 +36,7 @@ class WorkspaceMediaCommands::Impl final {
 	std::function<void(std::exception_ptr)> report_error;
 	std::function<void(bool, bool)> set_display;
 	std::function<std::pair<bool, bool>()> display_state;
+	std::function<void()> automation_refresh;
 	std::unique_ptr<AboutDialog> about;
 	GuiToolstripMenuBar *bar;
 	GuiToolstripButton *file_menu;
@@ -175,6 +176,8 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		aspect_menu->SetEnabled(!blocked && video.CanSetAspectRatio());
 		video.RefreshContextCommands();
+		if (automation_refresh)
+			automation_refresh();
 	}
 
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
@@ -380,6 +383,7 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	void RefreshState() { RefreshMenus(); }
+	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
 
 	bool Execute(std::string const& name, bool repeat) {
 		auto const found = commands.find(name);
@@ -432,6 +436,8 @@ WorkspaceMediaCommands::WorkspaceMediaCommands(GuiWindow& window, WorkspaceMenuV
 	: impl(std::make_unique<Impl>(window, menu_view, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), is_detached)) {}
 WorkspaceMediaCommands::~WorkspaceMediaCommands() = default;
 void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
+
+void WorkspaceMediaCommands::SetAutomationRefresh(std::function<void()> refresh) { impl->SetAutomationRefresh(std::move(refresh)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }
 AboutDialog *WorkspaceMediaCommands::GetAboutDialog() const { return impl->GetAboutDialog(); }

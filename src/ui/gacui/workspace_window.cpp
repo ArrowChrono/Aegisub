@@ -2,11 +2,21 @@
 #include "styling_assistant_dialog.h"
 #include "align_to_video_dialog.h"
 #include "align_video_fade.h"
+#include "automation_parameter_dialog.h"
+#include "progress_dialog.h"
+#include "export_dialog.h"
+#include "auto4_lua_factory.h"
+#include "automation/engine/automation_engine_registry.h"
+#include "automation/automation_text_extents.h"
+#include <libaegisub/path.h>
+#include <libaegisub/split.h>
+#include <libaegisub/string_utils.h>
 
 #include "workspace_layout.h"
 #include "keyboard_shortcuts.h"
 #include "options.h"
 #include "resize_repaint.h"
+#include <shellapi.h>
 #include <libaegisub/hotkey.h>
 #include "workspace_media_commands.h"
 
@@ -26,6 +36,10 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+vl::WString AutomationCaption(std::string const& text) {
+	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
 
 void CalculateHostLayout(GuiWindow& window) {
 	auto *native = window.GetNativeWindow();
@@ -106,7 +120,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
 	video->SetScriptPathCallback([this] { auto const& path = this->document.Path(); return path.empty() ? path : std::filesystem::absolute(path).parent_path(); });
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true, layout->GetAudioPanelView());
-	editor = std::make_unique<EditorWindow>(window, document, loader, std::move(files), std::move(interactions), this->report_error, layout->GetEditorMount(), std::move(clipboard), std::move(hotkeys), std::move(background_runners), layout->GetEditorMounts());
+	if (!clipboard)
+		clipboard = CreateRowClipboard(window, timeline_activation.GetLifetime());
+	bool const injected_background_runners = static_cast<bool>(background_runners);
+	if (!background_runners)
+		background_runners = CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime());
+	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts());
 	// A double-clicked colour button samples the frame this pane is showing.
 	editor->SetVideoColorPick([this](VideoColorPickCallback done) { return video->BeginColorPick(std::move(done)); },
 							  [this] { video->CancelColorPick(); });
@@ -243,7 +262,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	ScheduleAssociatedTimelineFiles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
-								 [this](std::string const& name, bool repeat) { return media_commands->Execute(name, repeat); });
+								 [this](std::string const& name, bool repeat) { return ExecuteAutomationCommand(name, repeat) || media_commands->Execute(name, repeat); });
 	editor->SetTranslationPlayback({.ready = [this](bool wants_video) {
             if (wants_video) return video->Snapshot().loaded && !video->Snapshot().opening && !audio->Snapshot().opening;
             return audio->Snapshot().loaded && !audio->Snapshot().opening; },
@@ -268,7 +287,299 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	});
 	window_disconnect.emplace_back([this, enabled] { this->window.EnabledChanged.Detach(enabled); });
 	SetDisplayMode(false, false);
+	AutomationSessionSettings automation_settings;
+	automation_progress_observer = [this, weak = timeline_activation.GetLifetime()](GuiWindow *progress, agi::ui::WeakLifetime lifetime) {
+		if (weak.expired())
+			return;
+		if (progress)
+			automation_progress_windows.emplace_back(progress, std::move(lifetime));
+		else if (!automation_progress_windows.empty())
+			automation_progress_windows.pop_back();
+	};
+	automation_base_services = {.files = std::move(files),
+								.background_runners = injected_background_runners ? background_runners : CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime(), automation_progress_observer),
+								.notifications = CreateNotificationSink(window, timeline_activation.GetLifetime())};
+	automation_settings.files = automation_base_services.files;
+	automation_settings.clipboard = clipboard;
+	automation_settings.background_runners = automation_base_services.background_runners;
+	automation_settings.notifications = automation_base_services.notifications;
+	automation_settings.ui_services = [this](Automation4::AutomationUiAnchor anchor) { return AutomationUiServices(anchor); };
+	if (config::path) {
+		automation_settings.automation_directory = config::path->Decode("?data/automation");
+		auto paths = config::GetStringOptionOrDefault("Path/Automation/Autoload", "?data/automation/autoload");
+		for (auto directory : agi::Split(paths, '|')) {
+			auto decoded = config::path->Decode(agi::str(directory));
+			if (!decoded.empty())
+				automation_settings.autoload_directories.push_back(std::move(decoded));
+		}
+	}
+	automation_settings.ready = [this] {
+		auto const& state = video->Snapshot();
+		return editor->CanRunAutomation() && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !audio->Snapshot().opening;
+	};
+	automation_settings.changed = [this] { automation_validation_pending = true; QueueAutomationRefresh(); };
+	automation_settings.status = [this](std::string const& text) { editor->SetLastCommand(AutomationCaption(text)); };
+	automation_settings.help = [] { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/automation_manager/", nullptr, nullptr, SW_SHOWNORMAL); };
+	automation_settings.show_dialog = [this](Automation4::AutomationDialog& model) { ShowAutomationParameters(model); };
+	automation_settings.text_extents = Automation4::CalculateAutomationTextExtents;
+	automation_settings.capture_media = [this] {
+		auto const& state = video->Snapshot();
+		AutomationSessionMediaSnapshot result;
+		result.fps = state.summary.timecodes;
+		result.state.has_video = state.loaded;
+		result.state.has_audio = audio->Snapshot().loaded;
+		result.state.video_width = state.width;
+		result.state.video_height = state.height;
+		result.state.video_aspect_ratio = video->GetAspectRatio();
+		result.state.video_aspect_ratio_type = static_cast<int>(video->GetAspectMode());
+		result.state.has_timecodes = state.summary.timecodes.IsLoaded();
+		result.state.has_keyframes = !state.summary.keyframes.empty();
+		result.state.keyframes = state.summary.keyframes;
+		if (auto range = editor->GetTimingRange()) {
+			result.state.has_audio_selection = result.state.has_audio;
+			result.state.audio_selection_begin = static_cast<int>(range->first);
+			result.state.audio_selection_end = static_cast<int>(range->second);
+		}
+		return result;
+	};
+	automation_settings.focus_editor = [this] { editor->GetTextEditor()->SetFocused(); return true; };
+	automation_settings.scroll_audio = [this](int time) {
+		if (!audio->Snapshot().loaded)
+			return false;
+		auto const& view = audio->Waveform().Snapshot();
+		auto const span = view.viewport_end_ms - view.viewport_start_ms;
+		auto const first = std::max<std::int64_t>(0, time - span / 2);
+		audio->Waveform().SetViewport(first, first + span);
+		return true;
+	};
+	automation_settings.editor_cursor = [this]() -> std::optional<Automation4::AutomationSubtitleEditBoxCursor> {
+		auto selection = editor->GetAutomationSelection();
+		return Automation4::AutomationSubtitleEditBoxCursor{.start = selection.first, .stop = selection.second};
+	};
+	automation_settings.set_editor_cursor = [this](int position, bool after) { auto offset = position > 0 ? position - 1 + (after ? 1 : 0) : 0; return editor->SetAutomationSelection(offset, offset); };
+	automation_settings.set_editor_selection = [this](int start, int stop) { return editor->SetAutomationSelection(start, stop); };
+	automation = std::make_unique<AutomationSession>(document, std::move(automation_settings));
+	if (!Automation4::AutomationEngineRegistry::FindEngine("Lua"))
+		Automation4::AutomationEngineRegistry::Register(std::make_unique<Automation4::LuaAutomationEngine>());
+	automation_document = document.ReadOnlyFile();
+	editor->SetSaveAsCallback([this](agi::fs::path const& destination) { automation->SaveAs(destination); });
+	editor->SetAutomationExport([this] { return automation->ExportContext(); });
+	editor->SetExternalCommandsBlocked([this] { return automation->Busy() || (automation_manager && automation_manager->IsOpen()) || (automation_parameters && automation_parameters->IsOpen()); });
+	connections.emplace_back(document.AddContentChangedListener([this] {
+		if (automation_document != this->document.ReadOnlyFile()) {
+			automation_document = this->document.ReadOnlyFile();
+			if (automation_initialized)
+				automation->DocumentAdopted();
+		}
+		QueueAutomationRefresh();
+	}));
+	connections.emplace_back(document.AddActiveLineChangedListener([this] { QueueAutomationRefresh(); }));
+	connections.emplace_back(document.AddSelectedSetChangedListener([this] { QueueAutomationRefresh(); }));
+	media_commands->SetAutomationRefresh([this] { QueueAutomationRefresh(); });
+	auto opening = layout->GetAutomationMenu()->BeforeSubMenuOpening.AttachLambda([this](auto *, auto&) {
+		try {
+			RefreshAutomationMenu(true);
+		}
+		catch (...) {
+			if (this->report_error)
+				this->report_error(std::current_exception());
+		}
+	});
+	window_disconnect.emplace_back([this, opening] { layout->GetAutomationMenu()->BeforeSubMenuOpening.Detach(opening); });
+	auto toolbar = std::find_if(editor->GetMainToolbarButtons().begin(), editor->GetMainToolbarButtons().end(), [](auto const& item) { return item.first == "am/meta"; });
+	if (toolbar != editor->GetMainToolbarButtons().end()) {
+		auto *button = toolbar->second;
+		button->SetEnabled(false);
+		auto command = std::make_shared<std::string>();
+		auto *events = button->GetBoundsComposition()->GetEventReceiver();
+		auto down = events->mouseDown.AttachLambda([command](auto *, GuiMouseEventArgs& args) {
+			*command = args.ctrl ? (args.shift ? "am/reload" : "am/reload/autoload") : "am/manager";
+		});
+		auto leave = events->mouseLeave.AttachLambda([command](auto *, auto&) { command->clear(); });
+		auto up = events->mouseUp.AttachLambda([command](auto *, auto&) { command->clear(); });
+		auto blur = events->lostFocus.AttachLambda([command](auto *, auto&) { command->clear(); });
+		auto key = events->keyDown.AttachLambda([command](auto *, auto&) { command->clear(); });
+		auto clicked = button->Clicked.AttachLambda([this, command](auto *, auto&) {
+			auto name = std::exchange(*command, {});
+			ExecuteAutomationCommand(name.empty() ? "am/manager" : name);
+		});
+		window_disconnect.emplace_back([events, button, down, leave, up, blur, key, clicked] {
+			events->mouseDown.Detach(down);
+			events->mouseLeave.Detach(leave);
+			events->mouseUp.Detach(up);
+			events->lostFocus.Detach(blur);
+			events->keyDown.Detach(key);
+			button->Clicked.Detach(clicked);
+		});
+	}
+	auto opened = window.WindowOpened.AttachLambda([this](auto *, auto&) { QueueAutomationInitialize(); });
+	window_disconnect.emplace_back([this, opened] { this->window.WindowOpened.Detach(opened); });
+	if (window.GetNativeWindow() && window.GetNativeWindow()->IsVisible())
+		QueueAutomationInitialize();
+	QueueAutomationRefresh();
 }
+
+void WorkspaceWindow::QueueAutomationInitialize() {
+	if (automation_initialized || automation_initialization_queued)
+		return;
+	automation_initialization_queued = true;
+	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
+		try {
+			automation->Initialize();
+		}
+		catch (...) {
+			if (report_error)
+				report_error(std::current_exception());
+		}
+		automation_initialized = true;
+		automation_initialization_queued = false;
+		QueueAutomationRefresh();
+	});
+}
+
+void WorkspaceWindow::QueueAutomationRefresh() {
+	if (!automation || automation_refresh_queued)
+		return;
+	automation_refresh_queued = true;
+	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
+		automation_refresh_queued = false;
+		try {
+			RefreshAutomationMenu();
+		}
+		catch (...) {
+			if (report_error)
+				report_error(std::current_exception());
+		}
+	});
+}
+
+void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
+	bool const idle = automation_initialized && !automation->Busy() && !editor->CommandsBlocked();
+	automation_menu_rows = {{.id = "am/manager", .name = "Automation Manager...", .help = "Manage local and autoload scripts", .enabled = idle},
+							{.id = "am/reload", .name = "Reload All Scripts", .help = "Reload local and autoload scripts", .enabled = idle}};
+	if (idle && (validate || automation_validation_pending)) {
+		automation_macros = automation->Macros();
+		automation_validation_pending = false;
+	}
+	if (automation_macros.empty())
+		automation_menu_rows.push_back({.id = "", .name = "No automation macros loaded", .help = "", .enabled = false});
+	for (auto row : automation_macros) {
+		row.enabled = row.enabled && idle && editor->CanRunAutomation() && !video->Snapshot().opening && !video->Snapshot().scenechange_pending && !video->Snapshot().keypoint_pending && !audio->Snapshot().opening;
+		automation_menu_rows.push_back(std::move(row));
+	}
+	layout->SetAutomationItems(automation_menu_rows, [this, weak = timeline_activation.GetLifetime()](std::string const& id) {
+		agi::ui::MainAsyncIfAlive(weak, [this, id = std::string(id)] { ExecuteAutomationCommand(id); });
+	});
+	if (automation_manager && automation_manager->IsOpen())
+		automation_manager->Refresh();
+	auto toolbar = std::find_if(editor->GetMainToolbarButtons().begin(), editor->GetMainToolbarButtons().end(), [](auto const& item) { return item.first == "am/meta"; });
+	if (toolbar != editor->GetMainToolbarButtons().end())
+		toolbar->second->SetEnabled(idle);
+}
+
+void WorkspaceWindow::ShowAutomationManager() {
+	automation_manager = std::make_unique<AutomationManagerDialog>(automation->ManagerActions(), [this] { QueueAutomationRefresh(); });
+	automation_manager->Show(window);
+	QueueAutomationRefresh();
+}
+
+std::pair<GuiWindow *, agi::ui::WeakLifetime> WorkspaceWindow::AutomationOwner(Automation4::AutomationUiAnchor anchor) {
+	GuiWindow *owner = &window;
+	auto lifetime = timeline_activation.GetLifetime();
+	if (anchor.native_parent) {
+		auto *dialog = editor->GetExportDialog();
+		if (!dialog || !dialog->IsOpen() || dialog->GetWindow() != anchor.native_parent)
+			throw agi::UserCancelException("Automation owner is no longer available");
+		owner = dialog->GetWindow();
+		lifetime = dialog->GetLifetime();
+	}
+	else if (!automation_progress_windows.empty()) {
+		owner = automation_progress_windows.back().first;
+		lifetime = automation_progress_windows.back().second;
+	}
+	else if (automation_manager && automation_manager->IsOpen()) {
+		owner = automation_manager->GetWindow();
+		lifetime = automation_manager->GetLifetime();
+	}
+	else if (auto *dialog = editor->GetExportDialog(); dialog && dialog->IsOpen()) {
+		owner = dialog->GetWindow();
+		lifetime = dialog->GetLifetime();
+	}
+	if (lifetime.expired() || !owner->GetEnabled())
+		throw agi::UserCancelException("Automation owner is unavailable");
+	return {owner, lifetime};
+}
+
+AutomationSessionUiServices WorkspaceWindow::AutomationUiServices(Automation4::AutomationUiAnchor anchor) {
+	auto [owner, lifetime] = AutomationOwner(anchor);
+	if (owner == &window)
+		return automation_base_services;
+	return {.files = CreateFileDialogService(*owner, lifetime),
+			.background_runners = CreateBackgroundRunnerFactory(*owner, lifetime, automation_progress_observer),
+			.notifications = CreateNotificationSink(*owner, lifetime)};
+}
+
+void WorkspaceWindow::ShowAutomationParameters(Automation4::AutomationDialog& model) {
+	auto [owner, owner_lifetime] = AutomationOwner();
+	auto completed = std::make_shared<bool>(false);
+	automation_parameters = std::make_unique<AutomationParameterDialog>(model, [completed] { *completed = true; });
+	automation_parameters->Show(*owner);
+	try {
+		while (!*completed && automation_parameters->IsOpen()) {
+			if (!GetApplication()->RunOneCycle()) {
+				automation_parameters->Cancel();
+				PostQuitMessage(0);
+				break;
+			}
+			if (!timeline_activation.IsActive() || owner_lifetime.expired()) {
+				automation_parameters->Cancel();
+				break;
+			}
+		}
+	}
+	catch (...) {
+		automation_parameters->Cancel();
+		automation_parameters.reset();
+		throw;
+	}
+	automation_parameters.reset();
+}
+
+bool WorkspaceWindow::ExecuteAutomationCommand(std::string const& name, bool repeat) {
+	if (!automation)
+		return false;
+	bool const manager = name == "am/manager" || name == "am/meta";
+	bool const reload = name == "am/reload";
+	bool const rescan = name == "am/reload/autoload";
+	bool const macro = std::ranges::any_of(automation_menu_rows, [&](auto const& row) { return !row.id.empty() && row.id == name; });
+	if (!manager && !reload && !rescan && !macro)
+		return false;
+	if (repeat || !automation_initialized || automation->Busy() || editor->CommandsBlocked() || video->IsDialogOpen() || video->Snapshot().opening || audio->Snapshot().opening)
+		return true;
+	try {
+		if (manager)
+			ShowAutomationManager();
+		else if (rescan)
+			automation->ReloadAutoload();
+		else if (reload) {
+			automation->ReloadAutoload();
+			automation->DocumentAdopted();
+		}
+		else if (editor->CanRunAutomation()) {
+			playback->Stop();
+			automation->RunMacro(name);
+			editor->RefreshAfterAutomation();
+		}
+	}
+	catch (...) {
+		if (report_error)
+			report_error(std::current_exception());
+	}
+	QueueAutomationRefresh();
+	return true;
+}
+
+vl::presentation::controls::GuiToolstripButton *WorkspaceWindow::GetAutomationMenu() const { return layout->GetAutomationMenu(); }
 
 bool WorkspaceWindow::CanAlignToVideo() const {
 	auto const& state = video->Snapshot();
@@ -355,6 +666,17 @@ void WorkspaceWindow::ShowAlignToVideo() {
 
 WorkspaceWindow::~WorkspaceWindow() {
 	timeline_activation.Deactivate();
+	editor->SetExternalCommandsBlocked({});
+	editor->SetSaveAsCallback({});
+	editor->SetAutomationExport({});
+	if (automation_parameters)
+		automation_parameters->Cancel();
+	automation_parameters.reset();
+	if (automation_manager)
+		automation_manager->Close();
+	automation_manager.reset();
+	automation.reset();
+	media_commands->SetAutomationRefresh({});
 	editor->SetAlignToVideoCallbacks({}, {});
 	video->CancelKeyPointRange();
 	align_dialog.reset();

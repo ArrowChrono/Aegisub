@@ -4,6 +4,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ui/gacui/attachment_manager_dialog.h"
+#include "ui/gacui/automation_session.h"
 #include "ui/gacui/align_to_video_dialog.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/scenechange_progress_dialog.h"
@@ -417,6 +418,8 @@ class WorkspaceSmoke {
 	std::size_t capture_sequence = 0;
 	std::string failure;
 	bool completed = false;
+	vl::Ptr<INativeDelay> startup_delay;
+	Clock::time_point startup_deadline;
 
 	void Pass(char const *name) {
 		report << "PASS " << name << '\n'
@@ -1088,10 +1091,50 @@ class WorkspaceSmoke {
 						button->GetTooltipControl() != nullptr,
 					"The main toolbar lost wx ordering, icon-only shape or hover help");
 			bool const implemented = workspace->Editor().QueryCommand(command).exists || command == "video/jump" ||
-									 command == "video/zoom/in" || command == "video/zoom/out" || command == "video/jump/start" || command == "video/jump/end";
-			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options" && command != "grid/tag/cycle_hiding") {
+									 command == "video/zoom/in" || command == "video/zoom/out" || command == "video/jump/start" || command == "video/jump/end" || command == "am/meta";
+			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options" && command != "grid/tag/cycle_hiding" && command != "am/meta") {
 				Require(!button->GetEnabled(), "A document or video toolbar command was enabled before its source existed");
 				NativeToolbarClick(button);
+			}
+			if (command == "am/meta") {
+				auto const active = document.ActiveRow(), anchor = document.AnchorRow();
+				Require(!document.HasDocument() && button->GetEnabled(), "Automation Manager must be available without a subtitle document");
+				NativeToolbarClick(button);
+				auto *manager = workspace->GetAutomationManagerDialog();
+				Require(manager && manager->IsOpen() && !window->GetEnabled(), "Native Automation toolbar did not open its owned no-document manager");
+				auto *host = manager->GetWindow();
+				host->ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*host);
+				Require(manager->GetControl("info")->GetEnabled() && manager->GetControl("rescan")->GetEnabled() && !manager->GetControl("add")->GetEnabled() && !manager->GetControl("remove")->GetEnabled() && !manager->GetControl("reload")->GetEnabled() && workspace->GetAutomationSession()->Snapshot().rows.empty(), "No-document manager lost global operations or enabled local script mutation");
+				aegisub::gacui::smoke::CaptureWindow(*host, "main-toolbar-automation-no-document.bmp");
+				auto click = [](GuiWindow& target, GuiControl *control) {
+					target.ForceCalculateSizeImmediately();
+					aegisub::gacui::smoke::FlushOwnedWindowTasks(target);
+					auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+					Require(control->GetEnabled() && bounds.Width() > 0 && bounds.Height() > 0, "No-document Automation native target is disabled or empty");
+					aegisub::gacui::smoke::OwnedKeyIo input(target);
+					input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+				};
+				auto wait_closed = [this](auto const& closed) {
+					auto const deadline = Clock::now() + std::chrono::seconds(20);
+					while (!closed()) {
+						Require(Clock::now() < deadline, "Native Automation modal did not close before the deadline");
+						Require(GetApplication()->RunOneCycle(), "Workspace closed before its Automation modal completed");
+						queue.Flush();
+						Require(Clock::now() < deadline, "Native Automation modal exceeded its total deadline");
+					}
+				};
+				click(*host, manager->GetControl("info"));
+				auto *info = manager->GetInfoWindow();
+				Require(info && info->GetOpening(), "Native no-document Show Info did not open its owned information dialog");
+				auto text = FromGac(manager->GetInfoText()->GetText());
+				Require(text.find("Total scripts loaded: 0") != std::string::npos && text.find("Global scripts loaded: 0") != std::string::npos && text.find("Local scripts loaded: 0") != std::string::npos && text.find("Scripting engines installed:") != std::string::npos, "No-document Show Info did not report actual empty global/local collections and engine inventory");
+				aegisub::gacui::smoke::CaptureWindow(*info, "main-toolbar-automation-no-document-info.bmp");
+				click(*info, manager->GetControl("infoClose"));
+				wait_closed([&] { return manager->GetInfoWindow() == nullptr; });
+				click(*host, manager->GetControl("close"));
+				wait_closed([&] { return !manager->IsOpen(); });
+				Require(window->GetEnabled() && !document.HasDocument() && document.Revision() == revision && document.SelectedRows() == selected && document.ActiveRow() == active && document.AnchorRow() == anchor && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo, "Native no-document Automation Manager/Info round trip changed document, selection or history");
 			}
 			if (command == "app/options")
 				Require(button->GetEnabled() && workspace->Editor().QueryCommand(command).enabled, "Preferences must remain available without subtitles");
@@ -1113,7 +1156,7 @@ class WorkspaceSmoke {
 			}
 			inventory << command << '\t' << button->GetEnabled() << '\t' << FromGac(button->GetTooltipControl()->GetText()) << '\n';
 		}
-		Require(disabled == 2 && document.Revision() == revision && document.SelectedRows() == selected &&
+		Require(disabled == 1 && document.Revision() == revision && document.SelectedRows() == selected &&
 					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 				"Disabled toolbar input changed shared document, selection or history");
 		Require(static_cast<bool>(inventory), "Could not write the main toolbar inventory artifact");
@@ -3401,8 +3444,72 @@ class WorkspaceSmoke {
 		Pass("WorkspaceShutdownRejectsQueuedMediaLoadsAndDisconnectsDocumentSignals");
 	}
 
+	void ScheduleStartupChecks() {
+		startup_delay = GetApplication()->DelayExecuteInMainThread([this] {
+			try {
+				queue.Flush();
+				Require(Clock::now() < startup_deadline, "Workspace Automation initialization did not finish within ten seconds");
+				if (workspace && workspace->IsAutomationInitialized() && !workspace->GetAutomationSession()->Busy() && window->GetEnabled() &&
+					std::ranges::any_of(workspace->Editor().GetMainToolbarButtons(), [](auto const& entry) { return entry.first == "am/meta" && entry.second->GetEnabled(); })) {
+					startup_delay = GetApplication()->DelayExecuteInMainThread([this] {startup_delay=nullptr;RunScenes(); }, 0);
+					return;
+				}
+				ScheduleStartupChecks();
+			}
+			catch (...) {
+				failure = Describe(std::current_exception());
+				window->Close();
+			}
+		},
+																   20);
+	}
+	void RunScenes() {
+		try {
+			window->ForceCalculateSizeImmediately();
+			CompiledWorkspaceLayout();
+			IndependentNativeSplitters();
+			MinimumWindowStatus();
+			MainToolbarInventory();
+			OpenCombinedDocuments();
+			MainToolbarRegisteredRoutes();
+			StyleManagerEntryRoutes();
+			VideoPanelControls();
+			VideoInputInteraction();
+			NativeTrackChoiceInteraction();
+			MainToolbarVideoNavigation();
+			TimecodesDraftPreservation();
+			MainToolbarVisibleSelection();
+			MainToolbarTagDisplay();
+			MainToolbarSnapActions();
+			MainToolbarSceneTiming();
+			MainToolbarShiftTiming();
+			MainToolbarAlignToVideo();
+			MainMenuRowActions();
+			EditBoxFontFollowsOptions();
+			TooltipsWrapAndRefitToTheirText();
+			AudioMountEvent();
+			DisplayModesPreserveWorkspace();
+			RejectQueuedOldOverlay();
+			ClearRestoreAndReopenOverlay();
+			LiveEditHistory();
+			MainToolbarSave();
+			ActiveLineSeeking();
+			FailedAndCancelledLoad();
+			PendingShutdown();
+			completed = true;
+		}
+		catch (...) {
+			failure = Describe(std::current_exception());
+			loader.CancelAndWait();
+			workspace.reset();
+		}
+		window->Close();
+	}
+
 	public:
 	~WorkspaceSmoke() {
+		if (startup_delay)
+			startup_delay->Cancel();
 		loader.CancelAndWait();
 		io.reset();
 		workspace.reset();
@@ -3433,6 +3540,7 @@ class WorkspaceSmoke {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the workspace runtime: " + error);
+		OPT_SET("Path/Automation/Autoload")->SetString("");
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		// Use a deterministic test viewport for raster and splitter assertions,
 		// independently of the main application's startup size.
@@ -3458,49 +3566,8 @@ class WorkspaceSmoke {
 		};
 		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, std::move(video_source));
 		io = std::make_unique<aegisub::gacui::smoke::OwnedKeyIo>(*window);
-		GetApplication()->DelayExecuteInMainThread([this] {
-			try {
-				window->ForceCalculateSizeImmediately();
-				CompiledWorkspaceLayout();
-				IndependentNativeSplitters();
-				MinimumWindowStatus();
-				MainToolbarInventory();
-				OpenCombinedDocuments();
-				MainToolbarRegisteredRoutes();
-				StyleManagerEntryRoutes();
-				VideoPanelControls();
-				VideoInputInteraction();
-				NativeTrackChoiceInteraction();
-				MainToolbarVideoNavigation();
-				TimecodesDraftPreservation();
-				MainToolbarVisibleSelection();
-				MainToolbarTagDisplay();
-				MainToolbarSnapActions();
-				MainToolbarSceneTiming();
-				MainToolbarShiftTiming();
-				MainToolbarAlignToVideo();
-				MainMenuRowActions();
-				EditBoxFontFollowsOptions();
-				TooltipsWrapAndRefitToTheirText();
-				AudioMountEvent();
-				DisplayModesPreserveWorkspace();
-				RejectQueuedOldOverlay();
-				ClearRestoreAndReopenOverlay();
-				LiveEditHistory();
-				MainToolbarSave();
-				ActiveLineSeeking();
-				FailedAndCancelledLoad();
-				PendingShutdown();
-				completed = true;
-			}
-			catch (...) {
-				failure = Describe(std::current_exception());
-				loader.CancelAndWait();
-				workspace.reset();
-			}
-			window->Close();
-		},
-												   0);
+		startup_deadline = Clock::now() + std::chrono::seconds(10);
+		ScheduleStartupChecks();
 		GetApplication()->Run(window.get());
 		Require(failure.empty(), failure);
 		Require(completed, "The workspace window closed before its checks completed");

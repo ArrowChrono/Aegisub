@@ -206,7 +206,7 @@ function Open-About {
 }
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
-    $null=Wait-State {param($s) !$s.open -and !$s.has_document -and $s.about_enabled -and $s.owner_enabled -and $s.geometry_ready}
+    $null=Wait-State {param($s) !$s.open -and !$s.has_document -and $s.owner_enabled -and $s.geometry_ready}
     Key 'help' 'F10'; $null=Wait-State {param($s) $s.captureDone -eq 1}
     $s=Open-About
     if ($s.generations -ne 1 -or !$s.credits.StartsWith('Aegisub '+$s.version,[StringComparison]::Ordinal) -or !$s.credits.Contains('See the help file for full credits.')) {throw 'Native Help/About failed its generation/version/content contract.'}

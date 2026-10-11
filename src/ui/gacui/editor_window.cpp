@@ -1770,6 +1770,49 @@ bool EditorWindow::CanAlignToVideoInput() const {
 	return !loader.IsLoading() && document.ActiveLine() && !HasUncommittableInput() && !HasDraft();
 }
 
+bool EditorWindow::CanRunAutomation() const {
+	return document.HasDocument() && !loader.IsLoading() && !HasUncommittableInput() && !HasDraft();
+}
+
+void EditorWindow::RefreshAfterAutomation() {
+	if (!HasUncommittableInput() && !HasDraft())
+		LoadEditor();
+	grid->RefreshRows(false);
+	RefreshState(false);
+}
+
+bool EditorWindow::SetAutomationSelection(int start, int stop) {
+	if (start > stop)
+		std::swap(start, stop);
+	auto const bytes = ToUtf8(editor->GetText());
+	auto utf16_offset = [&](int offset) {
+		return static_cast<int>(ToGac(bytes.substr(0, agi::IndexOfCharacter(bytes, static_cast<size_t>(std::max(0, offset))))).Length());
+	};
+	start = utf16_offset(start);
+	stop = utf16_offset(stop);
+	auto position = [this](int offset) {
+		auto const& paragraphs = editor->GetDocument()->paragraphs;
+		for (vl::vint row = 0; row < paragraphs.Count(); ++row) {
+			auto const length = paragraphs[row]->ConvertToText(true).Length();
+			if (offset <= length || row + 1 == paragraphs.Count())
+				return TextPos(row, std::min<vl::vint>(offset, length));
+			offset -= static_cast<int>(length + 2);
+			if (offset < 0)
+				return TextPos(row + 1, 0);
+		}
+		return TextPos(0, 0);
+	};
+	editor->SetCaret(position(start), position(stop));
+	return true;
+}
+
+std::pair<int, int> EditorWindow::GetAutomationSelection() const {
+	auto const selection = CaptureTextSelection();
+	auto text = editor->GetText();
+	auto count = [&](int offset) { return static_cast<int>(agi::CharacterCount(ToUtf8(text.Left(std::clamp<vl::vint>(offset, 0, text.Length()))), 0)); };
+	return {count(selection.selection_start), count(selection.selection_end)};
+}
+
 void EditorWindow::RefreshAfterVideoAlignment() {
 	refreshing_rows = true;
 	auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
@@ -2184,7 +2227,10 @@ bool EditorWindow::SaveDocument(bool save_as) {
 			return false;
 		ApplyDraft();
 		if (before_save) before_save();
-		document.SaveAs(path);
+		if (save_as_callback)
+			save_as_callback(path);
+		else
+			document.SaveAs(path);
 	}
 	else {
 		ApplyDraft();
@@ -2591,11 +2637,13 @@ void EditorWindow::ShowExport() {
 	auto const *current = timecodes ? timecodes() : nullptr;
 	auto fps = current ? *current : agi::vfr::Framerate{};
 	auto video_fps = export_video_fps ? export_video_fps() : fps;
-	export_dialog = std::make_unique<ExportDialog>(BuildExportSettings(*document.ReadOnlyFile(), fps, video_fps), fps, [this]() {
+	auto automation = automation_export ? automation_export() : AutomationExportContext{};
+	auto settings = BuildExportSettings(*document.ReadOnlyFile(), fps, video_fps, automation.filters);
+	export_dialog = std::make_unique<ExportDialog>(std::move(settings), fps, [this]() {
 			if (loader.IsLoading() || !document.HasDocument() || HasUncommittableInput())
 				throw agi::InvalidInputException("Complete or correct editor input before exporting");
 			ApplyDraft();
-			return std::make_shared<AssFile>(*document.ReadOnlyFile()); }, [this](ExportSettings const& settings, bool attempted) { document.SetExportPreferences(ExportFilterPreferences(settings), attempted ? std::optional(settings.encoding) : std::nullopt); }, [this, weak = activation.GetLifetime()] { if (!weak.expired()) RefreshState(); });
+			return std::make_shared<AssFile>(*document.ReadOnlyFile()); }, [this](ExportSettings const& settings, bool attempted) { document.SetExportPreferences(ExportFilterPreferences(settings), attempted ? std::optional(settings.encoding) : std::nullopt); document.SetAutomationSettings(settings.automation_settings); }, [this, weak = activation.GetLifetime()] { if (!weak.expired()) RefreshState(); }, std::move(automation));
 	export_dialog->Show(window);
 }
 
@@ -2982,7 +3030,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 }
 
 bool EditorWindow::CommandsBlocked() const {
-	return !activation.IsActive() || !window.GetEnabled() ||
+	return !activation.IsActive() || !window.GetEnabled() || (external_commands_blocked && external_commands_blocked()) ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (export_dialog && export_dialog->IsOpen()) ||
