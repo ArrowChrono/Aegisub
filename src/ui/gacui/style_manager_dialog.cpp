@@ -284,21 +284,21 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 	prompt_message_cell = secondary->messageCell;
 	prompt_entry_cell = secondary->entryCell;
 	prompt = std::move(secondary);
-	Listen(prompt_accept->Clicked, [this](auto *, auto&) { Run([this] { ClosePrompt(true); }); });
-	Listen(prompt_cancel->Clicked, [this](auto *, auto&) { ClosePrompt(false); });
-	Listen(prompt->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(prompt_accept->Clicked, [this](auto *, auto&) { Run([this] { ClosePrompt(true); }); });
+	connections.Listen(prompt_cancel->Clicked, [this](auto *, auto&) { ClosePrompt(false); });
+	connections.Listen(prompt->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 			args.handled = true;
 			ClosePrompt(false);
 		}
 	});
-	Listen(catalog->SelectedIndexChanged, [this](auto *, auto&) { if (!syncing) Run([this] { ChangeCatalog(); }); });
+	connections.Listen(catalog->SelectedIndexChanged, [this](auto *, auto&) { if (!syncing) Run([this] { ChangeCatalog(); }); });
 	for (bool stored : {true, false}) {
 		auto prefix = stored ? "storage" : "current";
 		auto *list = stored ? storage_list : current_list;
-		Listen(list->SelectionChanged, [this](auto *, auto&) { if (!syncing) UpdateButtons(); });
-		Listen(list->ItemLeftButtonDoubleClick, [this, stored](auto *, auto&) { Run([this, stored] { Edit(stored, false, false); }); });
-		Listen(list->GetFocusableComposition()->GetEventReceiver()->keyDown, [this, stored](auto *, GuiKeyEventArgs& args) {
+		connections.Listen(list->SelectionChanged, [this](auto *, auto&) { if (!syncing) UpdateButtons(); });
+		connections.Listen(list->ItemLeftButtonDoubleClick, [this, stored](auto *, auto&) { Run([this, stored] { Edit(stored, false, false); }); });
+		connections.Listen(list->GetFocusableComposition()->GetEventReceiver()->keyDown, [this, stored](auto *, GuiKeyEventArgs& args) {
 			if (args.code == VKEY::KEY_DELETE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
 				Run([this, stored] { Delete(stored); });
@@ -309,17 +309,17 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 			}
 		});
 		for (auto const& [name, copy, fresh] : std::array{std::tuple{"New", false, true}, std::tuple{"Edit", false, false}, std::tuple{"Copy", true, false}})
-			Listen(GetButton(std::string(prefix) + name)->Clicked, [this, stored, copy, fresh](auto *, auto&) { Run([this, stored, copy, fresh] { Edit(stored, copy, fresh); }); });
-		Listen(GetButton(std::string(prefix) + "Delete")->Clicked, [this, stored](auto *, auto&) { Run([this, stored] { Delete(stored); }); });
+			connections.Listen(GetButton(std::string(prefix) + name)->Clicked, [this, stored, copy, fresh](auto *, auto&) { Run([this, stored, copy, fresh] { Edit(stored, copy, fresh); }); });
+		connections.Listen(GetButton(std::string(prefix) + "Delete")->Clicked, [this, stored](auto *, auto&) { Run([this, stored] { Delete(stored); }); });
 		for (auto const& [name, action] : std::array{std::pair{"Up", 0}, std::pair{"Down", 2}, std::pair{"Top", 1}, std::pair{"Bottom", 3}, std::pair{"Sort", 4}})
-			Listen(GetButton(std::string(prefix) + name)->Clicked, [this, stored, action](auto *, auto&) { Run([this, stored, action] { Move(stored, action); }); });
+			connections.Listen(GetButton(std::string(prefix) + name)->Clicked, [this, stored, action](auto *, auto&) { Run([this, stored, action] { Move(stored, action); }); });
 	}
 	for (auto const& [name, action] : std::array{std::pair{"catalogNew", &StyleManagerDialog::NewCatalog}, std::pair{"catalogDelete", &StyleManagerDialog::DeleteCatalog}, std::pair{"currentImport", &StyleManagerDialog::Import}, std::pair{"currentClean", &StyleManagerDialog::Clean}})
-		Listen(GetButton(name)->Clicked, [this, action](auto *, auto&) { Run([this, action] { (this->*action)(); }); });
-	Listen(GetButton("storageTransfer")->Clicked, [this](auto *, auto&) { Run([this] { Transfer(false); }); });
-	Listen(GetButton("currentTransfer")->Clicked, [this](auto *, auto&) { Run([this] { Transfer(true); }); });
-	Listen(GetButton("close")->Clicked, [this](auto *, auto&) { closing = true; window->Close(); });
-	Listen(window->WindowClosed, [this](auto *, auto&) {
+		connections.Listen(GetButton(name)->Clicked, [this, action](auto *, auto&) { Run([this, action] { (this->*action)(); }); });
+	connections.Listen(GetButton("storageTransfer")->Clicked, [this](auto *, auto&) { Run([this] { Transfer(false); }); });
+	connections.Listen(GetButton("currentTransfer")->Clicked, [this](auto *, auto&) { Run([this] { Transfer(true); }); });
+	connections.Listen(GetButton("close")->Clicked, [this](auto *, auto&) { closing = true; window->Close(); });
+	connections.Listen(window->WindowClosed, [this](auto *, auto&) {
 		open = false;
 		closing = true;
 		import_worker.request_stop();
@@ -331,8 +331,8 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 		pending = true;
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { pending = false; auto finish = std::move(this->completed); if (finish) finish(); });
 	});
-	Listen(GetButton("help")->Clicked, [this](auto *, auto&) { this->show_help(); });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(GetButton("help")->Clicked, [this](auto *, auto&) { this->show_help(); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 			args.handled = true;
 			closing = true;
@@ -358,7 +358,7 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 	activation.AddConnection(document.AddActiveLineChangedListener([this] {
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { if (open && !closing) SelectActiveStyle(); });
 	}));
-	Listen(current_list->ItemMouseMove, [this](auto *, GuiItemMouseEventArgs& args) { issue_tooltip->SetText(args.itemIndex >= 0 && std::cmp_less(args.itemIndex, issues.size()) ? Wide(issues[args.itemIndex]) : vl::WString{}); });
+	connections.Listen(current_list->ItemMouseMove, [this](auto *, GuiItemMouseEventArgs& args) { issue_tooltip->SetText(args.itemIndex >= 0 && std::cmp_less(args.itemIndex, issues.size()) ? Wide(issues[args.itemIndex]) : vl::WString{}); });
 	LoadCatalogs();
 	ObserveScript();
 	Reload(false);
@@ -877,7 +877,7 @@ void StyleManagerDialog::Show(GuiWindow& parent) {
 	if (!open) {
 		if (!owner) {
 			owner = &parent;
-			Listen(owner->EnabledChanged, [this](auto *, auto&) { if (open && !closing && !child_active) window->SetEnabled(owner->GetEnabled()); });
+			connections.Listen(owner->EnabledChanged, [this](auto *, auto&) { if (open && !closing && !child_active) window->SetEnabled(owner->GetEnabled()); });
 		}
 		window->ForceCalculateSizeImmediately();
 		static_cast<ManagerWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
@@ -904,7 +904,6 @@ StyleManagerDialog::~StyleManagerDialog() {
 			auto *form = windows::GetWindowsForm(native);
 			SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 		}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 }

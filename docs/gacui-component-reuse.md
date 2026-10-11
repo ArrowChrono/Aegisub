@@ -821,3 +821,42 @@ findings. The full fresh isolated-desktop C++ run passes 2866 cases with 23
 conditional skips and no failures, recorded in
 `build-dir/g5-preferences-manager-full-desktop.json` and its result XML. Tests were
 not changed or relaxed, and no new unit tests were added for this reuse.
+### G5 Style Manager event ownership
+
+StyleManagerDialog now uses the same existing Gac-local EventConnections. All 19
+GUI registration sites retain their event source, callback body, captures and
+order; loop-based registration still creates the same handlers. The connection
+member occupies the old vector slot, after both windows, child dialogs and import
+worker, and before the activation scopes. Both generated source windows were
+already in member ownership before their first subscription.
+
+The destructor retains activation deactivation, owner restoration, import
+cancellation, child reset, worker join, completion clearing, editor reset and
+synchronous prompt/manager WM_CLOSE before explicit DisconnectAll. Document signal
+connections remain owned by activation, not the GUI event collection. The existing
+external-owner lifetime requirement is unchanged. Independent source review found
+no difference after reversing the mechanical connection replacements.
+
+Fresh normal-exit native/runtime evidence under
+`build-gacui/artifacts/g5-preferences-manager`:
+
+- `gacui-style-manager-42bbad09095b4325b86488793a2b5795`: all five representative
+  catalog, transfer, duplicate/history, storage/current edit/reorder/clean,
+  import/clipboard, nested prompt and close/retirement scenarios pass.
+- `gacui-automation-manager-http-15f09ef76488474da8b8acbba19ee2c7`:
+  actual SDK collision No/Yes, one transaction with Undo/Redo, modeless update,
+  nested Edit Cancel, production singleton/close/reopen and dirty owner Exit.
+- `gacui-automation-txt-http-dc28a17d338d4a68822356b0201af843`:
+  actual file chooser and reader cancellation, accepted TXT settings/import and
+  complete document/history preservation across the child-dialog path.
+- `gacui-workspace-dfb9b68270f64552b89c6dda0368daf3`: all 28 Workspace cases pass,
+  including `WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership`
+  and actual modal child return/deferred exact-instance retirement.
+
+Primary visual review covered initial/minimum manager, new-catalog prompt and
+readable Clean preview with its existing scrollbars. Lists, actions and footers
+remain contained; no XML layout or preview content was changed. The affected
+native targets and AegisubGac build in RelWithDebInfo. Full-rule clang-tidy reports
+152 owned Style Manager warnings and no owned modernize/performance findings.
+The same fresh full C++ run records 2866 cases, 23 conditional skips and zero
+failures. No assertions or deadlines were relaxed and no new unit tests were added.

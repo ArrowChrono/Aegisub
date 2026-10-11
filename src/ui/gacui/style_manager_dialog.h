@@ -1,5 +1,6 @@
 #pragma once
 #include "ass_style.h"
+#include "event_connections.h"
 #include "font_family_selection_model.h"
 #include "subtitle_document.h"
 #include "ui_dispatch.h"
@@ -42,7 +43,7 @@ class StyleManagerDialog {
 	std::shared_ptr<agi::NotificationSink> notifications;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void()> completed, prompt_commit, show_help;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation, import_activation;
 	bool open = false, closing = false, pending = false, syncing = false, prompt_open = false, importing = false;
 	bool child_active = false, owner_enabled = true;
@@ -51,11 +52,6 @@ class StyleManagerDialog {
 	agi::signal::Connection commit_connection;
 	int pending_commit_type = 0;
 	bool pending_new_file = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Run(std::function<void()> const& action);
 	void LoadCatalogs();
 	void ChangeCatalog();
