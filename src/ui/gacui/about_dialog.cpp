@@ -29,8 +29,8 @@ AboutDialog::AboutDialog() {
 	image->SetVerticalAlignment(Alignment::Center);
 	layout->splashMount->SetOwnedElement(image);
 	window = std::move(layout);
-	Listen(accept->Clicked, [this](auto *, auto&) { Close(); });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+	connections.Listen(accept->Clicked, [this](auto *, auto&) { Close(); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (!args.ctrl && !args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_ESCAPE || args.code == VKEY::KEY_RETURN)) {
 			args.handled = true;
 			Close();
@@ -42,8 +42,7 @@ AboutDialog::~AboutDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 void AboutDialog::Show(GuiWindow& owner) {
 	if (open)

@@ -754,3 +754,29 @@ font HTTP scenario and representative font/style/color/editor scenes now pass
 without CDB; diagnostics and visual coverage are recorded in
 `docs/gacui-capture-readback.md`. No subtitle or timing algorithm belongs to that
 test-infrastructure repair.
+
+### G5 About and Text Import event ownership
+
+AboutDialog and TextImportOptionsDialog use the existing Gac-local
+EventConnections instead of duplicate vectors and attachment templates. About
+retains close-before-detach; Text Import retains deactivate, clear completion,
+close, restore focus, then detach. Each constructor installs the owning window
+before its first subscription, and the connection member is destroyed before
+that window. Explicit DisconnectAll remains at the original teardown point.
+No XML, callbacks, keyboard policy, option persistence or shared helper changed.
+
+Both affected native targets and AegisubGac build in RelWithDebInfo. Full-rule
+clang-tidy introduced no owned modernize/performance warnings. Fresh standalone
+About and TXT native scenes passed with normal exit after GPU availability
+returned. Original About credits/footer and TXT draft/options captures were
+reviewed. About covers repeated modal close/reopen and owner teardown; TXT covers
+actual chooser, canceled import, changed reader settings, Unicode content,
+Undo/Redo and persistence. Their artifacts are respectively under
+`build-gacui/artifacts/gacui-about-http-61f28cfef27f408dab66ca1fcd6da824`
+and `build-gacui/artifacts/gac-restored-validation/gacui-automation-txt-http-c8099f4b89414ea39be412c9ad26797a`.
+
+The separate actual Workspace About route currently fails before publishing its
+first state and has not reached the About menu. A real file service was supplied
+for the new Automation constructor contract; startup diagnosis remains open.
+Standalone modal acceptance is not evidence that this Workspace scene passes.
+The consumers are separate atomic reuse commits, not a shared-layer change.

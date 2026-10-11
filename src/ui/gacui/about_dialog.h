@@ -1,21 +1,15 @@
 #pragma once
+#include "event_connections.h"
 #include <GacUI.h>
-#include <functional>
 #include <memory>
-#include <vector>
 namespace aegisub::gacui {
 class AboutDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	vl::presentation::controls::GuiDocumentViewer *credits = nullptr;
 	vl::presentation::controls::GuiButton *accept = nullptr;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	bool open = false;
 	bool closing = false;
-	template <class Event, class Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Close();
 
 	public:
