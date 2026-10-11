@@ -15,6 +15,9 @@ struct PreferencesOptions {
 	std::string grid_override_replacement;
 	bool grid_focus_on_click = true;
 	bool grid_frame_highlight = true;
+	bool time_edit_overwrite = true;
+	std::int64_t linked_file_policy = 2;
+	bool video_open_audio = true;
 	std::int64_t find_history = 16;
 	std::int64_t spectrum_cache_memory = 128;
 	bool operator==(PreferencesOptions const&) const = default;

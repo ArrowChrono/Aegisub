@@ -4,10 +4,11 @@
 
 The production `app/options` command and View → Options entry open Preferences
 without requiring a subtitle document. The ordinary dialog now presents the
-complete wx category tree, with fifteen pages and 198 readonly fields.
-Twenty-seven options are editable and effective: the nine original options below,
-fourteen media options, the two Grid font options and the Grid override
-replacement and mouse-focus policy described later.
+complete wx category tree, with fifteen pages and 193 readonly descriptor fields (194 without Gac Skia audio).
+Thirty-two existing options are editable and effective with Gac Skia audio, or
+thirty-one without it. The original, media and Grid options below are joined
+by current-frame highlighting, the capability-gated spectrum cache budget and
+the time-input overwrite and linked-media policies described in the continuation sections.
 The additional pages are an inspection surface, not an expansion of the Apply or
 Restore Defaults contract.
 
@@ -737,3 +738,128 @@ The full C++ run before this settings commit uses
 `build-dir/tests-runtime/preferences-budget-full-results.xml` and
 `build-dir/preferences-budget-full-desktop.json`: 2861 cases, zero failures/errors,
 23 conditional skips, normal exit within the 180s inactive-desktop bound.
+
+
+### Time-input overwrite preparation
+
+Interface field 080, **Overwrite in time boxes**, now stages the existing
+`Subtitle/Time Edit/Insert Mode` Boolean (default true). The historical key name
+is retained: true means overwrite, false means ordinary insertion. The stable
+`previewValue080` name and label index do not move. No option/default, capability
+provider, subscription, editor reload or shared timing algorithm is added. The
+existing Gac Start/End/Duration and Video Jump consumers read this option for
+each character/Delete event; Frame input keeps its existing ordinary behavior.
+Other unsupported fields stay gray. Apply/OK writes only changed values, Cancel
+discards pending state, and confirmed Restore includes this one existing key.
+
+At the time-input checkpoint the effective scope was **30 keys with Gac Skia audio**, **29 without**: exactly
+one more than the preceding 29/28-key scope. The 214-field descriptor inventory
+now has 19/18 enabled fields and 195/196 readonly fields respectively. Historical
+acceptance sections above describe their historical scope, not this increment.
+
+The independent `-TimeInput` mode of the existing native Preferences HTTP runner
+now passes its fresh native run. It delivers real keyboard input to ASS/Exact
+Start, End and Duration and actual Jump time controls under both policies; checks
+Frame input independently; exercises pending/Cancel/Apply/OK/reopen/Restore No
+and Yes, single-key disk persistence, exact Restore scope and unchanged Unicode
+metadata, invalid layer/margin, UTF-16 selection, ASS/history/revision. It saves
+paired native states, original F10 BMPs, applied/restored configurations and final
+ASS under the requested artifacts directory. Existing scenarios and their
+assertions remain, with inventory/default scope expanded by this one key.
+
+The generated Preferences resource, native fixture and AegisubGac build in the
+existing RelWithDebInfo configuration. Changed units received full-rule
+clang-tidy with no new owned modernize/performance warning. Native keyboard,
+modal acceptance now passes after GPU availability returned;
+supervisor/worker/request limits remain 120s/110s/5s, without global input or
+real clipboard access.
+
+A separate console `gacui-preferences-options-e2e` runs actual Headless
+AppRuntime and Read/Write/ResetPreferencesOptions in three fresh processes.
+`gacui_preferences_options_process_e2e` passed after the final source rebuild:
+apply keeps pending values out of the store and persists only the existing bool
+as false; reset reloads false from disk, restores true and preserves independent
+137/239 audio-lead sentinels; verify reloads the complete restored tree in a
+third process. Full configuration comparisons preserve unrelated options.
+
+Each child has a 30-second bound and the CTest has a 105-second bound. Every run
+creates a new artifact child under `build-gacui/artifacts/gacui-preferences-options`;
+`latest-run.json` points to its configurations and phase/exit/result JSON. Old
+runs are not overwritten. The result explicitly does not claim GUI consumer
+acceptance. This validates actual option persistence, not checkbox bindings or
+native timing behavior; `-TimeInput` is still required for those boundaries.
+
+
+### Linked-media policy preparation
+
+General field 004 now stages `App/Auto/Load Linked Files`: **Never=0**,
+**Always=1**, **Ask=2** (existing default). Video field 052 stages
+`Video/Open Audio`, default true. Stable labels and `previewValue004`/
+`previewValue052` indexes remain unchanged. Only these two existing keys join
+Read/Write/Reset; no defaults, capability claims, consumer algorithms or
+subscription/reopen mechanism are added. Other unsupported fields stay gray.
+The exact effective scope is now **32 keys with Gac Skia audio / 31 without**,
+with 21/20 enabled descriptor fields and 193/194 readonly fields out of 214.
+
+Read preserves an invalid legacy integer such as 9. The native enum follows the
+existing selected-index contract: no supported choice means invalid Apply/OK,
+not an automatic Ask fallback. No raw-value replacement text or generic enum
+framework is introduced. Explicitly selecting a valid choice can correct it.
+
+Setting persistence itself does not reload currently open media. The existing
+linked-file decision reads the policy when the queued `LoadAssociatedTimelineFiles`
+work executes (`workspace_window.cpp:908`): 0 consumes that decision without
+loading, 2 asks, and 1 continues automatically. Applying a value before queued
+execution can affect it, but applying after an associated-files operation was
+accepted does not cancel it. No/Never already consumed for a document is not
+requeued merely by changing the option. In accepted processing, empty references
+can close corresponding media/timecode/keyframe state, not merely skip opens.
+
+The existing video-open callback (`250`), queued post-open decision (`890`) and
+associated settle (`1008`) read `Video/Open Audio`, so an in-flight completion
+can consume a newly applied value at those boundaries. A false callback that
+queued no work is not requeued by a later true setting; an audio open already
+started is not canceled by applying false. Manual audio-from-video remains
+independent of this automatic policy. Automatic audio opening requires actual
+video audio and an audio path different from the video path. It can replace
+another open audio source; a same path avoids reopening. Different explicit ASS
+audio references affect associated-file selection, but this preparation does
+not claim every explicit reference unconditionally wins, or that all existing
+audio/playback/waveform state is preserved by subsequent post-open decisions.
+
+The existing console process E2E has a separate `--linked-media` scenario, with
+three fresh bounded children (`linked-apply`, `linked-reset`, `linked-verify`).
+It uses actual Headless AppRuntime and PreferencesOptions functions, confirms
+raw 9 survives reading and another-key write, checks literal Never/Always/Ask
+and audio true/false roundtrips against complete persisted-tree oracles, reloads
+Never/false in a new process and restores/reloads Ask/true. IN=137/OUT=239 and
+other options remain unchanged. Original TimeInput phases remain independent.
+Each child retains 30s and the coordinating outer limit remains 105s; complete
+config/result/exit artifacts are written in a new timestamp/PID directory.
+
+The native `-LinkedMedia` scenario now passes real form
+pending/Cancel/Apply/OK/reopen/Restore No/Yes, two-key persistence and exact
+Restore scope while preserving complex document drafts and currently open Dummy
+video state. Dummy is only a preservation fixture, **not evidence of linked-file
+or embedded-audio consumption**. Those actual consumers still require the
+existing real associated-media/provider scene to be extended and run later.
+
+Build and full-rule static analysis pass. Both independent process scenarios and
+the native TimeInput and LinkedMedia scenes passed in RelWithDebInfo. Video-page
+original captures were reviewed for checkbox placement, readable fields and intact
+footer; associated-file and embedded-audio consumers remain a separate gap.
+
+### GPU-restored native evidence
+
+The fresh TimeInput run is
+`build-gacui/artifacts/gac-restored-validation/gacui-preferences-http-72a64e005dcc4d429e506fcb8fb7b87e/result.json`;
+the LinkedMedia run is
+`build-gacui/artifacts/gac-restored-validation/gacui-preferences-http-bfc8262b45f04a1e91d8b12b3cb1f60c/result.json`.
+Both exited normally. The strict complete-config comparison remains intact: isolated
+Dummy settings are seeded to the independently specified actual UI values before
+startup, avoiding a stale disk baseline when later Preferences Flush writes prior
+Dummy memory changes. TimeInput excludes only its one existing key.
+
+The native scene exposed the separate Gac draft-refresh bug fixed in
+`3717452e3`: character timing edits now retain pending metadata instead of reloading
+document fields. No shared timing arithmetic or rounding changed.

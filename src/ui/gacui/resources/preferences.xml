@@ -43,6 +43,9 @@ prop GridFontSize : string = "" {}
 prop GridOverrideReplacement : string = "" {}
 prop GridFocusOnClick : bool = true {}
 prop GridFrameHighlight : bool = true {}
+prop TimeEditOverwrite : bool = true {}
+prop LinkedFilePolicy : int = 2 {}
+prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
 
 prop WheelZoom : bool = false {}
@@ -170,14 +173,23 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel004" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Automatically load linked files">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Policy for linked files on subsequent subtitle opens" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue004" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 4 ? self.PreviewValues[4] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue004" SelectedIndex-bind="self.LinkedFilePolicy">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList>
+                                              <att.Items>
+                                                <TextItem Text="Never" />
+                                                <TextItem Text="Always" />
+                                                <TextItem Text="Ask" />
+                                              </att.Items>
+                                            </TextList>
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -959,14 +971,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel052" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Automatically open audio when opening video">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Audio policy for subsequent video opens" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue052" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 52 ? self.PreviewValues[52] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue052" Selected-bind="self.VideoOpenAudio">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -1455,14 +1467,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel080" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Overwrite in time boxes">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Overwrite digits rather than insert in time inputs" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue080" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 80 ? self.PreviewValues[80] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue080" Selected-bind="self.TimeEditOverwrite">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

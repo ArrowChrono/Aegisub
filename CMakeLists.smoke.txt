@@ -2020,3 +2020,32 @@ if(TARGET aegisub_gacui_video_surface AND AEGISUB_GACUI_AUTOMATION_TRIAL)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()
 endif()
+
+if(TARGET aegisub_gacui_host)
+    add_executable(gacui-preferences-options-e2e EXCLUDE_FROM_ALL
+        tests/smoke/gacui_preferences_options_e2e.cpp)
+    target_compile_features(gacui-preferences-options-e2e PRIVATE cxx_std_20)
+    target_compile_options(gacui-preferences-options-e2e PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-preferences-options-e2e PRIVATE
+        aegisub_gacui_host aegisub_core_features)
+    aegisub_stage_libass_runtime(gacui-preferences-options-e2e)
+    aegisub_stage_xaudio2_runtime(gacui-preferences-options-e2e)
+    set_target_properties(gacui-preferences-options-e2e PROPERTIES
+        CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    if(BUILD_TESTING)
+        add_test(NAME gacui_preferences_options_process_e2e
+            COMMAND gacui-preferences-options-e2e
+                "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-options")
+        add_test(NAME gacui_preferences_linked_media_process_e2e
+            COMMAND gacui-preferences-options-e2e
+                "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-linked-media" --linked-media)
+        set_tests_properties(gacui_preferences_linked_media_process_e2e PROPERTIES
+            TIMEOUT 105 RUN_SERIAL TRUE
+            LABELS "e2e;gacui;preferences;linked-media;cpu;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        set_tests_properties(gacui_preferences_options_process_e2e PROPERTIES
+            TIMEOUT 105 RUN_SERIAL TRUE
+            LABELS "e2e;gacui;preferences;cpu;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+endif()

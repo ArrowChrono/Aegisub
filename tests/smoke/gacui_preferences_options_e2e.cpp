@@ -1,0 +1,329 @@
+#include "../../src/app_runtime.h"
+#include "../../src/options.h"
+#include "../../src/ui/gacui/preferences_options.h"
+
+#include <libaegisub/cajun/writer.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/exception.h>
+#include <libaegisub/json.h>
+
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef GetMessage
+
+#include <filesystem>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <initializer_list>
+#include <cstdint>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+
+namespace {
+namespace fs = std::filesystem;
+using namespace aegisub::gacui;
+
+void Require(bool value, char const *message) {
+	if (!value)
+		throw std::runtime_error(message);
+}
+
+json::UnknownElement Read(fs::path const& path) {
+	std::ifstream stream(path, std::ios::binary);
+	Require(stream.good(), "Configuration artifact cannot be read");
+	return agi::json_util::parse(stream);
+}
+
+template <typename T>
+void Write(fs::path const& path, T const& value) {
+	std::ofstream stream(path, std::ios::binary);
+	Require(stream.good(), "Configuration artifact cannot be written");
+	agi::JsonWriter::Write(value, stream);
+	Require(stream.good(), "Configuration artifact write failed");
+}
+
+std::string Canonical(json::UnknownElement const& value) {
+	std::ostringstream stream;
+	agi::JsonWriter::Write(value, stream);
+	return stream.str();
+}
+
+void LiteralState(bool overwrite) {
+	Require(ReadPreferencesOptions().time_edit_overwrite == overwrite, "Preferences projection differs from literal policy");
+	Require(OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool() == overwrite, "Actual option differs from literal policy");
+	Require(OPT_GET("Audio/Lead/IN")->GetInt() == 137 && OPT_GET("Audio/Lead/OUT")->GetInt() == 239,
+			"Unopened audio lead sentinels were reset or changed");
+}
+
+void LinkedState(std::int64_t policy, bool audio) {
+	auto const options = ReadPreferencesOptions();
+	Require(options.linked_file_policy == policy && options.video_open_audio == audio, "Preferences linked-media projection differs from literals");
+	Require(OPT_GET("App/Auto/Load Linked Files")->GetInt() == policy && OPT_GET("Video/Open Audio")->GetBool() == audio,
+			"Actual linked-media options differ from literals");
+	LiteralState(true);
+}
+
+void ExpectedLinked(json::UnknownElement& tree, std::int64_t policy, bool audio) {
+	auto& app = static_cast<json::Object&>(tree)["App"];
+	auto& automatic = static_cast<json::Object&>(app)["Auto"];
+	static_cast<json::Object&>(automatic)["Load Linked Files"] = policy;
+	auto& video = static_cast<json::Object&>(tree)["Video"];
+	static_cast<json::Object&>(video)["Open Audio"] = audio;
+}
+
+void Phase(fs::path const& artifacts, std::string const& phase) {
+	auto const user = artifacts / "profile/user";
+	fs::create_directories(user);
+	fs::create_directories(artifacts / "profile/local");
+	auto const thread = std::this_thread::get_id();
+	AppRuntime runtime;
+	AppRuntimeInitOptions options;
+	options.shell_mode = RuntimeShellMode::Headless;
+	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(user);
+	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(artifacts / "profile/local");
+	options.path_overrides.allow_portable_config = false;
+	options.main_queue_hooks.invoke_main = [thread](agi::dispatch::Thunk const& task) {
+		Require(std::this_thread::get_id() == thread, "Unexpected background main dispatch");
+		task();
+	};
+	options.main_queue_hooks.is_main_thread = [thread] { return std::this_thread::get_id() == thread; };
+	options.main_queue_hooks.flush_main_jobs = [] { return std::size_t{0}; };
+	options.initialize_commands = options.initialize_ui_locale = options.register_automation_script_factory = false;
+	options.warm_subtitles_provider_font_cache = options.register_export_filters = options.install_png_handler = false;
+	std::string error;
+	if (!runtime.Initialize(std::move(options), error))
+		throw std::runtime_error("Headless AppRuntime initialization failed: " + error);
+	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
+	auto const config = user / "config.json";
+	if (phase == "linked-apply") {
+		Require(ReadPreferencesOptions().linked_file_policy == 2 && ReadPreferencesOptions().video_open_audio, "Linked-media defaults must be Ask and true");
+		OPT_SET("Audio/Lead/IN")->SetInt(137);
+		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		config::opt->Flush();
+		Write(artifacts / "baseline-config.json", Read(config));
+		OPT_SET("App/Auto/Load Linked Files")->SetInt(9);
+		config::opt->Flush();
+		auto legacy = Read(config);
+		Write(artifacts / "legacy-config.json", legacy);
+		auto pending = ReadPreferencesOptions();
+		Require(pending.linked_file_policy == 9, "Invalid legacy policy was silently normalized on read");
+		pending.video_open_audio = false;
+		LinkedState(9, true);
+		Require(Canonical(Read(config)) == Canonical(legacy), "Pending linked-media draft changed actual configuration");
+		WritePreferencesOptions(pending);
+		LinkedState(9, false);
+		ExpectedLinked(legacy, 9, false);
+		Require(Canonical(Read(config)) == Canonical(legacy), "Writing another key normalized legacy policy or changed unrelated options");
+		Write(artifacts / "legacy-audio-config.json", Read(config));
+		for (auto const policy : {1, 2, 0}) {
+			pending = ReadPreferencesOptions();
+			pending.linked_file_policy = policy;
+			pending.video_open_audio = policy == 2;
+			WritePreferencesOptions(pending);
+			LinkedState(policy, policy == 2);
+			auto expected = Read(artifacts / "baseline-config.json");
+			ExpectedLinked(expected, policy, policy == 2);
+			Require(Canonical(Read(config)) == Canonical(expected), "Never/Always/Ask roundtrip changed more than the two linked-media keys");
+			Write(artifacts / ("policy-" + std::to_string(policy) + "-config.json"), Read(config));
+		}
+		Write(artifacts / "applied-config.json", Read(config));
+	}
+	else if (phase == "linked-reset") {
+		LinkedState(0, false);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process did not retain Never/false complete configuration");
+		Write(artifacts / "reopened-config.json", Read(config));
+		ResetPreferencesOptions();
+		LinkedState(2, true);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Linked-media Restore changed unrelated defaults or sentinels");
+		Write(artifacts / "restored-config.json", Read(config));
+	}
+	else if (phase == "linked-verify") {
+		LinkedState(2, true);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process did not retain Ask/true defaults and sentinels");
+		Write(artifacts / "final-config.json", Read(config));
+	}
+	else if (phase == "apply") {
+		Require(ReadPreferencesOptions().time_edit_overwrite, "Existing default must be true");
+		OPT_SET("Audio/Lead/IN")->SetInt(137);
+		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		config::opt->Flush();
+		auto baseline = Read(config);
+		Write(artifacts / "baseline-config.json", baseline);
+		auto pending = ReadPreferencesOptions();
+		pending.time_edit_overwrite = false;
+		LiteralState(true);
+		Require(Canonical(Read(config)) == Canonical(baseline), "Staging altered real persistent configuration");
+		WritePreferencesOptions(pending);
+		LiteralState(false);
+		auto applied = Read(config);
+		auto& subtitle = static_cast<json::Object&>(baseline)["Subtitle"];
+		auto& time_edit = static_cast<json::Object&>(subtitle)["Time Edit"];
+		static_cast<json::Object&>(time_edit)["Insert Mode"] = false;
+		Require(Canonical(applied) == Canonical(baseline), "Apply changed configuration beyond the one existing key");
+		Write(artifacts / "applied-config.json", applied);
+	}
+	else if (phase == "reset") {
+		LiteralState(false);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process changed the persisted applied tree");
+		Write(artifacts / "reopened-config.json", Read(config));
+		ResetPreferencesOptions();
+		LiteralState(true);
+		auto restored = Read(config);
+		Require(Canonical(restored) == Canonical(Read(artifacts / "baseline-config.json")), "Restore changed defaults or unrelated sentinels in the complete tree");
+		Write(artifacts / "restored-config.json", restored);
+	}
+	else {
+		Require(phase == "verify", "Unknown process phase");
+		LiteralState(true);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process did not retain restored defaults and sentinels");
+		Write(artifacts / "final-config.json", Read(config));
+	}
+	runtime.Shutdown();
+	json::Object evidence;
+	evidence["status"] = "passed";
+	evidence["phase"] = phase;
+	evidence["overwrite"] = phase != "apply";
+	if (phase.starts_with("linked-")) {
+		evidence["linked_file_policy"] = int64_t{phase == "linked-apply" ? 0 : 2};
+		evidence["video_open_audio"] = phase != "linked-apply";
+	}
+	evidence["audio_lead_in"] = int64_t{137};
+	evidence["audio_lead_out"] = int64_t{239};
+	evidence["gui_created"] = false;
+	Write(artifacts / (phase + "-result.json"), evidence);
+}
+
+void Child(fs::path const& artifacts, std::string const& phase) {
+	std::wstring executable(32768, L'\0');
+	auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+	Require(length > 0 && length < executable.size(), "Executable identity lookup failed");
+	executable.resize(length);
+	auto command = L"\"" + executable + L"\" \"" + artifacts.wstring() + L"\" --phase " + fs::path(phase).wstring();
+	STARTUPINFOW startup{};
+	startup.cb = sizeof(startup);
+	PROCESS_INFORMATION process{};
+	if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+		throw std::runtime_error("Starting headless verification process failed; Win32 error " + std::to_string(GetLastError()));
+	CloseHandle(process.hThread);
+	auto const wait = WaitForSingleObject(process.hProcess, 30000);
+	auto const wait_error = wait == WAIT_FAILED ? GetLastError() : DWORD{0};
+	DWORD termination_wait = WAIT_OBJECT_0;
+	BOOL terminated = FALSE;
+	if (wait != WAIT_OBJECT_0) {
+		terminated = TerminateProcess(process.hProcess, 1);
+		termination_wait = WaitForSingleObject(process.hProcess, 3000);
+	}
+	DWORD code = 1;
+	auto const queried = GetExitCodeProcess(process.hProcess, &code);
+	CloseHandle(process.hProcess);
+	json::Object exit;
+	exit["phase"] = phase;
+	exit["wait_result"] = int64_t{wait};
+	exit["wait_error"] = int64_t{wait_error};
+	exit["timed_out"] = wait == WAIT_TIMEOUT;
+	exit["exit_code_queried"] = queried != FALSE;
+	exit["exit_code"] = int64_t{code};
+	exit["termination_attempted"] = wait != WAIT_OBJECT_0;
+	exit["terminated"] = terminated != FALSE;
+	exit["termination_wait"] = int64_t{termination_wait};
+	Write(artifacts / (phase + "-exit.json"), exit);
+	Require(wait == WAIT_OBJECT_0, "Headless verification process exceeded its finite deadline or wait failed");
+	Require(queried && code == 0, "Headless verification process failed");
+}
+}
+
+int main(int argc, char **argv) {
+	if (argc != 2 && argc != 3 && argc != 4) {
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--linked-media | --phase phase-name]\n";
+		return 2;
+	}
+	fs::path artifacts;
+	std::string phase = "supervisor";
+	auto failure = [&](std::string const& detail) {
+		std::cerr << "Headless Preferences E2E failed (" << phase << "): " << detail << '\n';
+		if (!artifacts.empty()) {
+			json::Object result;
+			result["status"] = "failed";
+			result["phase"] = phase;
+			result["detail"] = detail;
+			if (argc != 4 && fs::exists(artifacts / (phase + "-exit.json")))
+				result["child_exit"] = Read(artifacts / (phase + "-exit.json"));
+			if (argc != 4 && fs::exists(artifacts / (phase + "-result.json")))
+				result["child_result"] = Read(artifacts / (phase + "-result.json"));
+			Write(artifacts / (argc == 4 ? phase + "-result.json" : "result.json"), result);
+		}
+	};
+	try {
+		artifacts = fs::absolute(agi::fs::PathFromString(argv[1]));
+		if (argc == 4) {
+			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
+			std::string const requested = argv[3];
+			Require(requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify", "Invalid process phase");
+			phase = requested;
+			Phase(artifacts, phase);
+		}
+		else {
+			bool const linked = argc == 3;
+			Require(!linked || std::string(argv[2]) == "--linked-media", "Invalid parent scenario argument");
+			auto const root = artifacts;
+			fs::create_directories(root);
+			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
+			auto const name = "preferences-options-" + std::to_string(ticks) + "-" + std::to_string(GetCurrentProcessId());
+			auto const run = root / name;
+			Require(fs::create_directory(run), "Unique process artifact directory already exists");
+			artifacts = run;
+			json::Object latest;
+			latest["run_directory"] = name;
+			Write(root / "latest-run.json", latest);
+			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
+			for (auto const *child_phase : linked ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"} : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
+				phase = child_phase;
+				Child(artifacts, phase);
+			}
+			json::Object result;
+			result["status"] = "passed";
+			result["scenario"] = linked ? "headless-preferences-linked-media-persistence" : "headless-preferences-time-input-persistence";
+			result["fresh_processes"] = int64_t{3};
+			result["child_timeout_seconds"] = int64_t{30};
+			result["gui_consumer_acceptance"] = false;
+			Write(artifacts / "result.json", result);
+		}
+		return 0;
+	}
+	catch (agi::Exception const& error) {
+		try {
+			failure(error.GetMessage());
+		}
+		catch (agi::Exception const& artifact_error) {
+			std::cerr << "Failure artifact error: " << artifact_error.GetMessage() << '\n';
+		}
+		catch (std::exception const& artifact_error) {
+			std::cerr << "Failure artifact error: " << artifact_error.what() << '\n';
+		}
+		return 1;
+	}
+	catch (std::exception const& error) {
+		try {
+			failure(error.what());
+		}
+		catch (agi::Exception const& artifact_error) {
+			std::cerr << "Failure artifact error: " << artifact_error.GetMessage() << '\n';
+		}
+		catch (std::exception const& artifact_error) {
+			std::cerr << "Failure artifact error: " << artifact_error.what() << '\n';
+		}
+		return 1;
+	}
+}
+
+void GuiMain() {
+	throw std::logic_error("Unexpected graphical bootstrap in headless E2E");
+}

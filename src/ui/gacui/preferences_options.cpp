@@ -32,6 +32,9 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_override_replacement = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
 	result.grid_focus_on_click = OPT_GET("Subtitle/Grid/Focus Allow")->GetBool();
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
+	result.time_edit_overwrite = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
+	result.linked_file_policy = OPT_GET("App/Auto/Load Linked Files")->GetInt();
+	result.video_open_audio = OPT_GET("Video/Open Audio")->GetBool();
 	result.find_history = OPT_GET("Limits/Find Replace")->GetInt();
 	result.spectrum_cache_memory = OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt();
 	return result;
@@ -44,6 +47,9 @@ void ResetPreferencesOptions() {
 	for (auto const *option : media_value_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("Path/Screenshot")->Reset();
+	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
+	OPT_SET("App/Auto/Load Linked Files")->Reset();
+	OPT_SET("Video/Open Audio")->Reset();
 	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace"})
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
@@ -77,6 +83,12 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Subtitle/Grid/Focus Allow")->SetBool(options.grid_focus_on_click);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
+	if (OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool() != options.time_edit_overwrite)
+		OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(options.time_edit_overwrite);
+	if (OPT_GET("App/Auto/Load Linked Files")->GetInt() != options.linked_file_policy)
+		OPT_SET("App/Auto/Load Linked Files")->SetInt(options.linked_file_policy);
+	if (OPT_GET("Video/Open Audio")->GetBool() != options.video_open_audio)
+		OPT_SET("Video/Open Audio")->SetBool(options.video_open_audio);
 	if (OPT_GET("Limits/Find Replace")->GetInt() != options.find_history)
 		OPT_SET("Limits/Find Replace")->SetInt(options.find_history);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO

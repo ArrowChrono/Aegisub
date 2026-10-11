@@ -237,7 +237,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -381,6 +381,11 @@ class Fixture final : public INativeControllerListener {
 				output << ',' << Json(name) << ':' << Json(Narrow(dummy->GetControl(name)->GetText()));
 		}
 		output << R"(},"jump_field":)" << Json(jump_open ? Narrow(jump->GetFrameInput()->GetText()) : "");
+		output << R"(,"jump_time":)" << Json(jump_open ? Narrow(jump->GetTimeInput()->GetText()) : "");
+		output << R"(,"time_fields":{"start":)" << Json(Narrow(editor->GetStartEditor()->GetText()))
+			   << R"(,"end":)" << Json(Narrow(editor->GetEndEditor()->GetText()))
+			   << R"(,"duration":)" << Json(Narrow(editor->GetDurationEditor()->GetText())) << '}';
+		output << R"(,"time_mode":)" << static_cast<int>(editor->GetTimeDisplayMode());
 		output << R"(,"parameters":{)";
 		bool parameter_comma = false;
 		for (auto const& [name, spinner] : parameter_spinners) {
@@ -402,6 +407,17 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(},"fields":{)";
 		if (open) {
+			auto *linked_choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue004"));
+			Require(linked_choice, "Actual linked-file policy ComboBox unavailable");
+			auto *linked_items = dynamic_cast<GuiTextList *>(linked_choice->GetContainedListControl());
+			Require(linked_items, "Actual linked-file policy item list unavailable");
+			output << R"("linked_policy_text":)" << Json(Narrow(linked_choice->GetText())) << R"(,"linked_policy_items":[)";
+			for (vint index = 0; index < linked_items->GetItems().Count(); ++index) {
+				if (index)
+					output << ',';
+				output << Json(Narrow(linked_items->GetItems()[index]->GetText()));
+			}
+			output << "],";
 			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue193"));
 			Require(cache, "Actual spectrum cache NumericSpinner unavailable");
 			output << R"("spectrumCacheMemory":)" << Json(Narrow(cache->GetText()))
@@ -530,6 +546,10 @@ class Fixture final : public INativeControllerListener {
 			Target(output, "jumpFrame", *jump->GetWindow(), jump->GetFrameInput());
 			output << ',';
 			Target(output, "jumpAccept", *jump->GetWindow(), jump->GetAcceptButton());
+			output << ',';
+			Target(output, "jumpTime", *jump->GetWindow(), jump->GetTimeInput());
+			output << ',';
+			Target(output, "jumpCancel", *jump->GetWindow(), jump->GetCancelButton());
 		}
 		output << ',';
 		Target(output, "videoMenu", owner, workspace->MediaCommands().GetMenuButton(false));
@@ -609,7 +629,7 @@ class Fixture final : public INativeControllerListener {
 					}
 				}
 		}
-		for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"body", editor->GetTextEditor()}, {"start", editor->GetStartEditor()}, {"end", editor->GetEndEditor()}, {"actor", editor->GetActorEditor()}, {"effect", editor->GetEffectEditor()}, {"layer", editor->GetLayerEditor()}, {"margin", editor->GetMarginEditor(0)}}) {
+		for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"duration", editor->GetDurationEditor()}, {"modeAss", editor->GetTimeModeButton(SubtitleTimeDisplayMode::Ass)}, {"modeExact", editor->GetTimeModeButton(SubtitleTimeDisplayMode::Exact)}, {"modeFrame", editor->GetTimeModeButton(SubtitleTimeDisplayMode::Frame)}, {"body", editor->GetTextEditor()}, {"start", editor->GetStartEditor()}, {"end", editor->GetEndEditor()}, {"actor", editor->GetActorEditor()}, {"effect", editor->GetEffectEditor()}, {"layer", editor->GetLayerEditor()}, {"margin", editor->GetMarginEditor(0)}}) {
 			output << ',';
 			Target(output, name.c_str(), owner, control);
 		}

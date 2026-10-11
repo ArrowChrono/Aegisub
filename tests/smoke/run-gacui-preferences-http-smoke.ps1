@@ -9,14 +9,16 @@ param(
     [switch] $GridFocus,
     [switch] $GridFrame,
     [switch] $SpectrumCache,
+    [switch] $TimeInput,
+    [switch] $LinkedMedia,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent -gt 1) { throw 'Select one independent grid scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent -gt 1) { throw 'Select one independent grid scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -45,6 +47,8 @@ if (!$Worker) {
     if ($GridFocus) { $start.ArgumentList.Add('-GridFocus') }
     if ($GridFrame) { $start.ArgumentList.Add('-GridFrame') }
     if ($SpectrumCache) { $start.ArgumentList.Add('-SpectrumCache') }
+    if ($TimeInput) { $start.ArgumentList.Add('-TimeInput') }
+    if ($LinkedMedia) { $start.ArgumentList.Add('-LinkedMedia') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -174,6 +178,16 @@ Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destinat
 New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-config.json.in' -Destination (Join-Path $outputPath 'profile/user/config.json')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in' -Destination (Join-Path $outputPath 'profile/user/hotkey.json')
+
+if ($TimeInput -or $LinkedMedia) {
+    $config = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
+    if (!$config.ContainsKey('Video')) { $config.Video=@{} }
+    if (!$config.Video.ContainsKey('Dummy')) { $config.Video.Dummy=@{} }
+    if (!$config.Video.Dummy.ContainsKey('Last')) { $config.Video.Dummy.Last=@{} }
+    $config.Video.Dummy.FPS=25
+    $config.Video.Dummy.Last.Width=640; $config.Video.Dummy.Last.Height=360; $config.Video.Dummy.Last.Length=80
+    $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+}
 
 if ($GridFrame) {
     $hotkeys = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/hotkey.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -360,7 +374,7 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
-$script:mediaNames=@('previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue112','previewValue113','previewValue114')
+$script:mediaNames=@('previewValue004','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
         ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
@@ -399,7 +413,7 @@ function Same-Draft($State, $Baseline, $Events) {
 function Disk-Defaults {
     $raw = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     $config = $raw | ConvertFrom-Json
-    if ($config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
+    if ($config.App.Auto.'Load Linked Files' -ne 2 -or $config.Video.'Open Audio' -ne $true -or $config.Subtitle.'Time Edit'.'Insert Mode' -ne $true -or $config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
@@ -423,6 +437,9 @@ function Without-LiveOptions([string] $Raw) {
     $null=$config.Subtitle.Grid.Remove('Hide Overrides Char')
     $null=$config.Subtitle.Grid.Remove('Focus Allow')
     $null=$config.Subtitle.Grid.Remove('Highlight Subtitles in Frame')
+    $null=$config.App.Auto.Remove('Load Linked Files')
+    $null=$config.Video.Remove('Open Audio')
+    $null=$config.Subtitle.'Time Edit'.Remove('Insert Mode')
     $null=$config.Limits.Remove('Find Replace')
     foreach ($key in @('Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
     $null=$config.Audio.Snap.Remove('Enable'); $null=$config.Audio.Snap.Remove('Distance')
@@ -621,6 +638,212 @@ function Spectrum-Unchanged($State, $Baseline, $Events) {
         throw 'Spectrum cache preferences altered document/source events, IDs or native columns.'
     }
 }
+function Time-Capture([string] $Target, [string] $Label) {
+    $before=Wait-State {param($s) $s.geometry_ready}
+    Key $Target 'F10'
+    $s=Wait-State {param($s) $s.captureDone -eq ($before.captureDone+1)}
+    $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath "time-input-$Label.json") -Encoding utf8NoBOM
+    return $s
+}
+function Time-Preference {
+    $null=Open-Preferences; Click 'page:interface'; return Ensure-Target 'previewValue080'
+}
+function Without-TimeInput([string] $Raw) {
+    $config=$Raw | ConvertFrom-Json -AsHashtable
+    if ($config.Subtitle.ContainsKey('Time Edit')) {
+        $null=$config.Subtitle.'Time Edit'.Remove('Insert Mode')
+        if (!$config.Subtitle.'Time Edit'.Count) { $null=$config.Subtitle.Remove('Time Edit') }
+    }
+    return $config | ConvertTo-Json -Depth 100 -Compress
+}
+function Time-Consumers([bool] $Overwrite) {
+    $consumerBaseline=Wait-State {param($s) $s.geometry_ready}
+    $metadata=@{}
+    foreach ($field in @('actor','effect','layer','margin','body')) { $metadata[$field]=$consumerBaseline.owner_fields.$field }
+    foreach ($mode in @('Ass','Exact')) {
+        Click "mode$mode"; $null=Wait-State {param($s) $s.time_mode -eq $(if ($mode -ceq 'Ass') {0} else {1})}
+        $seed=$(if ($mode -ceq 'Ass') {'0:00:01.00'} else {'0:00:01.000'})
+        foreach ($field in @('start','end','duration')) {
+            Text $field $seed; $null=Wait-State {param($s) $s.time_fields.$field -ceq $seed}
+            Click $field; Key $field 'Home'; Key $field 'Right'
+            $target=Resolve-Target $field; $null=Request 'IO' $target.id '!Type:5'
+            $s=Time-Capture $field "$mode-$field-$Overwrite-digit"
+            $expected=$(if ($Overwrite) {$seed.Replace('0:00:', '0:50:')} else {'05'+$seed.Substring(1)})
+            if ($s.time_fields.$field -cne $expected) { throw "Actual $mode $field native digit does not follow overwrite=$Overwrite literal." }
+            Text $field $seed; Click $field; Key $field 'Home'; Key $field 'Delete'
+            $s=Time-Capture $field "$mode-$field-$Overwrite-delete"
+            if ($s.time_fields.$field -cne $(if ($Overwrite) {$seed} else {$seed.Substring(1)})) { throw "Actual $mode $field Delete does not follow live policy." }
+            Text $field $seed; Click $field; Key $field 'Home'; Key $field 'Right'; Key $field 'Backspace'
+            $s=Time-Capture $field "$mode-$field-$Overwrite-backspace"
+            if ($s.time_fields.$field -cne $(if ($Overwrite) {$seed} else {$seed.Substring(1)})) { throw "Actual $mode $field Backspace does not follow live policy." }
+            Text $field $seed
+        }
+    }
+    Click 'modeFrame'; $null=Wait-State {param($s) $s.time_mode -eq 2}
+    foreach ($field in @('start','end','duration')) {
+        Text $field '12'; Click $field; Key $field 'Home'; Key $field 'Right'
+        $target=Resolve-Target $field; $null=Request 'IO' $target.id '!Type:3'
+        $s=Time-Capture $field "Frame-$field-$Overwrite-digit"
+        if ($s.time_fields.$field -cne '132') { throw 'Frame native digit must insert independently of overwrite policy.' }
+        Key $field 'Home'; Key $field 'Delete'; $s=Time-Capture $field "Frame-$field-$Overwrite-delete"
+        if ($s.time_fields.$field -cne '32') { throw 'Frame native Delete must remain ordinary deletion.' }
+    }
+    Click 'modeAss'; $null=Wait-State {param($s) $s.time_mode -eq 0}
+    Frame-Menu 'videoJump'; $null=Wait-State {param($s) $s.video.jump_open -and $s.targets.jumpTime}
+    Text 'jumpFrame' '25'; $null=Wait-State {param($s) $s.jump_time -ceq '0:00:01.00'}
+    Click 'jumpTime'; Key 'jumpTime' 'Home'; Key 'jumpTime' 'Right'
+    $target=Resolve-Target 'jumpTime'; $null=Request 'IO' $target.id '!Type:5'
+    $s=Time-Capture 'jumpTime' "Jump-$Overwrite-digit"
+    if ($s.jump_time -cne $(if ($Overwrite) {'0:50:01.00'} else {'05:00:01.00'})) { throw 'Actual Jump time digit did not consume the live overwrite policy.' }
+    Text 'jumpFrame' '25'; $null=Wait-State {param($s) $s.jump_time -ceq '0:00:01.00'}
+    Click 'jumpTime'; Key 'jumpTime' 'Home'; Key 'jumpTime' 'Delete'
+    $s=Time-Capture 'jumpTime' "Jump-$Overwrite-delete"
+    if ($s.jump_time -cne $(if ($Overwrite) {'0:00:01.00'} else {':00:01.00'})) { throw 'Actual Jump Delete did not consume live policy.' }
+    Text 'jumpFrame' '25'; $null=Wait-State {param($s) $s.jump_time -ceq '0:00:01.00'}
+    Click 'jumpTime'; Key 'jumpTime' 'Home'; Key 'jumpTime' 'Right'; Key 'jumpTime' 'Backspace'
+    $s=Time-Capture 'jumpTime' "Jump-$Overwrite-backspace"
+    if ($s.jump_time -cne $(if ($Overwrite) {'0:00:01.00'} else {':00:01.00'})) { throw 'Actual Jump Backspace did not consume live policy.' }
+    Click 'jumpCancel'; $s=Wait-State {param($s) !$s.video.jump_open}
+    foreach ($field in $metadata.Keys) { if ($s.owner_fields.$field -cne $metadata[$field]) { throw 'Native timing input altered pending metadata/body.' } }
+    if (($s.events -join "`n") -cne ($consumerBaseline.events -join "`n") -or $s.revision -ne $consumerBaseline.revision -or $s.modified -or $s.can_undo -or $s.can_redo -or
+        ($s.selection -join ',') -cne ($consumerBaseline.selection -join ',') -or ($s.body_caret -join ',') -cne ($consumerBaseline.body_caret -join ',') -or
+        ($s.grid.document_ids -join ',') -cne ($consumerBaseline.grid.document_ids -join ',') -or ($s.grid.selected -join ',') -cne ($consumerBaseline.grid.selected -join ',')) { throw 'Native timing input changed ASS/history/revision/selection/IDs.' }
+}
+function Time-Draft($State, $Baseline, $Events) {
+    Same-Draft $State $Baseline $Events
+    if (($State.time_fields | ConvertTo-Json -Compress) -cne ($Baseline.time_fields | ConvertTo-Json -Compress) -or
+        ($State.source_events -join ',') -cne ($Baseline.source_events -join ',') -or ($State.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',')) { throw 'Preferences changed actual timing drafts, source events or document IDs.' }
+}
+function Linked-Labels($State, [int] $Policy) {
+    if (($State.fields.linked_policy_items -join ',') -cne 'Never,Always,Ask' -or $State.fields.linked_policy_text -cne @('Never','Always','Ask')[$Policy]) { throw 'Actual linked-file ComboBox labels/order or displayed selected label differ from independent literals.' }
+}
+function Linked-Form([int] $Policy, [bool] $Audio) {
+    $null=Select-Page 0; Media-Choice 'previewValue004' $Policy
+    $s=Wait-State {param($s) $s.open -and $s.fields.linked_policy_text -ceq @('Never','Always','Ask')[$Policy]}
+    Linked-Labels $s $Policy
+    $s=Select-Preview 'video' 4 'Video'
+    if (@($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne ([string]$Audio).ToLowerInvariant()) { Click 'previewValue052' }
+    return Wait-State {param($s) @($s.previews | Where-Object name -ceq 'previewValue004')[0].value -ceq [string]$Policy -and
+        @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -ceq ([string]$Audio).ToLowerInvariant()}
+}
+function Linked-Stable($State, $Baseline, $Events) {
+    Time-Draft $State $Baseline $Events
+    if (($State.video | ConvertTo-Json -Compress) -cne ($Baseline.video | ConvertTo-Json -Compress)) { throw 'Preferences changed currently open media state instead of affecting subsequent opens.' }
+}
+function Without-LinkedMedia([string] $Raw) {
+    $config=$Raw | ConvertFrom-Json -AsHashtable
+    $null=$config.App.Auto.Remove('Load Linked Files'); $null=$config.Video.Remove('Open Audio')
+    return $config | ConvertTo-Json -Depth 100 -Compress
+}
+function Run-LinkedMedia {
+    $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if ($initial.options.linked_file_policy -ne 2 -or !$initial.options.video_open_audio) { throw 'Existing linked-media defaults must be Ask and true.' }
+    Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
+    Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'; $s=Wait-State {param($s) $s.loaded -and !$s.loading}
+    $events=@(Get-Content 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    Same-Document $s $events
+    Frame-Menu 'dummyOpen'; $null=Wait-State {param($s) $s.video.dummy_open -and $s.targets.dummywidth}
+    foreach ($entry in @(@('dummywidth','640'),@('dummyheight','360'),@('dummyfps','25'),@('dummyframes','80'))) { Text $entry[0] $entry[1] }
+    $null=Wait-State {param($s) $s.dummy_fields.accept_enabled}; Click 'dummyaccept'
+    $null=Wait-State {param($s) $s.video.loaded -and !$s.video.opening -and $s.video.drawn -and !$s.video.pending}
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'; Text 'duration' '0:00:02.92'
+    Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $baseline=Grid-FocusBodySelection
+    $store=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $s=Open-Preferences; Linked-Labels $s 2
+    $s=Linked-Form 0 $false; Linked-Stable $s $baseline $events
+    if ($s.options.linked_file_policy -ne 2 -or !$s.options.video_open_audio -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Pending linked-media edits changed persistent state.' }
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Open-Preferences
+    Linked-Labels $s 2
+    if (@($s.previews | Where-Object name -ceq 'previewValue004')[0].value -cne '2' -or @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne 'true') { throw 'Cancel/reopen retained pending linked-media form.' }
+    $s=Linked-Form 1 $false; Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.linked_file_policy -eq 1 -and !$s.options.video_open_audio}
+    Linked-Stable $s $baseline $events
+    $applied=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    if (($applied | ConvertFrom-Json).App.Auto.'Load Linked Files' -ne 1 -or ($applied | ConvertFrom-Json).Video.'Open Audio' -ne $false -or
+        (Without-LinkedMedia $applied) -cne (Without-LinkedMedia $store)) { throw 'Linked-media Apply changed beyond the two existing keys.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'linked-media-applied-config.json'),$applied)
+    $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Open-Preferences
+    if (@($s.previews | Where-Object name -ceq 'previewValue004')[0].value -cne '1' -or @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne 'false') { throw 'Applied linked-media form lost on reopen.' }
+    $null=Linked-Form 0 $true; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.linked_file_policy -eq 0 -and $s.options.video_open_audio}; Linked-Stable $s $baseline $events
+    $null=Open-Preferences; $s=Linked-Form 1 $false
+    $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm -and $s.fields.apply_enabled}
+    if ($s.options.linked_file_policy -ne 0 -or !$s.options.video_open_audio -or @($s.previews | Where-Object name -ceq 'previewValue004')[0].value -cne '1' -or
+        @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne 'false' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No changed pending or stored linked-media values.' }
+    Linked-Stable $s $baseline $events
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and $s.options.linked_file_policy -eq 2 -and $s.options.video_open_audio}; Linked-Stable $s $baseline $events
+    Linked-Labels $s 2
+    $restored=Disk-Defaults
+    if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Linked-media Restore exceeded exact31/32 scope.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'linked-media-restored-config.json'),$restored)
+    $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Open-Preferences
+    Linked-Labels $s 2
+    if ($s.options.linked_file_policy -ne 2 -or !$s.options.video_open_audio -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate Ask/true Restore.' }
+    Linked-Stable $s $baseline $events; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath 'linked-media-final-state.json') -Encoding utf8NoBOM
+    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
+    if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'LinkedMedia fixture failed to exit normally.' }
+    $actual=@(Get-Content (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    if (($actual -join "`n") -cne ($events -join "`n")) { throw 'LinkedMedia final ASS changed.' }
+    $result.assertions += 'LinkedMedia: native Never/Always/Ask and audio checkbox pending/Cancel/Apply/OK/reopen/Restore NoYes; only two persistent keys; exact31/32 Restore; complete metadata/timing/UTF16/source/history/Ids and current Dummy video unchanged. No real linked-file or embedded-audio consumer claim; real provider associated-media scene remains required.'
+    $result.status='passed'; $result.normal_exit=$true
+}
+function Run-TimeInput {
+    $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if (!$initial.options.time_edit_overwrite) { throw 'Existing independent overwrite default must be true.' }
+    Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
+    Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'
+    $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count}
+    $events=@(Get-Content 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    Same-Document $s $events
+    Frame-Menu 'dummyOpen'; $null=Wait-State {param($s) $s.video.dummy_open -and $s.targets.dummywidth}
+    foreach ($entry in @(@('dummywidth','640'),@('dummyheight','360'),@('dummyfps','25'),@('dummyframes','80'))) { Text $entry[0] $entry[1] }
+    $null=Wait-State {param($s) $s.dummy_fields.accept_enabled}; Click 'dummyaccept'
+    $null=Wait-State {param($s) $s.video.loaded -and !$s.video.opening -and $s.video.drawn}
+    Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $null=Grid-FocusBodySelection
+    Time-Consumers $true
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'; Text 'duration' '0:00:02.92'
+    Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+    $baseline=Grid-FocusBodySelection
+    $store=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $null=Time-Preference; Click 'previewValue080'; $s=Wait-State {param($s) $s.fields.apply_enabled}
+    Time-Draft $s $baseline $events
+    if (!$s.options.time_edit_overwrite -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Pending checkbox persisted prematurely.' }
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Time-Preference
+    if (@($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true') { throw 'Cancel/reopen retained pending checkbox.' }
+    Click 'previewValue080'; Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.time_edit_overwrite}
+    Time-Draft $s $baseline $events
+    $applied=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    if (($applied | ConvertFrom-Json).Subtitle.'Time Edit'.'Insert Mode' -ne $false -or (Without-TimeInput $applied) -cne (Without-TimeInput $store)) { throw 'Apply did not persist exactly the existing time-input key.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'time-input-applied-config.json'),$applied)
+    $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Time-Consumers $false
+    $baseline=Grid-FocusBodySelection
+    $s=Time-Preference
+    if (@($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'false') { throw 'Applied policy lost on reopen.' }
+    Click 'previewValue080'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.time_edit_overwrite}; Time-Draft $s $baseline $events
+    $s=Time-Preference; Click 'previewValue080'; Click 'apply'; $s=Wait-State {param($s) !$s.options.time_edit_overwrite -and !$s.fields.apply_enabled}
+    $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Click 'previewValue080'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
+    $s=Wait-State {param($s) !$s.confirm -and $s.fields.apply_enabled}; Time-Draft $s $baseline $events
+    if ($s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No altered pending or stored policy.' }
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.options.time_edit_overwrite -and !$s.fields.apply_enabled}; Time-Draft $s $baseline $events
+    $restored=Disk-Defaults
+    if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Restore exceeded exact 31/32-key scope.' }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'time-input-restored-config.json'),$restored)
+    $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Time-Preference
+    if (!$s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate true default.' }
+    Time-Draft $s $baseline $events; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
+    if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'TimeInput fixture did not exit normally passed.' }
+    $actual=@(Get-Content (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    if (($actual -join "`n") -cne ($events -join "`n")) { throw 'Final TimeInput ASS differs from independent source literals.' }
+    $result.assertions += 'TimeInput: real ASS/Exact Start End Duration digit/Delete/Backspace and Frame digit/Delete under true/false; actual Jump time digit/Delete; pending/Cancel/Apply/OK/reopen/Restore NoYes, one-key persistence and exact31/32 scope; complete draft/source/history/UTF16 selection preservation and final ASS; F10 queue barriers and original BMP/state artifacts'
+    $result.status='passed'; $result.normal_exit=$true
+}
 function Run-SpectrumCache {
     $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
     if ($initial.spectrum_cache_memory -ne 128) { throw 'Independent spectrum cache startup default must be 128 MB.' }
@@ -684,13 +907,13 @@ function Run-SpectrumCache {
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
         $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.spectrum_cache_memory -eq 128 -and $s.fields.spectrumCacheMemory -ceq '128' -and !$s.fields.apply_enabled}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 29-key scope.' }
+        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 32-key scope.' }
         [IO.File]::WriteAllText((Join-Path $outputPath 'spectrum-cache-restored-config.json'),$restored)
         Spectrum-Unchanged $s $baseline $events
         Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences
         $s=Ensure-Target 'spectrumCacheMemory'
         if ($s.spectrum_cache_memory -ne 128 -or $s.fields.spectrumCacheMemory -cne '128' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate spectrum cache defaults.' }
-        $result.assertions += 'Actual native Preferences NumericSpinner rejects invalid Unicode text/fraction/adjacent out-of-range values without rewriting or Apply; inclusive 2/1024 boundaries and one-MB up/down; Cancel discard, one-key 257 MB Apply/persistence/reopen; Restore No preserves draft and Yes immediately restores 128 with exact29key scope that later Cancel cannot undo; complete source ASS/history/selection/UTF16 caret and pending invalid metadata/timing preserved; UI/config oracle only, no renderer-memory claim'
+        $result.assertions += 'Actual native Preferences NumericSpinner rejects invalid Unicode text/fraction/adjacent out-of-range values without rewriting or Apply; inclusive 2/1024 boundaries and one-MB up/down; Cancel discard, one-key 257 MB Apply/persistence/reopen; Restore No preserves draft and Yes immediately restores 128 with exact32key scope that later Cancel cannot undo; complete source ASS/history/selection/UTF16 caret and pending invalid metadata/timing preserved; UI/config oracle only, no renderer-memory claim'
     }
     $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Spectrum-Unchanged $s $baseline $events
@@ -774,7 +997,7 @@ function Run-GridFont {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
     Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 28 (29 with spectrum cache support) effective preference keys.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 31 (32 with spectrum cache support) effective preference keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
@@ -892,7 +1115,7 @@ function Run-GridDisplay {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
     if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 28 (29 with spectrum cache support) effective keys, including changing display mode.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 31 (32 with spectrum cache support) effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $baseline.grid.first}; Grid-Texts $new '☀'; Grid-Unchanged $new $baseline
@@ -909,7 +1132,7 @@ function Run-GridDisplay {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
-    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly28 (29 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly31 (32 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -1046,7 +1269,7 @@ function Run-GridFocus {
     Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
     Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly28 (29 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly31 (32 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
@@ -1185,7 +1408,7 @@ function Run-GridFrame {
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
     Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly28 (29 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly31 (32 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
@@ -1195,7 +1418,7 @@ function Run-GridFrame {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
-    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact28scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
+    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact31/32scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 try {
@@ -1205,6 +1428,8 @@ try {
     if ($GridFocus) { Run-GridFocus; return }
     if ($GridFrame) { Run-GridFrame; return }
     if ($SpectrumCache) { Run-SpectrumCache; return }
+    if ($TimeInput) { Run-TimeInput; return }
+    if ($LinkedMedia) { Run-LinkedMedia; return }
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
     Same-Options $initial @($true,$true,$true,$false,$true,$true) '' 10 16
     if ($initial.options_menu_caption -cne 'Options...') { throw 'Actual View app/options leaf must retain the wx Options... caption.' }
@@ -1569,7 +1794,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 28 (29 with spectrum cache support) approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 31 (32 with spectrum cache support) approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -1581,20 +1806,20 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 28 (29 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 31 (32 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 28 (29 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 31 (32 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }
     $fixtureResult = Read-SharedText (Join-Path $outputPath 'fixture-result.txt')
     if (!$fixtureResult.StartsWith('STATUS passed', [StringComparison]::Ordinal)) { throw $fixtureResult }
     $config = (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json
-    if ($config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
+    if ($config.App.Auto.'Load Linked Files' -ne 2 -or $config.Video.'Open Audio' -ne $true -or $config.Subtitle.'Time Edit'.'Insert Mode' -ne $true -or $config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
