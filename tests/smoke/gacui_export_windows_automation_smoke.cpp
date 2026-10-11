@@ -26,6 +26,8 @@
 #include "ass_style.h"
 #include <libaegisub/exception.h>
 #include "ui/gacui/editor_window.h"
+#include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/preferences_placeholders.h"
 #include "ui/gacui/export_dialog.h"
 #include "ui/gacui/ebu_export_options_dialog.h"
 #include "AegisubIntegerSpinner.h"
@@ -362,12 +364,7 @@ class Fixture final : public INativeControllerListener {
 				workspace->Video().GetWindow().GetNativeWindow()->SetClientSize(NativeSize(807, 605));
 				return;
 			}
-			if (associated_media_mode && args.ctrl && args.shift && !args.alt && !args.osSuper && !args.handled && args.code == VKEY::KEY_F12) {
-				OPT_SET("Video/Open Audio")->SetBool(true);
-				args.handled = true;
-				return;
-			}
-			if ((timeline_links_mode || scenechange_auto_mode || associated_media_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8 || ((scenechange_auto_mode || associated_media_mode) && args.code == VKEY::KEY_F6))) {
+			if ((timeline_links_mode || scenechange_auto_mode) && args.ctrl && args.shift && !args.alt && !args.osSuper && (args.code == VKEY::KEY_F7 || args.code == VKEY::KEY_F8 || (scenechange_auto_mode && args.code == VKEY::KEY_F6))) {
 				OPT_SET("App/Auto/Load Linked Files")->SetInt(args.code == VKEY::KEY_F7 ? 0 : args.code == VKEY::KEY_F8 ? 1
 																														: 2);
 				args.handled = true;
@@ -571,6 +568,14 @@ class Fixture final : public INativeControllerListener {
 		Require(fatal.empty(), fatal.c_str());
 		auto *dialog = workspace->Editor().GetExportDialog();
 		bool form_open = dialog && dialog->GetWindow()->GetOpening();
+		auto *preferences = associated_media_mode ? workspace->Editor().GetPreferencesDialog() : nullptr;
+		bool preferences_open = preferences && preferences->GetWindow()->GetOpening();
+		auto *preferences_linked = preferences_open ? dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue004")) : nullptr;
+		auto *preferences_audio = preferences_open ? dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue052")) : nullptr;
+		auto *preferences_linked_list = preferences_linked ? dynamic_cast<GuiTextList *>(preferences_linked->GetContainedListControl()) : nullptr;
+		auto *preferences_popup = Hosted(preferences_linked_list);
+		if (preferences_open)
+			Require(preferences_linked && preferences_audio && preferences_linked_list, "Actual linked-media preference controls are unavailable");
 		bool file_open = dialogs.file_window && dialogs.file_window->GetOpening();
 		bool message_open = dialogs.message && dialogs.message->GetOpening();
 		auto *choice = dialog ? dialog->GetChoiceDialog() : nullptr;
@@ -648,6 +653,8 @@ class Fixture final : public INativeControllerListener {
 		if (aspect_menu->GetSubMenuOpening())
 			video_menu_host = aspect_menu->GetSubMenu();
 		auto *context_host = overscan_test && workspace->Video().GetContextMenu()->GetOpening() ? workspace->Video().GetContextMenu() : nullptr;
+		auto *view_menu = associated_media_mode ? dynamic_cast<GuiMenuButton *>(WindowButton(owner, "View")) : nullptr;
+		auto *view_menu_host = view_menu && view_menu->GetSubMenuOpening() ? view_menu->GetSubMenu() : nullptr;
 		auto& host = message_open ? *dialogs.message : file_open                                 ? *dialogs.file_window
 												   : dummy_color_open                            ? *dummy_color->GetWindow()
 												   : dummy_open                                  ? *dummy->GetWindow()
@@ -657,6 +664,9 @@ class Fixture final : public INativeControllerListener {
 												   : encoding_host                               ? *encoding_host
 												   : form_open                                   ? *dialog->GetWindow()
 												   : scenechange_open                            ? *scenechange->GetWindow()
+												   : preferences_popup                           ? *preferences_popup
+												   : preferences_open                            ? *preferences->GetWindow()
+												   : view_menu_host                              ? *view_menu_host
 												   : context_host                                ? *context_host
 												   : video_menu_host                             ? *video_menu_host
 												   : aspect_test && workspace->IsVideoDetached() ? workspace->Video().GetWindow()
@@ -675,6 +685,22 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
 		Strings(out, dialogs.captures);
+		if (associated_media_mode) {
+			out << R"(,"preferences_open":)" << (preferences_open ? "true" : "false")
+				<< R"(,"preferences_page":)" << (preferences_open ? preferences->SelectedPage() : -1)
+				<< R"(,"preferences_apply_enabled":)" << (preferences_open && preferences->GetControl("apply")->GetEnabled() ? "true" : "false")
+				<< R"(,"preferences_linked_index":)" << (preferences_linked ? preferences_linked->GetSelectedIndex() : -1)
+				<< R"(,"preferences_audio_checked":)" << (preferences_audio && preferences_audio->GetSelected() ? "true" : "false")
+				<< R"(,"preferences_linked_text":)" << Json(preferences_linked ? Narrow(preferences_linked->GetText()) : "")
+				<< R"(,"preferences_linked_items":[)";
+			if (preferences_linked_list)
+				for (vint index = 0; index < preferences_linked_list->GetItems().Count(); ++index) {
+					if (index)
+						out << ',';
+					out << Json(Narrow(preferences_linked_list->GetItems()[index]->GetText()));
+				}
+			out << ']';
+		}
 		if (media_recent_mode || audio_open_mode || associated_media_mode) {
 			out << R"(,"audio_menu_open":)" << (workspace->MediaCommands().GetMenuButton(true)->GetSubMenuOpening() ? "true" : "false")
 				<< R"(,"video_menu_open":)" << (workspace->MediaCommands().GetMenuButton(false)->GetSubMenuOpening() ? "true" : "false");
@@ -1103,6 +1129,30 @@ class Fixture final : public INativeControllerListener {
 				Target(out, "sceneChangeClose", host, close);
 			}
 		}
+		else if (ready && preferences_open) {
+			auto *pages = preferences->GetPageTree();
+			for (vint index = 0; index < pages->GetItemProvider()->Count(); ++index) {
+				if (auto *style = pages->GetArranger()->GetVisibleStyle(index)) {
+					auto node = pages->GetNodeItemView()->RequestNode(index);
+					auto data = pages->Nodes()->GetTreeViewData(node.Obj());
+					auto tag = vl::reflection::description::UnboxValue<vint>(data->tag);
+					auto const& page = PreferencesPreviewPages()[tag];
+					if (std::string_view{page.id} == "general" || std::string_view{page.id} == "video") {
+						if (!first)
+							out << ',';
+						first = false;
+						Target(out, std::string_view{page.id} == "general" ? "prefGeneral" : "prefVideo", *preferences->GetWindow(), pages->GetArranger()->GetCallback()->GetItemBounds(style));
+					}
+				}
+			}
+			for (auto [name, field] : {std::pair{"prefLinked", "previewValue004"}, {"prefAudio", "previewValue052"}, {"prefApply", "apply"}, {"prefAccept", "accept"}, {"prefCancel", "cancel"}}) {
+				auto *control = preferences->GetControl(field);
+				if (control->GetBoundsComposition()->GetEventuallyVisible())
+					emit(name, control);
+			}
+			if (preferences_popup)
+				emit("prefLinkedChoices", preferences_linked_list);
+		}
 		else if (ready && encoding_host) {
 			for (vint i = 0; i < encoding_list->GetItems().Count(); ++i)
 				if (Narrow(encoding_list->GetItems().Get(i)->GetText()) == "Unicode (UTF-16)") {
@@ -1128,6 +1178,11 @@ class Fixture final : public INativeControllerListener {
 				}
 		}
 		else if (ready) {
+			if (associated_media_mode) {
+				emit("viewMenu", view_menu);
+				if (view_menu_host)
+					emit("openPreferences", workspace->MediaCommands().GetMenuItem("app/options"));
+			}
 			emit("startDraft", workspace->Editor().GetStartEditor());
 			auto *file = dynamic_cast<GuiMenuButton *>(WindowButton(owner, "File"));
 			emit("fileMenu", file);

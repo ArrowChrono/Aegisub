@@ -841,13 +841,14 @@ The native `-LinkedMedia` scenario now passes real form
 pending/Cancel/Apply/OK/reopen/Restore No/Yes, two-key persistence and exact
 Restore scope while preserving complex document drafts and currently open Dummy
 video state. Dummy is only a preservation fixture, **not evidence of linked-file
-or embedded-audio consumption**. Those actual consumers still require the
-existing real associated-media/provider scene to be extended and run later.
+or embedded-audio consumption**. The separate real associated-media/provider
+acceptance below now covers those consumers.
 
 Build and full-rule static analysis pass. Both independent process scenarios and
 the native TimeInput and LinkedMedia scenes passed in RelWithDebInfo. Video-page
 original captures were reviewed for checkbox placement, readable fields and intact
-footer; associated-file and embedded-audio consumers remain a separate gap.
+footer; the later real-media scene closes the associated-file and embedded-audio
+consumer gap for the settled Apply/next-open flows.
 
 ### GPU-restored native evidence
 
@@ -863,3 +864,23 @@ Dummy memory changes. TimeInput excludes only its one existing key.
 The native scene exposed the separate Gac draft-refresh bug fixed in
 `3717452e3`: character timing edits now retain pending metadata instead of reloading
 document fields. No shared timing arithmetic or rounding changed.
+
+### Real linked-media consumers
+
+The extended `AssociatedMedia-Scenario` in the existing `test-gacui-export-http`
+fixture now traverses actual View/Options and applies these two settings through
+native controls before real provider operations. Never and Ask preserve the
+original cancellation/restoration checks; Always skips the combined association
+question and opens changed explicit audio ahead of embedded video audio. False
+retains an accepted audio source during video open, while the manual from-video
+command still works. Applying true alone leaves closed audio closed; subsequently
+opening real replacement video loads its 96000 samples at 48000 Hz. Complete owner
+entries, row IDs, history and selection remain invariant for these settings/media
+operations. No additional setting or consumer implementation was introduced.
+
+The fresh successful run is
+`build-gacui/artifacts/gac-linked-media-consumers/gacui-automation-associated-media-http-2512abb134474eeaa426cb3f798223f6/result.json`.
+Its `preferences-media-results.json` records five named cases and actual source
+facts. General Never/Always and Video false/true controls and footers were checked
+in fresh original images. See `gacui-associated-media.md` for precise case coverage,
+active VFR/source FPS distinction and remaining in-flight/playback limits.

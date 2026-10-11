@@ -163,3 +163,60 @@ The production/workspace RelWithDebInfo targets build; full-rule clang-tidy on
 Editor, Grid and the workspace fixture reports no new owned modernize/performance
 warnings. This closes the realized-label defect, not the separate Preferences
 HTTP deadline failures or the still-pending frame-highlighting acceptance.
+
+## Preferences-to-provider acceptance
+
+The associated-media HTTP scene now changes linked-file policy and automatic
+video audio through the real View/Options menu and Preferences controls. Associated
+mode no longer exposes the direct policy/audio mutation shortcuts. The fixture only
+observes selected values, actual labels and visible control geometry; it does not
+set control or option state on behalf of the scene.
+
+Native cases now cover:
+
+- `PreferencesNativeCancelPreservesMedia`: pending Never/true is canceled before
+  the original Ask No/Yes scene; store bytes, source generations and complete
+  document/history/selection remain unchanged. Native Never/Always/Ask labels and
+  displayed selection are compared against independent literal values.
+- `PreferencesAlwaysConsumesExplicitAudio`: Apply persists Always/true, then
+  a real associated ASS loads `primary.mkv` video and the changed explicit
+  `replacement.mkv` audio without the combined question. Both sources contain
+  audio; explicit replacement wins over automatic primary audio. The source has
+  50 frames and the real audio has 96000 decoded samples at 48000 Hz. The original
+  independent VFR/keyframe vectors remain required.
+- `PreferencesDisabledAutoAudioRetainsSource`: Apply Never/false, reopen actual
+  primary video and retain replacement audio and its exact accepted generation.
+- `ManualAudioIgnoresAutomaticPreference`: the real Audio/Open from Video command
+  opens primary audio while the automatic flag remains false; source identity,
+  generation, 96000 samples and the unchanged video/document are required.
+- `PreferencesEnabledAutoAudioConsumesNewVideo`: close audio, Apply Never/true
+  without retroactively loading current video audio, then open replacement video.
+  Its real single-track audio loads with a generation newer than the last accepted
+  manual audio, 96000 samples, 48000 Hz and source CFR25. The original multitrack
+  automatic audio chooser/Cancel scene remains intact.
+
+The associated ASS imports the independent 64-position timeline ending at 3750 ms.
+Its active VFR rate is therefore `63 * 1000 / 3750 = 16.8`, despite the underlying
+video source being CFR25. The scene distinguishes the active timeline from source
+rate instead of asserting 25 after timecode import. Ordinary video-open waits
+require a new source generation and matching automatic SceneChange generation;
+old completed state cannot satisfy a new same-path operation. Existing five-second
+request waits, 200-second scene bound and outer process bounds are unchanged.
+
+Fresh final acceptance, with normal exit in 34.644 seconds:
+`build-gacui/artifacts/gac-linked-media-consumers/gacui-automation-associated-media-http-2512abb134474eeaa426cb3f798223f6`.
+`preferences-media-results.json` records the five cases and independent source,
+generation/rate/sample facts; `associated-media-results.json` retains the original
+restoration/persistence facts. Original General/Video settings and settled media
+captures received primary review; remaining confirmation/chooser captures received
+focused visual screening. Main controls and dialog footers are contained. The
+legacy verbose loaded status is still truncated in the workspace and is a separate
+presentation cleanup, not evidence of a media-loading failure.
+
+The shared export fixture's complete built-in Export scene also passes normally:
+`build-gacui/artifacts/gac-linked-media-consumers/gacui-automation-export-http-675aea83c02e4949a6d5e8caf892e025`.
+The changed C++ target builds in RelWithDebInfo and full-rule clang-tidy reports
+zero owned modernize/performance findings. Existing other warning classes remain.
+No production consumer, shared arithmetic, SDK or wx behavior changed in this
+verification increment. Applying preferences during an already active media
+operation and audible playback remain outside this acceptance.

@@ -8,6 +8,59 @@ function AssociatedMedia-Fixtures {
     foreach($entry in @(@('associated.ass',$linked),@('empty.ass',$source),@('replacement.ass',$linked.Replace("Video File: $video","Video File: $audio")),@('missing-video.ass',$linked.Replace("Video File: $video",'Video File: ../missing-video.mkv')),@('missing-audio.ass',$linked.Replace("Audio File: $audio",'Audio File: ../missing-audio.wav')),@('pseudo.ass',$linked.Replace("Audio File: $audio",'Audio File: dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000')))) {
         [IO.File]::WriteAllText((Join-Path $outputPath ('links/'+$entry[0])),$entry[1],[Text.UTF8Encoding]::new($false))
     }
+    $primary=[IO.Path]::GetRelativePath((Join-Path $outputPath 'links'),(Join-Path $repo 'tests/fixtures/media-workflow/primary.mkv')).Replace('\','/')
+    $replacement=[IO.Path]::GetRelativePath((Join-Path $outputPath 'links'),(Join-Path $repo 'tests/fixtures/media-workflow/replacement.mkv')).Replace('\','/')
+    $explicit=$linked.Replace("Video File: $video","Video File: $primary").Replace("Audio File: $audio","Audio File: $replacement").Replace('Video Position: 73','Video Position: 10')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'links/preferences-explicit.ass'),$explicit,[Text.UTF8Encoding]::new($false))
+}
+function AssociatedMedia-Preferences([int] $Policy,[bool] $Audio,[bool] $Cancel=$false) {
+    $before=Export-WaitState {param($s) $s.owner_enabled -and !$s.preferences_open -and $s.associated_complete -and !$s.audio_opening -and !$s.video_opening}
+    $configPath=Join-Path $outputPath 'profile/user/config.json'
+    $stored=if(Test-Path -LiteralPath $configPath){Read-SharedText $configPath}else{$null}
+    Export-Click 'viewMenu'; $null=Export-WaitState {param($s) $s.targets.openPreferences}; Export-Click 'openPreferences'
+    $null=Export-WaitState {param($s) $s.preferences_open -and !$s.owner_enabled -and $s.targets.prefGeneral}
+    Export-Click 'prefGeneral'; $null=Export-WaitState {param($s) $s.targets.prefLinked}
+    Export-Click 'prefLinked'; Export-Key 'prefLinked' '!KeyPress:Home'
+    for($step=0;$step -lt $Policy;$step++){Export-Key 'prefLinked' '!KeyPress:Down'}
+    Export-Key 'prefLinked' '!KeyPress:Enter'
+    $s=Export-WaitState {param($s) $s.preferences_linked_index -eq $Policy}
+    if(($s.preferences_linked_items -join ',') -cne 'Never,Always,Ask' -or $s.preferences_linked_text -cne @('Never','Always','Ask')[$Policy]) {throw 'Actual Preferences linked policy labels or selected text differ from literal contract.'}
+    if($Cancel -or $Policy -eq 1){Export-Capture 'prefLinked' 'Real General Preferences policy selection before Apply or Cancel'}
+    Export-Click 'prefVideo'; $s=Export-WaitState {param($s) $s.targets.prefAudio}
+    if($s.preferences_audio_checked -ne $Audio){Export-Click 'prefAudio'}
+    $s=Export-WaitState {param($s) $s.preferences_audio_checked -eq $Audio}
+    AssociatedMedia-Owner $s $before
+    if($s.autoload_mode -ne $before.autoload_mode -or $s.video_open_audio -ne $before.video_open_audio -or
+        $s.video_generation -ne $before.video_generation -or $s.audio_generation -ne $before.audio_generation){throw 'Pending real Preferences changed policy, media generation or automatic audio option.'}
+    $pending=if(Test-Path -LiteralPath $configPath){Read-SharedText $configPath}else{$null}
+    if($pending -cne $stored){throw 'Pending real Preferences flushed the store.'}
+    if($Cancel){Export-Click 'prefCancel'}else{
+        if($s.preferences_apply_enabled){
+            Export-Capture 'prefAudio' 'Real Video Preferences before applying media consumer settings'
+            Export-Click 'prefApply'; $null=Export-WaitState {param($s) !$s.preferences_apply_enabled -and $s.autoload_mode -eq $Policy -and $s.video_open_audio -eq $Audio}
+            $disk=Read-SharedText $configPath | ConvertFrom-Json
+            if($disk.App.Auto.'Load Linked Files' -ne $Policy -or $disk.Video.'Open Audio' -ne $Audio){throw 'Preferences Apply did not persist the two literal media settings.'}
+        }
+        Export-Click 'prefCancel'
+    }
+    $final=Export-WaitState {param($s) !$s.preferences_open -and $s.owner_enabled}
+    AssociatedMedia-Owner $final $before
+    if($final.video_generation -ne $before.video_generation -or $final.audio_generation -ne $before.audio_generation -or
+        $final.video_path -cne $before.video_path -or $final.audio_path -cne $before.audio_path){throw 'Applying Preferences reopened or replaced existing media.'}
+    if($Cancel){
+        if($final.autoload_mode -ne $before.autoload_mode -or $final.video_open_audio -ne $before.video_open_audio){throw 'Cancel retained pending consumer settings.'}
+    }elseif($final.autoload_mode -ne $Policy -or $final.video_open_audio -ne $Audio){throw 'Applied consumer settings lost after closing Preferences.'}
+    return $final
+}
+function AssociatedMedia-OrdinaryVideo([string] $Name) {
+    $before=AssociatedMedia-Settled
+    Timeline-Menu 'videoOpen'; $picker=Export-WaitState {param($s) $s.file_open -and $s.targets.fileName -and $s.targets.fileOpen}
+    $path=Join-Path $repo ('tests/fixtures/media-workflow/'+$Name)
+    $entry=if($picker.file_directory){[IO.Path]::GetRelativePath($picker.file_directory,$path)}else{$path}
+    Export-Type 'fileName' $entry; Export-Click 'fileOpen'
+    $s=Export-WaitState {param($s) $s.video_loaded -and !$s.video_opening -and $s.video_path -ceq $path -and $s.video_generation -gt $before.video_generation -and $s.scenechange_auto_generation -eq $s.video_generation -and ($s.scenechange_confirmation_open -or ($s.scenechange_auto_complete -and $s.associated_complete))}
+    if($s.scenechange_confirmation_open){Export-Click 'message_no'}
+    return AssociatedMedia-Settled
 }
 function AssociatedMedia-Owner($State,$Before) {
     foreach($field in @('path','revision','modified','can_undo','can_redo','info','attachments','transient_fonts_address','styles','events','extradata','event_extradata','event_addresses','ids','rows','active_row','anchor_row','selected_rows','text_selection','draft','draft_range','start_text')) {
@@ -27,7 +80,7 @@ function AssociatedMedia-Open([string] $Name) {
     return AssociatedMedia-Question
 }
 function AssociatedMedia-Settled {
-    return Export-WaitState { param($s) $s.associated_complete -and !$s.audio_opening -and !$s.video_opening -and !$s.scenechange_pending -and !$s.message_open -and $s.owner_enabled }
+    return Export-WaitState { param($s) $s.associated_complete -and !$s.audio_opening -and !$s.video_opening -and !$s.scenechange_pending -and !$s.message_open -and $s.owner_enabled -and (!$s.video_loaded -or ($s.scenechange_auto_complete -and $s.scenechange_auto_generation -eq $s.video_generation)) }
 }
 function AssociatedMedia-Vectors($State) {
     if(($State.timeline_sample -join ',') -cne '0,30,90,150,240,270,330,390' -or ($State.keyframes -join ',') -cne '0,2,7,15,31,63' -or
@@ -42,6 +95,8 @@ function AssociatedMedia-Scenario {
     if($Transport -cne 'http') { throw 'Associated media requires actual native HTTP automation.' }
     $result.visual_artifacts=@()
     $initial=Export-WaitState { param($s) $s.targets.fileMenu -and $s.associated_complete }
+    $null=AssociatedMedia-Preferences 0 $true $true
+    $null=AssociatedMedia-Preferences 2 $false
     $q=AssociatedMedia-Open 'associated.ass'
     $null=AssociatedMedia-Question $true
     Export-Capture 'message_no' 'Combined ASS associated audio video timecodes keyframes Ask before media candidates'
@@ -91,7 +146,7 @@ function AssociatedMedia-Scenario {
     Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F10'
     $cancelled=AssociatedMedia-Settled
     if($cancelled.video_gate_waiting -or $cancelled.video_path -cne $accepted.video_path -or $cancelled.audio_path -cne $accepted.audio_path -or !$cancelled.path.EndsWith('empty.ass')) { throw 'Document generation replacement allowed stale owned media candidate publication.' }
-    Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F7'
+    $null=AssociatedMedia-Preferences 0 $false
     $null=Links-OpenSubtitle 'links/pseudo.ass'
     $never=AssociatedMedia-Settled
     if($never.audio_path -cne $accepted.audio_path -or $never.video_path -cne $accepted.video_path -or $never.document_audio -cne 'dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000') { throw 'Never policy loaded associated media or normalized a pseudo-path.' }
@@ -107,7 +162,7 @@ function AssociatedMedia-Scenario {
         if(@($closedHeaders | Where-Object { $_.StartsWith($prefix,[StringComparison]::Ordinal) }).Count) { throw "Video Close Save As retained unloaded video metadata: $prefix" }
     }
     if(!($closedHeaders -ccontains 'Video Zoom Percent: 0.500000') -or !($closedHeaders -ccontains 'Audio File: dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000') -or $closedSaved.document_video -or $closedSaved.audio_path -cne $accepted.audio_path) { throw 'Video Close Save As did not preserve zoom0.5 and exact pseudo audio association while clearing unloaded video.' }
-    Export-Key 'fileMenu' '!KeyPress:Ctrl+Shift+F12'
+    $null=AssociatedMedia-Preferences 0 $true
     $null=Export-WaitState { param($s) $s.video_open_audio -and $s.autoload_mode -eq 0 }
     Timeline-Menu 'videoOpen'
     $picker=Export-WaitState { param($s) $s.file_open -and $s.targets.fileName -and $s.targets.fileOpen }
@@ -135,6 +190,56 @@ function AssociatedMedia-Scenario {
     if($ordinaryFinal.audio_path -cne $closedSaved.audio_path -or $ordinaryFinal.audio_generation -ne $closedSaved.audio_generation -or
         $ordinaryFinal.video_path -cne $ordinaryPath -or $ordinaryFinal.video_generation -ne $ordinaryQuestion.video_generation -or $ordinaryFinal.autoload_mode -ne 0) { throw 'Cancel of ordered automatic Audio choice failed to retain prior real audio and newly accepted multitrack video.' }
     AssociatedMedia-Owner $ordinaryFinal $closedSaved
+    $settings=AssociatedMedia-Preferences 1 $true
+    $messages=$settings.message_created
+    $primaryPath=Join-Path $repo 'tests/fixtures/media-workflow/primary.mkv'
+    $replacementPath=Join-Path $repo 'tests/fixtures/media-workflow/replacement.mkv'
+    $null=Links-OpenSubtitle 'links/preferences-explicit.ass'
+    $always=Export-WaitState {param($s) $s.message_open -or ($s.video_loaded -and $s.associated_complete -and $s.video_path -ceq $primaryPath -and $s.audio_path -ceq $replacementPath)}
+    if($always.message_open){
+        if(!$always.scenechange_confirmation_open -or $always.message_title -cne 'Generate keyframes?'){throw 'Always linked policy unexpectedly asked for associated files.'}
+        Export-Click 'message_no'
+    }
+    $explicit=AssociatedMedia-Settled
+    if($explicit.autoload_mode -ne 1 -or !$explicit.video_open_audio -or !$explicit.video_has_audio -or
+        $explicit.video_path -cne $primaryPath -or $explicit.audio_path -cne $replacementPath -or
+        $explicit.video_provider -cne 'LsmasNative' -or $explicit.video_frames -ne 50 -or !$explicit.video_vfr -or $explicit.video_fps -ne 16.8 -or
+        $explicit.audio_sample_rate -ne 48000 -or $explicit.audio_decoded_samples -ne 96000 -or
+        $explicit.document_video -cne $primaryPath -or $explicit.document_audio -cne $replacementPath -or
+        $explicit.audio_generation -le $ordinaryFinal.audio_generation -or $explicit.message_created -gt $messages+1){throw 'Always did not consume real linked video and changed explicit audio ahead of automatic embedded audio.'}
+    AssociatedMedia-Vectors $explicit
+    Export-Capture 'audioWaveform' 'Always policy accepts real associated video and changed explicit audio with auto audio enabled'
+    $beforeFalse=AssociatedMedia-Preferences 0 $false
+    $falseVideo=AssociatedMedia-OrdinaryVideo 'primary.mkv'
+    AssociatedMedia-Owner $falseVideo $beforeFalse
+    if($falseVideo.video_generation -le $beforeFalse.video_generation -or $falseVideo.video_path -cne $primaryPath -or !$falseVideo.video_has_audio -or
+        $falseVideo.audio_path -cne $replacementPath -or $falseVideo.audio_generation -ne $beforeFalse.audio_generation -or $falseVideo.autoload_mode -ne 0 -or $falseVideo.video_open_audio){throw 'Disabled automatic audio replaced the existing explicit audio during real video open.'}
+    Export-Click 'audioMenu'; $null=Export-WaitState {param($s) $s.targets.audioFromVideo}; Export-Click 'audioFromVideo'
+    $manual=Export-WaitState {param($s) $s.audio_loaded -and !$s.audio_opening -and $s.audio_path -ceq $primaryPath -and $s.audio_decoded_samples -eq 96000}
+    AssociatedMedia-Owner $manual $falseVideo
+    if($manual.video_open_audio -or $manual.audio_generation -le $falseVideo.audio_generation -or $manual.audio_sample_rate -ne 48000 -or $manual.video_generation -ne $falseVideo.video_generation){throw 'Manual audio from video did not operate independently of disabled automatic audio.'}
+    Export-Click 'audioMenu'; $null=Export-WaitState {param($s) $s.targets.audioClose}; Export-Click 'audioClose'
+    $emptyAudio=Export-WaitState {param($s) !$s.audio_loaded -and !$s.audio_opening}
+    $enabled=AssociatedMedia-Preferences 0 $true
+    if($enabled.audio_loaded){throw 'Applying true automatic audio retroactively opened current video audio.'}
+    $autoAudio=AssociatedMedia-OrdinaryVideo 'replacement.mkv'
+    AssociatedMedia-Owner $autoAudio $enabled
+    if($autoAudio.video_path -cne $replacementPath -or $autoAudio.audio_path -cne $replacementPath -or !$autoAudio.video_open_audio -or
+        $autoAudio.audio_sample_rate -ne 48000 -or $autoAudio.audio_decoded_samples -ne 96000 -or $autoAudio.audio_generation -le $manual.audio_generation -or
+        $autoAudio.video_frames -ne 50 -or $autoAudio.video_fps -ne 25 -or !$autoAudio.video_has_audio){throw 'Enabled automatic audio did not consume the new real single-track video audio.'}
+    Export-Capture 'audioWaveform' 'Automatic audio consumes a new real video after applying Video Preferences'
+    [ordered]@{
+        tests=@('PreferencesNativeCancelPreservesMedia','PreferencesAlwaysConsumesExplicitAudio','PreferencesDisabledAutoAudioRetainsSource','ManualAudioIgnoresAutomaticPreference','PreferencesEnabledAutoAudioConsumesNewVideo')
+        native_policy_labels=@('Never','Always','Ask')
+        always=@{policy=$explicit.autoload_mode;automatic_audio=$explicit.video_open_audio;video=[IO.Path]::GetFileName($explicit.video_path);audio=[IO.Path]::GetFileName($explicit.audio_path);video_frames=$explicit.video_frames;active_vfr_fps=$explicit.video_fps;audio_samples=$explicit.audio_decoded_samples;audio_sample_rate=$explicit.audio_sample_rate;combined_question_skipped=$true}
+        disabled=@{policy=$falseVideo.autoload_mode;automatic_audio=$falseVideo.video_open_audio;retained_audio=[IO.Path]::GetFileName($falseVideo.audio_path);before_audio_generation=$beforeFalse.audio_generation;after_audio_generation=$falseVideo.audio_generation;before_video_generation=$beforeFalse.video_generation;after_video_generation=$falseVideo.video_generation}
+        manual=@{automatic_audio=$manual.video_open_audio;audio=[IO.Path]::GetFileName($manual.audio_path);audio_samples=$manual.audio_decoded_samples;audio_generation=$manual.audio_generation}
+        enabled=@{policy=$autoAudio.autoload_mode;automatic_audio=$autoAudio.video_open_audio;audio=[IO.Path]::GetFileName($autoAudio.audio_path);video=[IO.Path]::GetFileName($autoAudio.video_path);audio_samples=$autoAudio.audio_decoded_samples;audio_sample_rate=$autoAudio.audio_sample_rate;video_fps=$autoAudio.video_fps;previous_accepted_audio_generation=$manual.audio_generation;after_audio_generation=$autoAudio.audio_generation}
+        owner_revision=$autoAudio.revision;owner_ids=@($autoAudio.ids)
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outputPath 'preferences-media-results.json') -Encoding utf8NoBOM
+    $result.assertions+=@('PreferencesNativeCancelPreservesMedia','PreferencesAlwaysConsumesExplicitAudio','PreferencesDisabledAutoAudioRetainsSource','ManualAudioIgnoresAutomaticPreference','PreferencesEnabledAutoAudioConsumesNewVideo')
+    $result.assertions+='Real Preferences Cancel preserves Ask/disabled audio; native Never/Always/Ask labels, Apply disk values and unchanged current media feed subsequent actual associated and ordinary provider opens'
+    $result.assertions+='Always skips associated confirmation and changed explicit replacement audio wins over embedded primary audio; false auto audio retains previous audio; manual from-video works while false; applying true alone does not reopen media, subsequent real replacement video loads its 96000 samples'
     [ordered]@{ video_provider=$accepted.video_provider;video_frames=$accepted.video_frames;restored_requested_frame=$accepted.requested_frame;restored_displayed_frame=$accepted.displayed_frame;restored_drawn_frame=$accepted.surface_drawn_frame;restored_aspect_mode=$accepted.video_aspect_mode;restored_aspect_ratio=$accepted.video_aspect_ratio;restored_zoom=$accepted.video_zoom;audio_provider=$accepted.audio_provider;audio_rate=$accepted.audio_sample_rate;timecodes=@($accepted.timeline_sample);keyframes=@($accepted.keyframes);audio_keyframes=@($accepted.audio_keyframes);failed_video_retained=$true;failed_audio_retained=$true;stale_owned_candidate_cancelled=$true;save_rebased=$true;pseudo_reference='dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000';owner_revision=$closedSaved.revision;closed_video_headers=@($closedHeaders | Where-Object { $_.StartsWith('Video ',[StringComparison]::Ordinal) });closed_video_metadata_cleared=$true;close_retained_audio_generation=$closed.audio_generation;ordinary_auto_audio_ordered=$true;ordinary_video_frames=$ordinaryFinal.video_frames;ordinary_video_generation=$ordinaryFinal.video_generation;ordinary_generate_question_prior_audio_generation=$ordinaryQuestion.audio_generation;ordinary_audio_choice_generation=$audioChoice.audio_generation;ordinary_audio_cancel_retained_generation=$ordinaryFinal.audio_generation;ordinary_choice_title=$audioChoice.targets.choiceCancel.window_title } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'associated-media-results.json') -Encoding utf8NoBOM
     $result.assertions+='Combined modal Ask No preserves media; Yes accepts real native video, settles automatic SceneChange, applies independent VFR timeline/keyframe vectors, then opens explicit real audio'
     $result.assertions+='Associated failures preserve prior accepted sources with visible diagnostics; document replacement cancels a bounded gated owned candidate without stale publication'
