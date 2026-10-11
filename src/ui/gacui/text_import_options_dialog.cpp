@@ -39,9 +39,9 @@ TextImportOptionsDialog::TextImportOptionsDialog(std::function<void(bool)> compl
 	actor_separator->LoadTextAndClearUndoRedo(Wide(GetTextImportActorSeparator()));
 	comment_starter->LoadTextAndClearUndoRedo(Wide(GetTextImportCommentStarter()));
 	include_blank->SetSelected(GetTextImportIncludeBlank());
-	Listen(accept->Clicked, [this](auto *, auto&) { Close(true); });
-	Listen(cancel->Clicked, [this](auto *, auto&) { Close(false); });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(accept->Clicked, [this](auto *, auto&) { Close(true); });
+	connections.Listen(cancel->Clicked, [this](auto *, auto&) { Close(false); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.alt || args.shift || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE || args.code == VKEY::KEY_RETURN) {
@@ -60,8 +60,7 @@ TextImportOptionsDialog::~TextImportOptionsDialog() {
 	}
 	if (restore_focus && previous_focus)
 		owner->GetGraphicsHost()->SetFocus(previous_focus);
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 void TextImportOptionsDialog::Show(GuiWindow& parent) {
 	owner = &parent;

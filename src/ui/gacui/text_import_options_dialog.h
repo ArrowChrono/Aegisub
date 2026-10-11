@@ -1,9 +1,9 @@
 #pragma once
+#include "event_connections.h"
 #include "ui_dispatch.h"
 #include <GacUI.h>
 #include <functional>
 #include <memory>
-#include <vector>
 
 namespace aegisub::gacui {
 class TextImportOptionsDialog {
@@ -13,15 +13,10 @@ class TextImportOptionsDialog {
 	vl::presentation::controls::GuiSinglelineTextBox *actor_separator = nullptr, *comment_starter = nullptr;
 	vl::presentation::controls::GuiSelectableButton *include_blank = nullptr;
 	vl::presentation::controls::GuiButton *accept = nullptr, *cancel = nullptr;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	std::function<void(bool)> completed;
 	agi::ui::UiActivationScope activation;
 	bool open = false, pending = false, closing = false, accepted = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Close(bool accept);
 
 	public:
