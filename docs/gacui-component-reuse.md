@@ -812,8 +812,9 @@ Fresh RelWithDebInfo native evidence under
 Primary original-image review covered General, scrolled Interface, the child
 font chooser and returned grid-font form. Controls and footer remain contained;
 this is a connection-ownership change, not new font catalog capability. The
-Preferences chooser still uses its existing unavailable catalog model; accepting
-raw face/size here does not prove family-catalog integration.
+captured Preferences chooser had retained its initial cold catalog model;
+its ordinary constructor already calls `BuildGacFontFamilySelectionModel()`.
+Accepting raw face/size in this run did not prove adoption after publication.
 
 Production and affected native targets build. Full-rule clang-tidy on the changed
 Preferences CPP exits zero with 28 owned warnings and no owned modernize/performance
@@ -860,3 +861,60 @@ native targets and AegisubGac build in RelWithDebInfo. Full-rule clang-tidy repo
 152 owned Style Manager warnings and no owned modernize/performance findings.
 The same fresh full C++ run records 2866 cases, 23 conditional skips and zero
 failures. No assertions or deadlines were relaxed and no new unit tests were added.
+
+### Ordinary font chooser: adopt asynchronous catalog readiness
+
+The custom chooser introduced in `9cd99e3939fa1ac225595583a55a7f7375de3ae2`
+retained the constructor's selection model for its entire lifetime. A cold
+localized-name lookup starts the asynchronous platform catalog and supplies GDI
+fallback choices; subsequent publication did not update the open chooser.
+The shared cache already publishes autonomously. Its generation is an
+invalidation epoch, not a readiness counter, so no shared-cache change is needed.
+
+Only the ordinary face/size constructor now owns a scoped UI readiness timer.
+It checks the nonblocking snapshot while open and stops after adoption or close.
+An open family dropdown defers replacement. Adoption rebuilds family choices
+and catalog-derived information, retains the original vertical mode/capability,
+and preserves GDI choices for an empty ready snapshot. It does not rewrite raw
+face/size text, caret, checks or invoke preview/commit hooks. Explicitly supplied
+models remain frozen because Editor hooks retain their own model and family IDs.
+That wider live-preview boundary needs coordinated host/model work before it
+can adopt a new snapshot.
+
+The native `-FontCatalog` Preferences scenario gates only the timing of a real
+`CreatePlatformFontFamilyCatalogSource()` build. The old production implementation
+fails after ready publication with the same window still reporting unavailable.
+The final run under `build-gacui/artifacts/gac-font-catalog-final`,
+`gacui-preferences-http-7777164cb70e405f8bcff2c67b307d50`, passes:
+
+- `ColdFontCatalogPublishesWithoutWaitingLookup`: unchanged invalidation epoch,
+  autonomous real publication, same native window, exact Courier New information
+  and an adopted ordered list equal to a separately constructed warm chooser.
+- `FontCatalogPopupDefersListReplacement`: every label/order and information/status
+  remain unchanged across a bounded 250 ms interval while the popup is open.
+- `FontCatalogReadyPreservesInvalidDraftAndCaret`: literal `1.234` size stays
+  invalid, step/accept stay disabled, and face selection plus styles survive.
+- `FontCatalogClosedWindowIgnoresLatePublication`: Cancel precedes the second
+  publication; no reopened window, option write, parent draft or document change.
+- `FontCatalogReopenUsesReadySnapshot`: ready reopen without a third build, with
+  parent Cancel discarding accepted font drafts and preserving stored options.
+
+The run exits normally and records twelve state/image boundaries, complete
+option bytes, source/final ASS events, history, owner draft/caret and native IDs.
+Primary review of fresh cold, ready-invalid and warm original images confirms
+contained controls/footers and readable catalog/validation information.
+
+Existing RelWithDebInfo regressions also pass with normal exits:
+
+- Preferences full: `gacui-preferences-http-6bd737a73f2240638f433ee9d5c7fe92`.
+- Grid font: `gacui-preferences-http-ad3059d832c5421b8229d50ca622d8e0`.
+- Real Windows font HTTP: `gacui-automation-font-http-f1a7b6f6c56b44a9a72553c67f3d8451`.
+- Supplied-model native picker: `gacui_font_picker_smoke`, recorded in
+  `build-gacui/gac-font-catalog-explicit-model-ctest.log`.
+
+Full C++ verification records 2866 cases (2843 passed, 23 conditional skips,
+zero failures) in `build-dir/gac-font-catalog-full-desktop.json` and its XML.
+Full-rule clang-tidy exits zero for both changed CPP files; 85/121 owned warnings
+remain, with no owned modernize/performance findings. Testing uses isolated
+inactive desktops and finite deadlines. No SDK/shared production files or new
+unit tests are included in this increment.

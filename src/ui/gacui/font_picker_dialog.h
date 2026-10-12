@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+class UiTimer;
+
 namespace aegisub::gacui::generated {
 class NumericSpinner;
 }
@@ -41,6 +43,7 @@ class FontPickerDialog {
 	FontFaceDialogSelection selection;
 	FontFaceDialogHooks hooks;
 	std::unique_ptr<FontVariantResolver> resolver;
+	std::unique_ptr<UiTimer> catalog_timer;
 	std::vector<FontVariantChoice> variant_choices;
 	EventConnections connections;
 	std::function<void(std::optional<FontFaceDialogSelection>)> completed;
@@ -52,6 +55,7 @@ class FontPickerDialog {
 	bool implicit_base_italic = false;
 	std::string committed_family;
 	void MatchFamilies(bool opening = false);
+	void AdoptReadyCatalog();
 	void CommitFamilyChoice(vl::vint index);
 	void SyncControls(bool changed_family);
 	void QueuePreview();

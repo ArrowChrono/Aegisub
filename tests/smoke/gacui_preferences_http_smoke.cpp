@@ -5,6 +5,7 @@
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/video_jump_dialog.h"
 #include "app_runtime.h"
+#include "font_family_catalog_cache.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "options.h"
@@ -28,6 +29,11 @@
 #include <array>
 #include <set>
 #include <string_view>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <stdexcept>
 namespace {
 using namespace vl;
 using namespace vl::presentation;
@@ -130,10 +136,50 @@ class PreferencesDialogsPlugin : public Object, public IGuiPlugin {
 	void Unload(bool, bool) override { GetNativeServiceSubstitution()->Unsubstitute(&dialogs); }
 };
 GUI_REGISTER_PLUGIN(PreferencesDialogsPlugin)
+class GatedFontCatalogSource final : public IFontFamilyCatalogSource {
+	FontFamilyCatalogSourcePtr source = CreatePlatformFontFamilyCatalogSource();
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool held = true;
+
+	public:
+	std::atomic<bool> waiting{false};
+	std::atomic<int> build_count{0}, completed{0};
+	FontFamilyCatalogSourceInfo const& Info() const noexcept override { return source->Info(); }
+	void Release() {
+		std::scoped_lock lock(mutex);
+		held = false;
+		changed.notify_all();
+	}
+	void Hold() {
+		std::scoped_lock lock(mutex);
+		held = true;
+	}
+	FontFamilyCatalog Build() override {
+		++build_count;
+		waiting = true;
+		auto finish_wait = agi::make_scope_exit([this] { waiting = false; });
+		std::unique_lock lock(mutex);
+		auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (held) {
+			if (font_family_catalog_cache::IsShutdownRequested())
+				throw std::runtime_error("Font catalog gate cancelled by shutdown");
+			if (std::chrono::steady_clock::now() >= deadline)
+				throw std::runtime_error("Font catalog gate timed out");
+			changed.wait_for(lock, std::chrono::milliseconds(20));
+		}
+		waiting = false;
+		lock.unlock();
+		auto catalog = source->Build();
+		++completed;
+		return catalog;
+	}
+};
 class Fixture final : public INativeControllerListener {
 	std::string error, last_observation, last_layout;
 	MainQueue queue{[this](auto const& failure) { error = FailureText(failure); }};
 	AppRuntime runtime;
+	std::shared_ptr<GatedFontCatalogSource> font_catalog_source;
 	agi::ui::UiActivationScope activation;
 	SubtitleDocument document;
 	SubtitleLoader loader;
@@ -179,6 +225,21 @@ class Fixture final : public INativeControllerListener {
 	}
 	void CaptureKey(GuiWindow& host) {
 		host.GetBoundsComposition()->GetEventReceiver()->keyUp.AttachLambda([this, &host](auto *, GuiKeyEventArgs& args) {
+			if (font_catalog_source && args.ctrl && args.shift && !args.alt && !args.osSuper) {
+				if (args.code == VKEY::KEY_F8) {
+					args.handled = true;
+					font_catalog_source->Release();
+				}
+				else if (args.code == VKEY::KEY_F9) {
+					args.handled = true;
+					auto *picker = preferences ? preferences->GetFontPickerDialog() : nullptr;
+					Require(!picker || !picker->IsOpen(), "Cannot rehold font catalog while picker is open");
+					Require(font_family_catalog_cache::GetReadySnapshot() && font_catalog_source->build_count == font_catalog_source->completed,
+							"Cannot rehold font catalog before the prior build is ready");
+					font_catalog_source->Hold();
+					font_family_catalog_cache::Invalidate();
+				}
+			}
 			if (args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
 				auto const next = captures + 1;
@@ -342,11 +403,50 @@ class Fixture final : public INativeControllerListener {
 		output << "]}";
 		auto *picker = preferences ? preferences->GetFontPickerDialog() : nullptr;
 		bool picker_open = picker && picker->GetWindow()->GetOpening();
+		if (font_catalog_source && !picker_open)
+			observed_picker = nullptr;
 		if (picker_open && picker != observed_picker) {
 			observed_picker = picker;
 			CaptureKey(*picker->GetWindow());
 		}
-		output << R"(,"picker":{"open":)" << picker_open << R"(,"face":)" << Json(picker_open ? Narrow(picker->GetFaceEditor()->GetText()) : "") << R"(,"size":)" << Json(picker_open ? Narrow(picker->GetSizeEditor()->GetText()) : "") << '}';
+		output << R"(,"picker":{"open":)" << picker_open << R"(,"face":)" << Json(picker_open ? Narrow(picker->GetFaceEditor()->GetText()) : "") << R"(,"size":)" << Json(picker_open ? Narrow(picker->GetSizeEditor()->GetText()) : "");
+		if (font_catalog_source) {
+			output << R"(,"session_open":)" << (picker && picker->IsOpen())
+				   << R"(,"information":)" << Json(picker_open ? Narrow(picker->GetInformationControl()->GetText()) : "")
+				   << R"(,"status":)" << Json(picker_open ? Narrow(picker->GetStatusControl()->GetText()) : "")
+				   << R"(,"family_count":)" << (picker_open ? picker->GetFamilyList()->GetItemProvider()->Count() : 0)
+				   << R"(,"face_caret_begin":)" << (picker_open ? picker->GetFaceEditor()->GetCaretBegin().column : 0)
+				   << R"(,"face_caret_end":)" << (picker_open ? picker->GetFaceEditor()->GetCaretEnd().column : 0)
+				   << R"(,"bold":)" << (picker_open && picker->GetBoldControl()->GetSelected())
+				   << R"(,"italic":)" << (picker_open && picker->GetItalicControl()->GetSelected())
+				   << R"(,"underline":)" << (picker_open && picker->GetUnderlineControl()->GetSelected())
+				   << R"(,"accept_enabled":)" << (picker_open && picker->GetButton(FontPickerAction::Accept)->GetEnabled())
+				   << R"(,"size_up_enabled":)" << (picker_open && picker->GetSizeStepButton(true)->GetEnabled())
+				   << R"(,"size_down_enabled":)" << (picker_open && picker->GetSizeStepButton(false)->GetEnabled())
+				   << R"(,"face_focused":)" << (picker_open && picker->GetWindow()->GetGraphicsHost()->GetFocusedComposition() == picker->GetFaceEditor()->GetFocusableComposition())
+				   << R"(,"family_popup_open":)" << (picker_open && picker->GetFamilyCombo()->GetSubMenuOpening());
+			output << R"(,"family_labels":[)";
+			if (picker_open) {
+				auto& items = picker->GetFamilyList()->GetItems();
+				for (vint index = 0; index < items.Count(); ++index) {
+					if (index)
+						output << ',';
+					output << Json(Narrow(items.Get(index)->GetText()));
+				}
+			}
+			output << ']';
+		}
+		output << '}';
+		if (font_catalog_source) {
+			auto catalog = font_family_catalog_cache::GetReadySnapshot();
+			output << R"(,"font_catalog":{"ready":)" << static_cast<bool>(catalog)
+				   << R"(,"generation":)" << font_family_catalog_cache::GetGeneration()
+				   << R"(,"gate_waiting":)" << font_catalog_source->waiting.load()
+				   << R"(,"build_count":)" << font_catalog_source->build_count.load()
+				   << R"(,"completed":)" << font_catalog_source->completed.load()
+				   << R"(,"has_arial":)" << (catalog && catalog->Resolve("Arial").family.has_value())
+				   << R"(,"has_courier_new":)" << (catalog && catalog->Resolve("Courier New").family.has_value()) << '}';
+		}
 
 		auto *focused = owner.GetGraphicsHost()->GetFocusedComposition();
 		output << R"(,"focus":{"host_id":)" << reinterpret_cast<std::uintptr_t>(focused) << R"(,"body":)" << editor->GetTextEditor()->GetFocused() << R"(,"grid":)" << grid->GetFocused()
@@ -572,6 +672,14 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 				Target(output, name.c_str(), *picker->GetWindow(), control);
 			}
+			if (font_catalog_source) {
+				output << ',';
+				Target(output, "pickerBold", *picker->GetWindow(), picker->GetBoldControl());
+				output << ',';
+				Target(output, "pickerInformation", *picker->GetWindow(), picker->GetInformationControl());
+				output << ',';
+				Target(output, "pickerFamily", *picker->GetWindow(), picker->GetFamilyCombo());
+			}
 		}
 		for (auto const& [name, control] : parameter_controls) {
 			output << ',';
@@ -726,6 +834,11 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		auto release_font_gate = agi::make_scope_exit([this] { if (font_catalog_source) font_catalog_source->Release(); });
+		if (std::filesystem::exists("font-catalog-mode.txt")) {
+			font_catalog_source = std::make_shared<GatedFontCatalogSource>();
+			font_family_catalog_cache::SetSource(font_catalog_source);
+		}
 		OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(true);
 		OPT_SET("Colour/Subtitle Grid/Active Border")->SetColor(agi::Color{17, 34, 51});
 		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
@@ -824,7 +937,7 @@ class Fixture final : public INativeControllerListener {
 		owner.GetContainerComposition()->AddChild(parameter_focus->GetBoundsComposition());
 		parameter_controls["parameterFocus"] = parameter_focus;
 		CaptureKey(owner);
-		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto cleanup = agi::make_scope_exit([this] { running=false; GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;
@@ -832,6 +945,8 @@ class Fixture final : public INativeControllerListener {
 		queue.Flush();
 		Require(error.empty(), error.c_str());
 		std::ofstream("state.json") << last_observation;
+		if (font_catalog_source)
+			font_catalog_source->Release();
 		runtime.Shutdown();
 		std::ofstream("fixture-result.txt") << "STATUS passed\nnormal_exit=true\n";
 	}

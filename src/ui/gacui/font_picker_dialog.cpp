@@ -10,6 +10,7 @@
 #include "../../font_variant_policy.h"
 #include "../../gdi_font_resolver.h"
 #include "../../options.h"
+#include "../../ui_timer.h"
 #include <GacUI.Windows.h>
 #undef GetMessage
 #include <algorithm>
@@ -139,7 +140,17 @@ FontPickerDialog::FontPickerDialog(std::string face, int point_size, std::functi
 					   [completed = std::move(completed)](std::optional<FontFaceDialogSelection> result) {
 						   if (completed)
 							   completed(result ? std::make_optional(std::pair{result->face_name, result->point_size}) : std::nullopt);
-					   }) {}
+					   }) {
+	if (!model.catalog) {
+		auto timers = GetUiTimerHost();
+		if (!timers)
+			throw std::logic_error("Font catalog readiness requires a UI timer host");
+		catalog_timer = timers->CreateTimer([this, weak = activation.GetLifetime()] {
+			if (!weak.expired())
+				AdoptReadyCatalog();
+		});
+	}
+}
 
 FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontFaceDialogHooks hooks,
 								   std::function<void(std::optional<FontFaceDialogSelection>)> completed)
@@ -294,6 +305,35 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	});
 	window->GetBoundsComposition()->ForceCalculateSizeImmediately();
 	static_cast<PickerWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
+}
+
+void FontPickerDialog::AdoptReadyCatalog() {
+	if (!open || closing || family_combo->GetSubMenuOpening())
+		return;
+	auto catalog = font_family_catalog_cache::GetReadySnapshot();
+	if (!catalog)
+		return;
+	std::vector<std::string> vertical_faces;
+	vertical_faces.reserve(model.vertical_capable_bare_names.size());
+	for (auto const& name : model.vertical_capable_bare_names)
+		vertical_faces.push_back("@" + name);
+	auto ready = BuildFontFamilySelectionModel(std::move(catalog), model.prefer_localized);
+	if (ready.catalog->empty())
+		ready.choices = model.choices;
+	ready.vertical_ui_mode = model.vertical_ui_mode;
+	FillVerticalCapability(ready, vertical_faces);
+	if (!ready.UsesCompactVerticalToggle())
+		AppendVerticalFacenameChoices(ready, vertical_faces);
+	model = std::move(ready);
+	syncing = true;
+	selection.selected_family_id.reset();
+	family_combo->SetSelectedIndex(-1);
+	families->GetItems().Clear();
+	for (auto const& choice : model.choices)
+		families->GetItems().Add(vl::Ptr(new list::TextItem(ToWide(choice.label))));
+	syncing = false;
+	SyncControls(false);
+	catalog_timer->Stop();
 }
 
 void FontPickerDialog::MatchFamilies(bool opening) {
@@ -474,6 +514,8 @@ void FontPickerDialog::RevertPreview() {
 }
 FontPickerDialog::~FontPickerDialog() {
 	activation.Deactivate();
+	if (catalog_timer)
+		catalog_timer->Stop();
 	completed = {};
 	RevertPreview();
 	if (open) {
@@ -489,6 +531,8 @@ void FontPickerDialog::Show(GuiWindow& owner) {
 	window->ShowModal(&owner, [this] {
 		auto const weak = activation.GetLifetime();
 		open = false;
+		if (catalog_timer)
+			catalog_timer->Stop();
 		if (!result)
 			RevertPreview();
 		if (weak.expired())
@@ -505,6 +549,8 @@ void FontPickerDialog::Show(GuiWindow& owner) {
 		});
 	});
 	face->SetFocused();
+	if (catalog_timer && !model.catalog)
+		catalog_timer->StartRepeating(100);
 }
 void FontPickerDialog::Accept() {
 	if (!open || closing || accepting)

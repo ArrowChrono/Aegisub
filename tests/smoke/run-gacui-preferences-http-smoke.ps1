@@ -11,14 +11,15 @@ param(
     [switch] $SpectrumCache,
     [switch] $TimeInput,
     [switch] $LinkedMedia,
+    [switch] $FontCatalog,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent -gt 1) { throw 'Select one independent grid scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -49,6 +50,7 @@ if (!$Worker) {
     if ($SpectrumCache) { $start.ArgumentList.Add('-SpectrumCache') }
     if ($TimeInput) { $start.ArgumentList.Add('-TimeInput') }
     if ($LinkedMedia) { $start.ArgumentList.Add('-LinkedMedia') }
+    if ($FontCatalog) { $start.ArgumentList.Add('-FontCatalog') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -178,6 +180,13 @@ Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destinat
 New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-config.json.in' -Destination (Join-Path $outputPath 'profile/user/config.json')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in' -Destination (Join-Path $outputPath 'profile/user/hotkey.json')
+if ($FontCatalog) {
+    [IO.File]::WriteAllText((Join-Path $outputPath 'font-catalog-mode.txt'),'real gated Windows source')
+    $config = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
+    $config.Subtitle.Font.'Prefer Localized Family Names'=$true
+    $config.Subtitle.Font.'Auto Expand List On Input'=$false
+    $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+}
 
 if ($TimeInput -or $LinkedMedia) {
     $config = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -926,6 +935,187 @@ function Run-SpectrumCache {
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final spectrum cache source ASS differs from independent literals.' }
     $result.status='passed'; $result.normal_exit=$true
 }
+function FontCatalog-Capture([string] $Label, [string] $Target) {
+    $before=Wait-State {param($s) $s.geometry_ready}
+    Key $Target 'F10'
+    $s=Wait-State {param($s) $s.captureDone -eq ($before.captureDone+1)}
+    $s | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $outputPath "font-catalog-$Label.json") -Encoding utf8NoBOM
+    $script:fontCatalogResults.states[$Label]=$s
+    $script:fontCatalogResults.boundaries += [ordered]@{name=$Label;state_file="font-catalog-$Label.json";capture_file="preferences-$($s.captureDone).bmp";generation=$s.font_catalog.generation;build_count=$s.font_catalog.build_count;completed=$s.font_catalog.completed}
+    return $s
+}
+function FontCatalog-Unchanged($State, $Baseline, [string] $Store, [string] $ParentFace, [string] $ParentSize) {
+    Grid-Unchanged $State $Baseline
+    if (($State.options | ConvertTo-Json -Depth 20 -Compress) -cne ($Baseline.options | ConvertTo-Json -Depth 20 -Compress) -or
+        $State.applied -ne 0 -or $State.grid.face -cne 'Tahoma' -or $State.grid.size -ne 11 -or
+        $State.grid.first -ne $Baseline.grid.first -or $State.grid.total -ne $Baseline.grid.total -or
+        $State.editor_font_face -cne $Baseline.editor_font_face -or $State.editor_font_size -ne $Baseline.editor_font_size -or
+        ($State.open -and ($State.fields.gridFontFace -cne $ParentFace -or $State.fields.gridFontSize -cne $ParentSize)) -or
+        (Get-Content -Raw (Join-Path $outputPath 'profile/user/config.json')) -cne $Store) {
+        throw 'Font catalog readiness changed parent preference draft, runtime options, native grid/editor font, viewport or persisted bytes.'
+    }
+}
+function FontCatalog-InvalidDraft($State) {
+    if (!$State.picker.open -or !$State.picker.session_open -or $State.picker.face -cne 'Courier New' -or $State.picker.size -cne '1.234' -or
+        !$State.picker.bold -or $State.picker.italic -or $State.picker.underline -or
+        $State.picker.face_caret_begin -ne 0 -or $State.picker.face_caret_end -ne 3 -or
+        $State.picker.accept_enabled -or $State.picker.size_up_enabled -or $State.picker.size_down_enabled) {
+        throw 'Actual ready transition altered raw invalid font draft, UTF-16 face selection, style checks or invalid Accept/step disabling.'
+    }
+}
+function FontCatalog-FrozenPopup($State, $Baseline) {
+    if (!$State.picker.family_popup_open -or $State.picker.family_count -ne $Baseline.picker.family_count -or
+        ($State.picker.family_labels | ConvertTo-Json -Compress) -cne ($Baseline.picker.family_labels | ConvertTo-Json -Compress) -or
+        $State.picker.information -cne $Baseline.picker.information -or $State.picker.status -cne $Baseline.picker.status) {
+        throw 'Catalog publication replaced or reordered actual popup family labels, information or status while the popup remained open.'
+    }
+}
+function Run-FontCatalog {
+    $script:fontCatalogResults=[ordered]@{status='running';groups=@();boundaries=@();states=[ordered]@{}}
+    try {
+        $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+        Same-Options $initial @($true,$true,$false,$false,$true,$true) '' 10 16
+        $store=Get-Content -Raw (Join-Path $outputPath 'profile/user/config.json')
+        $originalTree=($store | ConvertFrom-Json -AsHashtable | ConvertTo-Json -Depth 100 -Compress)
+        Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
+        Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'
+        $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count -gt 0}
+        $script:gridEvents=@(Get-Content 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+        Same-Document $s $script:gridEvents
+        Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'
+        Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
+        $baseline=Grid-FocusBodySelection
+        if (!$baseline.draft -or $baseline.owner_fields.start -cne '0:00:01.37' -or $baseline.owner_fields.end -cne '0:00:04.29' -or
+            $baseline.owner_fields.actor -cne 'Pending Actor Ω' -or $baseline.owner_fields.effect -cne 'Pending Effect café' -or
+            $baseline.owner_fields.layer -cne '-' -or $baseline.owner_fields.margin -cne 'oops' -or
+            $baseline.owner_fields.body -cne '{\i1}A b, 😀—z!' -or ($baseline.body_caret -join ',') -cne '0,0,0,3' -or
+            ($baseline.selection -join ',') -cne '3,0,3') { throw 'Independent complex font catalog owner draft was not reached.' }
+        $null=Open-Preferences; Click 'page:interface'; $null=Ensure-Target 'gridFontSize'
+        Text 'gridFontFace' 'Arial'; Text 'gridFontSize' '20'; Click 'chooseGridFont'
+        $cold=Wait-State {param($s) $s.picker.open -and $s.picker.session_open -and $s.picker.face -ceq 'Arial' -and $s.picker.size -ceq '20' -and
+            !$s.font_catalog.ready -and $s.font_catalog.gate_waiting -and $s.font_catalog.build_count -eq 1 -and $s.font_catalog.completed -eq 0}
+        if (!$cold.picker.information.Contains('Catalog match: Font catalog unavailable')) { throw 'Cold real font picker must report the unavailable catalog without a waiting lookup.' }
+        $generation=$cold.font_catalog.generation
+        $firstWindow=(Resolve-Target 'pickerFace').id
+        $script:fontCatalogResults.first_window_id=$firstWindow
+        FontCatalog-Unchanged $cold $baseline $store 'Arial' '20'
+        $null=FontCatalog-Capture 'cold-open' 'pickerFace'
+        Text 'pickerFace' 'Courier New'; Text 'pickerSize' '1.234'; Click 'pickerBold'
+        Click 'pickerFace'; Key 'pickerFace' 'Home'
+        for ($step=0; $step -lt 3; $step++) { Key 'pickerFace' 'Shift+Right' }
+        $draft=Wait-State {param($s) $s.picker.face -ceq 'Courier New' -and $s.picker.size -ceq '1.234' -and $s.picker.bold -and
+            $s.picker.face_caret_begin -eq 0 -and $s.picker.face_caret_end -eq 3 -and $s.picker.face_focused}
+        FontCatalog-InvalidDraft $draft
+        $draft=FontCatalog-Capture 'invalid-draft' 'pickerFace'
+        $family=Resolve-Target 'pickerFamily'
+        $null=Request 'IO' $family.id "!LeftClick:$($family.target.bounds.x2-8),$($family.target.center[1])"
+        $popup=Wait-State {param($s) $s.picker.family_popup_open}
+        FontCatalog-InvalidDraft $popup
+        if ($popup.font_catalog.ready -or $popup.picker.family_count -lt 1 -or !$popup.picker.information.Contains('Catalog match: Font catalog unavailable')) { throw 'Cold popup must expose actual matching families while the catalog gate remains held.' }
+        $popup=FontCatalog-Capture 'popup-before-publication' 'pickerFace'
+        Key 'pickerFace' 'Ctrl+Shift+F8'
+        $published=Wait-State {param($s) $s.font_catalog.ready -and $s.font_catalog.has_arial -and $s.font_catalog.has_courier_new -and
+            !$s.font_catalog.gate_waiting -and $s.font_catalog.build_count -eq 1 -and $s.font_catalog.completed -eq 1}
+        if ($published.font_catalog.generation -ne $generation) { throw 'Real catalog publication changed cache generation.' }
+        FontCatalog-FrozenPopup $published $popup
+        FontCatalog-InvalidDraft $published
+        FontCatalog-Unchanged $published $baseline $store 'Arial' '20'
+        $popupInterval=[Diagnostics.Stopwatch]::StartNew()
+        do {
+            $published=Wait-State {param($s) $s.geometry_ready}
+            FontCatalog-FrozenPopup $published $popup
+            FontCatalog-InvalidDraft $published
+            FontCatalog-Unchanged $published $baseline $store 'Arial' '20'
+            Start-Sleep -Milliseconds 16
+        } while ($popupInterval.ElapsedMilliseconds -lt 250)
+        $published=FontCatalog-Capture 'published-popup-frozen' 'pickerFace'
+        FontCatalog-FrozenPopup $published $popup
+        FontCatalog-InvalidDraft $published
+        FontCatalog-Unchanged $published $baseline $store 'Arial' '20'
+        $script:fontCatalogResults.groups += 'FontCatalogPopupDefersListReplacement'
+        Key 'pickerFamily' 'Esc'
+        $ready=Wait-State {param($s) $s.picker.open -and !$s.picker.family_popup_open -and $s.picker.information.Contains('Catalog match: Exact') -and
+            $s.picker.information.Contains('Localized family name: Courier New')}
+        $readyWindow=(Resolve-Target 'pickerFace').id
+        $script:fontCatalogResults.ready_window_id=$readyWindow
+        if ($readyWindow -cne $firstWindow -or $ready.font_catalog.generation -ne $generation -or
+            $ready.font_catalog.build_count -ne 1 -or $ready.font_catalog.completed -ne 1) { throw 'Ready catalog did not update the original live picker from the same cache generation.' }
+        FontCatalog-InvalidDraft $ready
+        FontCatalog-Unchanged $ready $baseline $store 'Arial' '20'
+        $ready=FontCatalog-Capture 'ready-invalid-draft' 'pickerFace'
+        FontCatalog-InvalidDraft $ready
+        FontCatalog-Unchanged $ready $baseline $store 'Arial' '20'
+        $adoptedFamilyLabels=$ready.picker.family_labels | ConvertTo-Json -Compress
+        $script:fontCatalogResults.groups += 'ColdFontCatalogPublishesWithoutWaitingLookup','FontCatalogReadyPreservesInvalidDraftAndCaret'
+        Text 'pickerSize' '8'; $null=Wait-State {param($s) $s.picker.size -ceq '8' -and $s.picker.accept_enabled}
+        Click 'pickerAccept'; $accepted=Wait-State {param($s) !$s.picker.session_open -and $s.fields.gridFontFace -ceq 'Courier New' -and $s.fields.gridFontSize -ceq '8'}
+        FontCatalog-Unchanged $accepted $baseline $store 'Courier New' '8'
+        $null=FontCatalog-Capture 'accepted-parent-draft-only' 'gridFontFace'
+        Click 'chooseGridFont'
+        $warm=Wait-State {param($s) $s.picker.open -and $s.picker.information.Contains('Catalog match: Exact') -and
+            $s.picker.information.Contains('Localized family name: Courier New')}
+        if ($warm.font_catalog.generation -ne $generation -or $warm.font_catalog.build_count -ne 1 -or $warm.font_catalog.completed -ne 1 -or
+            ($warm.picker.family_labels | ConvertTo-Json -Compress) -cne $adoptedFamilyLabels) {
+            throw 'Adopted actual family list differs from an independently constructed warm picker using the same ready snapshot.'
+        }
+        FontCatalog-Unchanged $warm $baseline $store 'Courier New' '8'
+        $null=FontCatalog-Capture 'warm-list-matches-adopted' 'pickerFace'
+        Click 'pickerCancel'; $warmClosed=Wait-State {param($s) !$s.picker.session_open -and !$s.picker.open}
+        FontCatalog-Unchanged $warmClosed $baseline $store 'Courier New' '8'
+        Key 'gridFontFace' 'Ctrl+Shift+F9'
+        $invalidated=Wait-State {param($s) !$s.font_catalog.ready -and $s.font_catalog.generation -eq ($generation+1) -and $s.font_catalog.build_count -eq 1}
+        Click 'chooseGridFont'
+        $second=Wait-State {param($s) $s.picker.open -and !$s.font_catalog.ready -and $s.font_catalog.gate_waiting -and
+            $s.font_catalog.build_count -eq 2 -and $s.font_catalog.completed -eq 1}
+        if ($second.picker.face -cne 'Courier New' -or $second.picker.size -cne '8' -or
+            !$second.picker.information.Contains('Catalog match: Font catalog unavailable')) { throw 'Second actual cold picker did not use the accepted parent draft and held fresh generation.' }
+        FontCatalog-Unchanged $second $baseline $store 'Courier New' '8'
+        $null=FontCatalog-Capture 'second-cold-before-cancel' 'pickerFace'
+        Click 'pickerCancel'; $cancelled=Wait-State {param($s) !$s.picker.session_open -and !$s.picker.open}
+        FontCatalog-Unchanged $cancelled $baseline $store 'Courier New' '8'
+        $null=FontCatalog-Capture 'closed-before-publication' 'gridFontFace'
+        Key 'gridFontFace' 'Ctrl+Shift+F8'
+        $late=Wait-State {param($s) $s.font_catalog.ready -and !$s.font_catalog.gate_waiting -and $s.font_catalog.build_count -eq 2 -and $s.font_catalog.completed -eq 2}
+        if ($late.picker.open -or $late.picker.session_open -or $late.font_catalog.generation -ne ($generation+1) -or
+            !$late.font_catalog.has_arial -or !$late.font_catalog.has_courier_new) { throw 'Late real publication reopened a cancelled picker or published the wrong generation/catalog.' }
+        FontCatalog-Unchanged $late $baseline $store 'Courier New' '8'
+        $null=FontCatalog-Capture 'late-publication-after-cancel' 'gridFontFace'
+        $script:fontCatalogResults.groups += 'FontCatalogClosedWindowIgnoresLatePublication'
+        Click 'chooseGridFont'
+        $reopened=Wait-State {param($s) $s.picker.open -and $s.picker.information.Contains('Catalog match: Exact') -and
+            $s.picker.information.Contains('Localized family name: Courier New')}
+        if ($reopened.picker.face -cne 'Courier New' -or $reopened.picker.size -cne '8' -or !$reopened.picker.accept_enabled -or
+            !$reopened.font_catalog.ready -or $reopened.font_catalog.generation -ne ($generation+1) -or
+            $reopened.font_catalog.build_count -ne 2 -or $reopened.font_catalog.completed -ne 2) { throw 'Reopened real picker did not immediately consume the ready snapshot without another build.' }
+        FontCatalog-Unchanged $reopened $baseline $store 'Courier New' '8'
+        $null=FontCatalog-Capture 'reopened-ready-no-build' 'pickerFace'
+        Click 'pickerCancel'; $s=Wait-State {param($s) !$s.picker.session_open}
+        FontCatalog-Unchanged $s $baseline $store 'Courier New' '8'
+        Click 'cancel'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+        FontCatalog-Unchanged $s $baseline $store 'Courier New' '8'
+        $null=Open-Preferences; Click 'page:interface'; $s=Ensure-Target 'gridFontSize'
+        if ($s.fields.gridFontFace -cne 'Tahoma' -or $s.fields.gridFontSize -cne '8' -or $s.fields.apply_enabled) { throw 'Parent Cancel did not discard accepted picker drafts and reload independent grid option defaults.' }
+        FontCatalog-Unchanged $s $baseline $store 'Tahoma' '8'
+        Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+        $script:fontCatalogResults.groups += 'FontCatalogReopenUsesReadySnapshot'
+        Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}
+        Same-Document $s $script:gridEvents
+        $null=FontCatalog-Capture 'parent-cancel-and-owner-cleanup' 'body'
+        Click 'finish'
+        if ($session.WaitForExit(5000) -ne 0 -or !(Get-Content -Raw (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'Font catalog fixture did not complete with normal passed exit.' }
+        $actual=@(Get-Content (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
+        if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final literal font catalog ASS events differ from source.' }
+        $finalStore=Get-Content -Raw (Join-Path $outputPath 'profile/user/config.json')
+        if ($finalStore -cne $store -or ($finalStore | ConvertFrom-Json -AsHashtable | ConvertTo-Json -Depth 100 -Compress) -cne $originalTree) { throw 'Final complete persisted option tree/bytes differ after all font catalog operations.' }
+        $script:fontCatalogResults.status='passed'
+        $result.assertions += $script:fontCatalogResults.groups
+        $result.status='passed'; $result.normal_exit=$true
+    } catch {
+        $script:fontCatalogResults.status='failed'; $script:fontCatalogResults.error=$_.Exception.ToString(); throw
+    } finally {
+        $script:fontCatalogResults | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $outputPath 'font-catalog-results.json') -Encoding utf8NoBOM
+    }
+}
 function Run-GridFont {
     $initial = Wait-State {param($s) !$s.open -and $s.geometry_ready}
     if ($initial.grid.face -cne 'Arial' -or $initial.grid.size -ne 27) { throw 'Isolated startup option seed did not reach the actual grid before document load.' }
@@ -1430,6 +1620,7 @@ try {
     if ($SpectrumCache) { Run-SpectrumCache; return }
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
+    if ($FontCatalog) { Run-FontCatalog; return }
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
     Same-Options $initial @($true,$true,$true,$false,$true,$true) '' 10 16
     if ($initial.options_menu_caption -cne 'Options...') { throw 'Actual View app/options leaf must retain the wx Options... caption.' }
