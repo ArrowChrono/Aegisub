@@ -1,4 +1,5 @@
 #pragma once
+#include "event_connections.h"
 #include "subtitle_document.h"
 #include "keyboard_shortcuts.h"
 #include <GacUI.h>
@@ -34,13 +35,8 @@ class SearchResultsDialog {
 	SearchReplaceSettings settings;
 	SubtitleMatchEnumerator enumerate;
 	agi::signal::Connection commit_connection;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	bool replace_report = false, replacements_applied = false, stale = false, open = true;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void MarkStale();
 	void UpdateStatus();
 	bool Recompute(AssDialogue const& line, std::vector<std::size_t>& touched);

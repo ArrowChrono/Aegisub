@@ -266,7 +266,8 @@ SearchResultsDialog::SearchResultsDialog(SubtitleDocument& document, GuiWindow& 
 	Init();
 }
 void SearchResultsDialog::Init() {
-	auto layout = std::make_unique<ResultsWindow>();
+	window = std::make_unique<ResultsWindow>();
+	auto *layout = static_cast<ResultsWindow *>(window.get());
 	layout->SetText(replace_report ? L"Replace results" : L"Search results");
 	status = layout->status;
 	copy_button = layout->copy;
@@ -274,12 +275,11 @@ void SearchResultsDialog::Init() {
 	list = new ResultsList(*this);
 	list->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	layout->listMount->AddChild(list);
-	Listen(list->ItemLeftButtonDoubleClick, [this](auto *, auto& args) { Jump(static_cast<int>(args.itemIndex)); });
-	Listen(copy_button->Clicked, [this](auto *, auto&) { CopySelected(); });
-	Listen(close_button->Clicked, [this](auto *, auto&) { Close(); });
-	window = std::move(layout);
-	Listen(window->WindowClosed, [this](auto *, auto&) {open=false;commit_connection.Disconnect();if(return_focus)return_focus(); });
-	Listen(owner.EnabledChanged, [this](auto *, auto&) {if(open)window->SetEnabled(owner.GetEnabled()); });
+	connections.Listen(list->ItemLeftButtonDoubleClick, [this](auto *, auto& args) { Jump(static_cast<int>(args.itemIndex)); });
+	connections.Listen(copy_button->Clicked, [this](auto *, auto&) { CopySelected(); });
+	connections.Listen(close_button->Clicked, [this](auto *, auto&) { Close(); });
+	connections.Listen(window->WindowClosed, [this](auto *, auto&) {open=false;commit_connection.Disconnect();if(return_focus)return_focus(); });
+	connections.Listen(owner.EnabledChanged, [this](auto *, auto&) {if(open)window->SetEnabled(owner.GetEnabled()); });
 	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& key) {
 		if (!open || !window->GetEnabled() || key.alt || key.shift || key.osSuper)
 			return false;
@@ -313,8 +313,7 @@ void SearchResultsDialog::Init() {
 SearchResultsDialog::~SearchResultsDialog() {
 	commit_connection.Disconnect();
 	keyboard.reset();
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 	if (open)
 		window->Close();
 	window.reset();

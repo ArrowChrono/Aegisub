@@ -78,7 +78,7 @@ remove. RGB ASS text and alpha remain separate in the color editor.
 | G2 | ColorSwatchButton | XML color property and fill; dialog creation, alpha policy and preview callbacks remain with consumers | Implemented and E2E/visual accepted |
 | G3 | Font family matching | Share matching/result and list-position behavior; keep complete XML fields host-specific while selection contracts differ | Implemented behavior and E2E/visual accepted |
 | G4 | Timing input binding | Scoped input behavior for existing character, clipboard and delete handling; host retains key priority and document state | Implemented and E2E/visual accepted |
-| G5 | Event connection collection | Small attach/detach collection with explicit teardown order; adopt remaining consumers incrementally | Implemented and accepted in eight dialogs |
+| G5 | Event connection collection | Small attach/detach collection with explicit teardown order; adopt remaining consumers incrementally | Implemented; per-dialog acceptance recorded below |
 
 ### G1: font-size migration
 
@@ -989,3 +989,35 @@ both production CPPs and both changed fixtures. No new modernize/performance
 findings occur; Editor's existing unrelated value-parameter finding remains.
 Automation Trial is restored OFF and production AegisubGac builds. No new unit
 tests, shared production changes or SDK modifications are included.
+
+### G5 Search Results event ownership
+
+SearchResultsDialog now uses the existing Gac-local EventConnections collection
+for its five UI registrations. Registration order and callback bodies stay the
+same. Document CommitDetails remains a separate signal connection; keyboard
+routing and virtual-row Rendering handlers retain their existing owners.
+Normal teardown still disconnects document commits, releases keyboard routing,
+disconnects UI handlers, closes the live window and destroys its control tree.
+
+The window owns the generated layout before any UI registration. This matters
+because EventConnections also disconnects during constructor unwinding: event
+sources must outlive that member cleanup. The change adds no window framework,
+new layout, shared-code extraction or document publication policy.
+
+Fresh RelWithDebInfo native full-search evidence:
+`build-gacui/artifacts/g5-search-log/gacui-search-replace-full-http-68aae37d409b412683571acb404df9ee`.
+All fourteen assertion groups pass with normal exit, including report close and
+reopen, real Copy/double-click navigation, targeted rematching, orphan/stale
+reconciliation, stable IDs, virtual scrolling, resize, replacement columns and
+Undo/Redo. This is the full scenario; the separate continuation-only suite was
+not run for this connection migration.
+
+Primary reviewed fresh Search Results and Replace Results original captures
+3/4. Match/replacement highlights, scrollable columns, report status and footer
+controls remain readable and contained at the captured sizes. Existing column
+elision and horizontal scrolling remain part of the resizable report behavior.
+Full-rule clang-tidy on search_results_dialog.cpp exits zero with no owned
+modernize/performance findings. The complete fresh C++ run records 2866 cases,
+2843 passed, 23 conditional skips and zero failures in
+`build-dir/g5-search-log-full-desktop.json`. Affected targets and production
+AegisubGac build; Automation Trial is restored OFF. No tests or assertions changed.
