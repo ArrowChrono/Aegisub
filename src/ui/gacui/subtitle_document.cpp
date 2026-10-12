@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "save_every_change.h"
 #include "text_offsets.h"
 
 #include "ass_dialogue.h"
@@ -219,7 +220,17 @@ bool SameFile(agi::fs::path const& left, agi::fs::path const& right) {
 }
 
 SubtitleDocument::SubtitleDocument() = default;
-SubtitleDocument::~SubtitleDocument() = default;
+SubtitleDocument::~SubtitleDocument() { save_every_change.reset(); }
+
+void SubtitleDocument::InvalidateAutomaticSave() {
+	if (save_every_change)
+		save_every_change->BeginRevision();
+}
+
+void SubtitleDocument::SetSaveEveryChangeCallbacks(std::function<void()> before_save, std::function<void(std::string const&)> status) {
+	before_automatic_save = std::move(before_save);
+	automatic_save_status = std::move(status);
+}
 
 void SubtitleDocument::New() {
 	SubtitleDocument prepared;
@@ -252,6 +263,7 @@ SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path co
 }
 
 void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop) {
+	InvalidateAutomaticSave();
 	auto loaded_path = source_path;
 	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
@@ -294,6 +306,8 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 }
 
 void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
+	InvalidateAutomaticSave();
+	loaded.InvalidateAutomaticSave();
 	std::vector<int> initial_selection;
 	if (!loaded.rows.empty())
 		initial_selection.push_back(0);
@@ -506,11 +520,19 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 
 void SubtitleDocument::NotifyContentChanged(int type, AssDialogueCommitSpan changed, bool committed) {
 	if (committed)
+		InvalidateAutomaticSave();
+	if (committed)
 		++committed_revision;
 	content_changed();
 	commit_details({type, changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr, changed});
+	if (committed && type != AssFile::COMMIT_NEW && CanSave() && config::opt && OPT_GET("App/Auto/Save on Every Change")->GetBool()) {
+		if (!save_every_change)
+			save_every_change = std::make_unique<SaveEveryChange>(*this);
+		save_every_change->Queue();
+	}
 }
 void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id) {
+	InvalidateAutomaticSave();
 	RetireFontPreview();
 	// Keep only the amended edit kind open; a different edit kind or a one-shot
 	// change breaks coalescing for the rest.
@@ -1392,6 +1414,7 @@ void SubtitleDocument::RestoreBookmark(SubtitleHistoryBookmark const& bookmark) 
 }
 
 bool SubtitleDocument::RestoreHistory(bool redo) {
+	InvalidateAutomaticSave();
 	EndTextEdit();
 	EndTimingEdit();
 	EndMetadataEdit();
@@ -1485,6 +1508,7 @@ void SubtitleDocument::Save() {
 }
 
 void SubtitleDocument::SaveAs(agi::fs::path const& path) {
+	InvalidateAutomaticSave();
 	EndTextEdit();
 	EndTimingEdit();
 	EndMetadataEdit();

@@ -196,7 +196,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		return state.summary.timecodes.IsLoaded() ? &state.summary.timecodes : nullptr;
 	});
-	editor->SetBeforeSaveCallback([this] {
+	auto update_save_properties = [this] {
 		if (timeline_pending || timeline_loading || (associated_files && !associated_files->ordinary_audio))
 			return;
 		auto const& state = video->Snapshot();
@@ -211,7 +211,9 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 			this->document.SetVideoViewState(std::max(0, state.requested_frame), static_cast<int>(video->GetAspectMode()), video->GetAspectMode() == VideoAspectMode::Custom ? video->GetAspectRatio() : 0.0, video->GetZoom());
 		else if (!state.loaded && state.source_generation != document_video_generation)
 			this->document.SetVideoViewState(0, 0, 0, video->GetZoom());
-	});
+	};
+	editor->SetBeforeSaveCallback(update_save_properties);
+	document.SetSaveEveryChangeCallbacks(std::move(update_save_properties), [this](auto const& message) { editor->ShowAutosaveStatus(message); });
 	video->SetBeforeTimecodesChangeCallback([this] {
 		preserved_timing_range = editor->GetTimingRange();
 		timecodes_changing = true;
@@ -667,6 +669,7 @@ void WorkspaceWindow::ShowAlignToVideo() {
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	document.SetSaveEveryChangeCallbacks({}, {});
 	autosave.reset();
 	timeline_activation.Deactivate();
 	editor->SetExternalCommandsBlocked({});

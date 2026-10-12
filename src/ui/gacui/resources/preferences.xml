@@ -62,6 +62,7 @@ prop VideoCtrlScroll : int = 0 {}
 prop VideoShiftScroll : int = 0 {}
 prop DefaultZoom : int = 0 {}
 prop AutosaveEnabled : bool = true {}
+prop AutosaveOnEveryChange : bool = false {}
 prop AutosaveInterval : string = "" {}
 prop AutosavePath : string = "" {}
 prop BackupEnabled : bool = true {}
@@ -2950,16 +2951,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Absolute absolute:130">
-                                        <Label ref.Name="previewLabel171" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Autosave after every change">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel171" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Autosave after every change" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <SinglelineTextBox ref.Name="previewValue171" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 169 ? self.PreviewValues[169] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <CheckBox ref.Name="previewValue171" Selected-bind="self.AutosaveOnEveryChange">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

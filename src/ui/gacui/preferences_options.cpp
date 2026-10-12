@@ -25,6 +25,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	for (std::size_t index = 0; index < media_value_options.size(); ++index)
 		result.media_values[index] = OPT_GET(media_value_options[index])->GetInt();
 	result.autosave_enabled = OPT_GET("App/Auto/Save")->GetBool();
+	result.autosave_on_every_change = OPT_GET("App/Auto/Save on Every Change")->GetBool();
 	result.autosave_interval = OPT_GET("App/Auto/Save Every Seconds")->GetInt();
 	result.autosave_path = OPT_GET("Path/Auto/Save")->GetString();
 	result.backup_enabled = OPT_GET("App/Auto/Backup")->GetBool();
@@ -52,6 +53,7 @@ void ResetPreferencesOptions() {
 	for (auto const *option : media_value_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("App/Auto/Save")->Reset();
+	OPT_SET("App/Auto/Save on Every Change")->Reset();
 	OPT_SET("App/Auto/Save Every Seconds")->Reset();
 	OPT_SET("Path/Auto/Save")->Reset();
 	OPT_SET("App/Auto/Backup")->Reset();
@@ -79,6 +81,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 			OPT_SET(media_value_options[index])->SetInt(options.media_values[index]);
 	if (OPT_GET("App/Auto/Save")->GetBool() != options.autosave_enabled)
 		OPT_SET("App/Auto/Save")->SetBool(options.autosave_enabled);
+	if (OPT_GET("App/Auto/Save on Every Change")->GetBool() != options.autosave_on_every_change)
+		OPT_SET("App/Auto/Save on Every Change")->SetBool(options.autosave_on_every_change);
 	if (OPT_GET("App/Auto/Save Every Seconds")->GetInt() != options.autosave_interval)
 		OPT_SET("App/Auto/Save Every Seconds")->SetInt(options.autosave_interval);
 	if (OPT_GET("Path/Auto/Save")->GetString() != options.autosave_path)

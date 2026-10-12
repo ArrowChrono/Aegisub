@@ -14,14 +14,15 @@ param(
     [switch] $FontCatalog,
     [switch] $Backup,
     [switch] $Autosave,
+    [switch] $AutosaveEveryChange,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -55,6 +56,7 @@ if (!$Worker) {
     if ($FontCatalog) { $start.ArgumentList.Add('-FontCatalog') }
     if ($Backup) { $start.ArgumentList.Add('-Backup') }
     if ($Autosave) { $start.ArgumentList.Add('-Autosave') }
+    if ($AutosaveEveryChange) { $start.ArgumentList.Add('-AutosaveEveryChange') }
     if ($Autosave) {
         $autosaveOsTemp=[IO.Path]::GetFullPath($env:TEMP)
         if ([IO.Path]::GetPathRoot($autosaveOsTemp) -ceq [IO.Path]::GetPathRoot($RunDirectory)) { throw 'Absolute-script semantics require a different volume from recovery artifacts.' }
@@ -65,7 +67,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -79,7 +81,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -98,7 +100,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -192,13 +194,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -211,7 +213,8 @@ if ($Backup -or $Autosave) {
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-every-change-mode.txt'), 'real original-file autosave') }
 }
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destination (Join-Path $outputPath 'input.ass')
 New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
@@ -310,7 +313,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -431,7 +434,7 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
-$script:mediaNames=@('previewValue004','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue172','previewValue173')
+$script:mediaNames=@('previewValue004','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
         ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
@@ -483,6 +486,7 @@ function Disk-Defaults {
         $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
         $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
     if ($config.App.Auto.Backup -ne $true -or $config.Path.Auto.Backup -cne '?user/autoback') { throw 'Restore must persist original backup true and ?user/autoback defaults.' }
+    if ($config.App.Auto.'Save on Every Change' -ne $false) { throw 'Restore must persist the independent every-change default false.' }
     if ($config.App.Auto.Save -ne $true -or $config.App.Auto.'Save Every Seconds' -ne 60 -or $config.Path.Auto.Save -cne '?user/autosave') { throw 'Restore must persist original autosave true, 60 seconds and ?user/autosave defaults.' }
     if ($script:spectrumCacheAvailable -and $config.Audio.Renderer.Spectrum.'Memory Max' -ne 128) { throw 'Supported spectrum cache Restore did not persist independent default 128 MB.' }
     return $raw
@@ -507,12 +511,13 @@ function Without-LiveOptions([string] $Raw) {
     foreach ($key in @('Subtitle Sync','Scroll Action','Ctrl Scroll Action','Shift Scroll Action','Default Zoom')) { $null=$config.Video.Remove($key) }
     $null=$config.Path.Remove('Screenshot')
     $null=$config.App.Auto.Remove('Backup'); $null=$config.Path.Auto.Remove('Backup')
+    $null=$config.App.Auto.Remove('Save on Every Change')
     $null=$config.App.Auto.Remove('Save'); $null=$config.App.Auto.Remove('Save Every Seconds'); $null=$config.Path.Auto.Remove('Save')
     if ($script:spectrumCacheAvailable) { $null=$config.Audio.Renderer.Spectrum.Remove('Memory Max') }
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
-    Click $(if ($Autosave) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange) {'preferencesToolbar'} else {'open'})
     $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
     if ($state.layout.selected_page -in @(0,6)) {
         Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
@@ -1145,6 +1150,145 @@ function Autosave-ProjectReferenceScene([string] $Name, [bool] $Pseudo, [string]
         ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath "autosave-reference-$Name.json") -Encoding utf8NoBOM
     if (!$Pseudo) { $reopened | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath "autosave-reference-$Name-reopened-state.json") -Encoding utf8NoBOM }
 }
+function EveryChange-Form([bool] $Enabled) {
+    $null=Select-Preview 'backup' 10 'Backup'
+    $s=Ensure-Target 'autosaveOnEveryChange'
+    if ($s.fields.autosaveOnEveryChange -ne $Enabled) { Click 'autosaveOnEveryChange' }
+    return Wait-State {param($s) $s.fields.autosaveOnEveryChange -eq $Enabled}
+}
+function EveryChange-Apply([bool] $Enabled) {
+    $before=Wait-State {param($s) !$s.open -and $s.geometry_ready}; $snapshot=Autosave-Snapshot $before
+    $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json -AsHashtable
+    $null=Open-Preferences; $null=EveryChange-Form $Enabled; Click 'apply'
+    $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.autosave_on_every_change -eq $Enabled}
+    Autosave-Unchanged $s $snapshot
+    $actual=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json -AsHashtable
+    $store.App.Auto.'Save on Every Change'=$Enabled
+    if (($actual|ConvertTo-Json -Depth 100 -Compress) -cne ($store|ConvertTo-Json -Depth 100 -Compress)) { throw 'Every-change Apply changed outside its single existing option key.' }
+    Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Autosave-Unchanged $s $snapshot
+    return $s
+}
+function EveryChange-Disk([string] $Source, [string[]] $Events, [string] $Name) {
+    $path=Join-Path $outputPath $Source; $deadline=[Diagnostics.Stopwatch]::StartNew(); $complete=$false
+    do {
+        Check-Process
+        $raw=[IO.File]::ReadAllText($path)
+        $actual=@($raw -split '\r?\n' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+        $complete=($actual -join "`n") -ceq ($Events -join "`n")
+        if ($complete) { break }
+        Start-Sleep -Milliseconds 25
+    } while ($deadline.Elapsed.TotalSeconds -lt 8)
+    if (!$complete) { throw "Every-change original ASS differs from independent complete events: $Name" }
+    foreach ($literal in @('[Script Info]','ScriptType: v4.00+','PlayResX: 1280','PlayResY: 720','[V4+ Styles]','[Events]')) {
+        if (!$raw.Contains($literal)) { throw 'Every-change original ASS lost required source metadata or sections.' }
+    }
+    $styles=@($raw -split '\r?\n' | Where-Object {$_.StartsWith('Style:') -or $_.StartsWith('Format:')})
+    $oracle=@($script:everyChangeSource -split '\r?\n' | Where-Object {$_.StartsWith('Style:') -or $_.StartsWith('Format:')})
+    if (($styles -join "`n") -cne ($oracle -join "`n")) { throw 'Every-change write lost original complete styles or Format lines.' }
+    $s=Wait-State {param($s) !$s.modified -and ($s.events -join "`n") -ceq ($Events -join "`n")}
+    Copy-Item -LiteralPath $path -Destination (Join-Path $outputPath "every-change-$Name.ass")
+    $s|ConvertTo-Json -Depth 30|Set-Content (Join-Path $outputPath "every-change-$Name-state.json") -Encoding utf8NoBOM
+    $script:everyChangeEvidence += [ordered]@{name=$Name;source=$Source;file="every-change-$Name.ass";state="every-change-$Name-state.json";expected_events=$Events;clean_checkpoint=$true}
+    return $s
+}
+function EveryChange-Quiet([string] $Source, [string] $Bytes, [string] $Name, [int] $Milliseconds = 1200) {
+    $path=Join-Path $outputPath $Source; $stamp=[IO.File]::GetLastWriteTimeUtc($path); $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Check-Process
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne $Bytes -or [IO.File]::GetLastWriteTimeUtc($path) -ne $stamp) { throw "Excluded operation rewrote the actual original source: $Name" }
+        $s=Wait-State {param($s) $s.geometry_ready}
+        Start-Sleep -Milliseconds 25
+    } while ($deadline.Elapsed.TotalMilliseconds -lt $Milliseconds)
+    $s|ConvertTo-Json -Depth 30|Set-Content (Join-Path $outputPath "every-change-$Name-state.json") -Encoding utf8NoBOM
+    $script:everyChangeEvidence += [ordered]@{name=$Name;source=$Source;bytes_unchanged=$true;mtime_unchanged=$true;state="every-change-$Name-state.json"}
+    return $s
+}
+function EveryChange-Bytes([string] $Source) { return [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath $Source))) }
+function Run-AutosaveEveryChange {
+    $script:backupResults=[ordered]@{status='failed';groups=@();boundaries=@();copies=@();open_generations=@();native_dialogs=@()}
+    $script:backupSourceOracles=@{}; $script:backupSourceSequence=0; $script:everyChangeEvidence=@()
+    $script:everyChangeSource=[IO.File]::ReadAllText((Join-Path $outputPath 'input.ass'))
+    $expected=@($script:everyChangeSource -split '\r?\n' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    $s=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if ($s.options.autosave_on_every_change) { throw 'Independent every-change default must be false.' }
+    $null=Backup-Open 'input.ass'; $null=Autosave-Apply $false 60 '?user/autosave'
+    $original=EveryChange-Bytes 'input.ass'
+    $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
+    $null=Open-Preferences; $s=EveryChange-Form $true
+    if ($s.options.autosave_on_every_change -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Pending every-change checkbox prematurely persisted.' }
+    $null=Backup-Capture 'every-change-pending-backup-page' 'autosaveOnEveryChange'
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences; $s=Select-Preview 'backup' 10 'Backup'
+    if ($s.fields.autosaveOnEveryChange -or $s.fields.apply_enabled) { throw 'Cancel/reopen retained pending every-change setting.' }
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Text 'body' 'Disabled edits Ω😀, first'
+    $continuation=Resolve-Target 'body'
+    $null=Request 'IO' $continuation.id '!Type: + continued final Ω😀'
+    $s=Wait-State {param($s) $s.modified -and $s.can_undo -and $s.owner_fields.body -ceq 'Disabled edits Ω😀, first + continued final Ω😀'}
+    $null=EveryChange-Quiet 'input.ass' $original 'DisabledEditsPreserveOriginal'
+    Click 'undo'; $s=Wait-State {param($s) $s.can_redo -and !$s.can_undo -and !$s.modified -and ($s.events -join "`n") -ceq ($expected -join "`n")}
+    $null=EveryChange-Quiet 'input.ass' $original 'DisabledContinuousTextCoalescesSingleUndoPreservesOriginal'
+    Click 'redo'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Disabled edits Ω😀, first + continued final Ω😀'}
+    $null=EveryChange-Apply $true
+    $null=EveryChange-Quiet 'input.ass' $original 'EnableDoesNotSaveExistingDirtyDocument'
+    Text 'body' 'Original saved Ω😀, comma and \N second segment'
+    $expected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Original saved Ω😀, comma and \N second segment'
+    $s=EveryChange-Disk 'input.ass' $expected 'NamedAssBodyReplacementCheckpoint'
+    if (!$s.can_undo -or $s.can_redo) { throw 'Automatic checkpoint removed edit history or invented redo.' }
+    Text 'actor' 'Saved Actor Ω'; Text 'effect' 'Saved Effect café'; Text 'layer' '7'; Text 'margin' '42'; Key 'actor' 'Enter'
+    $expected[0]='Dialogue: 7,0:00:01.00,0:00:04.00,Default,Saved Actor Ω,42,0,0,Saved Effect café,Original saved Ω😀, comma and \N second segment'
+    $s=EveryChange-Disk 'input.ass' $expected 'NamedAssMetadataCheckpoint'
+    Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'; Key 'end' 'Enter'
+    $expected[0]='Dialogue: 7,0:00:01.37,0:00:04.29,Default,Saved Actor Ω,42,0,0,Saved Effect café,Original saved Ω😀, comma and \N second segment'
+    $s=EveryChange-Disk 'input.ass' $expected 'NamedAssTimingCheckpoint'
+    $saved=EveryChange-Bytes 'input.ass'; Click 'undo'; $s=Wait-State {param($s) $s.modified -and $s.can_redo -and ($s.events -join "`n") -cne ($expected -join "`n")}
+    $null=EveryChange-Quiet 'input.ass' $saved 'UndoLeavesSavedCheckpointOnDisk'
+    Click 'redo'; $s=Wait-State {param($s) !$s.modified -and ($s.events -join "`n") -ceq ($expected -join "`n")}
+    $null=EveryChange-Quiet 'input.ass' $saved 'RedoReturnsCleanCheckpointWithoutDiskWrite'
+    $snapshot=Autosave-Snapshot $s; Click 'editorFont'; $null=Wait-State {param($s) $s.picker.open}
+    Text 'pickerFace' 'Tahoma'; Text 'pickerSize' '27'; $null=Wait-State {param($s) $s.owner_fields.body.Contains('\fnTahoma') -and $s.owner_fields.body.Contains('\fs27')}
+    $null=EveryChange-Quiet 'input.ass' $saved 'LiveFontPreviewDoesNotSave'
+    Click 'pickerCancel'; $s=Wait-State {param($s) !$s.picker.open}; Autosave-FontRestored $s $snapshot
+    $null=EveryChange-Apply $false; Text 'body' 'Manual save lifecycle Ω😀'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Manual save lifecycle Ω😀'}
+    $null=EveryChange-Quiet 'input.ass' $saved 'DisableStopsOriginalWrites'
+    Click 'manualSave'; $expected[0]='Dialogue: 7,0:00:01.37,0:00:04.29,Default,Saved Actor Ω,42,0,0,Saved Effect café,Manual save lifecycle Ω😀'
+    $null=EveryChange-Disk 'input.ass' $expected 'ManualSaveOwnsCheckpoint'
+    $null=EveryChange-Apply $true
+    $external=$script:everyChangeSource.Replace('{\i1}A b, 😀—z!','External author owns disk Ω😀')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'input.ass'),$external); $conflict=EveryChange-Bytes 'input.ass'
+    Text 'body' 'Conflicting live edit remains dirty Ω😀'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Conflicting live edit remains dirty Ω😀'}
+    $s=EveryChange-Quiet 'input.ass' $conflict 'ExternalConflictPreservesAuthorAndDirtyHistory' 1800
+    if (!$s.modified -or !$s.can_undo -or $s.owner_fields.body -cne 'Conflicting live edit remains dirty Ω😀') { throw 'External conflict cleared dirty edit or edit history.' }
+    Copy-Item (Join-Path $outputPath 'input.ass') (Join-Path $outputPath 'every-change-external-author.ass')
+    Click 'newDocument'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $null=Wait-State {param($s) !$s.confirm -and !$s.source -and !$s.modified}
+    Text 'body' 'Untitled cannot overwrite old source Ω😀'; $s=Wait-State {param($s) !$s.source -and $s.modified}
+    $null=EveryChange-Quiet 'input.ass' $conflict 'NewUntitledInvalidatesOldOriginalWrites'
+    if (Test-Path (Join-Path $outputPath 'Untitled.ass')) { throw 'Every-change autosave invented an untitled source file.' }
+    $ssa="[Script Info]`r`nScriptType: v4.00`r`n; Independent SSA source Ω`r`n[V4 Styles]`r`nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding`r`nStyle: Default,Arial,20,16777215,255,0,0,0,0,1,2,0,2,10,10,10,0,1`r`n[Events]`r`nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`r`nDialogue: Marked=0,0:00:01.00,0:00:04.00,Default,SSAActor,0,0,0,,Independent SSA source Ω😀`r`n"
+    [IO.File]::WriteAllText((Join-Path $outputPath 'non-ass.ssa'),$ssa)
+    $null=Backup-Open 'non-ass.ssa'
+    $s=Wait-State {param($s) !$s.loading -and $s.source -ceq 'non-ass.ssa' -and !$s.modified -and $s.events.Count -eq 1 -and $s.grid.document_ids.Count -eq 1 -and $s.owner_fields.body -ceq 'Independent SSA source Ω😀'}
+    $ssaBytes=EveryChange-Bytes 'non-ass.ssa'; Text 'body' 'SSA live edit stays unsaved Ω😀'
+    $s=Wait-State {param($s) $s.modified -and $s.can_undo -and $s.events.Count -eq 1 -and $s.owner_fields.body -ceq 'SSA live edit stays unsaved Ω😀'}
+    $s=EveryChange-Quiet 'non-ass.ssa' $ssaBytes 'SsaDoesNotWriteOrConvert'
+    if (!$s.modified -or !$s.can_undo -or $s.owner_fields.body -cne 'SSA live edit stays unsaved Ω😀') { throw 'Excluded SSA edit lost dirty history or current text.' }
+    if (Test-Path (Join-Path $outputPath 'non-ass.ass')) { throw 'Every-change autosave silently converted an SSA source to ASS.' }
+    Copy-Item 'tests/smoke/fixtures/gacui/preferences.ass.in' (Join-Path $outputPath 'second.ass')
+    $null=Backup-Open 'second.ass'; $second=EveryChange-Bytes 'second.ass'
+    $null=EveryChange-Quiet 'second.ass' $second 'LoadDoesNotWriteNewCleanDocument'
+    $null=EveryChange-Quiet 'input.ass' $conflict 'LoadInvalidatesPreviousDocumentWrites'
+    $null=Open-Preferences; $null=EveryChange-Form $false; Click 'accept'; $null=Wait-State {param($s) !$s.open -and !$s.options.autosave_on_every_change}
+    $null=Open-Preferences; $null=EveryChange-Form $true; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
+    $s=Wait-State {param($s) !$s.confirm -and $s.fields.autosaveOnEveryChange -and !$s.options.autosave_on_every_change}
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'; $s=Wait-State {param($s) !$s.confirm -and !$s.fields.autosaveOnEveryChange -and !$s.options.autosave_on_every_change -and !$s.fields.apply_enabled}
+    $null=Backup-Capture 'every-change-restored-backup-page' 'autosaveOnEveryChange'; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $null=EveryChange-Quiet 'second.ass' $second 'RestoreDoesNotSaveDocument'
+    $script:everyChangeEvidence += [ordered]@{name='EveryChangePendingCancelApplyOkRestoreNoYes';single_key_apply=$true;default_false=$true;backup_page_images=$script:backupResults.boundaries}
+    Click 'finish'
+    if ($session.WaitForExit(5000) -ne 0 -or !([IO.File]::ReadAllText((Join-Path $outputPath 'fixture-result.txt'))).StartsWith('STATUS passed')) { throw 'Every-change fixture did not exit normally.' }
+    [ordered]@{status='passed';scenario='preferences-autosave-every-change';cases=$script:everyChangeEvidence;capture_boundaries=$script:backupResults.boundaries;fresh_process_persistence='separate options E2E required'}|ConvertTo-Json -Depth 35|Set-Content (Join-Path $outputPath 'every-change-result.json') -Encoding utf8NoBOM
+    $result.assertions += @($script:everyChangeEvidence.name); $result.status='passed'; $result.normal_exit=$true
+}
+
 function Run-Autosave {
     $script:backupResults=[ordered]@{status='failed';groups=@();boundaries=@();copies=@();open_generations=@();native_dialogs=@()}
     $script:backupSourceOracles=@{}; $script:backupSourceSequence=0
@@ -1265,7 +1409,7 @@ function Run-Autosave {
         $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'; $s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled -and $s.options.autosave_interval -eq 60}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Restore exceeded exact 36/37 live key scope.' }
+        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Restore exceeded exact 37/38 live key scope.' }
         Autosave-Unchanged $s $snapshot; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Autosave-Unchanged $s $snapshot
         if ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'input.ass'))) -cne [Convert]::ToBase64String($sourceBytes)) { throw 'Autosave changed original source bytes.' }
         $script:backupResults.groups=@('AutosaveCleanEnabledTwoTimerPeriodsNoCopy','AutosavePendingCancelNativeBrowseAndIntegerBounds','AutosaveApplyExactlyThreeKeys','AutosaveDisabledNoCopyRealTimerCompleteASS','AutosaveNoDuplicateAndCoalescedFinalRevision','AutosaveRealFontPreviewExcludesTemporaryTagsCancelNoCopy','AutosaveFailureSameRevisionRetry','AutosaveScriptMacroAndBlankSourceDirectory','AutosaveRelativeReferenceResolvedTargetsAndNativeReopen','AutosaveNativeLoadScriptCanonicalizationAndRecoveryPreservesNonlocalTokens','AutosaveNativeNewUntitledRecovery','AutosaveImmediateRestoreExact36Or37KeysDirtyOwnerPreserved')
@@ -1308,7 +1452,7 @@ function Run-Backup {
         Backup-Unchanged $state $snapshot
         foreach ($group in @('Automatic Save','External Changes')) {
             $gray=@($state.previews | Where-Object { $_.page -ceq 'backup' -and $_.group -ceq $group })
-            if ($gray.Count -ne $(if ($group -ceq 'Automatic Save') {4} else {1}) -or @($gray | Where-Object { $_.name -eq 'previewValue171' -and $_.enabled }).Count -or ($group -ceq 'External Changes' -and @($gray | Where-Object enabled).Count)) { throw 'Per-change autosave and external-change detection must remain disabled.' }
+            if ($gray.Count -ne $(if ($group -ceq 'Automatic Save') {4} else {1}) -or @($gray | Where-Object { $_.name -eq 'previewValue171' -and !$_.enabled }).Count -or ($group -ceq 'External Changes' -and @($gray | Where-Object enabled).Count)) { throw 'Every-change checkbox must be editable and external-change detection must remain disabled.' }
         }
         Click 'chooseBackupPath'; $shell=Backup-FindShell 'Preferences'
         $shell | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'backup-native-cancel-dialog.json') -Encoding utf8NoBOM
@@ -1370,7 +1514,7 @@ function Run-Backup {
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
         $state=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and $s.options.backup_enabled -and $s.options.backup_path -ceq '?user/autoback'}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Backup Restore changed beyond all exact 36/37 approved live keys.' }
+        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Backup Restore changed beyond all exact 37/38 approved live keys.' }
         Backup-Unchanged $state $snapshot
         $null=Backup-Capture 'restore-defaults-dirty-owner' 'backupPath'
         Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences; $state=Select-Preview 'backup' 10 'Backup'
@@ -1601,7 +1745,7 @@ function Run-SpectrumCache {
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
         $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.spectrum_cache_memory -eq 128 -and $s.fields.spectrumCacheMemory -ceq '128' -and !$s.fields.apply_enabled}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 36/37-key scope.' }
+        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 37/38-key scope.' }
         [IO.File]::WriteAllText((Join-Path $outputPath 'spectrum-cache-restored-config.json'),$restored)
         Spectrum-Unchanged $s $baseline $events
         Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences
@@ -1872,7 +2016,7 @@ function Run-GridFont {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
     Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 36 (37 with spectrum cache support) effective preference keys.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 37 (38 with spectrum cache support) effective preference keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
@@ -1990,7 +2134,7 @@ function Run-GridDisplay {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
     if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 36 (37 with spectrum cache support) effective keys, including changing display mode.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 37 (38 with spectrum cache support) effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $baseline.grid.first}; Grid-Texts $new '☀'; Grid-Unchanged $new $baseline
@@ -2007,7 +2151,7 @@ function Run-GridDisplay {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
-    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly36 (37 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly37 (38 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -2144,7 +2288,7 @@ function Run-GridFocus {
     Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
     Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly36 (37 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly37 (38 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
@@ -2283,7 +2427,7 @@ function Run-GridFrame {
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
     Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly36 (37 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly37 (38 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
@@ -2293,7 +2437,7 @@ function Run-GridFrame {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
-    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact36/37scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
+    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact37/38scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 try {
@@ -2306,6 +2450,7 @@ try {
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
     if ($FontCatalog) { Run-FontCatalog; return }
+    if ($AutosaveEveryChange) { Run-AutosaveEveryChange; return }
     if ($Autosave) { Run-Autosave; return }
     if ($Backup) { Run-Backup; return }
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
@@ -2508,7 +2653,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 194/195 disabled and 20/19 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 193/194 disabled and 21/20 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
@@ -2672,7 +2817,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 36 (37 with spectrum cache support) approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 37 (38 with spectrum cache support) approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -2684,13 +2829,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 36 (37 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 37 (38 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 36 (37 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 37 (38 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }

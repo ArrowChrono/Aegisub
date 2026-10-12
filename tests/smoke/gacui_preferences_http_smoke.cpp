@@ -343,7 +343,7 @@ class Fixture final : public INativeControllerListener {
 			output << options.media_values[index];
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path)
-			   << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
+			   << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
@@ -606,6 +606,9 @@ class Fixture final : public INativeControllerListener {
 						preferences->GetControl("autosaveInterval") == dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue169"))->GetTextEditor() &&
 						preferences->GetControl("autosavePath") == preferences->GetControl("previewValue170"),
 					"Autosave aliases must reuse original descriptor controls");
+			Require(preferences->GetControl("autosaveOnEveryChange") == preferences->GetControl("previewValue171") &&
+						dynamic_cast<GuiSelectableButton *>(preferences->GetControl("autosaveOnEveryChange")),
+					"Every-change autosave must reuse its original stock checkbox");
 			auto *autosave = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue169"));
 			Require(autosave && dynamic_cast<GuiButton *>(preferences->GetControl("chooseAutosavePath")), "Autosave spinner or native Browse unavailable");
 			output << R"("autosaveMinimum":)" << autosave->GetMinimum() << R"(,"autosaveMaximum":)" << autosave->GetMaximum()
@@ -618,7 +621,7 @@ class Fixture final : public INativeControllerListener {
 				output << ',' << Json(std::string{name} + "_enabled") << ':' << preferences->GetControl(name)->GetEnabled();
 			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize", "backupPath", "autosaveInterval", "autosavePath"})
 				output << ',' << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
-			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled", "autosaveEnabled"})
+			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled", "autosaveEnabled", "autosaveOnEveryChange"})
 				output << ',' << Json(name) << ':' << static_cast<GuiSelectableButton *>(preferences->GetControl(name))->GetSelected();
 		}
 		std::ostringstream layout;
@@ -714,6 +717,13 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
+		if (std::filesystem::exists("autosave-every-change-mode.txt")) {
+			for (auto const& [command, button] : editor->GetMainToolbarButtons())
+				if (command == "subtitle/save") {
+					output << ',';
+					Target(output, "manualSave", owner, button);
+				}
+		}
 		if (std::filesystem::exists("autosave-mode.txt")) {
 			output << ',';
 			Target(output, "editorFont", owner, editor->GetButton(EditorAction::Font));
@@ -812,7 +822,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath"}) {
+			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -1010,6 +1020,19 @@ class Fixture final : public INativeControllerListener {
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
 		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
+		if (std::filesystem::exists("autosave-every-change-mode.txt")) {
+			int history_x = 940;
+			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"undo", "edit/undo"}, {"redo", "edit/redo"}}}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(history_x, 850), Size(100, 32)));
+				history_x += 105;
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
+			}
+		}
+
 		struct NumericSample {
 			char const *name;
 			double minimum, maximum, default_value, step;

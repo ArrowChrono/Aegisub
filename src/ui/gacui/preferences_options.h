@@ -8,6 +8,7 @@ struct PreferencesOptions {
 	std::array<bool, 6> media_flags{};
 	std::array<std::int64_t, 7> media_values{};
 	bool autosave_enabled = true;
+	bool autosave_on_every_change = false;
 	std::int64_t autosave_interval = 60;
 	std::string autosave_path = "?user/autosave";
 	bool backup_enabled = true;

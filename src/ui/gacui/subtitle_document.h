@@ -39,6 +39,8 @@ class Framerate;
 
 namespace aegisub::gacui {
 
+class SaveEveryChange;
+
 struct TimingProcessorSettings;
 struct TimingProcessorReference;
 
@@ -111,6 +113,11 @@ using SubtitleScriptProperties = std::vector<std::pair<std::string, std::string>
 struct ShiftTimesSettings;
 struct ShiftTimesResult;
 class SubtitleDocument {
+	friend class SaveEveryChange;
+	std::unique_ptr<SaveEveryChange> save_every_change;
+	std::function<void()> before_automatic_save;
+	std::function<void(std::string const&)> automatic_save_status;
+	void InvalidateAutomaticSave();
 	struct FileFingerprint {
 		std::uint64_t size = 0;
 		std::uint64_t hash = 0;
@@ -337,6 +344,7 @@ class SubtitleDocument {
 	// Writes UTF-8 ASS only. SSA input requires SaveAs to an .ass destination.
 	// An externally changed/deleted current file must be reloaded or saved elsewhere.
 	void SetExportPreferences(std::string filters, std::optional<std::string> encoding = {});
+	void SetSaveEveryChangeCallbacks(std::function<void()> before_save, std::function<void(std::string const&)> status);
 	void Save();
 	void SaveAs(agi::fs::path const& path);
 
@@ -353,5 +361,4 @@ class SubtitleDocument {
 		int target_row,
 		subtitle_grid_selection_policy::ModifierState modifiers = {});
 };
-
 }

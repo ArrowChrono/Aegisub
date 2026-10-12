@@ -3670,8 +3670,7 @@ AutoSave Enable, interval and Path on the Backup page are now connected to a
 periodic committed-snapshot consumer. The interval uses the existing common
 NumericSpinner and the path uses the standard native folder chooser. XML owns
 the enable bindings and ez:Layout rows. Original-source Backup keeps its separate
-accepted-open behavior; save-on-every-change and external-change detection remain
-gray previews. Recovery files preserve committed content and project-reference
+accepted-open behavior; external-change detection remains a gray preview. Recovery files preserve committed content and project-reference
 targets without marking the editor saved or dismissing pending drafts.
 
 Final acceptance uses the twelve-group periodic native scene and the full
@@ -3680,3 +3679,70 @@ review of the fresh original enabled/disabled form images confirms the compact
 interval and unchanged native directory chooser. Live control geometry checks
 alignment and relative field width. The shared reference fix and Gac-specific
 Automation base configuration fix are independent commits; the SDK is unchanged.
+
+## Save after every committed change
+
+The Backup page now binds Autosave after every change to the existing
+App/Auto/Save on Every Change option. Pending changes, Apply, Cancel, OK and
+Restore use the same Preferences baseline and XML checkbox binding as the other
+implemented settings. The existing default is false.
+
+The Gac document captures a committed ASS snapshot and writes the named original
+file in the background. A successful atomic publication marks that snapshot's
+history revision saved; write failures retain dirty content and edit history.
+The current-source fingerprint is checked before publication. The shared history
+saved checkpoint determines subsequent input coalescing, matching wx semantics.
+Periodic recovery copies remain a separate feature.
+
+Load, New, Undo, Redo, live font previews, untitled documents and non-ASS inputs
+do not trigger original-file writes. A new commit or document/save boundary
+invalidates older pending work. The existing workspace media-reference callback
+also supplies automatic save snapshots. XML owns the editable checkbox; external
+change detection remains unavailable until its separate implementation.
+
+The focused HTTP acceptance command is:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 `
+  -Executable build-gacui/RelWithDebInfo/gacui-preferences-http-smoke.exe `
+  -ArtifactsRoot build-gacui/artifacts -AutosaveEveryChange
+build-gacui/RelWithDebInfo/gacui-preferences-options-e2e.exe `
+  build-gacui/artifacts --autosave-every-change
+```
+
+Each run creates its own artifact directory with the complete original-file
+oracles, document/history states, HTTP traces and private-desktop Preferences
+captures. Independent Apply, reset and verify processes check persisted settings
+and unrelated configuration sentinels.
+
+Current acceptance artifacts are under
+`build-gacui/artifacts/save-every-change/gacui-preferences-http-ab012986c8a5489eb04c5586035d1aa9`.
+The HTTP scene passed all eighteen named groups and exited normally on an
+inactive private desktop in 33.4 seconds, with no global input or real clipboard
+access. Primary review of both original Backup-page images confirmed the
+pending checked state and the restored unchecked default. The separate
+`preferences-options-17918058388262135-70944` artifact in the same parent records
+successful Apply, reset and verify in three fresh processes. The complete C++
+`test-aegisub` gate ran 2866 cases: 2843 passed and 23 were conditionally skipped.
+
+The source-format boundary uses a valid legacy SSA fixture. Gac's native
+subtitle loader reads ASS/SSA; this feature does not add SubRip parsing.
+Lifecycle scenes verify source preservation after manual Save, New and Load,
+but do not add a production writer gate to force a specific publication race.
+
+The complete existing Preferences scene passed thirteen groups in
+`build-gacui/artifacts/save-every-change-regression/gacui-preferences-http-62dffba5e3064e88a41a13c2d8897226`.
+The unchanged twelve-group periodic recovery scene passed in
+`build-gacui/artifacts/save-periodic/gacui-preferences-http-a6d6643d122f4832a239eb1205294160`.
+All modified C++ files were checked with clang-tidy using the independent
+CMake-generated build-tidy database; there were no parsing errors in the final
+checks, and new saver modernize/performance diagnostics were resolved.
+
+A preceding periodic run under the longer
+`build-gacui/artifacts/save-every-change-periodic-regression/gacui-preferences-http-72f90a3d90c64457952c3c66d16998c4`
+root retains a failed local-script existence query while reopening a recovery
+copy. Its composed path was 265 characters and its normalized existing target
+was 208 characters. The identical scene passed under the shorter root without
+changing assertions or skipping reopen. Windows path-length handling in the
+shared script-reference lookup remains an independent exp investigation; the
+exact native error and introducing change have not been established here.

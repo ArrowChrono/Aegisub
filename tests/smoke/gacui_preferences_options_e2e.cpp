@@ -97,6 +97,17 @@ void ExpectedBackup(json::UnknownElement& tree, bool enabled, std::string const&
 	static_cast<json::Object&>(automatic_paths)["Backup"] = path;
 }
 
+void EveryChangeState(bool enabled) {
+	Require(ReadPreferencesOptions().autosave_on_every_change == enabled &&
+				OPT_GET("App/Auto/Save on Every Change")->GetBool() == enabled,
+			"Every-change Preferences projection or actual option differs from literal state");
+	LiteralState(true);
+}
+void ExpectedEveryChange(json::UnknownElement& tree, bool enabled) {
+	auto& automatic = static_cast<json::Object&>(static_cast<json::Object&>(tree)["App"])["Auto"];
+	static_cast<json::Object&>(automatic)["Save on Every Change"] = enabled;
+}
+
 void AutosaveState(bool enabled, std::int64_t interval, std::string const& path) {
 	auto const options = ReadPreferencesOptions();
 	Require(options.autosave_enabled == enabled && options.autosave_interval == interval && options.autosave_path == path,
@@ -139,7 +150,38 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
 	auto const config = user / "config.json";
 
-	if (phase == "autosave-apply") {
+	if (phase == "every-change-apply") {
+		Require(!ReadPreferencesOptions().autosave_on_every_change, "Original every-change default must be false");
+		OPT_SET("Audio/Lead/IN")->SetInt(137);
+		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		config::opt->Flush();
+		auto baseline = Read(config);
+		Write(artifacts / "baseline-config.json", baseline);
+		auto pending = ReadPreferencesOptions();
+		pending.autosave_on_every_change = true;
+		EveryChangeState(false);
+		Require(Canonical(Read(config)) == Canonical(baseline), "Pending every-change form persisted configuration");
+		WritePreferencesOptions(pending);
+		EveryChangeState(true);
+		ExpectedEveryChange(baseline, true);
+		Require(Canonical(Read(config)) == Canonical(baseline), "Every-change Apply changed outside exactly its existing key");
+		Write(artifacts / "applied-config.json", Read(config));
+	}
+	else if (phase == "every-change-reset") {
+		EveryChangeState(true);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process lost every-change Apply tree");
+		Write(artifacts / "reopened-config.json", Read(config));
+		ResetPreferencesOptions();
+		EveryChangeState(false);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Every-change Restore changed unrelated defaults or sentinels");
+		Write(artifacts / "restored-config.json", Read(config));
+	}
+	else if (phase == "every-change-verify") {
+		EveryChangeState(false);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process lost restored every-change false default");
+		Write(artifacts / "final-config.json", Read(config));
+	}
+	else if (phase == "autosave-apply") {
 		Require(ReadPreferencesOptions().autosave_enabled && ReadPreferencesOptions().autosave_interval == 60 && ReadPreferencesOptions().autosave_path == "?user/autosave", "Original autosave defaults differ");
 		OPT_SET("Audio/Lead/IN")->SetInt(137);
 		OPT_SET("Audio/Lead/OUT")->SetInt(239);
@@ -309,6 +351,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 		evidence["backup_enabled"] = phase != "backup-apply";
 		evidence["backup_path"] = phase == "backup-apply" ? "invalid-directory-is-retained" : "?user/autoback";
 	}
+	if (phase.starts_with("every-change-"))
+		evidence["autosave_on_every_change"] = phase == "every-change-apply";
 	evidence["audio_lead_in"] = int64_t{137};
 	evidence["audio_lead_out"] = int64_t{239};
 	evidence["gui_created"] = false;
@@ -356,7 +400,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--linked-media | --backup | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--linked-media | --backup | --autosave | --autosave-every-change | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -380,15 +424,16 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify", "Invalid process phase");
+			Require(requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
+			bool const every_change = argc == 3 && std::string(argv[2]) == "--autosave-every-change";
 			bool const autosave = argc == 3 && std::string(argv[2]) == "--autosave";
 			bool const backup = argc == 3 && std::string(argv[2]) == "--backup";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || linked || backup || autosave, "Invalid parent scenario argument");
+			Require(argc == 2 || linked || backup || autosave || every_change, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -400,17 +445,19 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			for (auto const *child_phase : autosave ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"} : backup ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
-																																			   : linked   ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
-																																						  : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
+			for (auto const *child_phase : every_change ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"} : autosave ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
+																																							   : backup     ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
+																																							   : linked     ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
+																																											: std::initializer_list<char const *>{"apply", "reset", "verify"}) {
 				phase = child_phase;
 				Child(artifacts, phase);
 			}
 			json::Object result;
 			result["status"] = "passed";
-			result["scenario"] = autosave ? "headless-preferences-autosave-persistence" : backup ? "headless-preferences-backup-persistence"
-																					  : linked   ? "headless-preferences-linked-media-persistence"
-																								 : "headless-preferences-time-input-persistence";
+			result["scenario"] = every_change ? "headless-preferences-autosave-every-change-persistence" : autosave ? "headless-preferences-autosave-persistence"
+																									   : backup     ? "headless-preferences-backup-persistence"
+																									   : linked     ? "headless-preferences-linked-media-persistence"
+																													: "headless-preferences-time-input-persistence";
 			result["fresh_processes"] = int64_t{3};
 			result["child_timeout_seconds"] = int64_t{30};
 			result["gui_consumer_acceptance"] = false;
