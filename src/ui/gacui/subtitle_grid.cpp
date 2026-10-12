@@ -343,8 +343,9 @@ SubtitleGridSnapshot SubtitleGrid::DebugSnapshot() {
 	auto viewport = GetContainerComposition()->GetGlobalBounds();
 	for (auto style : visibleStyles.Keys()) {
 		auto bounds = style->GetGlobalBounds();
-		if (bounds.y1 < viewport.y2 && bounds.y2 > viewport.y1)
-			result.visible_row_indices.push_back(static_cast<int>(style->GetIndex()));
+		auto const index = static_cast<int>(style->GetIndex());
+		if (index >= 0 && index < result.total_rows && bounds.y1 < viewport.y2 && bounds.y2 > viewport.y1)
+			result.visible_row_indices.push_back(index);
 	}
 	std::ranges::sort(result.visible_row_indices);
 	for (auto index : result.visible_row_indices) {
