@@ -290,6 +290,8 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 			args.handled = true;
 			if (family_combo->GetSubMenuOpening())
 				family_combo->SetSubMenuOpening(false);
+			else if (variant_combo->GetSubMenuOpening())
+				variant_combo->SetSubMenuOpening(false);
 			else
 				Cancel();
 		}
@@ -298,6 +300,10 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 			if (family_combo->GetSubMenuOpening()) {
 				CommitFamilyChoice(families->GetSelectedItemIndex());
 				family_combo->SetSubMenuOpening(false);
+			}
+			else if (variant_combo->GetSubMenuOpening()) {
+				variant_combo->SetSelectedIndex(variants->GetSelectedItemIndex());
+				variant_combo->SetSubMenuOpening(false);
 			}
 			else
 				Accept();
