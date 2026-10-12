@@ -23,11 +23,19 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/file_mapping.h>
 #include <libaegisub/fs.h>
-#include <libaegisub/io.h>
 #include <libaegisub/path.h>
 #include <libaegisub/vfr.h>
 
 #include <unicode/utf8.h>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#undef GetMessage
 
 #include <algorithm>
 #include <array>
@@ -223,6 +231,7 @@ SubtitleDocument::SubtitleDocument() = default;
 SubtitleDocument::~SubtitleDocument() { save_every_change.reset(); }
 
 void SubtitleDocument::InvalidateAutomaticSave() {
+	automatic_save_deferred = false;
 	if (save_every_change)
 		save_every_change->BeginRevision();
 }
@@ -240,25 +249,57 @@ void SubtitleDocument::New() {
 	Adopt(std::move(prepared));
 }
 
-SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path const& path, std::stop_token const& stop) {
+SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path const& path, std::stop_token const& stop, bool include_hash) {
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
-	auto input = agi::io::Open(path, true);
-	FileFingerprint result{.hash = 14695981039346656037ULL};
+	auto native = path.native();
+	if (!native.starts_with(LR"(\\?\)") && !native.starts_with(LR"(\\.\)")) {
+		native = std::filesystem::absolute(path).lexically_normal().native();
+		native = native.starts_with(LR"(\\)") ? LR"(\\?\UNC\)" + native.substr(2) : LR"(\\?\)" + native;
+	}
+	auto const handle = CreateFileW(native.c_str(), include_hash ? GENERIC_READ : FILE_READ_ATTRIBUTES,
+									FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+									FILE_FLAG_BACKUP_SEMANTICS | (include_hash ? FILE_FLAG_SEQUENTIAL_SCAN : FILE_ATTRIBUTE_NORMAL), nullptr);
+	if (handle == INVALID_HANDLE_VALUE) {
+		auto const error = GetLastError();
+		if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_DELETE_PENDING)
+			return {};
+		throw agi::fs::FileSystemUnknownError("Opening the subtitle fingerprint failed (Win32 error " + std::to_string(error) + "): " + std::error_code(static_cast<int>(error), std::system_category()).message());
+	}
+	std::unique_ptr<void, decltype(&CloseHandle)> input(handle, CloseHandle);
+	BY_HANDLE_FILE_INFORMATION metadata;
+	if (!GetFileInformationByHandle(input.get(), &metadata)) {
+		auto const error = GetLastError();
+		throw agi::fs::FileSystemUnknownError("Reading subtitle fingerprint metadata failed (Win32 error " + std::to_string(error) + "): " + std::error_code(static_cast<int>(error), std::system_category()).message());
+	}
+	if (metadata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		return {};
+	auto const write_time = (static_cast<std::uint64_t>(metadata.ftLastWriteTime.dwHighDateTime) << 32) | metadata.ftLastWriteTime.dwLowDateTime;
+	FileFingerprint result{
+		.exists = true,
+		.modified_time = write_time < 116444736000000000ULL ? 0 : static_cast<std::int64_t>((write_time - 116444736000000000ULL) / 10000000ULL),
+		.size = (static_cast<std::uint64_t>(metadata.nFileSizeHigh) << 32) | metadata.nFileSizeLow};
+	if (!include_hash)
+		return result;
+	result.hash = 14695981039346656037ULL;
+	result.size = 0;
 	std::array<char, 32768> buffer;
-	while (*input) {
+	for (;;) {
 		if (stop.stop_requested())
 			throw agi::UserCancelException("Subtitle loading cancelled");
-		input->read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-		auto const count = static_cast<std::size_t>(input->gcount());
+		DWORD count = 0;
+		if (!ReadFile(input.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) {
+			auto const error = GetLastError();
+			throw agi::fs::FileSystemUnknownError("Reading the subtitle fingerprint failed (Win32 error " + std::to_string(error) + "): " + std::error_code(static_cast<int>(error), std::system_category()).message());
+		}
+		if (count == 0)
+			break;
 		result.size += count;
 		for (unsigned char byte : std::string_view(buffer.data(), count)) {
 			result.hash ^= byte;
 			result.hash *= 1099511628211ULL;
 		}
 	}
-	if (!input->eof())
-		throw agi::fs::ReadDenied(path);
 	return result;
 }
 
@@ -297,6 +338,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	selected_rows.swap(initial_selection);
 	filename.swap(loaded_path);
 	saved_file = loaded_fingerprint;
+	external_file_baseline = external_detection_enabled ? std::optional{saved_file} : std::nullopt;
 	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
@@ -305,12 +347,15 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	active_line_changed();
 }
 
-void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
+void SubtitleDocument::Adopt(SubtitleDocument&& loaded, bool restore_ui_state) {
 	InvalidateAutomaticSave();
 	loaded.InvalidateAutomaticSave();
+	auto const initial_row = restore_ui_state && !loaded.rows.empty()
+								 ? std::clamp(loaded.file->Properties.active_row, 0, loaded.RowCount() - 1)
+								 : 0;
 	std::vector<int> initial_selection;
 	if (!loaded.rows.empty())
-		initial_selection.push_back(0);
+		initial_selection.push_back(initial_row);
 
 	font_preview_lines.clear();
 	file.swap(loaded.file);
@@ -319,6 +364,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	selected_rows.swap(loaded.selected_rows);
 	filename.swap(loaded.filename);
 	std::swap(saved_file, loaded.saved_file);
+	external_file_baseline = external_detection_enabled && !filename.empty() ? std::optional{saved_file} : std::nullopt;
 	std::swap(text_selection, loaded.text_selection);
 	std::swap(active_row, loaded.active_row);
 	std::swap(anchor_row, loaded.anchor_row);
@@ -328,8 +374,13 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	EndMetadataEdit();
 	selected_rows.swap(initial_selection);
 	text_selection = {};
-	active_row = rows.empty() ? -1 : 0;
+	active_row = rows.empty() ? -1 : initial_row;
 	anchor_row = active_row;
+	if (restore_ui_state) {
+		file->Properties.active_row = std::max(0, active_row);
+		file->Properties.scroll_position = std::clamp(file->Properties.scroll_position, 0, std::max(0, RowCount() - 1));
+		EnsureHistory();
+	}
 	++revision;
 	++loaded.revision;
 	NotifyContentChanged(AssFile::COMMIT_NEW);
@@ -1501,6 +1552,47 @@ void SubtitleDocument::SetTimelineFileReferences(TimelineFileReferences const& r
 	update.committed = true;
 }
 
+bool SubtitleDocument::PrepareCurrentFileWrite(std::optional<FileFingerprint>& expected, bool automatic) {
+	if (confirm_external_overwrite && !external_detection_enabled) {
+		expected.reset();
+		return true;
+	}
+	expected = external_file_baseline.value_or(saved_file);
+	bool const include_hash = !automatic || external_file_changed;
+	auto current = Fingerprint(filename, {}, include_hash);
+	bool const unchanged = !include_hash
+							   ? current.exists == expected->exists && current.modified_time == expected->modified_time && current.size == expected->size
+							   : current == *expected;
+	if (unchanged)
+		return true;
+	if (!confirm_external_overwrite)
+		throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
+	if (automatic && external_prompt_ready && !external_prompt_ready()) {
+		automatic_save_deferred = true;
+		return false;
+	}
+	if (!include_hash)
+		current = Fingerprint(filename);
+	auto const path = filename;
+	auto const version = revision;
+	if (!confirm_external_overwrite(current.exists))
+		return false;
+	if (filename != path || revision != version)
+		throw agi::InvalidInputException("The subtitle document changed while confirming the save; no file was written");
+	if (Fingerprint(filename) != current)
+		throw agi::InvalidInputException("The subtitle file changed while the save was pending; no file was written");
+	expected = current;
+	return true;
+}
+
+void SubtitleDocument::ResumeAutomaticSave() {
+	if (!automatic_save_deferred || !external_prompt_ready || !external_prompt_ready())
+		return;
+	automatic_save_deferred = false;
+	if (save_every_change && CanSave() && IsModified() && config::GetBoolOptionOrDefault("App/Auto/Save on Every Change", false))
+		save_every_change->Queue();
+}
+
 void SubtitleDocument::Save() {
 	if (!CanSave())
 		throw agi::InvalidInputException("Save As an .ass file is required for this document");
@@ -1518,9 +1610,12 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 		throw agi::InvalidInputException("The GacUI host saves UTF-8 ASS files only; choose an .ass destination");
 	auto destination = path;
 	bool const overwrites_current = !filename.empty() && SameFile(destination, filename);
+	std::optional<FileFingerprint> expected;
+	if (overwrites_current && !PrepareCurrentFileWrite(expected, false))
+		throw agi::UserCancelException("Subtitle save cancelled");
 	auto verify_current_file = [&] {
-		if (overwrites_current && saved_file != Fingerprint(filename))
-			throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
+		if (expected && *expected != Fingerprint(filename))
+			throw agi::InvalidInputException("The subtitle file changed while the save was pending; no file was written");
 	};
 	verify_current_file();
 	RetireFontPreview();
@@ -1541,9 +1636,13 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	references.committed = true;
 	filename.swap(destination);
 	saved_file = written_fingerprint;
+	external_file_changed = false;
+	if (external_detection_enabled)
+		external_file_baseline = saved_file;
 	if (history)
 		history->MarkSaved(history->CurrentRevision());
 	++revision;
+	file_saved();
 }
 
 presentation::SubtitleGridWindow SubtitleDocument::QueryRows(int first_row, int row_count) const {

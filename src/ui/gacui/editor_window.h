@@ -197,6 +197,7 @@ class EditorWindow {
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
 	std::function<void()> before_save;
+	std::function<void(SubtitleDocument&&)> external_reload_adopt;
 	std::function<void(agi::fs::path const&)> save_as_callback;
 	std::function<bool()> external_commands_blocked;
 	std::function<void(std::exception_ptr)> report_error;
@@ -310,6 +311,7 @@ class EditorWindow {
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
 	bool updating_editor = false;
+	bool native_edit_in_progress = false;
 	bool timing_draft = false;
 	// The milliseconds the time fields stand for, kept beside their text: a display
 	// mode that cannot name a stored value must not lose it.
@@ -561,6 +563,10 @@ class EditorWindow {
 	void SetWorkspaceCommands(std::function<std::string()> key_context,
 							  std::function<bool(std::string const&, bool)> execute);
 	[[nodiscard]] bool CommandsBlocked() const;
+	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
+	[[nodiscard]] bool HasExternalReloadEdits() const;
+	void ReloadExternalFile();
+	void SetExternalReloadAdoptCallback(std::function<void(SubtitleDocument&&)> callback) { external_reload_adopt = std::move(callback); }
 	// Per-command state for menu mirroring. Unknown commands report
 	// exists=false; checked is only meaningful when exists.
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;

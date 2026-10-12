@@ -5,6 +5,7 @@
 
 #include <GacUI.h>
 
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -35,6 +36,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	std::function<void()> selection_changed;
 	std::function<bool(int, int)> frame_visible;
 	int line_height = 24;
+	std::uint64_t restore_generation = 0;
 
 	SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed);
 	void OnStyleInstalled(vl::vint item_index, ItemStyle *style, bool refresh_properties_only) override;
@@ -65,6 +67,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 
 	// Call after atomically replacing the document on the UI thread.
 	void RefreshDocument();
+	void RestoreFirstVisibleRow(int row);
 	// Start and End follow the edit box's time display mode. Frame mode needs the
 	// loaded timecodes; without them the shared formatter leaves the cells empty.
 	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options, bool timecodes_changed = false);

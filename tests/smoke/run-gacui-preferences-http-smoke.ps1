@@ -15,14 +15,15 @@ param(
     [switch] $Backup,
     [switch] $Autosave,
     [switch] $AutosaveEveryChange,
+    [switch] $ExternalChanges,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -57,6 +58,7 @@ if (!$Worker) {
     if ($Backup) { $start.ArgumentList.Add('-Backup') }
     if ($Autosave) { $start.ArgumentList.Add('-Autosave') }
     if ($AutosaveEveryChange) { $start.ArgumentList.Add('-AutosaveEveryChange') }
+    if ($ExternalChanges) { $start.ArgumentList.Add('-ExternalChanges') }
     if ($Autosave) {
         $autosaveOsTemp=[IO.Path]::GetFullPath($env:TEMP)
         if ([IO.Path]::GetPathRoot($autosaveOsTemp) -ceq [IO.Path]::GetPathRoot($RunDirectory)) { throw 'Absolute-script semantics require a different volume from recovery artifacts.' }
@@ -67,7 +69,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -81,7 +83,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -100,7 +102,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -194,13 +196,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -213,7 +215,8 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange) {
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($ExternalChanges) { [IO.File]::WriteAllText((Join-Path $outputPath 'external-changes-mode.txt'), 'real filewatch and native external-change decisions') }
     if ($AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-every-change-mode.txt'), 'real original-file autosave') }
 }
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destination (Join-Path $outputPath 'input.ass')
@@ -313,7 +316,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -417,7 +420,7 @@ function Text([string] $Name, [string] $Value) {
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {
-    return $Name -like 'previewValue*' -or $Name -in @('spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath')
+    return $Name -like 'previewValue*' -or $Name -in @('spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath','autosaveOnEveryChange','reloadExternalChanges')
 }
 function Ensure-Target([string] $Name) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -434,7 +437,7 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
-$script:mediaNames=@('previewValue004','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173')
+$script:mediaNames=@('previewValue004','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173','previewValue174')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
         ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
@@ -486,6 +489,7 @@ function Disk-Defaults {
         $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
         $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
     if ($config.App.Auto.Backup -ne $true -or $config.Path.Auto.Backup -cne '?user/autoback') { throw 'Restore must persist original backup true and ?user/autoback defaults.' }
+    if ($config.App.Auto.'Reload External Changes' -ne $true) { throw 'Restore must persist the independent external-change default true.' }
     if ($config.App.Auto.'Save on Every Change' -ne $false) { throw 'Restore must persist the independent every-change default false.' }
     if ($config.App.Auto.Save -ne $true -or $config.App.Auto.'Save Every Seconds' -ne 60 -or $config.Path.Auto.Save -cne '?user/autosave') { throw 'Restore must persist original autosave true, 60 seconds and ?user/autosave defaults.' }
     if ($script:spectrumCacheAvailable -and $config.Audio.Renderer.Spectrum.'Memory Max' -ne 128) { throw 'Supported spectrum cache Restore did not persist independent default 128 MB.' }
@@ -511,13 +515,14 @@ function Without-LiveOptions([string] $Raw) {
     foreach ($key in @('Subtitle Sync','Scroll Action','Ctrl Scroll Action','Shift Scroll Action','Default Zoom')) { $null=$config.Video.Remove($key) }
     $null=$config.Path.Remove('Screenshot')
     $null=$config.App.Auto.Remove('Backup'); $null=$config.Path.Auto.Remove('Backup')
+    $null=$config.App.Auto.Remove('Reload External Changes')
     $null=$config.App.Auto.Remove('Save on Every Change')
     $null=$config.App.Auto.Remove('Save'); $null=$config.App.Auto.Remove('Save Every Seconds'); $null=$config.Path.Auto.Remove('Save')
     if ($script:spectrumCacheAvailable) { $null=$config.Audio.Renderer.Spectrum.Remove('Memory Max') }
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
-    Click $(if ($Autosave -or $AutosaveEveryChange) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {'preferencesToolbar'} else {'open'})
     $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
     if ($state.layout.selected_page -in @(0,6)) {
         Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
@@ -1255,7 +1260,8 @@ function Run-AutosaveEveryChange {
     $null=EveryChange-Apply $true
     $external=$script:everyChangeSource.Replace('{\i1}A b, 😀—z!','External author owns disk Ω😀')
     [IO.File]::WriteAllText((Join-Path $outputPath 'input.ass'),$external); $conflict=EveryChange-Bytes 'input.ass'
-    Text 'body' 'Conflicting live edit remains dirty Ω😀'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Conflicting live edit remains dirty Ω😀'}
+    $null=External-Prompt 'reload'; Click 'confirmNo'; $null=Wait-State {param($s) !$s.confirm}
+    Text 'body' 'Conflicting live edit remains dirty Ω😀'; $null=External-Prompt 'overwrite'; Click 'confirmNo'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Conflicting live edit remains dirty Ω😀'}
     $s=EveryChange-Quiet 'input.ass' $conflict 'ExternalConflictPreservesAuthorAndDirtyHistory' 1800
     if (!$s.modified -or !$s.can_undo -or $s.owner_fields.body -cne 'Conflicting live edit remains dirty Ω😀') { throw 'External conflict cleared dirty edit or edit history.' }
     Copy-Item (Join-Path $outputPath 'input.ass') (Join-Path $outputPath 'every-change-external-author.ass')
@@ -1287,6 +1293,292 @@ function Run-AutosaveEveryChange {
     if ($session.WaitForExit(5000) -ne 0 -or !([IO.File]::ReadAllText((Join-Path $outputPath 'fixture-result.txt'))).StartsWith('STATUS passed')) { throw 'Every-change fixture did not exit normally.' }
     [ordered]@{status='passed';scenario='preferences-autosave-every-change';cases=$script:everyChangeEvidence;capture_boundaries=$script:backupResults.boundaries;fresh_process_persistence='separate options E2E required'}|ConvertTo-Json -Depth 35|Set-Content (Join-Path $outputPath 'every-change-result.json') -Encoding utf8NoBOM
     $result.assertions += @($script:everyChangeEvidence.name); $result.status='passed'; $result.normal_exit=$true
+}
+
+function External-Form([bool] $Enabled) {
+    $null=Select-Preview 'backup' 10 'Backup'; $s=Ensure-Target 'reloadExternalChanges'
+    if ($s.fields.reloadExternalChanges -ne $Enabled) { Click 'reloadExternalChanges' }
+    return Wait-State {param($s) $s.fields.reloadExternalChanges -eq $Enabled}
+}
+function External-Apply([bool] $Enabled) {
+    $before=Wait-State {param($s) !$s.open -and !$s.confirm}; $snapshot=Autosave-Snapshot $before
+    $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))|ConvertFrom-Json -AsHashtable
+    $null=Open-Preferences; $null=External-Form $Enabled; Click 'apply'
+    $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.reload_external_changes -eq $Enabled}
+    Autosave-Unchanged $s $snapshot
+    $store.App.Auto.'Reload External Changes'=$Enabled
+    $actual=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))|ConvertFrom-Json -AsHashtable
+    if (($actual|ConvertTo-Json -Depth 100 -Compress) -cne ($store|ConvertTo-Json -Depth 100 -Compress)) { throw 'External-change Apply changed outside exactly its existing option key.' }
+    Click 'cancel'; return Wait-State {param($s) !$s.open}
+}
+function External-Record([string] $Name, $State, $Details = @{}) {
+    $file="external-$Name-state.json"; $State|ConvertTo-Json -Depth 35|Set-Content (Join-Path $outputPath $file) -Encoding utf8NoBOM
+    $script:externalEvidence += [ordered]@{name=$Name;state=$file;details=$Details}
+}
+function External-Prompt([ValidateSet('reload','deleted','overwrite')] [string] $Kind, [bool] $Dirty = $false) {
+    $s=Wait-State {param($s) $s.confirm -and $s.notification_text.Contains('Subtitle file changed') -and
+        $(if ($Kind -eq 'deleted') {$s.targets.notificationOk -and $s.notification_text.Contains('deleted or moved') -and $s.notification_text.Contains('kept in memory')}
+          elseif ($Kind -eq 'overwrite') {$s.targets.confirmYes -and $s.targets.confirmNo -and $s.notification_text.Contains('Saving now will') -and $s.notification_text.Contains('Continue?')}
+          else {$s.targets.confirmYes -and $s.targets.confirmNo -and $s.notification_text.Contains('Do you want to reload it?')})}
+    if ($Kind -eq 'reload') {
+        if (!$s.notification_text.Contains('The currently loaded audio, video, timecodes, and keyframes will be kept.') -or
+            ($Dirty -and !$s.notification_text.Contains('Reloading will discard the current in-memory changes.'))) { throw 'Native reload prompt lost scoped-media or dirty-discard warning.' }
+    }
+    return $s
+}
+function External-Quiet([int] $Generation, [string] $Name, [int] $Milliseconds = 900) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Check-Process; $s=Wait-State {param($s) $s.geometry_ready}
+        if ($s.confirm -or $s.message_generation -ne $Generation) { throw "Unexpected repeated or self-write prompt: $Name" }
+        Start-Sleep -Milliseconds 25
+    } while ($deadline.Elapsed.TotalMilliseconds -lt $Milliseconds)
+    External-Record $Name $s @{no_prompt=$true;message_generation=$Generation}; return $s
+}
+function External-Write([string] $Source, [string] $Raw, [switch] $SameMtime) {
+    $path=Join-Path $outputPath $Source; $stamp=[IO.File]::GetLastWriteTimeUtc($path); $oldSize=$(if ([IO.File]::Exists($path)) {[IO.File]::ReadAllBytes($path).Length} else {-1})
+    $stage=$path+'.external'; [IO.File]::WriteAllText($stage,$Raw,[Text.UTF8Encoding]::new($false))
+    if ($SameMtime) {
+        if ([IO.File]::ReadAllBytes($stage).Length -ne $oldSize) { throw 'Same-size external fixture must retain exact original byte length.' }
+        [IO.File]::SetLastWriteTimeUtc($stage,$stamp)
+    }
+    if ([IO.File]::Exists($path)) { [IO.File]::Replace($stage,$path,[NullString]::Value) } else { [IO.File]::Move($stage,$path) }
+    if ($SameMtime -and [IO.File]::GetLastWriteTimeUtc($path) -ne $stamp) { throw 'Same-mtime external fixture did not retain exact mtime.' }
+    return EveryChange-Bytes $Source
+}
+function External-Events([string] $Raw) { return @($Raw -split '\r?\n'|Where-Object {$_ -match '^(Dialogue|Comment):'}) }
+function External-Reloaded([string] $Source, [string[]] $Events, [string] $Name) {
+    $s=Wait-State {param($s) !$s.confirm -and !$s.loading -and $s.source -ceq $Source -and !$s.modified -and !$s.can_undo -and !$s.can_redo -and !$s.draft -and ($s.events -join "`n") -ceq ($Events -join "`n")}
+    External-Record $Name $s @{expected_events=$Events;clean_history=$true}; return $s
+}
+function External-Media($State) {
+    return [ordered]@{live=$State.external_media;video=$State.video|Select-Object loaded,provider,frames,timecodes,vfr,requested,frame,phase} | ConvertTo-Json -Depth 12 -Compress
+}
+function External-Saved([string] $Source, [string[]] $Expected, [string] $Name, [Parameter(Mandatory)] [long] $BeforeRevision) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew(); $done=$false
+    do {
+        Check-Process
+        if ([IO.File]::Exists((Join-Path $outputPath $Source))) {
+            $events=External-Events (Read-SharedText (Join-Path $outputPath $Source))
+            if (($events -join "`n") -ceq ($Expected -join "`n")) {$done=$true;break}
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($deadline.Elapsed.TotalSeconds -lt 8)
+    if (!$done) { throw "External-change native save did not write independently expected events: $Name" }
+    $s=Wait-State {param($s) $s.revision -gt $BeforeRevision -and !$s.confirm -and !$s.modified -and ($s.events -join "`n") -ceq ($Expected -join "`n")}
+    Copy-Item (Join-Path $outputPath $Source) (Join-Path $outputPath "external-$Name.ass")
+    External-Record $Name $s @{source=$Source;disk="external-$Name.ass";expected_events=$Expected;revision_before=$BeforeRevision;revision_after=$s.revision};return $s
+}
+function Run-ExternalChanges {
+    $script:backupResults=[ordered]@{status='failed';groups=@();boundaries=@();copies=@();open_generations=@();native_dialogs=@()}
+    $script:backupSourceOracles=@{}; $script:backupSourceSequence=0; $script:externalEvidence=@()
+    $template=[IO.File]::ReadAllText((Join-Path $outputPath 'input.ass')); $script:everyChangeSource=$template
+    $sourceEvents=External-Events $template
+    $s=Wait-State {param($s) !$s.open -and $s.geometry_ready}
+    if (!$s.options.reload_external_changes) { throw 'Original external-change detection default must be true.' }
+    $null=Backup-Open 'input.ass'; $null=Autosave-Apply $false 60 '?user/autosave'
+    $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')); $null=Open-Preferences; $s=External-Form $false
+    if (!$s.options.reload_external_changes -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Pending external checkbox prematurely persisted.' }
+    $null=Backup-Capture 'external-checkbox-pending' 'reloadExternalChanges'; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $null=Open-Preferences; $s=Select-Preview 'backup' 10 'Backup'
+    if (!$s.fields.reloadExternalChanges -or $s.fields.apply_enabled) { throw 'External checkbox Cancel/reopen kept pending false.' }
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=External-Apply $false; $null=External-Apply $true
+    External-Record 'ExternalCheckboxPendingCancelSingleKeyApply' $s
+    $same=$template.Replace('A b,','X y,'); $null=External-Write 'input.ass' $same -SameMtime
+    $s=External-Prompt 'reload'; $null=Backup-Capture 'external-clean-reload' 'confirmNo'; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' (External-Events $same) 'SameSizeSameMtimeHashChangeReloadsClean'
+    $null=External-Quiet $s.message_generation 'ReloadAcknowledgesExactDiskState'
+    Text 'body' 'Dirty external interaction Ω😀'; Text 'actor' 'Pending actor Ω'; Text 'start' '0:00:01.37'
+    $dirty=Wait-State {param($s) $s.modified -and $s.draft -and $s.owner_fields.body -ceq 'Dirty external interaction Ω😀' -and $s.owner_fields.actor -ceq 'Pending actor Ω'}
+    $dirtySnapshot=Autosave-Snapshot $dirty
+    $second=$same.Replace('X y,','Z q,'); $secondBytes=External-Write 'input.ass' $second
+    $s=External-Prompt 'reload' $true; $null=Backup-Capture 'external-dirty-reload' 'confirmNo'; Click 'confirmNo'
+    $s=Wait-State {param($s) !$s.confirm}; Autosave-Unchanged $s $dirtySnapshot; External-Record 'DirtyReloadNoPreservesDraftCaretAndHistory' $s
+    $null=External-Quiet $s.message_generation 'ReloadNoAcknowledgesSameHashOnce'
+    $null=Open-Preferences; $null=External-Form $true
+    $third=$second.Replace('Z q,','P r,'); $null=External-Write 'input.ass' $third
+    Key 'reloadExternalChanges' 'F11'
+    $deadline=[Diagnostics.Stopwatch]::StartNew(); do {
+        $s=Wait-State {param($s) $s.open}; if ($s.confirm) { throw 'External reload prompted while Preferences modal owned input.' }; Autosave-Unchanged $s $dirtySnapshot
+        Start-Sleep -Milliseconds 25
+    } while ($deadline.Elapsed.TotalMilliseconds -lt 650)
+    Click 'cancel'; $s=External-Prompt 'reload' $true; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' (External-Events $third) 'ModalDefersAndSameValueNotificationDoesNotRebaseline'
+    $null=External-Quiet $s.message_generation 'NewDiskHashPromptsAfterPriorNo'
+    $s=Time-Preference; if($s.options.time_edit_overwrite) { Click 'previewValue080'; Click 'apply'; $null=Wait-State {param($s) !$s.options.time_edit_overwrite -and !$s.fields.apply_enabled} }; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Text 'layer' '-'; Text 'start' 'invalid timing'; $s=Wait-State {param($s) $s.draft -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.start -ceq 'invalid timing'}
+    $invalid=Autosave-Snapshot $s; $generation=$s.message_generation
+    $fourth=$third.Replace('P r,','R t,'); $null=External-Write 'input.ass' $fourth
+    $s=External-Quiet $generation 'InvalidTimingAndMetadataDeferExternalPrompt'; Autosave-Unchanged $s $invalid
+    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}; $null=External-Prompt 'reload'; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' (External-Events $fourth) 'DeferredInvalidInputPromptsOnlyAfterExplicitDiscard'
+    $third=$fourth
+    $s=Time-Preference; if(!$s.options.time_edit_overwrite) { Click 'previewValue080'; Click 'apply'; $null=Wait-State {param($s) $s.options.time_edit_overwrite -and !$s.fields.apply_enabled} }; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    Frame-Menu 'dummyOpen'; $null=Wait-State {param($s) $s.video.dummy_open}
+    foreach ($entry in @(@('dummywidth','640'),@('dummyheight','360'),@('dummyfps','25'),@('dummyframes','80'))) { Text $entry[0] $entry[1] }
+    $null=Wait-State {param($s) $s.dummy_fields.accept_enabled}; Click 'dummyaccept'; $null=Wait-State {param($s) $s.video.loaded -and !$s.video.opening -and $s.video.drawn}
+    Click 'externalAudioBlank'; $null=Wait-State {param($s) $s.external_media.audio_loaded -and !$s.external_media.audio_opening}
+    [IO.File]::WriteAllText((Join-Path $outputPath 'external-tc.txt'),"# timecode format v2`n0`n40`n85`n130`n180`n")
+    Click 'externalTimecodes'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading}; Text 'fileName' ([IO.Path]::GetFullPath('external-tc.txt',$outputPath)); Click 'fileAccept'
+    $null=Wait-State {param($s) !$s.file_open -and $s.video.timecodes -ceq 'external-tc.txt' -and $s.video.vfr}
+    [IO.File]::WriteAllText((Join-Path $outputPath 'external-kf.txt'),"# keyframe format v1`nfps 25`n0`n2`n4`n")
+    Click 'externalKeyframes'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading}; Text 'fileName' ([IO.Path]::GetFullPath('external-kf.txt',$outputPath)); Click 'fileAccept'
+    $s=Wait-State {param($s) !$s.file_open -and $s.external_media.keyframes_path.EndsWith('external-kf.txt')}
+    $beforeMediaSaveRevision=$s.revision; $beforeMediaSaveEvents=External-Events $third
+    Click 'manualSave'; $s=Wait-State {param($s) $s.revision -gt $beforeMediaSaveRevision -and !$s.modified -and !$s.confirm -and ($s.events -join "`n") -ceq ($beforeMediaSaveEvents -join "`n")}
+    $mediaSource=Read-SharedText (Join-Path $outputPath 'input.ass')
+    if(((External-Events $mediaSource) -join "`n") -cne ($beforeMediaSaveEvents -join "`n")){throw 'Completed clean manual save did not write the exact current subtitle events before the next external replacement.'}
+    $expectedSavedMedia=[ordered]@{'Audio File'=$s.external_media.audio_path;'Video File'=$s.external_media.video_path;'Timecodes File'='external-tc.txt';'Keyframes File'='external-kf.txt'}
+    foreach($label in $expectedSavedMedia.Keys) {
+        $matching=@($mediaSource -split '\r?\n'|Where-Object {$_.StartsWith($label+': ')})
+        if($matching.Count -ne 1 -or $matching[0].Substring($label.Length+2) -cne $expectedSavedMedia[$label]){throw 'Completed clean manual save did not write each exact current media reference before the next external replacement.'}
+    }
+    Copy-Item (Join-Path $outputPath 'input.ass') (Join-Path $outputPath 'external-clean-manual-media-baseline.ass')
+    External-Record 'CleanManualSaveCompletesBeforeNextExternalWrite' $s @{revision_before=$beforeMediaSaveRevision;revision_after=$s.revision;expected_events=$beforeMediaSaveEvents;media_references=$expectedSavedMedia;disk='external-clean-manual-media-baseline.ass'}
+    $media=External-Media $s
+    [IO.File]::WriteAllText((Join-Path $outputPath 'disk-only-tc.txt'),"# timecode format v2`n"+(@(0..79|ForEach-Object {$_*35}) -join "`n")+"`n")
+    [IO.File]::WriteAllText((Join-Path $outputPath 'disk-only-kf.txt'),"# keyframe format v1`nfps 25`n1`n3`n5`n")
+    $externalMediaReferences=[ordered]@{audio='disk-only-audio.wav';video='disk-only-video.mkv';timecodes='disk-only-tc.txt';keyframes='disk-only-kf.txt'}
+    $mediaRows=@($mediaSource.Replace('R t,','M n,').Replace('PlayResX: 1280','PlayResX: 1440') -split '\r?\n'|Where-Object {$_ -notmatch '^(Audio File|Video File|Timecodes File|Keyframes File):'})
+    $mediaExternal=($mediaRows -join "`n")+"`n[Aegisub Project Garbage]`nAudio File: $($externalMediaReferences.audio)`nVideo File: $($externalMediaReferences.video)`nTimecodes File: $($externalMediaReferences.timecodes)`nKeyframes File: $($externalMediaReferences.keyframes)`n"
+    $null=External-Write 'input.ass' $mediaExternal; $null=External-Prompt 'reload'; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' (External-Events $mediaExternal) 'ReloadUpdatesDiskScriptPreservesLiveMediaAndTimelines'
+    if ((External-Media $s) -cne $media) { throw 'External subtitle reload reopened or changed live audio/video/timecodes/keyframes.' }
+    foreach($name in $externalMediaReferences.Keys) {
+        if($s.project_references.$name -cne $externalMediaReferences[$name]){throw 'External reload did not adopt independently different media references from the disk document.'}
+    }
+    if($s.external_media.audio_path -ceq $externalMediaReferences.audio -or $s.external_media.video_path -ceq $externalMediaReferences.video -or $s.video.timecodes -ceq $externalMediaReferences.timecodes -or $s.external_media.keyframes_path.EndsWith($externalMediaReferences.keyframes)){throw 'Disk-only linked media was loaded instead of retaining existing actual media sessions.'}
+    $s|ConvertTo-Json -Depth 35|Set-Content (Join-Path $outputPath 'external-disk-media-references-adopted-state.json') -Encoding utf8NoBOM
+    [ordered]@{case='ReloadUpdatesDiskScriptPreservesLiveMediaAndTimelines';new_disk_references=$externalMediaReferences;new_document_references=$s.project_references;old_actual_media=($media|ConvertFrom-Json);actual_media_after=((External-Media $s)|ConvertFrom-Json);disk_property_references_adopted=$true;actual_sessions_and_video_seek_unchanged=$true}|ConvertTo-Json -Depth 35|Set-Content (Join-Path $outputPath 'external-disk-media-references-oracle.json') -Encoding utf8NoBOM
+    if ($s.script_info.play_res_x -ne 1440) { throw 'Independent changed script info was not written.' }
+    $largeEvents=@(for($row=0;$row -lt 45;$row++) {
+        $start='0:00:'+([string]$row).PadLeft(2,'0')+'.00'; $end='0:00:'+([string]($row+2)).PadLeft(2,'0')+'.00'
+        "Dialogue: $($row%3),$start,$end,Default,ReloadActor$row,12,23,34,reloaded,External viewport row $row Ω😀, complete source metadata"
+    })
+    $header=$mediaExternal.Substring(0,$mediaExternal.IndexOf('[Events]'))
+    $eventFormat=@($mediaExternal -split '\r?\n'|Where-Object {$_.StartsWith('Format: Layer,')})[0]
+    if(!$eventFormat){throw 'Independent external grid fixture needs the source event Format line.'}
+    $large=$header+"[Events]`n"+$eventFormat+"`n"+($largeEvents -join "`n")+"`n[Aegisub Project Garbage]`nActive Line: 15`nScroll Position: 10`nVideo Position: 70`n"
+    $mediaBeforeLarge=External-Media $s; $null=External-Write 'input.ass' $large; $null=External-Prompt 'reload'; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' $largeEvents 'ExternalReloadAdoptsComplete45RowDiskScript'
+    $s=Wait-State {param($s) $s.active -eq 15 -and $s.anchor -eq 15 -and ($s.grid.selected -join ',') -ceq '15' -and $s.grid.first -eq 10 -and $s.grid.document_ids.Count -eq 45}
+    if((External-Media $s) -cne $mediaBeforeLarge){throw 'External reload applied disk Video Position or sought after restoring active row instead of keeping live media.'}
+    $null=Backup-Capture 'external-disk-active15-scroll10' 'body'; External-Record 'ExternalReloadRestoresDiskActiveAndScrollWithoutVideoSeek' $s @{active_row=15;scroll_position=10;expected_events=$largeEvents;video_requested=$s.video.requested;video_displayed=$s.video.frame}
+    $restoredSmall=$mediaExternal+"`n[Aegisub Project Garbage]`nActive Line: 0`nScroll Position: 0`n"
+    $null=External-Write 'input.ass' $restoredSmall; $null=External-Prompt 'reload'; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' (External-Events $mediaExternal) 'ExternalReloadRestoresSmallDiskBaselineForFollowingSaveCases'
+    $s=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0' -and $s.grid.first -eq 0}
+    if((External-Media $s) -cne $mediaBeforeLarge){throw 'Restoring small disk source changed live media or video seek state.'}
+    $setupOwner=Autosave-Snapshot $s; $setupMedia=External-Media $s
+    $setupBefore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json'); [IO.File]::WriteAllText((Join-Path $outputPath 'external-media-setup-config-before-flush.json'),$setupBefore)
+    $null=Open-Preferences; $s=Wait-State {param($s) $s.open -and $s.fields.accept_enabled -and !$s.fields.apply_enabled}; Autosave-Unchanged $s $setupOwner
+    Click 'accept'; $s=Wait-State {param($s) !$s.open}; Autosave-Unchanged $s $setupOwner
+    if((External-Media $s) -cne $setupMedia){throw 'Explicit Preferences OK baseline commit changed actual media or document UI state.'}
+    $setupAfter=Read-SharedText (Join-Path $outputPath 'profile/user/config.json'); [IO.File]::WriteAllText((Join-Path $outputPath 'external-media-setup-config-after-flush.json'),$setupAfter)
+    $setupExpected=$setupBefore|ConvertFrom-Json -AsHashtable
+    $setupExpected.Video.Dummy.FPS=[double]25; $setupExpected.Video.Dummy.Last.Width=640; $setupExpected.Video.Dummy.Last.Height=360; $setupExpected.Video.Dummy.Last.Length=80
+    $setupExpected.Path.Last.Timecodes=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath('external-tc.txt',$outputPath))
+    $setupExpected.Path.Last.Keyframes=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath('external-kf.txt',$outputPath))
+    $setupExpected|ConvertTo-Json -Depth 100|Set-Content (Join-Path $outputPath 'external-media-setup-config-expected.json') -Encoding utf8NoBOM
+    if(($setupAfter|ConvertFrom-Json -AsHashtable|ConvertTo-Json -Depth 100 -Compress) -cne ($setupExpected|ConvertTo-Json -Depth 100 -Compress)){throw 'Native media setup baseline commit persisted options beyond the four exact Dummy parameters and the two native import parent directories.'}
+    External-Record 'NativeMediaSetupPreferencesOkFlushesBeforeSingleKeyAssertions' $s @{config_before='external-media-setup-config-before-flush.json';config_after='external-media-setup-config-after-flush.json';config_expected='external-media-setup-config-expected.json';expected_fps=[double]25;expected_width=640;expected_height=360;expected_length=80;expected_last_timecodes=$setupExpected.Path.Last.Timecodes;expected_last_keyframes=$setupExpected.Path.Last.Keyframes;document_and_media_unchanged=$true}
+    $s=EveryChange-Apply $true; $beforeSaveRevision=$s.revision; Text 'body' 'Self automatic write Ω😀'
+    $autoExpected=External-Events $mediaExternal; $autoExpected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Self automatic write Ω😀'
+    $s=External-Saved 'input.ass' $autoExpected 'AutomaticSaveSelfWriteIsClean' $beforeSaveRevision
+    if($s.project_references.audio -cne $s.external_media.audio_path -or $s.project_references.video -cne $s.external_media.video_path -or $s.project_references.timecodes -cne 'external-tc.txt' -or $s.project_references.keyframes -cne 'external-kf.txt'){throw 'Automatic save preparation did not refresh disk-only document references from retained actual media.'}
+    $null=External-Quiet $s.message_generation 'AutomaticSaveDoesNotPromptItself'
+    $null=EveryChange-Apply $false; Text 'body' 'Manual memory dirty Ω😀'; $null=Wait-State {param($s) $s.modified}
+    $author=$template.Replace('A b,','C d,'); $authorBytes=External-Write 'input.ass' $author
+    $null=External-Prompt 'reload' $true; Click 'confirmNo'; $null=Wait-State {param($s) !$s.confirm}
+    Click 'manualSave'; $s=External-Prompt 'overwrite'; $null=Backup-Capture 'external-overwrite-manual' 'confirmNo'; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if (!$s.modified -or (EveryChange-Bytes 'input.ass') -cne $authorBytes) { throw 'Declined manual overwrite changed external bytes or dirty checkpoint.' }
+    External-Record 'ManualOverwriteNoPreservesExternalAuthor' $s
+    Click 'manualSave'; $s=External-Prompt 'overwrite'; $null=Backup-Capture 'external-manual-confirmation-race' 'confirmYes'
+    $manualRaceAuthor=$template.Replace('A b,','J k,'); $manualRaceBytes=External-Write 'input.ass' $manualRaceAuthor
+    Click 'confirmYes'
+    $s=Wait-State {param($s) $s.confirm -and $s.targets.notificationOk -and $s.notification_text.Contains('The subtitle file changed while the save was pending; no file was written')}
+    $manualExpected=@($autoExpected); $manualExpected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Manual memory dirty Ω😀'
+    if(!$s.modified -or !$s.can_undo -or ($s.events -join "`n") -cne ($manualExpected -join "`n") -or (EveryChange-Bytes 'input.ass') -cne $manualRaceBytes){throw 'Manual confirmation authorized a later external write or changed complete dirty memory/history.'}
+    Copy-Item (Join-Path $outputPath 'input.ass') (Join-Path $outputPath 'external-manual-confirmation-new-author.ass')
+    $null=Backup-Capture 'external-manual-confirmation-race-error' 'notificationOk'; External-Record 'ManualOverwriteModalSecondChangeRetainsNewAuthorAndDirty' $s @{author='external-manual-confirmation-new-author.ass';expected_events=$manualExpected;write_refused=$true}
+    Click 'notificationOk'; $null=External-Prompt 'reload' $true; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if((EveryChange-Bytes 'input.ass') -cne $manualRaceBytes -or !$s.modified){throw 'Post-race reload No lost new external author or dirty memory.'}
+    Click 'manualSave'; $s=External-Prompt 'overwrite'; $beforeSaveRevision=$s.revision; Click 'confirmYes'
+    $manualExpected=@($autoExpected); $manualExpected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Manual memory dirty Ω😀'
+    $s=External-Saved 'input.ass' $manualExpected 'ManualOverwriteYesSavesCurrentMemory' $beforeSaveRevision; $null=External-Quiet $s.message_generation 'ManualSaveDoesNotPromptItself'
+    $null=EveryChange-Apply $true; $null=Open-Preferences; $null=External-Form $true
+    $autoAuthor=$template.Replace('A b,','E f,'); $autoAuthorBytes=External-Write 'input.ass' $autoAuthor
+    Click 'cancel'; $null=External-Prompt 'reload'; Click 'confirmNo'; $null=Wait-State {param($s) !$s.confirm}
+    Text 'body' 'Automatic declined overwrite Ω😀'; $null=External-Prompt 'overwrite'; $null=Backup-Capture 'external-overwrite-automatic' 'confirmNo'; Click 'confirmNo'
+    $s=Wait-State {param($s) !$s.confirm -and $s.modified -and $s.owner_fields.body -ceq 'Automatic declined overwrite Ω😀'}
+    if ((EveryChange-Bytes 'input.ass') -cne $autoAuthorBytes) { throw 'Declined automatic overwrite changed external author bytes.' }
+    External-Record 'AutomaticOverwriteNoPreservesExternalAuthorAndDirty' $s
+    Text 'body' 'Automatic racing overwrite Ω😀'; $s=External-Prompt 'overwrite'; $null=Backup-Capture 'external-automatic-confirmation-race' 'confirmYes'
+    $automaticRaceAuthor=$template.Replace('A b,','N o,'); $automaticRaceBytes=External-Write 'input.ass' $automaticRaceAuthor
+    Click 'confirmYes'
+    $s=Wait-State {param($s) $s.modified -and $s.editor.status.Contains('Save on every change failed: The subtitle file changed while the save was pending; no file was written')}
+    $automaticRaceEvents=@($manualExpected); $automaticRaceEvents[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Automatic racing overwrite Ω😀'
+    if(!$s.can_undo -or ($s.events -join "`n") -cne ($automaticRaceEvents -join "`n") -or (EveryChange-Bytes 'input.ass') -cne $automaticRaceBytes){throw 'Automatic confirmation authorized a later external write or lost complete dirty snapshot/history.'}
+    Copy-Item (Join-Path $outputPath 'input.ass') (Join-Path $outputPath 'external-automatic-confirmation-new-author.ass')
+    External-Record 'AutomaticOverwriteModalSecondChangeRetainsNewAuthorAndDirty' $s @{author='external-automatic-confirmation-new-author.ass';expected_events=$automaticRaceEvents;write_refused=$true;status=$s.editor.status}
+    $null=External-Prompt 'reload' $true; $null=Backup-Capture 'external-automatic-confirmation-race-reload' 'confirmNo'; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if((EveryChange-Bytes 'input.ass') -cne $automaticRaceBytes -or !$s.modified){throw 'Automatic post-race reload No lost new author or dirty snapshot.'}
+    $beforeSaveRevision=$s.revision; Text 'body' 'Automatic accepted overwrite Ω😀'; $null=External-Prompt 'overwrite'; Click 'confirmYes'
+    $autoExpected=@($manualExpected); $autoExpected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Automatic accepted overwrite Ω😀'
+    $s=External-Saved 'input.ass' $autoExpected 'AutomaticOverwriteYesSavesExactSnapshot' $beforeSaveRevision; $null=External-Quiet $s.message_generation 'OverwriteAcceptedSelfWriteNoReload'
+    $null=EveryChange-Apply $false; [IO.File]::Move((Join-Path $outputPath 'input.ass'),(Join-Path $outputPath 'moved-source.ass'))
+    $s=External-Prompt 'deleted'; $null=Backup-Capture 'external-deleted-warning' 'notificationOk'; Click 'notificationOk'; $s=Wait-State {param($s) !$s.confirm -and $s.modified}
+    if (($s.events -join "`n") -cne ($autoExpected -join "`n")) { throw 'Deleted-file warning lost complete in-memory subtitles.' }
+    External-Record 'MovedFileWarnsOnceKeepsDirtyMemory' $s; $null=External-Quiet $s.message_generation 'MovedFileSameMissingStateDoesNotRepeat'
+    Click 'manualSave'; $null=External-Prompt 'overwrite'; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm -and $s.modified}
+    if (Test-Path (Join-Path $outputPath 'input.ass')) { throw 'Declined recreate invented deleted subtitle source.' }
+    External-Record 'RecreateNoKeepsMissingFileAndDirtyMemory' $s
+    Click 'manualSave'; $s=External-Prompt 'overwrite'; $beforeSaveRevision=$s.revision; Click 'confirmYes'; $s=External-Saved 'input.ass' $autoExpected 'RecreateYesRestoresExactMemory' $beforeSaveRevision; $null=External-Quiet $s.message_generation 'RecreatedSelfWriteDoesNotReload'
+    $null=External-Apply $false; $disabledAuthor=$template.Replace('A b,','G h,'); $null=External-Write 'input.ass' $disabledAuthor
+    $s=External-Quiet $s.message_generation 'DisabledDetectionDoesNotPromptExternalChange'
+    Text 'body' 'Disabled guard permits manual overwrite Ω😀'; $s=Wait-State {param($s) $s.modified}; $beforeSaveRevision=$s.revision; Click 'manualSave'
+    $disabledExpected=@($autoExpected); $disabledExpected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Disabled guard permits manual overwrite Ω😀'
+    $s=External-Saved 'input.ass' $disabledExpected 'DisabledDetectionPermitsManualOverwriteWithoutPrompt' $beforeSaveRevision
+    $s=EveryChange-Apply $true; $beforeSaveRevision=$s.revision; $null=External-Write 'input.ass' $template; Text 'body' 'Disabled guard permits automatic overwrite Ω😀'
+    $disabledExpected[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Disabled guard permits automatic overwrite Ω😀'
+    $s=External-Saved 'input.ass' $disabledExpected 'DisabledDetectionPermitsAutomaticWriteWithoutPrompt' $beforeSaveRevision; $null=External-Quiet $s.message_generation 'DisabledAutomaticOverwriteRemainsPromptFree'; $null=EveryChange-Apply $false
+    $enableBaseline=$template.Replace('A b,','I j,'); $null=External-Write 'input.ass' $enableBaseline
+    $s=External-Apply $true; $null=External-Quiet $s.message_generation 'EnableUsesThenCurrentDiskBaseline'
+    $enableChange=$enableBaseline.Replace('I j,','K l,'); $null=External-Write 'input.ass' $enableChange; $null=External-Prompt 'reload'; Click 'confirmYes'
+    $s=External-Reloaded 'input.ass' (External-Events $enableChange) 'NewChangeAfterEnablePromptsAndReloads'
+    $oldBytes=EveryChange-Bytes 'input.ass'; Click 'externalSaveAs'; $s=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.file_default_extension -ceq 'ass'}
+    $expectedSaveAs=[IO.Path]::GetFullPath('renamed.ass',$outputPath)
+    if(![string]::Equals([IO.Path]::GetFullPath($s.file_folder),[IO.Path]::GetFullPath($outputPath),[StringComparison]::OrdinalIgnoreCase)){throw 'Native SaveAs folder must equal the independently expected artifact destination directory.'}
+    $saveAsReturnedBefore=$s.file_returned; Text 'fileName' 'renamed.ass'
+    $s=Wait-State {param($s) $s.file_open -and $s.file_text -ceq 'renamed.ass' -and $s.file_parsed_names.Count -eq 1 -and $s.file_parsed_names[0] -ceq 'renamed.ass' -and $s.file_accept_enabled -and $s.file_accept_visually_enabled}
+    if(![string]::Equals([IO.Path]::GetFullPath($s.file_parsed_names[0],$s.file_folder),$expectedSaveAs,[StringComparison]::OrdinalIgnoreCase)){throw 'Native SaveAs basename parsing resolves to an unexpected full output destination.'}
+    External-Record 'SaveAsNativeBasenameResolvesExactOutputDestination' $s @{expected_relative_destination='renamed.ass';parsed_basename='renamed.ass';folder_is_artifact_directory=$true;native_accept_enabled=$true}
+    Click 'fileAccept'; $s=Wait-State {param($s) !$s.file_open -and !$s.confirm -and $s.file_returned -eq ($saveAsReturnedBefore+1) -and $s.source -ceq 'renamed.ass' -and !$s.modified -and $s.file_names.Count -eq 1 -and $s.file_names[0] -ceq 'renamed.ass'}
+    if(![IO.File]::Exists($expectedSaveAs) -or ((External-Events (Read-SharedText $expectedSaveAs)) -join "`n") -cne ((External-Events $enableChange) -join "`n")){throw 'Native SaveAs did not publish the exact independently expected ASS events at its verified destination.'}
+    $newBytes=EveryChange-Bytes 'renamed.ass'; $null=External-Write 'input.ass' $template; $s=External-Quiet $s.message_generation 'SaveAsStopsWatchingPreviousTarget'
+    if ((EveryChange-Bytes 'renamed.ass') -cne $newBytes) { throw 'Old-target external change rewrote SaveAs document.' }
+    $renamedRaw=[IO.File]::ReadAllText((Join-Path $outputPath 'renamed.ass')); $null=External-Write 'renamed.ass' ($renamedRaw.Replace('K l,','Q s,'))
+    $null=External-Prompt 'reload'; Click 'confirmNo'; $null=Wait-State {param($s) !$s.confirm}
+    $beforeNewRevision=$s.revision; Click 'newDocument'
+    $s=Wait-State {param($s) !$s.source -and $s.revision -gt $beforeNewRevision -and !$s.loading -and $s.confirm -and
+        $s.notification_text -ceq "(Un)Load files?`nNo`nYes`nDo you want to load/unload the associated files?`n`nUnload audio`nUnload video`nUnload timecodes`nUnload keyframes`n" -and $s.targets.confirmNo -and $s.targets.confirmYes}
+    External-Record 'NewAssociatedFilesQuestionDeclinedBeforeWatcherOracle' $s @{native_title='(Un)Load files?';question='Do you want to load/unload the associated files?';requested_unloads=@('audio','video','timecodes','keyframes');response='No'}
+    Click 'confirmNo'; $s=Wait-State {param($s) !$s.source -and $s.revision -gt $beforeNewRevision -and !$s.confirm -and !$s.loading}; $newGeneration=$s.message_generation
+    $null=External-Write 'renamed.ass' $template; $s=External-Quiet $newGeneration 'NewRetiresPreviousWatchResult'
+    Copy-Item 'tests/smoke/fixtures/gacui/preferences.ass.in' (Join-Path $outputPath 'replacement.ass'); $beforeLoadRevision=$s.revision
+    $null=Backup-OpenPicker 'replacement.ass'
+    $s=Wait-State {param($s) $s.source -ceq 'replacement.ass' -and $s.revision -gt $beforeLoadRevision -and !$s.loading -and $s.confirm -and
+        $s.notification_text -ceq "(Un)Load files?`nNo`nYes`nDo you want to load/unload the associated files?`n`nUnload audio`nUnload video`nUnload timecodes`nUnload keyframes`n" -and $s.targets.confirmNo -and $s.targets.confirmYes}
+    External-Record 'LoadAssociatedFilesQuestionDeclinedBeforeWatcherOracle' $s @{native_title='(Un)Load files?';question='Do you want to load/unload the associated files?';requested_unloads=@('audio','video','timecodes','keyframes');response='No'}
+    Click 'confirmNo'; $s=Wait-State {param($s) $s.source -ceq 'replacement.ass' -and $s.revision -gt $beforeLoadRevision -and !$s.confirm -and !$s.loading -and $s.loaded -and !$s.modified -and !$s.draft -and $s.active -eq 0 -and ($s.events -join "`n") -ceq ((External-Events $template) -join "`n")}; $generation=$s.message_generation
+    $null=External-Write 'renamed.ass' $enableChange; $s=External-Quiet $generation 'LoadRetiresPreviousTargetWatch'
+    $null=Open-Preferences; $null=External-Form $false; Click 'accept'; $null=Wait-State {param($s) !$s.open -and !$s.options.reload_external_changes}
+    $null=Open-Preferences; $null=External-Form $true; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm -and !$s.options.reload_external_changes -and $s.fields.reloadExternalChanges}
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'; $s=Wait-State {param($s) !$s.confirm -and $s.options.reload_external_changes -and $s.fields.reloadExternalChanges -and !$s.fields.apply_enabled}
+    $null=Backup-Capture 'external-checkbox-restored' 'reloadExternalChanges'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; External-Record 'ExternalCheckboxOkRestoreNoYesDefaultsTrue' $s
+    Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !([IO.File]::ReadAllText((Join-Path $outputPath 'fixture-result.txt'))).StartsWith('STATUS passed')) { throw 'External-change fixture did not exit normally.' }
+    [ordered]@{status='passed';scenario='preferences-external-changes';cases=$script:externalEvidence;captures=$script:backupResults.boundaries}|ConvertTo-Json -Depth 35|Set-Content (Join-Path $outputPath 'external-results.json') -Encoding utf8NoBOM
+    $result.assertions += @($script:externalEvidence.name); $result.status='passed'; $result.normal_exit=$true
 }
 
 function Run-Autosave {
@@ -1409,7 +1701,7 @@ function Run-Autosave {
         $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'; $s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled -and $s.options.autosave_interval -eq 60}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Restore exceeded exact 37/38 live key scope.' }
+        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Restore exceeded exact 38/39 live key scope.' }
         Autosave-Unchanged $s $snapshot; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Autosave-Unchanged $s $snapshot
         if ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'input.ass'))) -cne [Convert]::ToBase64String($sourceBytes)) { throw 'Autosave changed original source bytes.' }
         $script:backupResults.groups=@('AutosaveCleanEnabledTwoTimerPeriodsNoCopy','AutosavePendingCancelNativeBrowseAndIntegerBounds','AutosaveApplyExactlyThreeKeys','AutosaveDisabledNoCopyRealTimerCompleteASS','AutosaveNoDuplicateAndCoalescedFinalRevision','AutosaveRealFontPreviewExcludesTemporaryTagsCancelNoCopy','AutosaveFailureSameRevisionRetry','AutosaveScriptMacroAndBlankSourceDirectory','AutosaveRelativeReferenceResolvedTargetsAndNativeReopen','AutosaveNativeLoadScriptCanonicalizationAndRecoveryPreservesNonlocalTokens','AutosaveNativeNewUntitledRecovery','AutosaveImmediateRestoreExact36Or37KeysDirtyOwnerPreserved')
@@ -1452,7 +1744,7 @@ function Run-Backup {
         Backup-Unchanged $state $snapshot
         foreach ($group in @('Automatic Save','External Changes')) {
             $gray=@($state.previews | Where-Object { $_.page -ceq 'backup' -and $_.group -ceq $group })
-            if ($gray.Count -ne $(if ($group -ceq 'Automatic Save') {4} else {1}) -or @($gray | Where-Object { $_.name -eq 'previewValue171' -and !$_.enabled }).Count -or ($group -ceq 'External Changes' -and @($gray | Where-Object enabled).Count)) { throw 'Every-change checkbox must be editable and external-change detection must remain disabled.' }
+            if ($gray.Count -ne $(if ($group -ceq 'Automatic Save') {4} else {1}) -or @($gray | Where-Object { $_.name -eq 'previewValue171' -and !$_.enabled }).Count -or ($group -ceq 'External Changes' -and @($gray | Where-Object {!$_.enabled}).Count)) { throw 'Every-change and external-change checkboxes must be editable.' }
         }
         Click 'chooseBackupPath'; $shell=Backup-FindShell 'Preferences'
         $shell | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'backup-native-cancel-dialog.json') -Encoding utf8NoBOM
@@ -1514,7 +1806,7 @@ function Run-Backup {
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
         $state=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and $s.options.backup_enabled -and $s.options.backup_path -ceq '?user/autoback'}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Backup Restore changed beyond all exact 37/38 approved live keys.' }
+        if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Backup Restore changed beyond all exact 38/39 approved live keys.' }
         Backup-Unchanged $state $snapshot
         $null=Backup-Capture 'restore-defaults-dirty-owner' 'backupPath'
         Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences; $state=Select-Preview 'backup' 10 'Backup'
@@ -1745,7 +2037,7 @@ function Run-SpectrumCache {
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
         $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.spectrum_cache_memory -eq 128 -and $s.fields.spectrumCacheMemory -ceq '128' -and !$s.fields.apply_enabled}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 37/38-key scope.' }
+        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 38/39-key scope.' }
         [IO.File]::WriteAllText((Join-Path $outputPath 'spectrum-cache-restored-config.json'),$restored)
         Spectrum-Unchanged $s $baseline $events
         Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences
@@ -2016,7 +2308,7 @@ function Run-GridFont {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
     Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 37 (38 with spectrum cache support) effective preference keys.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 38 (39 with spectrum cache support) effective preference keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
@@ -2134,7 +2426,7 @@ function Run-GridDisplay {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
     if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 37 (38 with spectrum cache support) effective keys, including changing display mode.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 38 (39 with spectrum cache support) effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $baseline.grid.first}; Grid-Texts $new '☀'; Grid-Unchanged $new $baseline
@@ -2151,7 +2443,7 @@ function Run-GridDisplay {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
-    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly37 (38 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly38 (39 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -2288,7 +2580,7 @@ function Run-GridFocus {
     Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
     Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly37 (38 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly38 (39 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
@@ -2427,7 +2719,7 @@ function Run-GridFrame {
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
     Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly37 (38 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly38 (39 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
@@ -2437,7 +2729,7 @@ function Run-GridFrame {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
-    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact37/38scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
+    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact38/39scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 try {
@@ -2450,6 +2742,7 @@ try {
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
     if ($FontCatalog) { Run-FontCatalog; return }
+    if ($ExternalChanges) { Run-ExternalChanges; return }
     if ($AutosaveEveryChange) { Run-AutosaveEveryChange; return }
     if ($Autosave) { Run-Autosave; return }
     if ($Backup) { Run-Backup; return }
@@ -2653,7 +2946,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 193/194 disabled and 21/20 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 192/193 disabled and 22/21 editable actual fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}
@@ -2817,7 +3110,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 37 (38 with spectrum cache support) approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 38 (39 with spectrum cache support) approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -2829,13 +3122,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 37 (38 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 38 (39 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 37 (38 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 38 (39 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }

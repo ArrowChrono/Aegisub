@@ -40,6 +40,7 @@ class Framerate;
 namespace aegisub::gacui {
 
 class SaveEveryChange;
+class ExternalFileChanges;
 
 struct TimingProcessorSettings;
 struct TimingProcessorReference;
@@ -114,11 +115,14 @@ struct ShiftTimesSettings;
 struct ShiftTimesResult;
 class SubtitleDocument {
 	friend class SaveEveryChange;
+	friend class ExternalFileChanges;
 	std::unique_ptr<SaveEveryChange> save_every_change;
 	std::function<void()> before_automatic_save;
 	std::function<void(std::string const&)> automatic_save_status;
 	void InvalidateAutomaticSave();
 	struct FileFingerprint {
+		bool exists = false;
+		std::int64_t modified_time = 0;
 		std::uint64_t size = 0;
 		std::uint64_t hash = 0;
 		bool operator==(FileFingerprint const&) const = default;
@@ -130,6 +134,15 @@ class SubtitleDocument {
 	std::vector<int> selected_rows;
 	agi::fs::path filename;
 	FileFingerprint saved_file;
+	std::optional<FileFingerprint> external_file_baseline;
+	std::function<bool()> external_prompt_ready;
+	std::function<bool(bool)> confirm_external_overwrite;
+	bool external_detection_enabled = false;
+	bool external_file_changed = false;
+	bool automatic_save_deferred = false;
+	bool PrepareCurrentFileWrite(std::optional<FileFingerprint>& expected, bool automatic);
+	void ResumeAutomaticSave();
+	agi::signal::Signal<> file_saved;
 	SubtitleTextSelection text_selection;
 	presentation::Revision revision = 0;
 	presentation::Revision committed_revision = 0;
@@ -162,7 +175,7 @@ class SubtitleDocument {
 	void RetireFontPreview();
 	[[nodiscard]] SubtitleTextSelection RetireFontPreview(SubtitleTextSelection const& before);
 	bool ApplyFontSelection(FontFaceDialogSelection const& selection, FontFamilySelectionModel const& model, bool permanent);
-	static FileFingerprint Fingerprint(agi::fs::path const& path, std::stop_token const& stop = {});
+	static FileFingerprint Fingerprint(agi::fs::path const& path, std::stop_token const& stop = {}, bool include_hash = true);
 	void ApplySelection(subtitle_grid_selection_policy::SelectionPlan const& plan);
 	[[nodiscard]] SubtitleHistoryBookmark CaptureBookmark() const;
 	void UpdateHistoryBookmark();
@@ -193,7 +206,7 @@ class SubtitleDocument {
 
 	// Publish a worker-prepared document with fresh selection and a local revision.
 	// The source receives the previous document and remains valid for destruction.
-	void Adopt(SubtitleDocument&& loaded);
+	void Adopt(SubtitleDocument&& loaded, bool restore_ui_state = false);
 
 	[[nodiscard]] bool HasDocument() const { return static_cast<bool>(file); }
 	[[nodiscard]] int RowCount() const { return static_cast<int>(rows.size()); }
@@ -224,6 +237,7 @@ class SubtitleDocument {
 	void SetAutomationSettings(std::map<std::string, std::string> settings);
 	[[nodiscard]] AssDialogue const *ActiveLine() const;
 	DEFINE_SIGNAL_ADDERS(content_changed, AddContentChangedListener)
+	DEFINE_SIGNAL_ADDERS(file_saved, AddFileSavedListener)
 	DEFINE_SIGNAL_ADDERS(commit_details, AddCommitDetailsListener)
 	DEFINE_SIGNAL_ADDERS(active_line_changed, AddActiveLineChangedListener)
 	DEFINE_SIGNAL_ADDERS(text_selection_changed, AddTextSelectionChangedListener)

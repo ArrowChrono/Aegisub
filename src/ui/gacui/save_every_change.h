@@ -18,6 +18,7 @@ class SaveEveryChange final {
 	SaveEveryChange(SaveEveryChange const&) = delete;
 	SaveEveryChange& operator=(SaveEveryChange const&) = delete;
 	void BeginRevision();
+	void ApplyCompletedWrites();
 	void Queue();
 };
 }

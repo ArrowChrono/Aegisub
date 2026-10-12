@@ -3697,8 +3697,8 @@ Periodic recovery copies remain a separate feature.
 Load, New, Undo, Redo, live font previews, untitled documents and non-ASS inputs
 do not trigger original-file writes. A new commit or document/save boundary
 invalidates older pending work. The existing workspace media-reference callback
-also supplies automatic save snapshots. XML owns the editable checkbox; external
-change detection remains unavailable until its separate implementation.
+also supplies automatic save snapshots. XML owns the editable checkbox. External-change detection is implemented in
+the separate section below.
 
 The focused HTTP acceptance command is:
 
@@ -3746,3 +3746,137 @@ was 208 characters. The identical scene passed under the shorter root without
 changing assertions or skipping reopen. Windows path-length handling in the
 shared script-reference lookup remains an independent exp investigation; the
 exact native error and introducing change have not been established here.
+
+## Recovery Lua references beyond the Windows query limit
+
+The longer periodic-recovery failure above has now been investigated exp-first.
+The raw parent traversal can exceed MAX_PATH even when the resolved script exists
+at a shorter path. CDB recorded both GetFileAttributesExW and CreateFileW failing
+with ERROR_PATH_NOT_FOUND (3) for a 307-character raw query. Metadata querying
+introduced by 3ff31b5f55 and raw mapping paths retained since 3222275750 expose
+these two boundaries; recovery relocation in 6240f1c32 made the composed query
+longer. The local-reference extraction and shared loader retained earlier wx
+behavior rather than introducing those native limits.
+
+The independent exp commit 6de77b9fc, cherry-picked as ee553d45e, normalizes
+ordinary over-limit Windows paths before metadata lookup and script
+canonicalization, keeps that reduced candidate if canonicalization fails, and
+uses the same canonical path helper for local and autoload scripts. Device,
+extended-path and non-Windows semantics are retained. This fixes an overlong
+traversal to an existing shorter target; it does not promise general support for
+resolved targets that themselves exceed MAX_PATH.
+
+The Gac neutral runtime E2E was rebuilt and ran eighteen cases and 119 checks,
+with zero failed checks. The recovered local Lua macro actually changed the
+subtitle, with a 297-character raw query resolving to a 117-character target.
+Its result is `build-dir/artifacts/lua-reference-gac-neutral-e2e/result.json`.
+The complete Gac C++ gate ran 2866 tests: 2843 passed and 23 were conditionally
+skipped, recorded in `build-dir/artifacts/lua-reference-gac-cpp-gate.stdout.log`.
+
+## Detect external subtitle changes
+
+The Backup-page checkbox now edits App/Auto/Reload External Changes, default
+true. Apply and OK take effect immediately. Disabling it stops both reload and
+current-file overwrite/recreate prompts; enabling it establishes a baseline from
+the then-current disk contents. Reapplying the same enabled value does not
+silently accept an unhandled change.
+
+Gac supplies a native directory-notification adapter to the shared WatchedFile
+150 ms debounce policy. Full content fingerprints are scanned in the background,
+so same-size, same-mtime replacements are detected. A changed existing file has
+the wx Yes/No reload question and the dirty-document discard warning. A moved or
+deleted file has an OK warning and keeps the complete current document in memory.
+No acknowledges that exact disk version for reload prompts, while retaining the
+trusted save baseline for a later overwrite decision.
+
+External reload uses the normal subtitle parser, a new document/history and the
+new disk Properties, including active row and grid scroll position. It suppresses
+associated-file loading, keeps actual audio/video/timecodes/keyframes and the
+current video position, and updates saved media references from the actual
+sessions when preparing a later save. Invalid editor input, other modals, linked
+media loading and actual Lua execution defer the external prompt. New, Load and
+Save As retire prior target observations; successful own writes refresh the
+baseline rather than prompting about themselves.
+
+Manual and per-change saves share the wx overwrite/recreate decision. A Yes
+approves the exact fingerprint captured before that question: a second external
+change while the modal is open rejects the write, preserves dirty memory and
+leaves the newer author's file intact. Publication also rechecks that approved
+version. Detection and save prompts use the existing native interaction service;
+the SDK is unchanged.
+
+The background fingerprint reader permits READ, WRITE and DELETE sharing and
+reads metadata and content from the same native handle. It therefore does not
+block an editor's atomic replacement. An independent native experiment in
+`build-gacui/artifacts/native-external-open/share-probe/result.json` records the
+old CRT reader rejecting ReplaceFileW with error32, versus the native shared
+reader allowing replacement while its existing handle retains the old snapshot.
+Missing and delete-pending paths retain the moved/deleted-file behavior; other
+native failures preserve the existing exception family and report their error
+code. Reads check cancellation every32KB and do not retry.
+
+Disk scroll restoration is queued after the native list's layout calculation,
+then uses the realized row height. A generation guard discards an obsolete
+restore if the document or another requested restore changes first. This keeps
+the disk active/scroll state without seeking video, rather than clamping against
+the previous document's smaller range.
+
+The native scene waits for a new saved revision, clean memory and independently
+expected disk events/media before an external author publishes the next version.
+It also flushes the six settings produced by actual dummy-media and timeline
+imports through Preferences OK before testing single-key Apply. These barriers
+keep incomplete saves and legitimate earlier settings changes from becoming
+false failures or false single-key passes. Save As uses the current dialog
+folder plus a basename, and checks both the exact resolved destination and a new
+native acceptance event before checking watcher retirement.
+
+Final RelWithDebInfo native acceptance uses freshly rebuilt AegisubGac,
+gacui-preferences-http-smoke, gacui-preferences-options-e2e and
+gacui-automation-http-smoke. All GUI runs use an isolated inactive desktop,
+private clipboard and bounded total/request timeouts; a timeout fails the run.
+
+| Gate | Actual result | Artifact |
+| --- | --- | --- |
+| ExternalChanges | 43 cases passed; normal exit, no timeout | `build-gacui/artifacts/ext-final/gacui-preferences-http-cadcd18650b944c08c4c8cdf92d8889d/external-results.json` |
+| Actual Lua busy/cancel and deferred external decision | Four external cases and three registry baseline cases passed; normal exit, no timeout | `build-gacui/artifacts/ext-lua-final/gacui-automation-http-32fdd2c008344622ad8040857afcf47a/result.json` |
+| Existing complete Preferences scene | 13 assertion groups passed; normal exit, no timeout | `build-gacui/artifacts/ext-pref-final/gacui-preferences-http-b130471f17a4487d85ccd38f90bd87c0/result.json` |
+| Fresh-process external option Apply/reset/verify | Three independent processes passed; stored external option false/true/true; unrelated full option tree unchanged | `build-gacui/artifacts/ext-opt/preferences-options-17918114148713411-43720/result.json` |
+| Complete C++ gate | 2866 tests: 2843 passed, 23 conditional skips, exit0 | `build-dir/artifacts/external-changes-final-cpp-gate.stdout.log` |
+
+The ExternalChanges artifact lists the exact case IDs and independently checked
+state/disk evidence. It includes manual and automatic modal second-author races,
+same-size/same-mtime replacement, invalid native editor drafts, distinct disk
+Properties versus live media, disk active15/scroll10 with video25 retained,
+missing-file recreate, disabled overwrite prompts, re-enable baseline, and old
+watch retirement after Save As/New/Load. New and Load each explicitly answer No
+to the exact ordinary associated-media question before freezing their watcher
+oracle; an unexpected external question still fails. Native screenshots retain
+the pending/restored checkbox and actual reload/overwrite/delete/race prompts.
+The primary review inspected original images, including the complete45row grid.
+
+The final per-change save regression also passed all18 cases with normal exit
+and no timeout: `build-gacui/artifacts/ext-every-final/gacui-preferences-http-89a9abc77ac2424dbc3468c2c7dc66ed/result.json`.
+The periodic regression was rerun under its original long artifact parent and
+passed all12 cases, including
+AutosaveNativeLoadScriptCanonicalizationAndRecoveryPreservesNonlocalTokens:
+`build-gacui/artifacts/save-every-change-periodic-regression/gacui-preferences-http-0d3d038689d14b6ab64f91c5bbc75aac/result.json`.
+This closes the earlier long-directory recovery failure with the separate Lua
+path fix; the old failed artifacts remain available for comparison.
+
+Run the native gates from the repository root with the rebuilt RelWithDebInfo
+fixtures. Use the preferences runner with no switch, -ExternalChanges,
+-AutosaveEveryChange or -Autosave, one bounded run at a time. The automation
+runner uses -Suite external-changes. Example reproduction commands:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 -Executable build-gacui/RelWithDebInfo/gacui-preferences-http-smoke.exe -ArtifactsRoot build-gacui/artifacts/ext-final -ExternalChanges
+pwsh -NoProfile -File tests/smoke/run-gacui-automation-http-smoke.ps1 -Executable build-gacui/RelWithDebInfo/gacui-automation-http-smoke.exe -ArtifactsRoot build-gacui/artifacts/ext-lua-final -Suite external-changes
+pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 -Executable build-gacui/RelWithDebInfo/gacui-preferences-http-smoke.exe -ArtifactsRoot build-gacui/artifacts/save-every-change-periodic-regression -Autosave
+```
+
+All ten changed C++ translation units were checked using the separate build-tidy
+compile database, with native-reader and grid-layout follow-up checks after
+their final changes. Checks exited0 with no parsing errors or new modernize-/
+performance- warnings; existing diagnostics remain. The source and binary
+versions were frozen during the final native runs. No SDK modification, new
+unit test or retry-based acceptance was used.

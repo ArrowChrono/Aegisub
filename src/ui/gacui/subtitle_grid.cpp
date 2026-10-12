@@ -235,11 +235,25 @@ void SubtitleGrid::RefreshSelection() {
 }
 
 void SubtitleGrid::RefreshDocument() {
+	++restore_generation;
 	provider->RefreshDocument();
 	SetViewPosition(Point(0, 0));
 	RefreshSelection();
 	if (selection_changed)
 		selection_changed();
+}
+
+void SubtitleGrid::RestoreFirstVisibleRow(int row) {
+	auto const generation = ++restore_generation;
+	GetContainerComposition()->ForceCalculateSizeImmediately();
+	CalculateView();
+	TryDelayExecuteIfNotDeleted([this, generation, row] {
+		if (generation != restore_generation)
+			return;
+		auto const target_row = std::clamp(row, 0, std::max(0, document.RowCount() - 1));
+		SetViewPosition(Point(0, static_cast<vl::vint>(target_row) * std::max(1, RealizedLineHeight())));
+		GetContainerComposition()->ForceCalculateSizeImmediately();
+	});
 }
 
 void SubtitleGrid::SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options, bool timecodes_changed) {

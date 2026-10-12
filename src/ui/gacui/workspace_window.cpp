@@ -1,5 +1,6 @@
 #include "workspace_window.h"
 #include "periodic_autosave.h"
+#include "external_file_changes.h"
 #include "styling_assistant_dialog.h"
 #include "align_to_video_dialog.h"
 #include "align_video_fade.h"
@@ -202,9 +203,9 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		this->document.SetTimelineFileReferences({.timecodes = state.timecodes_file, .keyframes = state.keyframes_file});
 		auto media = this->document.GetMediaFileReferences();
-		if (state.source_generation != document_video_generation)
+		if (document_media_preserved || state.source_generation != document_video_generation)
 			media.video = state.path;
-		if (audio->Snapshot().source_generation != document_audio_generation)
+		if (document_media_preserved || audio->Snapshot().source_generation != document_audio_generation)
 			media.audio = audio->Snapshot().path;
 		this->document.SetMediaFileReferences(media);
 		if (state.loaded && media.video == state.path)
@@ -421,6 +422,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	if (window.GetNativeWindow() && window.GetNativeWindow()->IsVisible())
 		QueueAutomationInitialize();
 	QueueAutomationRefresh();
+	editor->SetExternalReloadAdoptCallback([this](SubtitleDocument&& loaded) {
+		preserving_media_reload = true;
+		auto restore = agi::make_scope_exit([this] { preserving_media_reload = false; });
+		this->document.Adopt(std::move(loaded), true);
+	});
+	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files; }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
 }
 
 void WorkspaceWindow::QueueAutomationInitialize() {
@@ -669,6 +676,8 @@ void WorkspaceWindow::ShowAlignToVideo() {
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	external_file_changes.reset();
+	editor->SetExternalReloadAdoptCallback({});
 	document.SetSaveEveryChangeCallbacks({}, {});
 	autosave.reset();
 	timeline_activation.Deactivate();
@@ -739,6 +748,7 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	if (timeline_document == document.ReadOnlyFile())
 		return;
 	timeline_document = document.ReadOnlyFile();
+	document_media_preserved = preserving_media_reload;
 	++timeline_document_generation;
 	post_open_audio.reset();
 	document_video_generation = video->Snapshot().source_generation;
@@ -746,6 +756,8 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	document_video_open_revision = video->Snapshot().open_revision;
 	document_audio_open_revision = audio->Snapshot().open_revision;
 	CancelAssociatedFiles();
+	if (preserving_media_reload)
+		return;
 	timeline_pending = true;
 	QueueAssociatedTimelineFiles();
 }
@@ -1360,7 +1372,7 @@ void WorkspaceWindow::UpdateSubtitles() {
 
 void WorkspaceWindow::SeekActiveLine() {
 	video->RefreshTimeFields();
-	if (!OPT_GET("Video/Subtitle Sync")->GetBool())
+	if (preserving_media_reload || !OPT_GET("Video/Subtitle Sync")->GetBool())
 		return;
 	try {
 		playback->Stop();

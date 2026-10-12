@@ -1128,6 +1128,9 @@ void EditorWindow::RefreshCharacterCount() {
 }
 
 void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
+	auto const previous = native_edit_in_progress;
+	native_edit_in_progress = true;
+	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
 	if (updating_metadata || loader.IsLoading() || !document.ActiveLine())
 		return;
 	RunAction([this, edit] {
@@ -1763,6 +1766,9 @@ bool EditorWindow::HasUncommittableInput() const {
 }
 
 void EditorWindow::UpdateBody() {
+	auto const previous = native_edit_in_progress;
+	native_edit_in_progress = true;
+	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
 	if (updating_editor || loader.IsLoading())
 		return;
 	auto const text = editor->GetText();
@@ -1975,6 +1981,9 @@ void EditorWindow::RefreshRows(bool ensure_active_visible) {
 }
 
 bool EditorWindow::ApplyDraft(bool coalesce) {
+	auto const previous = native_edit_in_progress;
+	native_edit_in_progress = true;
+	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
 	if (!timing_draft)
 		return false;
 	auto const selection = CaptureTextSelection();
@@ -2243,41 +2252,49 @@ void EditorWindow::Redo() {
 }
 
 bool EditorWindow::SaveDocument(bool save_as) {
-	if (InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
-		throw agi::InvalidInputException("Complete or correct the Unicode body text before saving");
-	if (!document.HasDocument())
-		return false;
-	if (save_as || !document.CanSave()) {
-		agi::SaveFileDialogRequest request;
-		request.title = "Save ASS subtitles";
-		request.wildcard = "ASS subtitles (*.ass)|*.ass";
-		request.default_extension = "ass";
-		auto suggested = document.Path();
-		if (!suggested.empty())
-			suggested.replace_extension(".ass");
-		request.default_filename = suggested.empty() ? "Untitled.ass" : ToUtf8(vl::WString(suggested.filename().c_str()));
-		request.default_path = ToUtf8(vl::WString(suggested.parent_path().c_str()));
-		auto path = files->RequestSaveFile(request);
-		if (path.empty())
+	try {
+		if (InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
+			throw agi::InvalidInputException("Complete or correct the Unicode body text before saving");
+		if (!document.HasDocument())
 			return false;
-		ApplyDraft();
-		if (before_save) before_save();
-		if (save_as_callback)
-			save_as_callback(path);
-		else
-			document.SaveAs(path);
+		if (save_as || !document.CanSave()) {
+			agi::SaveFileDialogRequest request;
+			request.title = "Save ASS subtitles";
+			request.wildcard = "ASS subtitles (*.ass)|*.ass";
+			request.default_extension = "ass";
+			auto suggested = document.Path();
+			if (!suggested.empty())
+				suggested.replace_extension(".ass");
+			request.default_filename = suggested.empty() ? "Untitled.ass" : ToUtf8(vl::WString(suggested.filename().c_str()));
+			request.default_path = ToUtf8(vl::WString(suggested.parent_path().c_str()));
+			auto path = files->RequestSaveFile(request);
+			if (path.empty())
+				return false;
+			ApplyDraft();
+			if (before_save)
+				before_save();
+			if (save_as_callback)
+				save_as_callback(path);
+			else
+				document.SaveAs(path);
+		}
+		else {
+			ApplyDraft();
+			if (before_save)
+				before_save();
+			document.Save();
+		}
+		SetActivity(L"Saved as ASS (UTF-8).");
+		// Saving re-derives the mode from the written file, but only while the user has
+		// not chosen one: an explicit pick survives a save.
+		SyncTimeDisplayModeFromFile(false);
+		RefreshState();
+		return true;
 	}
-	else {
-		ApplyDraft();
-		if (before_save) before_save();
-		document.Save();
+	catch (agi::UserCancelException const&) {
+		RefreshState(false);
+		return false;
 	}
-	SetActivity(L"Saved as ASS (UTF-8).");
-	// Saving re-derives the mode from the written file, but only while the user has
-	// not chosen one: an explicit pick survives a save.
-	SyncTimeDisplayModeFromFile(false);
-	RefreshState();
-	return true;
 }
 
 bool EditorWindow::Save(bool save_as) {
@@ -2847,6 +2864,78 @@ void EditorWindow::Open() {
 				grid->RefreshDocument();
 				// A replaced document restarts from its format's own default mode.
 				SyncTimeDisplayModeFromFile(true);
+			}
+			RefreshState(!result.cancelled && !result.error);
+		});
+	});
+	RefreshState(false);
+}
+
+bool EditorWindow::ReadyForExternalFilePrompt() const {
+	if (loader.IsLoading() || CommandsBlocked() || updating_editor || native_edit_in_progress || HasUncommittableInput())
+		return false;
+	if (document.ActiveLine()) {
+		if (!ParseMetadataInteger(layer_editor->GetText(), 0, 0x7fffffff))
+			return false;
+		for (auto *margin : margin_editors)
+			if (!ParseMetadataInteger(margin->GetText(), -10000, 10000))
+				return false;
+		for (auto *control : {actor_editor, effect_editor})
+			if (InspectBodyText(control->GetText()) != BodyTextState::Ready)
+				return false;
+	}
+	return true;
+}
+
+bool EditorWindow::HasExternalReloadEdits() const {
+	if (document.IsModified() || HasDraft() || HasUncommittableInput())
+		return true;
+	auto const *line = document.ActiveLine();
+	if (!line)
+		return false;
+	if (actor_editor->GetText() != ToGac(line->Actor.get()) || effect_editor->GetText() != ToGac(line->Effect.get()) ||
+		layer_editor->GetText() != vl::itow(line->Layer))
+		return true;
+	for (std::size_t index = 0; index < margin_editors.size(); ++index)
+		if (margin_editors[index]->GetText() != vl::itow(line->Margin[index]))
+			return true;
+	return false;
+}
+
+void EditorWindow::ReloadExternalFile() {
+	if (loader.IsLoading() || document.Path().empty())
+		return;
+	auto const expected_revision = document.Revision();
+	auto const path = document.Path();
+	cancel_requested = false;
+	loader.Start(path, [this, weak = activation.GetLifetime(), expected_revision, path](SubtitleLoadResult result) {
+		if (weak.expired())
+			return;
+		RunAction([&] {
+			cancel_requested = false;
+			if (result.cancelled)
+				SetActivity(L"Reload cancelled; previous document and draft retained.");
+			else if (result.error) {
+				SetActivity(L"Reload failed; previous document and draft retained.");
+				report_error(result.error);
+			}
+			else if (document.Revision() != expected_revision || document.Path() != path)
+				SetActivity(L"Reload skipped because the subtitle document changed; current edits retained.");
+			else {
+				BackupLoadedSubtitles(*result.document);
+				if (external_reload_adopt)
+					external_reload_adopt(std::move(*result.document));
+				else
+					document.Adopt(std::move(*result.document), true);
+				initial_line_id = 0;
+				timing_draft = false;
+				audio_timing_drafts.clear();
+				audio_drag_originals.clear();
+				grid->RefreshDocument();
+				SyncTimeDisplayModeFromFile(true);
+				LoadEditor();
+				grid->RestoreFirstVisibleRow(document.ReadOnlyFile()->Properties.scroll_position);
+				SetActivity(L"Subtitles reloaded from disk.");
 			}
 			RefreshState(!result.cancelled && !result.error);
 		});

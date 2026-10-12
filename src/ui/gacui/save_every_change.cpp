@@ -25,7 +25,7 @@ struct SaveEveryChange::State {
 	struct Request {
 		std::unique_ptr<AssFile> snapshot;
 		agi::fs::path target;
-		SubtitleDocument::FileFingerprint expected;
+		std::optional<SubtitleDocument::FileFingerprint> expected;
 		std::uint64_t generation;
 		int revision;
 	};
@@ -93,7 +93,7 @@ SaveEveryChange::SaveEveryChange(SubtitleDocument& document)
 				std::scoped_lock lock(owner->mutex);
 				if (owner->stopping || owner->generation != request->generation)
 					continue;
-				if (SubtitleDocument::Fingerprint(request->target, stop) != request->expected)
+				if (request->expected && SubtitleDocument::Fingerprint(request->target, stop) != *request->expected)
 					throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
 				agi::fs::Rename(staging.path, request->target);
 				completion.fingerprint = fingerprint;
@@ -150,6 +150,9 @@ void SaveEveryChange::ApplyCompleted(std::shared_ptr<State> const& owner, bool n
 			continue;
 		if (completion.fingerprint) {
 			document->saved_file = *completion.fingerprint;
+			document->external_file_changed = false;
+			if (document->external_detection_enabled)
+				document->external_file_baseline = document->saved_file;
 			if (document->history)
 				document->history->MarkSaved(completion.revision);
 			saved = true;
@@ -157,9 +160,14 @@ void SaveEveryChange::ApplyCompleted(std::shared_ptr<State> const& owner, bool n
 		else if (document->automatic_save_status)
 			document->automatic_save_status(completion.error);
 	}
-	if (saved && notify)
-		document->content_changed();
+	if (saved) {
+		document->file_saved();
+		if (notify)
+			document->content_changed();
+	}
 }
+
+void SaveEveryChange::ApplyCompletedWrites() { ApplyCompleted(state, false); }
 
 void SaveEveryChange::BeginRevision() {
 	{
@@ -173,13 +181,16 @@ void SaveEveryChange::BeginRevision() {
 void SaveEveryChange::Queue() {
 	auto& document = *state->document;
 	try {
+		std::optional<SubtitleDocument::FileFingerprint> expected;
+		if (!document.PrepareCurrentFileWrite(expected, true))
+			return;
 		if (document.before_automatic_save)
 			document.before_automatic_save();
 		auto snapshot = document.CreateSaveSnapshot();
 		if (!snapshot->Extradata.empty())
 			snapshot->CleanExtradata();
 		std::scoped_lock lock(state->mutex);
-		state->pending.emplace(State::Request{.snapshot = std::move(snapshot), .target = document.filename, .expected = document.saved_file, .generation = state->generation, .revision = document.history->CurrentRevision()});
+		state->pending.emplace(State::Request{.snapshot = std::move(snapshot), .target = document.filename, .expected = expected, .generation = state->generation, .revision = document.history->CurrentRevision()});
 		state->changed.notify_one();
 	}
 	catch (agi::Exception const& error) {

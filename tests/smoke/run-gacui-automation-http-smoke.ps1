@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('all','macro','dialog','manager','export','startup','media','quit')] [string] $Suite = 'all',
+    [ValidateSet('all','macro','dialog','manager','export','startup','media','quit','external-changes')] [string] $Suite = 'all',
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
@@ -342,6 +342,35 @@ try {
  $s=Refresh-AutomationMenu
  $s=Wait-State {param($s) ($s.selection -join ',') -ceq '0,1' -and $s.active -eq 1 -and @($s.macros|Where-Object name -ceq 'Native success')[0].enabled -and @($s.macros|Where-Object name -ceq 'Native success')[0].checked}
  Case 'DynamicValidationCheckedWithActiveComment' $s
+ if($Suite -eq 'external-changes') {
+  $baseline=$s; $before=$s.completed; Click 'Native progress'
+  $s=Wait-State {param($s) $s.busy -and $s.progress_positive -and $s.targets.progressCancel}; Assert-Events $s $events
+  $source=Join-Path $outputPath 'input.ass'; $raw=[IO.File]::ReadAllText($source)
+  $externalEvent=($events[0] -split ',',10)[0..8] -join ','; $externalEvent+=',External author during actual Lua progress Ω😀'
+  $external=$raw.Replace($events[0],$externalEvent); $stage=$source+'.external'
+  [IO.File]::WriteAllText($stage,$external,[Text.UTF8Encoding]::new($false)); [IO.File]::Replace($stage,$source,[NullString]::Value)
+  $externalBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($source)); $deadline=[Diagnostics.Stopwatch]::StartNew()
+  do {
+   Check-Process; $s=Wait-State {param($s) $s.busy -and $s.progress_positive}; Assert-Events $s $events
+   if($s.message_open -or $s.revision -ne $baseline.revision -or $s.can_undo -ne $baseline.can_undo -or $s.can_redo -ne $baseline.can_redo -or $s.modified -ne $baseline.modified -or ($s.selection -join ',') -cne ($baseline.selection -join ',') -or $s.active -ne $baseline.active){throw 'External change during real Lua execution prompted or published staged document/history changes.'}
+   Start-Sleep -Milliseconds 25
+  } while($deadline.Elapsed.TotalMilliseconds -lt 650)
+  Capture 'progressCancel'; Case 'ExternalChangeDuringActualLuaBusyDefersWithoutStagedPublication' $s
+  Click 'progressCancel'; $s=Finish-Command $before; Assert-Events $s $events
+  if($s.revision -ne $baseline.revision -or $s.can_undo -ne $baseline.can_undo -or $s.can_redo -ne $baseline.can_redo -or $s.modified -ne $baseline.modified){throw 'Cancelling actual Lua worker published staged changes before external reload decision.'}
+  Case 'ActualLuaCancelRollsBackBeforeDeferredExternalDecision' $s
+  $s=Wait-State {param($s) !$s.busy -and $s.message_open -and $s.targets.messageNo -and $s.targets.messageYes -and $s.message_text.Contains('Subtitle file changed') -and $s.message_text.Contains('Do you want to reload it?')}
+  Assert-Events $s $events; Capture 'messageNo'; Case 'DeferredExternalReloadAppearsOnlyAfterActualLuaCancel' $s
+  Click 'messageNo'; $s=Wait-State {param($s) !$s.message_open -and !$s.busy}; Assert-Events $s $events
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  do {
+   Check-Process; $s=Wait-State {param($s) !$s.busy}; Assert-Events $s $events
+   if($s.message_open -or $s.revision -ne $baseline.revision -or $s.can_undo -ne $baseline.can_undo -or $s.can_redo -ne $baseline.can_redo -or $s.modified -ne $baseline.modified -or ($s.selection -join ',') -cne ($baseline.selection -join ',') -or $s.active -ne $baseline.active -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($source)) -cne $externalBytes){throw 'Declined deferred external reload changed original memory, dirty history, selection, external author bytes or repeated same hash prompt.'}
+   Start-Sleep -Milliseconds 25
+  } while($deadline.Elapsed.TotalMilliseconds -lt 900)
+  Capture 'body'; Case 'DeferredExternalReloadNoPreservesMemoryAndAcknowledgesSameHash' $s
+  [IO.File]::WriteAllText((Join-Path $outputPath 'external-author-during-lua.ass'),$external)
+ }
  if($Suite -in @('all','macro','startup')) {
  $before=$s.completed; Click 'Native success'; $s=Finish-Command $before
  $final=@(($events[0]+'|one|two|final'),($events[1]+'|one|two|final'),($events[2]))

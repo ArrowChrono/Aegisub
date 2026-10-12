@@ -63,6 +63,7 @@ prop VideoShiftScroll : int = 0 {}
 prop DefaultZoom : int = 0 {}
 prop AutosaveEnabled : bool = true {}
 prop AutosaveOnEveryChange : bool = false {}
+prop ReloadExternalChanges : bool = true {}
 prop AutosaveInterval : string = "" {}
 prop AutosavePath : string = "" {}
 prop BackupEnabled : bool = true {}
@@ -3006,14 +3007,17 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel174" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Detect external modifications to open subtitle files">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="When enabled, Aegisub watches the currently open subtitle file, prompts to reload external changes, and warns before saving over them. Disabling this stops external-change detection and both kinds of prompts. Takes effect when you click Apply or OK; no restart required." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue174" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 172 ? self.PreviewValues[172] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <CheckBox ref.Name="previewValue174" Selected-bind="self.ReloadExternalChanges">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.TooltipControl>
+                                            <Label Text="When enabled, Aegisub watches the currently open subtitle file, prompts to reload external changes, and warns before saving over them. Disabling this stops external-change detection and both kinds of prompts. Takes effect when you click Apply or OK; no restart required." />
+                                          </att.TooltipControl>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

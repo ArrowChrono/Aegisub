@@ -3,6 +3,7 @@
 #include "AegisubIntegerSpinner.h"
 #include "AegisubSubtitleGridRow.h"
 #include "ui/gacui/dummy_video_dialog.h"
+#include "ui/gacui/audio_window.h"
 #include "ui/gacui/video_jump_dialog.h"
 #include "app_runtime.h"
 #include "font_family_catalog_cache.h"
@@ -97,7 +98,16 @@ class ObservedDialogs final : public FakeDialogService {
 		file->WindowClosed.AttachLambda([this](auto *, auto&) { file = nullptr; file_name = nullptr; file_accept = nullptr; });
 		return file;
 	}
+	GuiWindow *CreateSaveFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial) override {
+		file_model = model;
+		file_name = nullptr;
+		file_accept = nullptr;
+		file = FakeDialogService::CreateSaveFileDialog(model, initial);
+		file->WindowClosed.AttachLambda([this](auto *, auto&) { file = nullptr; file_name = nullptr; file_accept = nullptr; });
+		return file;
+	}
 	GuiWindow *CreateMessageBoxDialog(Ptr<IMessageBoxDialogViewModel> model) override {
+		++message_generation;
 		message = FakeDialogService::CreateMessageBoxDialog(model);
 		yes = nullptr;
 		no = nullptr;
@@ -151,6 +161,7 @@ class ObservedDialogs final : public FakeDialogService {
 	}
 	GuiButton *yes = nullptr, *no = nullptr, *ok = nullptr, *message_cancel = nullptr;
 	std::string message_text;
+	int message_generation = 0;
 };
 class PreferencesDialogsPlugin : public Object, public IGuiPlugin {
 	public:
@@ -226,6 +237,8 @@ class Fixture final : public INativeControllerListener {
 	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
 	int body_navigation_keys = 0, grid_navigation_keys = 0;
 	FontPickerDialog *observed_picker = nullptr;
+	GuiWindow *observed_message = nullptr;
+	int observed_message_generation = 0;
 	DummyVideoDialog *observed_dummy = nullptr;
 	VideoJumpDialog *observed_jump = nullptr;
 	std::vector<agi::signal::Connection> document_connections;
@@ -268,6 +281,10 @@ class Fixture final : public INativeControllerListener {
 					font_family_catalog_cache::Invalidate();
 				}
 			}
+			if (std::filesystem::exists("external-changes-mode.txt") && args.code == VKEY::KEY_F11 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+				args.handled = true;
+				OPT_SET("App/Auto/Reload External Changes")->SetBool(true);
+			}
 			if (args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
 				auto const next = captures + 1;
@@ -309,6 +326,13 @@ class Fixture final : public INativeControllerListener {
 		bool open = preferences && preferences->GetWindow()->GetOpening();
 		auto& observed = PreferencesDialogsPlugin::instance->dialogs;
 		bool file_open = observed.file && observed.file->GetOpening();
+		if (observed.message && observed.message_generation != observed_message_generation) {
+			observed_message = observed.message;
+			observed_message_generation = observed.message_generation;
+			CaptureKey(*observed.message);
+		}
+		if (!observed.message)
+			observed_message = nullptr;
 		auto options = ReadPreferencesOptions();
 		std::vector<std::string> parsed_file_names;
 		if (file_open && observed.file_name)
@@ -343,11 +367,11 @@ class Fixture final : public INativeControllerListener {
 			output << options.media_values[index];
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path)
-			   << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
+			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
-			   << R"(},"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
+			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
 		bool comma = false;
@@ -460,6 +484,7 @@ class Fixture final : public INativeControllerListener {
 			output << document.QueryRows(row, 1).rows.front().line_id;
 		}
 		output << "]}";
+		output << R"(,"script_info":{"play_res_x":)" << (document.ReadOnlyFile() ? document.ReadOnlyFile()->GetScriptInfoAsInt("PlayResX") : 0) << R"(,"play_res_y":)" << (document.ReadOnlyFile() ? document.ReadOnlyFile()->GetScriptInfoAsInt("PlayResY") : 0) << '}';
 		output << R"(,"project_references":{)";
 		if (auto const *file = document.ReadOnlyFile()) {
 			auto const& properties = file->Properties;
@@ -538,11 +563,20 @@ class Fixture final : public INativeControllerListener {
 		}
 		auto owner_bounds = owner.GetBoundsComposition()->GetGlobalBounds();
 		output << R"(,"capture_size":[)" << owner_bounds.Width() << ',' << owner_bounds.Height() << R"(],"video":{"loaded":)" << video_state.loaded << R"(,"opening":)" << video_state.opening
-			   << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
+			   << R"(,"requested":)" << video_state.requested_frame << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
 			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
 			   << R"(,"vfr":)" << video_state.summary.timecodes.IsVFR() << R"(,"phase":)" << static_cast<int>(workspace->Playback().Snapshot().phase)
 			   << R"(,"dummy_open":)" << dummy_open << R"(,"jump_open":)" << jump_open << '}';
 
+		if (std::filesystem::exists("external-changes-mode.txt")) {
+			auto const& audio_state = workspace->Audio().Snapshot();
+			output << R"(,"external_media":{"audio_loaded":)" << audio_state.loaded << R"(,"audio_opening":)" << audio_state.opening
+				   << R"(,"audio_generation":)" << audio_state.source_generation << R"(,"audio_provider":)" << Json(audio_state.selected_provider)
+				   << R"(,"audio_path":)" << Json(agi::fs::PathToString(audio_state.path)) << R"(,"audio_samples":)" << audio_state.total_samples
+				   << R"(,"video_generation":)" << video_state.source_generation << R"(,"video_path":)" << Json(agi::fs::PathToString(video_state.path))
+				   << R"(,"timecodes_path":)" << Json(agi::fs::PathToString(video_state.timecodes_file))
+				   << R"(,"keyframes_path":)" << Json(agi::fs::PathToString(video_state.keyframes_file)) << '}';
+		}
 		output << R"(,"dummy_fields":{)";
 		if (dummy_open) {
 			output << R"("accept_enabled":)" << dummy->GetControl("accept")->GetEnabled();
@@ -621,7 +655,7 @@ class Fixture final : public INativeControllerListener {
 				output << ',' << Json(std::string{name} + "_enabled") << ':' << preferences->GetControl(name)->GetEnabled();
 			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize", "backupPath", "autosaveInterval", "autosavePath"})
 				output << ',' << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
-			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled", "autosaveEnabled", "autosaveOnEveryChange"})
+			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled", "autosaveEnabled", "autosaveOnEveryChange", "reloadExternalChanges"})
 				output << ',' << Json(name) << ':' << static_cast<GuiSelectableButton *>(preferences->GetControl(name))->GetSelected();
 		}
 		std::ostringstream layout;
@@ -717,7 +751,7 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
-		if (std::filesystem::exists("autosave-every-change-mode.txt")) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt"))) {
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
 				if (command == "subtitle/save") {
 					output << ',';
@@ -822,7 +856,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange"}) {
+			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -875,7 +909,7 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 					Target(output, "fileCancel", *observed.file, button);
 				}
-				if (auto *button = dynamic_cast<GuiButton *>(control); button && (button->GetText() == L"Open" || button->GetText() == L"&Open")) {
+				if (auto *button = dynamic_cast<GuiButton *>(control); button && (button->GetText() == L"Open" || button->GetText() == L"&Open" || button->GetText() == L"Save" || button->GetText() == L"&Save")) {
 					if (observed.file_accept != button) {
 						observed.file_accept = button;
 						button->BeforeClicked.AttachLambda([this](auto *, auto&) {
@@ -986,7 +1020,7 @@ class Fixture final : public INativeControllerListener {
 		OPT_SET("Audio/Cache/HD/Location")->SetString("preview-cache");
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
-		owner.SetClientSize(Size(1280, 900));
+		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
 		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
 			if (std::filesystem::exists("backup-mode.txt"))
@@ -1020,7 +1054,7 @@ class Fixture final : public INativeControllerListener {
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
 		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
-		if (std::filesystem::exists("autosave-every-change-mode.txt")) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt"))) {
 			int history_x = 940;
 			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"undo", "edit/undo"}, {"redo", "edit/redo"}}}) {
 				auto *button = new GuiButton(theme::ThemeName::Button);
@@ -1033,6 +1067,23 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 
+		if (std::filesystem::exists("external-changes-mode.txt")) {
+			int action_x = 10;
+			for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
+					 {"externalRepeatEnabled", [] { OPT_SET("App/Auto/Reload External Changes")->SetBool(true); }},
+					 {"externalSaveAs", [this] { editor->ExecuteCommand("subtitle/save/as"); }},
+					 {"externalAudioBlank", [this] { workspace->MediaCommands().Execute("audio/open/blank"); }},
+					 {"externalTimecodes", [this] { workspace->MediaCommands().Execute("timecode/open"); }},
+					 {"externalKeyframes", [this] { workspace->MediaCommands().Execute("keyframe/open"); }}}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(action_x, 895), Size(180, 32)));
+				action_x += 185;
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
+			}
+		}
 		struct NumericSample {
 			char const *name;
 			double minimum, maximum, default_value, step;
