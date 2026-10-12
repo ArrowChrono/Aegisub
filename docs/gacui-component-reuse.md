@@ -1088,3 +1088,43 @@ modernize/performance findings. Full fresh C++ results are 2866 cases,
 `build-dir/g5-color-progress-full-desktop.json`. Affected targets and production
 AegisubGac build; Automation Trial is restored OFF. Existing tests and deadlines
 remain unchanged; no shared production or SDK code is modified.
+
+### G5 Progress Dialog event ownership
+
+ProgressDialog::Impl now uses EventConnections for its three dialog handlers.
+The collection is declared after the owned window/control fields, so constructor
+unwinding disconnects before destroying event sources. Normal destruction still
+stops the timer before explicitly disconnecting dialog handlers.
+
+The owner WindowClosing blocker uses a separate Run-local collection. Its
+lifetime remains one task invocation, with the existing finish order: stop timer,
+detach owner blocker, clear running, and repost quit when required. Cancellation,
+worker joining, accepted callback draining, modal cleanup, error precedence and
+owner availability remain the existing progress responsibilities.
+
+Fresh RelWithDebInfo evidence:
+
+- `gacui_progress_smoke` passes all nine existing groups in
+  `build-gacui/artifacts/gacui-progress-e42dd54debab4de08d24c25e25a39772`:
+  tooltip/control lifetime, worker/native-state presentation, retained logs and
+  reuse, cancel/native close waiting for worker exit, error-versus-cancel
+  precedence, worker caller marshalling/unavailable owner rejection, reentrancy
+  and lifetime callback draining, real read-only font consumer, and
+  `ProgressShutdownDrainsAcceptedCallbacksAndRepostsQuit`.
+- The real Lua macro HTTP suite passes twenty-one checks with normal exit in
+  `build-gacui/artifacts/g5-color-progress/gacui-automation-http-c656fd1e4f0a402ca6bde35784727279`.
+  `RealPositiveProgressCancelNoStagedPublication` exercises the actual running
+  progress Cancel button and verifies complete subtitle events, revision and
+  history remain unchanged after cancellation.
+- Primary reviewed the fresh running Native progress original image
+  `automation-3.bmp`: title/message, progress bar, scrollable log area and Cancel
+  remain readable and contained. This is visual acceptance of that captured
+  running state; the other lifecycle states are covered by native assertions.
+
+Changed-line formatting and full-rule clang-tidy completed without owned
+modernize/performance findings. Both native suites pass in
+`build-gacui/g5-color-progress-native-ctest.log`. The same fresh complete C++ run
+records 2866 cases, 2843 passed, 23 conditional skips and zero failures.
+Production AegisubGac builds with Automation Trial restored OFF. No existing
+assertions/deadlines, task policies, layout, shared production or SDK files are
+changed in this increment.

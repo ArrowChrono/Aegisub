@@ -1,5 +1,6 @@
 #include "progress_dialog.h"
 
+#include "event_connections.h"
 #include "runtime_host.h"
 #include "../../ui_services.h"
 
@@ -19,7 +20,6 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
-#include <vector>
 
 namespace aegisub::gacui {
 namespace {
@@ -92,7 +92,6 @@ class ProgressDialog::Impl {
 	std::unique_ptr<UiTimer> timer;
 	std::shared_ptr<ProgressState> state;
 	std::jthread worker;
-	std::vector<std::function<void()>> disconnect;
 	std::string log;
 	std::exception_ptr ui_error;
 	bool running = false;
@@ -102,12 +101,6 @@ class ProgressDialog::Impl {
 	bool allow_close = false;
 	bool shutdown = false;
 	bool abandoned = false;
-
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 
 	void Cancel() {
 		if (!state)
@@ -242,6 +235,10 @@ class ProgressDialog::Impl {
 	GuiLabel *title = nullptr;
 	GuiLabel *message = nullptr;
 
+	private:
+	EventConnections connections;
+
+	public:
 	Impl(GuiWindow& owner, agi::ui::WeakLifetime lifetime, std::string title, std::string message)
 		: owner(owner), owner_lifetime(std::move(lifetime)), initial_title(std::move(title)), initial_message(std::move(message)) {
 		VerifyUiThread();
@@ -278,19 +275,19 @@ class ProgressDialog::Impl {
 		cancel->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, -1, 12, 12));
 		cancel->GetBoundsComposition()->SetPreferredMinSize(Size(110, 32));
 		window->AddChild(cancel);
-		Listen(cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		connections.Listen(cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 			if (joined)
 				Close();
 			else
 				Cancel();
 		});
-		Listen(window->WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
+		connections.Listen(window->WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
 			if (running && !joined && !allow_close) {
 				args.cancel = true;
 				Cancel();
 			}
 		});
-		Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 			if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.shift && !args.alt && !args.osSuper) {
 				args.handled = true;
 				if (joined)
@@ -310,8 +307,7 @@ class ProgressDialog::Impl {
 
 	~Impl() {
 		timer->Stop();
-		for (auto const& detach : disconnect)
-			detach();
+		connections.DisconnectAll();
 	}
 
 	void Run(std::function<void(agi::ProgressSink *)> task) {
@@ -335,11 +331,12 @@ class ProgressDialog::Impl {
 		ui_error = {};
 		joined = modal_started = allow_close = shutdown = abandoned = false;
 		closed = false;
-		auto owner_close = owner.WindowClosing.AttachLambda([](GuiGraphicsComposition *, GuiRequestEventArgs& args) { args.cancel = true; });
+		EventConnections owner_connections;
+		owner_connections.Listen(owner.WindowClosing, [](GuiGraphicsComposition *, GuiRequestEventArgs& args) { args.cancel = true; });
 		running = true;
 		auto finish = agi::make_scope_exit([&] {
 			timer->Stop();
-			owner.WindowClosing.Detach(owner_close);
+			owner_connections.DisconnectAll();
 			running = false;
 			if (shutdown)
 				PostQuitMessage(0);
