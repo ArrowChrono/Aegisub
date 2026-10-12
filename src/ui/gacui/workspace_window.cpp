@@ -305,7 +305,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	automation_settings.notifications = automation_base_services.notifications;
 	automation_settings.ui_services = [this](Automation4::AutomationUiAnchor anchor) { return AutomationUiServices(anchor); };
 	if (config::path) {
-		automation_settings.automation_directory = config::path->Decode("?data/automation");
+		automation_settings.automation_directory = config::path->Decode(config::GetStringOptionOrDefault("Path/Automation/Base", "?data/automation"));
 		auto paths = config::GetStringOptionOrDefault("Path/Automation/Autoload", "?data/automation/autoload");
 		for (auto directory : agi::Split(paths, '|')) {
 			auto decoded = config::path->Decode(agi::str(directory));
