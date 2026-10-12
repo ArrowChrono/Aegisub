@@ -10,6 +10,11 @@ struct PreferencesOptions {
 	bool autosave_enabled = true;
 	bool autosave_on_every_change = false;
 	bool reload_external_changes = true;
+	std::string automation_base_path;
+	std::string automation_include_path;
+	std::string automation_autoload_path;
+	std::int64_t automation_trace_level = 3;
+	std::int64_t automation_autoreload_mode = 1;
 	std::int64_t autosave_interval = 60;
 	std::string autosave_path = "?user/autosave";
 	bool backup_enabled = true;

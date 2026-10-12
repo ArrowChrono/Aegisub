@@ -3615,10 +3615,10 @@ frontend documents. The workspace redundant Tools menu is removed, while the
 standalone editor retains its deliberate fallback (`gacui-tools-menu-audit.md`).
 Those items must not be reintroduced as gaps by quoting an earlier checkpoint.
 
-Automation is the next host-port workstream. The engine registry is already
-shared, but real Lua loading and feature/UI adapters remain wx-coupled. The
-exp-first dependency sequence and management contract are recorded in
-`gacui-automation-port.md`; no Automation entry is enabled by this audit.
+The earlier Automation host-port plan is superseded by the implemented shared
+Lua runtime and Gac Manager, macro menu, parameter forms and export adapters.
+Current acceptance and explicit limits are recorded in
+`gacui-automation-port.md`; the old audit did not itself enable these entries.
 Font collector ZIP and ASSDraw remain separate deferred capabilities. Dedicated
 acceptance documents retain their actual lifecycle, DPI and backend coverage
 limits; toolbar registration counts do not imply complete Gac/wx parity.
@@ -3880,3 +3880,72 @@ their final changes. Checks exited0 with no parsing errors or new modernize-/
 performance- warnings; existing diagnostics remain. The source and binary
 versions were frozen during the final native runs. No SDK modification, new
 unit test or retry-based acceptance was used.
+
+### Automation general preferences and float configuration follow-up
+
+The five Automation General settings now have editable Gac controls and retain
+existing option keys and defaults. Base is consulted by the next local-reference
+operation; Include is adopted by newly constructed or reloaded Lua instances;
+Autoload is cached by a workspace and adopts new roots on restart. Applying
+these paths alone does not reload the current script collections. Trace retains
+Gac's existing invocation-time threshold. The activation details and reproducible
+native scenarios are in `docs/gacui-preferences-port.md` and
+`docs/gacui-automation-port.md`.
+
+Export now consumes Autoreload Mode: none, local, global, or both. This is an
+explicitly requested Gac addition because the current wx Export path stores the
+option without consuming it. Reload happens before obtaining filter pointers,
+configuration dialogs, or an export lifetime lease. A selected script load error
+retires its old features and stops Export; a repaired script is loaded on the
+next attempt. Valid pending editor input remains pending when Export is cancelled;
+invalid input prevents script initialization.
+
+The independent shared Lua float repair landed first on exp as `af9a929d8` and
+was integrated into Gac as `c4f72b654`. Configuration serialization now uses
+shortest round-trip binary64 text and a locale-independent complete numeric
+reader, with the inherited parser retained for legacy input forms. The actual
+SaveSettings/new GenerateConfigDialog/LoadSettings/ProcessSubs chain passes all
+22 neutral-runtime cases and 167 checks in both build trees, including the four
+`export_float_*` cases. This repairs in-memory export parameter settings; ASS
+disk persistence remains outside this increment.
+
+The RelWithDebInfo `test-aegisub` gate in
+`build-dir/artifacts/automation-preferences-cancel-cpp-gate` exits normally with
+2,843 passed and 23 conditional skips out of 2,866 tests. Changed C++ translation
+units have no new modernize/performance warnings in their changed hunks. Native
+Preferences acceptance is recorded separately with its actual scenario artifacts;
+these build/static results alone are not evidence of complete UI acceptance.
+Native error-path diagnosis found a cancellation-boundary issue in the new Export
+reload path. The actual OK click and stock dialog Close/Closed chain succeeded,
+but an already-reported loading failure propagated UserCancelException through
+the generic command error callback, stopping the strict fixture's state updates.
+ShowExport now catches cancellation only around its context provider and returns
+before constructing Export settings or a dialog. Other exceptions retain the
+normal error path. The strict fixture assertion is unchanged, and the failed
+experiments remain available; F10 capture and input routing were ruled out by
+native/CDB observations rather than bypassed.
+The completed native Preferences run is
+`build-gacui/artifacts/automation-preferences-final/gacui-automation-http-70a0f6d01def4e22b16a2addcf7978bb`.
+All 25 named scenarios pass, including complete pending/Apply/Cancel/default
+configuration checks, real Base/Include/Autoload/Trace consumers, four reload
+scopes, local failure short-circuiting global initialization, both repaired Lua
+versions, valid/invalid editor drafts, and persisted Autoload execution in a
+second native process. Both processes exit normally with code zero; the bounded
+180-second supervisor reports worker exit zero and no timeout. Actual Lua output,
+configuration trees, state snapshots and screenshots are retained in that run.
+The fresh-process snapshot is in its `reopen` subdirectory; acceptance is recorded
+in the parent result.
+After the cancellation fix, all six existing Automation native HTTP suites pass
+with normal process exits and no supervisor timeout: Macro 21, Dialog 15,
+Manager 20, Export 5, Startup 18 and Media 8 (87 named scenarios). Their final
+artifacts are under `build-gacui/artifacts/automation-preferences-regression-*`.
+The final C++ gate above was rerun after the same fix.
+Final static-analysis records match the SHA-256 of all seven changed C++ units,
+with zero errors and no new modernize/performance warnings in changed hunks.
+The existing editor warning outside those hunks is retained in the report.
+The final generic Preferences run, including corrected gate-aware descriptor
+reporting, passes all 13 assertions in
+`build-gacui/artifacts/automation-preferences-generic-metadata-final/gacui-preferences-http-81fe83003508471498f141895216f83c`.
+It exits normally with worker code zero and no timeout under its 120-second
+supervisor. Only report metadata was corrected; the inventory, complete-config
+and reset assertions retain their original strict comparisons.

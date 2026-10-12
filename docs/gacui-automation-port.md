@@ -189,20 +189,20 @@ a CPU fallback or full Workspace graphics acceptance.
   [GacUI SDK known issues](gacui-sdk-known-issues.md) for version, introducing
   commit, dynamic evidence and future upstream acceptance. Terminal-quit and
   exceptional teardown are not claimed as completed capabilities.
-- Lua parameter readback preserves the entered double, but the inherited shared
-  `LuaDialog::Serialise()` float format uses `std::to_string` (six fractional
-  digits). High-precision readback is not proof of lossless saved configuration.
-  Exp source/history review traced the original configuration precision loss to
-  `c7c19ee8f05d1809e5ce99488019ef43aff8c048`; the neutral-runtime extraction
-  retained it. The verified chain is SaveSettings and LoadSettings within the
-  same AssFile. The current ProjectProperties writer does not emit
-  `automation_settings`, so this is not evidence of disk save/reopen persistence.
-  wx text and step controls also have separate display/quantization rules.
-  A proposed exp-only repair needs round-trip float formatting and a matching
-  locale-independent reader, legacy-input compatibility review and real
-  SaveSettings/GenerateConfigDialog/LoadSettings/Lua execution evidence. This
-  review was source-only; no shared repair or new runtime acceptance is claimed.
-  The Gac UI port does not silently change the serialization contract.
+- Lua floating parameter configuration now preserves the entered double through
+  real SaveSettings, GenerateConfigDialog, LoadSettings and Lua execution. The
+  inherited six-decimal `std::to_string` format lost precision and rounded small
+  values to zero; source/history review traced the original loss to
+  `c7c19ee8f05d1809e5ce99488019ef43aff8c048`. The shared repair was committed
+  exp-first as `af9a929d8` and integrated here as `c4f72b654`. It uses round-trip
+  formatting and a locale-independent reader while retaining legacy configuration
+  parsing. The integrated neutral-runtime acceptance has 22 cases and 167 checks,
+  including precise and tiny values, legacy parser semantics and locale behavior;
+  see `build-dir/artifacts/lua-precision-gac-final/result.json` and its `process-result.json`
+  result. The verified save/restore chain stays within the same AssFile. The
+  current ProjectProperties writer does not emit `automation_settings`, and this
+  task does not extend ASS disk persistence. wx text and step controls still have
+  their separate display and quantization rules.
 - Plugin Bridge/.NET, Lua Workspace and Lua debugging are not claimed as ported.
 - Export does not add a new atomic rename writer or guarantee cancellation after
   output writing has begun. Existing built-in export persistence timing remains.
@@ -254,3 +254,59 @@ All six default Automation HTTP suites passed again on the final layout in
 2866 cases with 23 conditional skips and zero failures; the owned-desktop fresh
 report is `build-dir/gac-gpu-restored-full-desktop.json`. Manual quit remains
 excluded for the documented upstream SDK issue; no local SDK workaround was added.
+
+## Automation general Preferences and Export reload
+
+The five General Preferences fields now edit the existing Options store. Base
+path is read for the next local-reference load or serialization; Include path is
+read when a Lua instance is constructed; Autoload roots remain cached for the
+lifetime of a workspace, including Rescan, and are adopted on restart. This is
+the current wx path activation contract. Trace retains Gac's existing dynamic
+threshold rather than changing the macro/progress implementation.
+
+Gac now consumes the existing Autoreload Mode option before Export. The mode
+selects none, local, global, or both script collections. Reload precedes all
+Export filter-pointer/configuration snapshots and lifetime leases; Manager and
+macro mutation gates remain unchanged while Export is open. A real load error
+publishes the normal failed script entry and diagnostic, retires its prior
+features, and prevents Export from opening. The operation does not silently run
+the old filter. A subsequent repaired load can open Export normally. Unlike the
+macro readiness rule, Export accepts valid pending editor input as before, and
+Cancel preserves it; invalid input rejects reload without initializing scripts.
+The current wx Export command does not consume this stored option, so this part
+is a separately requested Gac behavior rather than claimed wx runtime parity.
+
+Reproduce native integration from the repository root:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-automation-http-smoke.ps1 `
+  -Executable build-gacui/RelWithDebInfo/gacui-automation-http-smoke.exe `
+  -ArtifactsRoot build-gacui/artifacts/automation-preferences -Suite preferences
+build-gacui/RelWithDebInfo/gacui-preferences-options-e2e.exe `
+  build-gacui/artifacts/automation-preferences-options --automation
+```
+
+The scene exports real old/new local and global Lua versions under all four
+modes, checks module-path snapshots, Base reference serialization/loading,
+actual diagnostic thresholds, failed reload/repair, exact pending/Apply/Cancel
+and Restore behavior, and new-workspace/fresh-process autoload adoption. Its
+native processes have a bounded scenario deadline and preserve JSON, screenshots,
+request logs and full exported ASS artifacts. No ASS disk persistence is added.
+The native Automation Preferences acceptance runs the complete configuration,
+source/history/selection/media and real Lua consumer oracles in two processes.
+The final Preferences run passes 25 named scenes, including mode-0/1 valid-draft
+Cancel, invalid metadata before initialization, all four reload scopes, both
+scope failures and repair, Trace levels 1/5, Restore defaults, and persisted
+Autoload execution in a fresh process. Reload failure keeps the actual script
+error visible and aborts Export before creating a lease or filter snapshot.
+`EditorWindow::ShowExport` handles the provider's cancellation at that boundary;
+otherwise generic action error reporting would misclassify the already reported
+failure and stop the fixture's state publication. The native button callback and
+WindowClosed path were confirmed with CDB; no SDK or screenshot-input workaround
+is required.
+
+Repeat the native acceptance with:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-automation-http-smoke.ps1 -Executable build-gacui/RelWithDebInfo/gacui-automation-http-smoke.exe -ArtifactsRoot build-gacui/artifacts/automation-preferences-final -Suite preferences
+```

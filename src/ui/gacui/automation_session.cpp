@@ -415,13 +415,16 @@ class AutomationSession::Impl {
 		if (busy || export_leases)
 			throw std::runtime_error("Automation is busy.");
 	}
+	[[nodiscard]] agi::fs::path BaseDirectory() const {
+		return bindings->settings.automation_base_directory ? bindings->settings.automation_base_directory() : bindings->settings.automation_directory;
+	}
 	[[nodiscard]] std::string References(agi::fs::path const& destination) const {
 		agi::Path paths = config::path ? *config::path : agi::Path();
 		paths.SetToken("?script", SubtitleDirectory(destination));
 		std::vector<agi::fs::path> filenames;
 		for (auto const& script : local.GetScripts())
 			filenames.push_back(script->GetFilename());
-		return SerializeLocalScriptReferences(filenames, paths, bindings->settings.automation_directory);
+		return SerializeLocalScriptReferences(filenames, paths, BaseDirectory());
 	}
 	void SaveReferences() {
 		if (document.HasDocument())
@@ -450,7 +453,7 @@ class AutomationSession::Impl {
 				bindings->UiServices().notifications->ShowWarning("Automation", message);
 		}
 	}
-	void Load(bool autoload) {
+	bool Load(bool autoload) {
 		CheckIdle();
 		busy = true;
 		auto finish = agi::make_scope_exit([this] { busy = false; Changed(); });
@@ -460,13 +463,14 @@ class AutomationSession::Impl {
 		auto const *identity = document.ReadOnlyFile();
 		auto references = document.AutomationScriptReferences();
 		auto directory = SubtitleDirectory(document.Path());
+		auto base_directory = BaseDirectory();
 		AutomationScriptLoadResult result;
 		auto runner = bindings->UiServices().background_runners->Create("Automation", "Loading scripts");
 		runner->Run([&](agi::ProgressSink *sink) {
 			if (sink->IsCancelled())
 				throw agi::UserCancelException("Automation loading cancelled");
 			result = autoload ? LoadAutoloadScripts(bindings->settings.autoload_directories, services)
-							  : LoadLocalScripts(references, directory, agi::fs::PathToString(bindings->settings.automation_directory), services);
+							  : LoadLocalScripts(references, directory, agi::fs::PathToString(base_directory), services);
 			if (sink->IsCancelled())
 				throw agi::UserCancelException("Automation loading cancelled");
 		});
@@ -476,6 +480,7 @@ class AutomationSession::Impl {
 			Attach(*script);
 		(autoload ? global : local).ReplaceAll(std::move(result.scripts));
 		Report(result);
+		return result.error_count == 0 && std::ranges::none_of(result.diagnostics, [](auto const& diagnostic) { return diagnostic.error; });
 	}
 	std::pair<AutomationScriptCollection<> *, AutomationScriptInstance *> Find(std::string const& id) {
 		auto const global_id = id.starts_with("global:");
@@ -693,6 +698,11 @@ AutomationExportContext AutomationSession::ExportContext() {
 	impl->bindings->Check();
 	if (!impl->document.HasDocument())
 		throw std::runtime_error("No subtitle document is open.");
+	auto mode = config::GetIntOptionOrDefault("Automation/Autoreload Mode", 1);
+	if (mode != 0 && !(impl->bindings->settings.export_ready ? impl->bindings->settings.export_ready() : impl->bindings->settings.ready()))
+		throw std::runtime_error("Automation cannot reload export scripts while subtitle input or loading is pending.");
+	if (((mode & 1) && !impl->Load(false)) || ((mode & 2) && !impl->Load(true)))
+		throw agi::UserCancelException("Automation export reload failed; see script diagnostics.");
 	struct Lease {
 		std::shared_ptr<Impl> owner;
 		Selection selection;

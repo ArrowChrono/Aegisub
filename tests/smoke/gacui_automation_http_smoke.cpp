@@ -11,6 +11,8 @@
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/export_dialog.h"
+#include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/preferences_options.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/runtime_host.h"
@@ -248,6 +250,8 @@ class Fixture final : public INativeControllerListener {
 		Require(session, "Workspace has no Automation session");
 		auto *manager = workspace->GetAutomationManagerDialog();
 		auto *parameters = workspace->GetAutomationParameterDialog();
+		auto *prefs = workspace->Editor().GetPreferencesDialog();
+		bool prefs_open = prefs && prefs->IsOpen();
 		bool m = manager && manager->IsOpen(), p = parameters && parameters->IsOpen();
 		auto& dialogs = AutomationDialogsPlugin::instance->dialogs;
 		std::ostringstream out;
@@ -317,6 +321,21 @@ class Fixture final : public INativeControllerListener {
 			if (auto *b = parameters->GetButton(0))
 				out << (comma ? "," : "") << R"("accept_enabled":)" << b->GetEnabled();
 		}
+		out << R"(},"preferences_open":)" << prefs_open << R"(,"preferences_fields":{)";
+		if (prefs_open) {
+			CaptureKey(*prefs->GetWindow());
+			for (auto name : {"previewValue175", "previewValue176", "previewValue177", "previewValue178", "previewValue179"}) {
+				if (name != std::string{"previewValue175"})
+					out << ',';
+				auto *control = prefs->GetControl(name);
+				out << Json(name) << ":{" << R"("enabled":)" << control->GetEnabled() << R"(,"text":)" << Json(Narrow(control->GetText()));
+				if (auto *combo = dynamic_cast<GuiComboBoxListControl *>(control))
+					out << R"(,"selected":)" << combo->GetSelectedIndex();
+				out << '}';
+			}
+			out << R"(,"apply_enabled":)" << prefs->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << prefs->GetControl("accept")->GetEnabled() << R"(,"page":)" << prefs->SelectedPage();
+		}
+		out << '}';
 		bool positive_progress = false;
 		std::string progress_log;
 		for (auto *host : GetApplication()->GetWindows())
@@ -333,7 +352,7 @@ class Fixture final : public INativeControllerListener {
 						nodes.push_back(child);
 				}
 			}
-		out << R"(},"progress_positive":)" << positive_progress << R"(,"progress_log":)" << Json(ArtifactText(progress_log)) << R"(,"timing_start":)" << Json(Narrow(workspace->Editor().GetStartEditor()->GetText())) << R"(,"draft":)" << workspace->Editor().HasDraft() << R"(,"file_open":)" << dialogs.file_active << R"(,"file_returned":)" << dialogs.file_returned << R"(,"message_text":)" << Json(WindowText(dialogs.message)) << R"(,"message_open":)" << (dialogs.message != nullptr) << R"(,"info":)" << Json(m && manager->GetInfoWindow() ? ArtifactText(Narrow(manager->GetInfoText()->GetText())) : "");
+		out << R"(,"progress_positive":)" << positive_progress << R"(,"progress_log":)" << Json(ArtifactText(progress_log)) << R"(,"timing_start":)" << Json(Narrow(workspace->Editor().GetStartEditor()->GetText())) << R"(,"draft":)" << workspace->Editor().HasDraft() << R"(,"layer_input":)" << Json(Narrow(workspace->Editor().GetLayerEditor()->GetText())) << R"(,"file_open":)" << dialogs.file_active << R"(,"file_returned":)" << dialogs.file_returned << R"(,"message_text":)" << Json(WindowText(dialogs.message)) << R"(,"message_open":)" << (dialogs.message != nullptr) << R"(,"info":)" << Json(m && manager->GetInfoWindow() ? ArtifactText(Narrow(manager->GetInfoText()->GetText())) : "");
 		auto *choice = p ? dynamic_cast<GuiComboBoxListControl *>(parameters->GetControl("choice")) : nullptr;
 		bool choosing = choice && choice->GetSubMenuOpening() && choice->GetSubMenu()->GetOpening();
 		out << R"(,"choice_popup_open":)" << choosing;
@@ -370,8 +389,23 @@ class Fixture final : public INativeControllerListener {
 			NativeTargets(out, menu->GetSubMenu(), "automationItem:", comma);
 		Target(out, "body", owner, workspace->Editor().GetTextEditor(), comma);
 		Target(out, "start", owner, workspace->Editor().GetStartEditor(), comma);
+		Target(out, "layer", owner, workspace->Editor().GetLayerEditor(), comma);
 		Target(out, "discard", owner, workspace->Editor().GetButton(EditorAction::Discard), comma);
 		Target(out, "grid", owner, workspace->Editor().GetGrid(), comma);
+		if (prefs_open) {
+			for (auto name : {"previewValue175", "previewValue176", "previewValue177", "previewValue178", "previewValue179", "accept", "cancel", "apply", "restore"})
+				Target(out, std::string{"prefs"} + name, *prefs->GetWindow(), prefs->GetControl(name), comma);
+			auto *tree = prefs->GetPageTree();
+			for (vint i = 0; i < tree->GetItemProvider()->Count(); ++i) {
+				auto node = tree->GetNodeItemView()->RequestNode(i);
+				auto data = tree->Nodes()->GetTreeViewData(node.Obj());
+				if (data && data->text == L"Automation") {
+					auto style = tree->GetArranger()->GetVisibleStyle(i);
+					if (style)
+						Target(out, "prefsAutomationPage", *prefs->GetWindow(), tree->GetArranger()->GetCallback()->GetItemBounds(style), comma);
+				}
+			}
+		}
 		if (m) {
 			CaptureKey(*manager->GetWindow());
 			for (auto name : {"scripts", "add", "remove", "reload", "info", "rescan", "help", "close"})
@@ -478,14 +512,15 @@ class Fixture final : public INativeControllerListener {
 		std::string failure;
 		auto const initialized = runtime.Initialize(std::move(options), failure);
 		Require(initialized, failure.c_str());
-		OPT_SET("Path/Automation/Autoload")->SetString("autoload");
+		if (suite != "preferences-reopen")
+			OPT_SET("Path/Automation/Autoload")->SetString("autoload");
 		if (suite == "media")
 			OPT_SET("Video/Open Audio")->SetBool(false);
 		document.Load("input.ass");
 		owner.SetText(L"Native Automation owner");
 		owner.SetClientSize(Size(1280, 900));
 		CreateWorkspace();
-		std::vector<std::string> names = {"manager", "rescan", "undo", "redo", "saveas", "reopen", "finish", "Native success", "Native parameters", "Native defaults", "Native cancel", "Native error", "Native nil error", "Native progress", "Native chooser", "Native noop", "Native escape roles", "Native lifecycle", "newworkspace", "export", "Native mappings", "Native mapping overflow", "videoopen", "timecodesopen", "load"};
+		std::vector<std::string> names = {"preferences", "manager", "rescan", "undo", "redo", "saveas", "reopen", "finish", "Native success", "Native parameters", "Native defaults", "Native cancel", "Native error", "Native nil error", "Native progress", "Native chooser", "Native noop", "Native escape roles", "Native lifecycle", "newworkspace", "export", "Native mappings", "Native mapping overflow", "videoopen", "timecodesopen", "load"};
 		for (size_t i = 0; i < names.size(); ++i) {
 			auto const& name = names[i];
 			auto *b = new GuiButton(theme::ThemeName::Button);
@@ -494,7 +529,9 @@ class Fixture final : public INativeControllerListener {
 			owner.GetContainerComposition()->AddChild(b->GetBoundsComposition());
 			commands[name] = b;
 			b->Clicked.AttachLambda([this, name](auto *, auto&) {
-				if (name == "manager")
+				if (name == "preferences")
+					workspace->Editor().ExecuteCommand("app/options");
+				else if (name == "manager")
 					workspace->ExecuteAutomationCommand("am/manager");
 				else if (name == "rescan")
 					workspace->ExecuteAutomationCommand("am/reload/autoload");

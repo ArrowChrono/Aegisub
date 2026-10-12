@@ -161,7 +161,45 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
 	auto const config = user / "config.json";
 
-	if (phase == "external-changes-apply") {
+	if (phase == "automation-apply") {
+		OPT_SET("Audio/Lead/IN")->SetInt(137);
+		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		config::opt->Flush();
+		auto baseline = Read(config);
+		Write(artifacts / "baseline-config.json", baseline);
+		auto pending = ReadPreferencesOptions();
+		pending.automation_base_path = "base-a";
+		pending.automation_include_path = "include-a|include-b";
+		pending.automation_autoload_path = "autoload-a|autoload-b";
+		pending.automation_trace_level = 5;
+		pending.automation_autoreload_mode = 3;
+		Require(Canonical(Read(config)) == Canonical(baseline), "Pending Automation form changed persisted tree");
+		WritePreferencesOptions(pending);
+		auto expected = Read(artifacts / "baseline-config.json");
+		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(expected)["Path"])["Automation"])["Base"] = "base-a";
+		Require(ReadPreferencesOptions().automation_base_path == "base-a", "Applied Automation projection differs from literal");
+		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(expected)["Path"])["Automation"])["Include"] = "include-a|include-b";
+		Require(ReadPreferencesOptions().automation_include_path == "include-a|include-b", "Applied Automation projection differs from literal");
+		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(expected)["Path"])["Automation"])["Autoload"] = "autoload-a|autoload-b";
+		Require(ReadPreferencesOptions().automation_autoload_path == "autoload-a|autoload-b", "Applied Automation projection differs from literal");
+		static_cast<json::Object&>(static_cast<json::Object&>(expected)["Automation"])["Trace Level"] = 5;
+		Require(ReadPreferencesOptions().automation_trace_level == 5, "Applied Automation projection differs from literal");
+		static_cast<json::Object&>(static_cast<json::Object&>(expected)["Automation"])["Autoreload Mode"] = 3;
+		Require(ReadPreferencesOptions().automation_autoreload_mode == 3, "Applied Automation projection differs from literal");
+		Require(Canonical(Read(config)) == Canonical(expected), "Automation Apply changed outside exact five keys");
+		Write(artifacts / "applied-config.json", Read(config));
+	}
+	else if (phase == "automation-reset") {
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process lost applied Automation tree");
+		ResetPreferencesOptions();
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Automation Restore changed unrelated sentinels");
+		Write(artifacts / "restored-config.json", Read(config));
+	}
+	else if (phase == "automation-verify") {
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process lost restored Automation defaults");
+		Require(ReadPreferencesOptions().automation_trace_level == 3 && ReadPreferencesOptions().automation_autoreload_mode == 1, "Automation scalar defaults differ");
+	}
+	else if (phase == "external-changes-apply") {
 		Require(ReadPreferencesOptions().reload_external_changes, "Original external-changes default must be true");
 		OPT_SET("Audio/Lead/IN")->SetInt(137);
 		OPT_SET("Audio/Lead/OUT")->SetInt(239);
@@ -468,17 +506,18 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
+			bool const automation = argc == 3 && std::string(argv[2]) == "--automation";
 			bool const external_changes = argc == 3 && std::string(argv[2]) == "--external-changes";
 			bool const every_change = argc == 3 && std::string(argv[2]) == "--autosave-every-change";
 			bool const autosave = argc == 3 && std::string(argv[2]) == "--autosave";
 			bool const backup = argc == 3 && std::string(argv[2]) == "--backup";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || linked || backup || autosave || every_change || external_changes, "Invalid parent scenario argument");
+			Require(argc == 2 || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -490,21 +529,23 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			for (auto const *child_phase : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"} : every_change ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"}
-																																											   : autosave       ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
-																																											   : backup         ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
-																																											   : linked         ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
-																																																: std::initializer_list<char const *>{"apply", "reset", "verify"}) {
+			for (auto const *child_phase : automation ? std::initializer_list<char const *>{"automation-apply", "automation-reset", "automation-verify"} : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"}
+																																					   : every_change       ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"}
+																																					   : autosave           ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
+																																					   : backup             ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
+																																					   : linked             ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
+																																											: std::initializer_list<char const *>{"apply", "reset", "verify"}) {
 				phase = child_phase;
 				Child(artifacts, phase);
 			}
 			json::Object result;
 			result["status"] = "passed";
-			result["scenario"] = external_changes ? "headless-preferences-external-changes-persistence" : every_change ? "headless-preferences-autosave-every-change-persistence"
-																									  : autosave       ? "headless-preferences-autosave-persistence"
-																									  : backup         ? "headless-preferences-backup-persistence"
-																									  : linked         ? "headless-preferences-linked-media-persistence"
-																													   : "headless-preferences-time-input-persistence";
+			result["scenario"] = automation ? "headless-preferences-automation-persistence" : external_changes ? "headless-preferences-external-changes-persistence"
+																						  : every_change       ? "headless-preferences-autosave-every-change-persistence"
+																						  : autosave           ? "headless-preferences-autosave-persistence"
+																						  : backup             ? "headless-preferences-backup-persistence"
+																						  : linked             ? "headless-preferences-linked-media-persistence"
+																											   : "headless-preferences-time-input-persistence";
 			result["fresh_processes"] = int64_t{3};
 			result["child_timeout_seconds"] = int64_t{30};
 			result["gui_consumer_acceptance"] = false;

@@ -309,6 +309,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	automation_settings.background_runners = automation_base_services.background_runners;
 	automation_settings.notifications = automation_base_services.notifications;
 	automation_settings.ui_services = [this](Automation4::AutomationUiAnchor anchor) { return AutomationUiServices(anchor); };
+	automation_settings.automation_base_directory = [] { return config::path->Decode(config::GetStringOptionOrDefault("Path/Automation/Base", "?data/automation")); };
 	if (config::path) {
 		automation_settings.automation_directory = config::path->Decode(config::GetStringOptionOrDefault("Path/Automation/Base", "?data/automation"));
 		auto paths = config::GetStringOptionOrDefault("Path/Automation/Autoload", "?data/automation/autoload");
@@ -321,6 +322,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	automation_settings.ready = [this] {
 		auto const& state = video->Snapshot();
 		return editor->CanRunAutomation() && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !audio->Snapshot().opening;
+	};
+	automation_settings.export_ready = [this] {
+		auto const& state = video->Snapshot();
+		return editor->CanStartAutomationExport() && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !audio->Snapshot().opening;
 	};
 	automation_settings.changed = [this] { automation_validation_pending = true; QueueAutomationRefresh(); };
 	automation_settings.status = [this](std::string const& text) { editor->SetLastCommand(AutomationCaption(text)); };

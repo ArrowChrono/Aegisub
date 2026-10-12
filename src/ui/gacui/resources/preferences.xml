@@ -69,6 +69,11 @@ prop AutosavePath : string = "" {}
 prop BackupEnabled : bool = true {}
 prop BackupPath : string = "" {}
 prop ScreenshotPath : string = "" {}
+prop AutomationBasePath : string = "" {}
+prop AutomationIncludePath : string = "" {}
+prop AutomationAutoloadPath : string = "" {}
+prop AutomationTraceLevel : int = 3 {}
+prop AutomationAutoreloadMode : int = 1 {}
 prop SpectrumCacheMemory : string = "" {}
 prop SpectrumCacheAvailable : bool = false {}
 
@@ -3037,71 +3042,51 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel175" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Base path">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
+                                          <att.TooltipControl><Label Text="Base directory for Automation script references" /></att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue175" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 173 ? self.PreviewValues[173] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <SinglelineTextBox ref.Name="previewValue175" Text-bind="self.AutomationBasePath"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" /></SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel176" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Include path">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
+                                          <att.TooltipControl><Label Text="Directories searched when loading Lua include files; separate entries with |" /></att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue176" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 174 ? self.PreviewValues[174] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <SinglelineTextBox ref.Name="previewValue176" Text-bind="self.AutomationIncludePath"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" /></SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel177" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Auto-load path">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
+                                          <att.TooltipControl><Label Text="Directories scanned for global scripts at startup; separate entries with |. Restart to change the active search roots." /></att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue177" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 175 ? self.PreviewValues[175] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <SinglelineTextBox ref.Name="previewValue177" Text-bind="self.AutomationAutoloadPath"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" /></SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel178" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Trace level">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
+                                          <att.TooltipControl><Label Text="Maximum diagnostic level reported during script execution" /></att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue178" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 176 ? self.PreviewValues[176] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ComboBox ref.Name="previewValue178" SelectedIndex-bind="self.AutomationTraceLevel"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" /><att.ListControl><TextList><att.Items><TextItem Text="0: Fatal" /> <TextItem Text="1: Error" /> <TextItem Text="2: Warning" /> <TextItem Text="3: Hint" /> <TextItem Text="4: Debug" /> <TextItem Text="5: Trace" /> </att.Items></TextList></att.ListControl></ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel179" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Autoreload on Export">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
+                                          <att.TooltipControl><Label Text="Scripts reloaded before the Export dialog opens" /></att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue179" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 177 ? self.PreviewValues[177] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ComboBox ref.Name="previewValue179" SelectedIndex-bind="self.AutomationAutoreloadMode"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" /><att.ListControl><TextList><att.Items><TextItem Text="No scripts" /><TextItem Text="Subtitle-local scripts" /><TextItem Text="Global autoload scripts" /><TextItem Text="All scripts" /></att.Items></TextList></att.ListControl></ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

@@ -42,7 +42,9 @@ struct AutomationSessionSettings {
 	std::shared_ptr<RowClipboard> clipboard;
 	std::vector<agi::fs::path> autoload_directories;
 	agi::fs::path automation_directory;
+	std::function<agi::fs::path()> automation_base_directory;
 	std::function<bool()> ready;
+	std::function<bool()> export_ready;
 	std::function<void()> changed;
 	std::function<void(std::string const&)> status;
 	std::function<void()> help;

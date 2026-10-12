@@ -578,6 +578,7 @@ class EditorWindow {
 	void SetSaveAsCallback(std::function<void(agi::fs::path const&)> callback) { save_as_callback = std::move(callback); }
 	void SetExternalCommandsBlocked(std::function<bool()> callback) { external_commands_blocked = std::move(callback); }
 	[[nodiscard]] bool CanRunAutomation() const;
+	[[nodiscard]] bool CanStartAutomationExport() const;
 	void RefreshAfterAutomation();
 	bool SetAutomationSelection(int start, int stop);
 	[[nodiscard]] std::pair<int, int> GetAutomationSelection() const;

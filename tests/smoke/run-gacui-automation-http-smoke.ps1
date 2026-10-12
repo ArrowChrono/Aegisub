@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('all','macro','dialog','manager','export','startup','media','quit','external-changes')] [string] $Suite = 'all',
+    [ValidateSet('all','macro','dialog','manager','export','startup','media','quit','external-changes','preferences')] [string] $Suite = 'all',
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
@@ -159,13 +159,14 @@ if($Suite -eq 'media') {
  $timecodes|Set-Content -LiteralPath (Join-Path $outputPath 'automation-media-vfr.txt') -Encoding utf8NoBOM
 }
 [IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "http $Port $Suite")
+$nativeResultRoot = $outputPath
 $session = $null
 $handler = [Net.Http.HttpClientHandler]::new(); $handler.UseProxy = $false
 $client = [Net.Http.HttpClient]::new($handler); $client.Timeout = [TimeSpan]::FromSeconds(5)
 $base = "http://localhost:$Port/Automation/AegisubAutomationFixture"
 $script:requestNumber = 0
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$result = [ordered]@{status='failed'; scenario=$Scenario; transport='http'; tests=@(); normal_exit=$false}
+$result = [ordered]@{status='failed'; scenario=$Scenario; transport='http'; tests=@(); normal_exit=$false; native_processes=@()}
 function Read-SharedText([string] $Path) {
     $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
         [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
@@ -285,6 +286,136 @@ function Add-Script([string]$Relative,[switch]$Diagnostic) {
  return Wait-State {param($s) !$s.file_open -and (!$s.busy -or ($Diagnostic -and $s.message_open))}
 }
 function Dismiss-Message { $s=Wait-State {param($s) $s.message_open}; if($s.targets.messageOK){Click 'messageOK'}else{throw 'Native notification did not expose OK.'}; return Wait-State {param($s) !$s.message_open} }
+function Preferences-Open {
+ Click 'preferences';$null=Wait-State {param($s) $s.preferences_open -and $s.targets.prefsAutomationPage};Click 'prefsAutomationPage'
+ return Wait-State {param($s) $s.preferences_open -and $s.preferences_fields.page -eq 11}
+}
+function Preferences-Choice([string]$Name,[int]$Index) {
+ Click $Name;Key $Name 'Home';for($i=0;$i -lt $Index;$i++){Key $Name 'Down'};Key $Name 'Enter'
+}
+function Preferences-Mode([int]$Mode) {
+ $null=Preferences-Open;Preferences-Choice 'prefspreviewValue179' $Mode
+ $null=Wait-State {param($s) $s.preferences_fields.previewValue179.selected -eq $Mode};Click 'prefsaccept'
+ return Wait-State {param($s) !$s.preferences_open -and $s.owner_enabled}
+}
+function Preferences-WriteLua([string]$Relative,[string]$Scope,[string]$Version) {
+ $file=Join-Path $outputPath $Relative
+ $lua="script_name='Preferences $Scope'`nlocal loaded=assert(io.open('preferences-load-$Scope.txt','a'));loaded:write('$Version\n');loaded:close();local extra=require('preference_include')`n"+
+  "aegisub.register_filter('Preferences $Scope','Actual preference reload',300,function(subs,config) for i=1,#subs do local l=subs[i];if l.class=='dialogue' then l.text=l.text..'|$($Scope):$($Version):'..extra;subs[i]=l end end end)`n"
+ if($Scope -ceq 'local') {$lua+="aegisub.register_macro('Preferences trace','Actual trace threshold',function(subs,selected) aegisub.debug.out(1,'PREFERENCE ERROR MARKER\n');aegisub.debug.out(5,'PREFERENCE TRACE MARKER\n');local started=os.clock();repeat aegisub.progress.set(35);if aegisub.progress.is_cancelled() then aegisub.cancel() end until os.clock()-started>20;error('Trace cancellation deadline was not met') end)"}
+ [IO.File]::WriteAllText($file,$lua)
+}
+function Preferences-Export([string]$Leaf,[string]$Local,[string]$Global) {
+ $baseline=Wait-State {param($s) !$s.busy};Click 'export';$s=Wait-State {param($s) $s.export_open -and $s.export_filters.Count -gt 1};Click 'exportnone'
+ foreach($name in @('Preferences local','Preferences global')) {
+  $index=0;while($index -lt $s.export_filters.Count -and $s.export_filters[$index].name -cne $name){$index++}
+  if($index -eq $s.export_filters.Count){throw "Actual $name filter missing from Export"}
+  Click ('exportRow'+$index);Key 'exportfilters' 'Space';$s=Wait-State {param($s) $s.export_filters[$index].checked}
+ }
+ if(@($s.export_filters|Where-Object checked).Count -ne 2){throw 'Export selected filters outside the actual two-scope fixture.'}
+ $selected=@($s.export_filters|Where-Object checked).name
+ Click 'exportaccept';$null=Wait-State {param($s) $s.file_open -and $s.targets.filefilename}
+ Text 'filefilename' (Join-Path $outputPath $Leaf);Click 'fileSave';$s=Wait-State {param($s) !$s.export_open -and $s.export_outcome -ceq 'exported'}
+ Assert-Events $s $events
+ if($s.can_undo -ne $baseline.can_undo -or $s.can_redo -ne $baseline.can_redo -or $s.modified -ne $baseline.modified -or $s.active -ne $baseline.active -or ($s.selection -join ',') -cne ($baseline.selection -join ',') -or $s.video.frame -ne $baseline.video.frame -or $s.video.timing_revision -ne $baseline.video.timing_revision){throw 'Export reload changed source history selection or live media.'}
+ $suffix=($selected | ForEach-Object {if($_ -ceq 'Preferences local'){$Local}else{$Global}}) -join ''
+ $expected=@($events|ForEach-Object {$_+$suffix})
+ $actual=@(Get-Content -LiteralPath (Join-Path $outputPath $Leaf)|Where-Object {$_ -match '^(Dialogue|Comment):'})
+ if(($actual -join "`n") -cne ($expected -join "`n")){throw 'Export full events differ from independent scope and Lua include-version oracle.'}
+ return $s
+}
+function Run-Preferences {
+ foreach($folder in @('preferences-base-a','preferences-base-b','preferences-include-a','preferences-include-b','preferences-autoload-new')){New-Item -ItemType Directory -Path (Join-Path $outputPath $folder) -Force | Out-Null}
+ [IO.File]::WriteAllText((Join-Path $outputPath 'preferences-include-a/preference_include.lua'),"return 'include-A'")
+ [IO.File]::WriteAllText((Join-Path $outputPath 'preferences-include-b/preference_include.lua'),"return 'include-B'")
+ $null=Preferences-Open;Click 'prefsaccept';$null=Wait-State {param($s) !$s.preferences_open}
+ $configPath=Join-Path $outputPath 'profile/user/config.json';$baselineConfig=(Read-SharedText $configPath)|ConvertFrom-Json -AsHashtable
+ $original=Wait-State {param($s) !$s.busy};$s=Preferences-Open
+ foreach($name in @('previewValue175','previewValue176','previewValue177','previewValue178','previewValue179')){if(!$s.preferences_fields.$name.enabled){throw 'One of the five Automation controls remained read-only.'}}
+ Text 'prefspreviewValue175' 'pending-base';Text 'prefspreviewValue176' 'pending-include';Text 'prefspreviewValue177' 'pending-autoload';Preferences-Choice 'prefspreviewValue178' 5;Preferences-Choice 'prefspreviewValue179' 3
+ $s=Wait-State {param($s) $s.preferences_fields.apply_enabled -and $s.preferences_fields.previewValue175.text -ceq 'pending-base'};Capture 'prefspreviewValue175'
+ if((Read-SharedText $configPath|ConvertFrom-Json -AsHashtable|ConvertTo-Json -Depth 30 -Compress) -cne ($baselineConfig|ConvertTo-Json -Depth 30 -Compress)){throw 'Pending Preferences persisted configuration.'}
+ Click 'prefscancel';$s=Wait-State {param($s) !$s.preferences_open};Assert-Events $s $events
+ if((Read-SharedText $configPath|ConvertFrom-Json -AsHashtable|ConvertTo-Json -Depth 30 -Compress) -cne ($baselineConfig|ConvertTo-Json -Depth 30 -Compress)){throw 'Cancel changed the complete persisted configuration tree.'}
+ if($s.revision -ne $original.revision -or $s.can_undo -ne $original.can_undo -or $s.can_redo -ne $original.can_redo -or $s.modified -ne $original.modified -or $s.active -ne $original.active -or ($s.selection -join ',') -cne ($original.selection -join ',') -or ($s.styles -join "`n") -cne ($original.styles -join "`n") -or ($s.video|ConvertTo-Json -Compress) -cne ($original.video|ConvertTo-Json -Compress)){throw 'Pending edits or Cancel changed source/history/selection/media.'}
+ $s=Preferences-Open
+ if($s.preferences_fields.apply_enabled -or $s.preferences_fields.previewValue175.text -cne $baselineConfig.Path.Automation.Base -or $s.preferences_fields.previewValue176.text -cne $baselineConfig.Path.Automation.Include -or $s.preferences_fields.previewValue177.text -cne $baselineConfig.Path.Automation.Autoload -or $s.preferences_fields.previewValue178.selected -ne $baselineConfig.Automation.'Trace Level' -or $s.preferences_fields.previewValue179.selected -ne $baselineConfig.Automation.'Autoreload Mode'){throw 'Cancel/reopen did not restore each exact original field and clean pending state.'}
+ Case 'AutomationFiveNativePendingCancelPreservesCompleteConfigAndSource' $s
+ $baseA=Join-Path $outputPath 'preferences-base-a';$baseB=Join-Path $outputPath 'preferences-base-b';$includeA=Join-Path $outputPath 'preferences-include-a';$includeB=Join-Path $outputPath 'preferences-include-b'
+ Text 'prefspreviewValue175' $baseA;Text 'prefspreviewValue176' $includeA;Text 'prefspreviewValue177' 'preferences-autoload-new';Preferences-Choice 'prefspreviewValue178' 5;Preferences-Choice 'prefspreviewValue179' 0
+ Click 'prefsapply';$s=Wait-State {param($s) $s.preferences_open -and !$s.preferences_fields.apply_enabled}
+ $expected=$baselineConfig;$expected.Path.Automation.Base=$baseA;$expected.Path.Automation.Include=$includeA;$expected.Path.Automation.Autoload='preferences-autoload-new';$expected.Automation.'Trace Level'=5;$expected.Automation.'Autoreload Mode'=0
+ $actual=(Read-SharedText $configPath)|ConvertFrom-Json -AsHashtable
+ $expected|ConvertTo-Json -Depth 30|Set-Content (Join-Path $outputPath 'preferences-expected-config.json') -Encoding utf8NoBOM
+ $actual|ConvertTo-Json -Depth 30|Set-Content (Join-Path $outputPath 'preferences-actual-config.json') -Encoding utf8NoBOM
+ if(($actual|ConvertTo-Json -Depth 30 -Compress) -cne ($expected|ConvertTo-Json -Depth 30 -Compress)){throw 'Automation Apply changed outside exact five existing keys.'}
+ if($s.scripts.Count -ne 1){throw 'Autoload Apply unexpectedly rescanned the constructor-cached collection.'}
+ Case 'AutomationApplyExactFiveKeysDoesNotReloadExistingScripts' $s;Click 'prefscancel';$null=Wait-State {param($s) !$s.preferences_open}
+ Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G1';Preferences-WriteLua 'preferences-base-a/preferences-local.lua' 'local' 'L1';Preferences-WriteLua 'preferences-base-b/preferences-local.lua' 'local' 'LB'
+ $before=$s.completed;Click 'rescan';$s=Finish-Command $before;if($s.scripts.Count -ne 2){throw 'Current Rescan did not preserve wx constructor-cached autoload directory.'}
+ Case 'AutoloadApplyCurrentRescanUsesOriginalDirectory' $s
+ Click 'manager';$null=Wait-State {param($s) $s.manager_open};$s=Add-Script 'preferences-base-a/preferences-local.lua';Click 'close';$s=Wait-State {param($s) !$s.manager_open -and $s.scripts.Count -eq 3}
+ if($s.references -cne '$preferences-local.lua'){throw 'Base path Apply did not affect actual local reference serialization.'}
+ Case 'BasePathApplyUsedByActualLocalReferenceSerialization' $s
+ $null=Preferences-Open;Text 'prefspreviewValue176' $includeB;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
+ $s=Preferences-Export 'preferences-mode-0.ass' '|local:L1:include-A' '|global:G1:include-A';Case 'AutoreloadNonePreservesActualOldLuaAndIncludeSnapshots' $s
+ foreach($mode in @(0,1)) {
+  $null=Preferences-Mode $mode;Text 'start' '0:00:01.10';$draft=Wait-State {param($s) $s.draft -and $s.timing_start -ceq '0:00:01.10'}
+  Click 'export';$null=Wait-State {param($s) $s.export_open};Click 'exportcancel';$s=Wait-State {param($s) !$s.export_open}
+  Assert-Events $s $events
+  if(!$s.draft -or $s.timing_start -cne '0:00:01.10' -or $s.revision -ne $draft.revision -or $s.can_undo -ne $draft.can_undo -or $s.can_redo -ne $draft.can_redo -or $s.modified -ne $draft.modified -or $s.active -ne $draft.active -or ($s.selection -join ',') -cne ($draft.selection -join ',') -or ($s.video|ConvertTo-Json -Compress) -cne ($draft.video|ConvertTo-Json -Compress)){throw 'Export reload or Cancel altered exact valid timing draft/source/history/media.'}
+  Case ('ExportMode'+$mode+'CancelPreservesActualValidTimingDraft') $s
+  Key 'start' 'Ctrl+Shift+D';$s=Wait-State {param($s) !$s.draft -and $s.timing_start -ceq '0:00:02.00'}
+ }
+ $null=Preferences-Mode 1;Text 'layer' '-';$invalid=Wait-State {param($s) $s.layer_input -ceq '-'}
+ $counterPath=Join-Path $outputPath 'preferences-load-local.txt';$counter=[IO.File]::ReadAllBytes($counterPath);$before=$invalid.completed
+ Click 'export';$s=Finish-Command $before
+ if($s.export_open -or $s.layer_input -cne '-' -or $s.revision -ne $invalid.revision -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($counterPath)) -cne [Convert]::ToBase64String($counter)){throw 'Invalid metadata input opened Export/reloaded Lua or changed draft/source.'}
+ Assert-Events $s $events;Case 'InvalidMetadataDraftRejectsExportBeforeActualLuaLoadSideEffect' $s
+  Text 'layer' '0';$s=Wait-State {param($s) $s.layer_input -ceq '0' -and !$s.draft};Assert-Events $s $events
+ if($s.revision -ne $invalid.revision -or $s.modified -ne $invalid.modified -or $s.can_undo -ne $invalid.can_undo -or $s.can_redo -ne $invalid.can_redo -or $s.active -ne $invalid.active -or ($s.selection -join ',') -cne ($invalid.selection -join ',') -or ($s.styles -join "`n") -cne ($invalid.styles -join "`n") -or ($s.video|ConvertTo-Json -Compress) -cne ($invalid.video|ConvertTo-Json -Compress) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($counterPath)) -cne [Convert]::ToBase64String($counter)){throw 'Restoring the committed Layer text published source/history/media or initialized Lua.'}
+ Case 'InvalidMetadataRepairRestoresExactSourceWithoutBulkCommit' $s
+ Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G2';Preferences-WriteLua 'preferences-base-a/preferences-local.lua' 'local' 'L2'
+ $null=Preferences-Mode 1;$s=Preferences-Export 'preferences-mode-1.ass' '|local:L2:include-B' '|global:G1:include-A';Case 'AutoreloadLocalUsesNewLuaIncludeAndKeepsActualGlobalVersion' $s
+ Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G3';Preferences-WriteLua 'preferences-base-a/preferences-local.lua' 'local' 'L3'
+ $null=Preferences-Mode 2;$s=Preferences-Export 'preferences-mode-2.ass' '|local:L2:include-B' '|global:G3:include-B';Case 'AutoreloadGlobalUsesNewLuaAndKeepsActualLocalVersion' $s
+ Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G4';Preferences-WriteLua 'preferences-base-a/preferences-local.lua' 'local' 'L4'
+ $null=Preferences-Mode 3;$s=Preferences-Export 'preferences-mode-3.ass' '|local:L4:include-B' '|global:G4:include-B';Case 'AutoreloadAllRunsBothActualNewLuaVersions' $s
+ $null=Preferences-Open;Text 'prefspreviewValue175' $baseB;Preferences-Choice 'prefspreviewValue179' 1;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
+ $s=Preferences-Export 'preferences-base-b.ass' '|local:LB:include-B' '|global:G4:include-B';Case 'BasePathApplyUsedBySubtitleLocalReloadWithoutRestart' $s
+ $null=Preferences-Mode 3;Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G5'
+ $globalCounterPath=Join-Path $outputPath 'preferences-load-global.txt';$globalCounter=[IO.File]::ReadAllBytes($globalCounterPath)
+ [IO.File]::WriteAllText((Join-Path $outputPath 'preferences-base-b/preferences-local.lua'),"error('PREFERENCE RELOAD FAILURE')")
+ $before=$s.completed;Click 'export';$s=Wait-State {param($s) $s.message_open -and $s.message_text -match 'PREFERENCE RELOAD FAILURE'};Capture 'messageOK';Key 'messageOK' 'Enter';$null=Wait-State {param($s) !$s.message_open};$s=Finish-Command $before
+ if($s.export_open -or @($s.scripts|Where-Object {-not $_.loaded}).Count -ne 1 -or @($s.macros|Where-Object name -ceq 'Preferences trace').Count){throw 'Failed local reload opened Export or retained old local features.'}
+ Assert-Events $s $events;Case 'ExportReloadFailureShowsActualDiagnosticAndRetiresOldFeatures' $s
+ if([Convert]::ToBase64String([IO.File]::ReadAllBytes($globalCounterPath)) -cne [Convert]::ToBase64String($globalCounter)){throw 'All-mode local failure initialized the later global scope.'}
+ Case 'AutoreloadAllLocalFailureShortCircuitsActualGlobalInitialization' $s
+ Preferences-WriteLua 'preferences-base-b/preferences-local.lua' 'local' 'RECOVERED';$null=Preferences-Mode 1
+ $s=Preferences-Export 'preferences-recovered.ass' '|local:RECOVERED:include-B' '|global:G4:include-B';Case 'ExportReloadAfterRepairRunsActualRecoveredLua' $s
+ $null=Preferences-Mode 2
+ [IO.File]::WriteAllText((Join-Path $outputPath 'autoload/preferences-global.lua'),"error('PREFERENCE GLOBAL RELOAD FAILURE')")
+ $before=$s.completed;Click 'export';$s=Wait-State {param($s) $s.message_open -and $s.message_text -match 'PREFERENCE GLOBAL RELOAD FAILURE'};Capture 'messageOK';Key 'messageOK' 'Enter';$null=Wait-State {param($s) !$s.message_open};$s=Finish-Command $before
+ if($s.export_open -or @($s.scripts|Where-Object {-not $_.loaded}).Count -ne 1 -or @($s.scripts|Where-Object {-not $_.loaded -and $_.global}).Count -ne 1){throw 'Failed global reload opened Export or lost its actual failure diagnostic.'}
+ Assert-Events $s $events;Case 'AutoreloadGlobalFailureShowsActualDiagnosticAndBlocksExport' $s
+ Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'GRECOVERED'
+ $s=Preferences-Export 'preferences-global-recovered.ass' '|local:RECOVERED:include-B' '|global:GRECOVERED:include-B';Case 'AutoreloadGlobalRepairRunsActualNewLuaAndKeepsLocalVersion' $s
+ foreach($level in @(1,5)){
+  $null=Preferences-Open;Preferences-Choice 'prefspreviewValue178' $level;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
+  Click 'automationMenu';$null=Wait-State {param($s) $s.automation_menu_open -and $s.targets.'automationItem:Preferences trace'};Click 'automationItem:Preferences trace'
+  $s=Wait-State {param($s) $s.busy -and $s.progress_positive -and $s.targets.progressCancel -and $s.progress_log -match 'PREFERENCE ERROR MARKER'}
+  if(($s.progress_log -match 'PREFERENCE TRACE MARKER') -ne ($level -eq 5)){throw 'Actual Lua trace threshold did not use applied option.'};Capture 'progressCancel';Case ('TraceLevel'+$level+'FiltersActualLuaDiagnostics') $s;Click 'progressCancel';$s=Wait-State {param($s) !$s.busy};Assert-Events $s $events
+ }
+ Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-native.lua.in' -Destination (Join-Path $outputPath 'preferences-autoload-new/new-path.lua')
+ Copy-Item -LiteralPath $configPath -Destination (Join-Path $outputPath 'preferences-restart-config.json')
+ $before=$s.completed;$generation=$s.workspace_generation;Click 'newworkspace';$s=Wait-State {param($s) $s.workspace_generation -gt $generation -and $s.initialized -and !$s.busy -and $s.scripts.Count -eq 1 -and $s.completed -gt $before}
+ if($s.scripts[0].filename -cne 'new-path.lua' -or !$s.scripts[0].loaded -or !$s.scripts[0].global){throw 'New Workspace did not load actual scripts from applied autoload path.'}
+ $before=$s.completed;Click 'Native defaults';$s=Wait-State {param($s) $s.parameter_open -and $s.fields.default -ceq 'default Ω'};Capture 'default';Key 'default' 'ESC';$s=Finish-Command $before;Assert-Events $s $events
+ Case 'AutoloadAppliedPathUsedByNewWorkspaceAndActualLuaDialog' $s
+ $null=Preferences-Open;Click 'prefsrestore';$null=Wait-State {param($s) $s.message_open};Click 'messageNo';$s=Wait-State {param($s) !$s.message_open -and $s.preferences_open};if($s.preferences_fields.previewValue175.text -cne $baseB){throw 'Restore No changed applied values.'}
+ Case 'AutomationRestoreNoPreservesAppliedValues' $s
+ Click 'prefsrestore';$null=Wait-State {param($s) $s.message_open};Click 'messageYes';$s=Wait-State {param($s) !$s.message_open -and $s.preferences_open -and !$s.preferences_fields.apply_enabled -and $s.preferences_fields.previewValue178.selected -eq 3 -and $s.preferences_fields.previewValue179.selected -eq 1};Capture 'prefspreviewValue179';Case 'AutomationRestoreYesRestoresOriginalDefaults' $s;Click 'prefscancel';$s=Wait-State {param($s) !$s.preferences_open};Assert-Events $s $events
+}
 try {
  $session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)
   if($Suite -eq 'startup') {
@@ -294,13 +425,13 @@ try {
  } else { $s=Wait-State {param($s) $s.initialized -and $s.owner_enabled -and $s.events.Count -eq 3 -and $s.scripts.Count -eq 1 -and !$s.busy} }
  $events=@(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/automation-ass.ass.in' | Where-Object {$_ -match '^(Dialogue|Comment):'})
  Assert-Events $s $events
- if($Suite -notin @('startup','export','media','quit')) {
+ if($Suite -notin @('startup','export','media','quit','preferences')) {
   $before=$s.completed
   Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-failed.lua.in' -Destination (Join-Path $outputPath 'autoload/failed.lua')
   Click 'rescan';$failure=Wait-State {param($s) $s.message_open -and $s.message_text -match 'fixture load failure Ω'}
   Case 'RegistryActualFailedLuaDiagnostic' $failure;$s=Dismiss-Message;$s=Finish-Command $before
  }
- if($Suite -notin @('export','media','quit')) {
+ if($Suite -notin @('export','media','quit','preferences')) {
   Remove-Item -LiteralPath (Join-Path $outputPath 'autoload/failed.lua')
   if(@($s.scripts|Where-Object loaded).Count -ne 1 -or @($s.scripts|Where-Object {-not $_.loaded}).Count -ne 1){throw 'Real factory must preserve loaded and failed global entries.'}
   $s=Refresh-AutomationMenu
@@ -333,7 +464,8 @@ try {
   $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'quit-final.ass')|Where-Object {$_ -match '^(Dialogue|Comment):'})
   if(($actual -join "`n") -cne ($events -join "`n")){throw 'Terminal quit saved ASS differs from the independent complete event oracle.'}
   Case 'AutomationModalQuitNormalExitWithoutPublication' $final
-  $result.status='passed';$result.normal_exit=$true
+
+ $result.status='passed';$result.normal_exit=$true
   return
  }
  Capture 'body'
@@ -342,6 +474,7 @@ try {
  $s=Refresh-AutomationMenu
  $s=Wait-State {param($s) ($s.selection -join ',') -ceq '0,1' -and $s.active -eq 1 -and @($s.macros|Where-Object name -ceq 'Native success')[0].enabled -and @($s.macros|Where-Object name -ceq 'Native success')[0].checked}
  Case 'DynamicValidationCheckedWithActiveComment' $s
+ if($Suite -eq 'preferences') { Run-Preferences }
  if($Suite -eq 'external-changes') {
   $baseline=$s; $before=$s.completed; Click 'Native progress'
   $s=Wait-State {param($s) $s.busy -and $s.progress_positive -and $s.targets.progressCancel}; Assert-Events $s $events
@@ -651,9 +784,28 @@ try {
  }
  Click 'finish'; $exit=$session.WaitForExit(5000)
  if($exit -ne 0){throw 'Fixture process did not exit normally.'}
+ $result.native_processes += [ordered]@{phase='initial';exit_code=$exit;process_id=$session.Process.Id;timed_out=$false}
  $fixture=Read-SharedText (Join-Path $outputPath 'fixture-result.txt'); if(!$fixture.StartsWith('STATUS passed',[StringComparison]::Ordinal)){throw $fixture}
  $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass')|Where-Object {$_ -match '^(Dialogue|Comment):'})
  if(($actual -join "`n") -cne ($events -join "`n")){throw 'Final saved complete ASS differs from literal event oracle.'}
+ if($Suite -eq 'preferences') {
+  $firstOutput=$outputPath;$reopen=Join-Path $firstOutput 'reopen'
+  foreach($folder in @('profile/user','profile/local','preferences-autoload-new','second','local','autoload')){New-Item -ItemType Directory -Path (Join-Path $reopen $folder) -Force | Out-Null}
+  Copy-Item -LiteralPath (Join-Path $firstOutput 'preferences-restart-config.json') -Destination (Join-Path $reopen 'profile/user/config.json')
+  Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-ass.ass.in' -Destination (Join-Path $reopen 'input.ass')
+  Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-native.lua.in' -Destination (Join-Path $reopen 'preferences-autoload-new/new-path.lua')
+  [IO.File]::WriteAllText((Join-Path $reopen 'transport.txt'),"http $Port preferences-reopen")
+  $session.Dispose();$session=$null;$outputPath=$reopen;$script:requestNumber=0
+  $session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)
+  $s=Wait-State {param($s) $s.initialized -and $s.owner_enabled -and !$s.busy -and $s.scripts.Count -eq 1 -and $s.scripts[0].filename -ceq 'new-path.lua'}
+  if(!$s.scripts[0].loaded -or !$s.scripts[0].global){throw 'Fresh process did not load actual applied Autoload root.'}
+  $before=$s.completed;Click 'Native defaults';$s=Wait-State {param($s) $s.parameter_open -and $s.fields.default -ceq 'default Ω'};Capture 'default';Key 'default' 'ESC';$s=Finish-Command $before;Assert-Events $s $events
+  Case 'FreshProcessPersistedAutoloadRootExecutesActualLuaDialog' $s
+  Click 'finish';$reopenExit=$session.WaitForExit(5000);if($reopenExit -ne 0){throw 'Reopened native fixture failed normal exit.'}
+  $result.native_processes += [ordered]@{phase='reopen';exit_code=$reopenExit;process_id=$session.Process.Id;timed_out=$false}
+  if(!(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed',[StringComparison]::Ordinal)){throw 'Reopened fixture result missing actual pass.'}
+  $outputPath=$firstOutput
+ }
  $result.status='passed';$result.normal_exit=$true
 } catch { $result.error=$_.Exception.ToString();throw }
-finally { $result.elapsed_ms=$watch.Elapsed.TotalMilliseconds; $result|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM; $client.Dispose(); if($session){$session.Dispose()} }
+finally { $result.elapsed_ms=$watch.Elapsed.TotalMilliseconds; $result|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $nativeResultRoot 'result.json') -Encoding utf8NoBOM; $client.Dispose(); if($session){$session.Dispose()} }

@@ -2682,14 +2682,25 @@ void EditorWindow::ShowAttachmentManager() {
 	attachment_manager_dialog->Show(window);
 }
 
+bool EditorWindow::CanStartAutomationExport() const {
+	return document.HasDocument() && ReadyForExternalFilePrompt();
+}
+
 void EditorWindow::ShowExport() {
-	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
+	if (!CanStartAutomationExport())
 		return;
 	ExecuteCommand("video/stop");
 	auto const *current = timecodes ? timecodes() : nullptr;
 	auto fps = current ? *current : agi::vfr::Framerate{};
 	auto video_fps = export_video_fps ? export_video_fps() : fps;
-	auto automation = automation_export ? automation_export() : AutomationExportContext{};
+	AutomationExportContext automation;
+	try {
+		if (automation_export)
+			automation = automation_export();
+	}
+	catch (agi::UserCancelException const&) {
+		return;
+	}
 	auto settings = BuildExportSettings(*document.ReadOnlyFile(), fps, video_fps, automation.filters);
 	export_dialog = std::make_unique<ExportDialog>(std::move(settings), fps, [this]() {
 			if (loader.IsLoading() || !document.HasDocument() || HasUncommittableInput())

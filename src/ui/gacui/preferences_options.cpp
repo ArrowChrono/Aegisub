@@ -44,9 +44,20 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.video_open_audio = OPT_GET("Video/Open Audio")->GetBool();
 	result.find_history = OPT_GET("Limits/Find Replace")->GetInt();
 	result.spectrum_cache_memory = OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt();
+	result.automation_base_path = OPT_GET("Path/Automation/Base")->GetString();
+	result.automation_include_path = OPT_GET("Path/Automation/Include")->GetString();
+	result.automation_autoload_path = OPT_GET("Path/Automation/Autoload")->GetString();
+	result.automation_trace_level = OPT_GET("Automation/Trace Level")->GetInt();
+	result.automation_autoreload_mode = OPT_GET("Automation/Autoreload Mode")->GetInt();
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Automation/Autoreload Mode")->Reset();
+	OPT_SET("Path/Automation/Base")->Reset();
+	OPT_SET("Path/Automation/Include")->Reset();
+	OPT_SET("Path/Automation/Autoload")->Reset();
+	OPT_SET("Automation/Trace Level")->Reset();
+
 	for (auto const *option : flag_options)
 		OPT_SET(option)->Reset();
 	for (auto const *option : media_flag_options)
@@ -72,6 +83,17 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Automation/Autoreload Mode")->GetInt() != options.automation_autoreload_mode)
+		OPT_SET("Automation/Autoreload Mode")->SetInt(options.automation_autoreload_mode);
+	if (OPT_GET("Path/Automation/Base")->GetString() != options.automation_base_path)
+		OPT_SET("Path/Automation/Base")->SetString(options.automation_base_path);
+	if (OPT_GET("Path/Automation/Include")->GetString() != options.automation_include_path)
+		OPT_SET("Path/Automation/Include")->SetString(options.automation_include_path);
+	if (OPT_GET("Path/Automation/Autoload")->GetString() != options.automation_autoload_path)
+		OPT_SET("Path/Automation/Autoload")->SetString(options.automation_autoload_path);
+	if (OPT_GET("Automation/Trace Level")->GetInt() != options.automation_trace_level)
+		OPT_SET("Automation/Trace Level")->SetInt(options.automation_trace_level);
+
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
 		if (OPT_GET(flag_options[index])->GetBool() != options.flags[index])
 			OPT_SET(flag_options[index])->SetBool(options.flags[index]);

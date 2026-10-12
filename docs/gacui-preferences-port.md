@@ -4,9 +4,8 @@
 
 The production `app/options` command and View → Options entry open Preferences
 without requiring a subtitle document. The ordinary dialog now presents the
-complete wx category tree, with fifteen pages and 193 readonly descriptor fields (194 without Gac Skia audio).
-Thirty-two existing options are editable and effective with Gac Skia audio, or
-thirty-one without it. The original, media and Grid options below are joined
+complete wx category tree, with fifteen pages and 181 readonly descriptor fields (182 without Gac Skia audio).
+Forty-four existing options are editable with Gac Skia audio, or forty-three without it. The original, media and Grid options below are joined
 by current-frame highlighting, the capability-gated spectrum cache budget and
 the time-input overwrite and linked-media policies described in the continuation sections.
 The additional pages are an inspection surface, not an expansion of the Apply or
@@ -83,7 +82,7 @@ including invalid legacy seeds, are displayed without silently clamping them.
 
 Character-count refresh is separate from metadata refresh, so changing these
 preferences must not reload actor, effect, layer, or margin drafts. This scope
-does not add updater, toolbar, autoload, Undo-limit, or other backend consumption
+does not add updater, toolbar, Undo-limit, or other unrelated backend consumption
 chains.
 
 ## Readonly inventory and source conditions
@@ -1046,8 +1045,9 @@ and normal exit in 33.983 seconds:
 The shared recovery-reference fix was completed exp-first in 6240f1c32 and
 imported as 7eae696d1. A separately committed Gac-only initialization defect,
 c75928651, now honors the existing Automation base-path option; integration
-c08da79bb had hardcoded the default directory. The Automation Base editing UI
-remains readonly. The earlier invalid column layout threw during generated
+c08da79bb had hardcoded the default directory. At that stage the Automation Base editing UI
+remained readonly; the General settings section below describes its subsequent
+activation. The earlier invalid column layout threw during generated
 window construction and its unwind encountered an event-detach heap failure;
 CDB logs under the periodic-autosave-debug artifacts retain that chain. Correct
 XML removes the trigger; generated code and the SDK were not patched.
@@ -1057,3 +1057,53 @@ and Gac Skia audio kept ON. New handwritten files pass repository formatting;
 changed C++ static analysis retains diagnostics without new owned
 modernize/performance findings. No runtime hashing or whole-file integrity
 inventory was introduced.
+
+## Automation general settings
+
+The five original General fields are editable through their existing descriptors
+`previewValue175` through `previewValue179`. XML defines three stock single-line
+text boxes and stock combo boxes with the six wx trace labels and four wx reload
+labels. Pending changes are isolated until Apply or OK, Cancel reloads the stored
+baseline on the next open, and confirmed Restore Defaults resets these five
+existing keys together with the existing editable scope. Live Debug, Lua Workspace
+and Plugin Bridge remain read-only. No ASS parameter-settings persistence is added.
+
+| Existing key | Actual activation |
+| --- | --- |
+| `Path/Automation/Base` | Local script reference loading and serialization read the applied directory on their next operation; Apply itself does not reload scripts |
+| `Path/Automation/Include` | A newly created or reloaded Lua script builds its include/module search path from the applied value; existing Lua states retain their previous search path |
+| `Path/Automation/Autoload` | Workspace construction decodes and caches the configured roots; existing Rescan continues using those roots, matching the wx manager's construction-time cache; restart adopts the new roots |
+| `Automation/Trace Level` | Gac's existing progress service reads the current diagnostic threshold during execution; wx snapshots it when constructing its progress service |
+| `Automation/Autoreload Mode` | Newly implemented Gac consumer reloads the selected scope before opening Export, before filter pointers/configuration and the export lifetime lease are captured |
+
+The four reload choices are No scripts (0), Subtitle-local scripts (1, the
+unchanged configuration default), Global autoload scripts (2), and All scripts
+(3). The wx UI stores this option, but the current wx Export entry has no runtime
+consumer; the Gac consumer is an explicitly requested addition. The unselected
+scope retains its existing Lua instances. A failed selected script remains a
+visible failed Manager entry and emits its actual Lua diagnostic; Export does not
+open and retired filters cannot run. Repairing the script and opening Export
+again reloads and runs its new version. Cancellation, loading and existing modal
+or invocation gates remain bounded. Valid pending editor input remains pending
+when Export is cancelled, including the default local-reload mode; invalid input
+prevents the reload before any script initialization side effect.
+
+The native `preferences` suite in
+`tests/smoke/run-gacui-automation-http-smoke.ps1` exercises the real Preferences
+controls and actual Lua include, local-reference, trace and Export paths. It
+compares complete configuration trees, complete source/exported ASS events,
+selection, history, media and pending editor input. A second native process starts
+from the actual accepted configuration and executes Lua from the new autoload
+root. The headless `gacui-preferences-options-e2e --automation` scenario separately
+checks exact five-key persistence and defaults across three fresh processes.
+
+Current acceptance: the native Automation Preferences suite passes 25 named scenes
+across two normally exiting processes; the generic Preferences regression passes
+13 assertions, and the six existing Automation native suites pass 87 scenes.
+With Backup, Autosave and spectrum cache enabled, the real 214-descriptor inventory
+contains 33 editable and 181 readonly fields; exact gate-aware inventory assertions
+cover the realized controls. Three fresh headless option processes verify the
+complete accepted, reset and default configuration trees. The integrated Lua gate
+passes 22 cases/167 checks, and the final shared C++ gate runs 2866 tests with
+2843 passes and 23 conditional skips. Every process test keeps finite deadlines
+and result/supervisor artifacts; no ASS disk persistence is added.

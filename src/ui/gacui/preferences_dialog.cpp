@@ -313,8 +313,10 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
 	for (auto *check : {layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *text : {layout->previewValue169->GetTextEditor(), layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
+	for (auto *text : {layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue179->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue178->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue004->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue053->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
@@ -383,6 +385,8 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		return {};
 	if (!layout->previewValue034->GetValid())
 		return {};
+	if (layout->previewValue178->GetSelectedIndex() < 0 || layout->previewValue179->GetSelectedIndex() < 0)
+		return {};
 	if (layout->previewValue004->GetSelectedIndex() < 0)
 		return {};
 	if (layout->previewValue053->GetSelectedIndex() < 0)
@@ -402,6 +406,11 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.autosave_enabled = layout->previewValue168->GetSelected(),
 		.autosave_on_every_change = layout->previewValue171->GetSelected(),
 		.reload_external_changes = layout->previewValue174->GetSelected(),
+		.automation_base_path = Narrow(layout->previewValue175->GetText()),
+		.automation_include_path = Narrow(layout->previewValue176->GetText()),
+		.automation_autoload_path = Narrow(layout->previewValue177->GetText()),
+		.automation_trace_level = layout->previewValue178->GetSelectedIndex(),
+		.automation_autoreload_mode = layout->previewValue179->GetSelectedIndex(),
 		.autosave_interval = static_cast<std::int64_t>(layout->previewValue169->GetParsedValue().Value()),
 		.autosave_path = Narrow(layout->previewValue170->GetText()),
 		.backup_enabled = layout->previewValue172->GetSelected(),
@@ -450,6 +459,11 @@ void PreferencesDialog::Load() {
 	layout->SetAutosaveEnabled(baseline.autosave_enabled);
 	layout->SetAutosaveOnEveryChange(baseline.autosave_on_every_change);
 	layout->SetReloadExternalChanges(baseline.reload_external_changes);
+	layout->SetAutomationBasePath(Wide(baseline.automation_base_path));
+	layout->SetAutomationIncludePath(Wide(baseline.automation_include_path));
+	layout->SetAutomationAutoloadPath(Wide(baseline.automation_autoload_path));
+	layout->SetAutomationTraceLevel(baseline.automation_trace_level);
+	layout->SetAutomationAutoreloadMode(baseline.automation_autoreload_mode);
 	layout->SetAutosaveInterval(itow(baseline.autosave_interval));
 	layout->SetAutosavePath(Wide(baseline.autosave_path));
 	layout->SetBackupEnabled(baseline.backup_enabled);
@@ -502,6 +516,11 @@ void PreferencesDialog::Refresh() {
 	layout->SetAutosaveEnabled(layout->previewValue168->GetSelected());
 	layout->SetAutosaveOnEveryChange(layout->previewValue171->GetSelected());
 	layout->SetReloadExternalChanges(layout->previewValue174->GetSelected());
+	layout->SetAutomationBasePath(layout->previewValue175->GetText());
+	layout->SetAutomationIncludePath(layout->previewValue176->GetText());
+	layout->SetAutomationAutoloadPath(layout->previewValue177->GetText());
+	layout->SetAutomationTraceLevel(layout->previewValue178->GetSelectedIndex());
+	layout->SetAutomationAutoreloadMode(layout->previewValue179->GetSelectedIndex());
 	layout->SetAutosaveInterval(layout->previewValue169->GetText());
 	layout->SetAutosavePath(layout->previewValue170->GetText());
 	layout->SetBackupEnabled(layout->previewValue172->GetSelected());
@@ -592,7 +611,7 @@ void PreferencesDialog::RestoreDefaults() {
 	if (!open)
 		return;
 	try {
-		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for the editable settings in General, Interface, Audio, Video, Backup and Advanced Audio? Read-only settings and keyboard shortcuts will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for all editable settings? Read-only settings and keyboard shortcuts will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 			return;
 		ResetPreferencesOptions();
 		if (changed)
