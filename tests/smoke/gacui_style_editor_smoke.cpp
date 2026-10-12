@@ -539,6 +539,7 @@ class StyleSmoke {
 		OPT_SET("Tool/Style Editor/Last/Y")->SetInt(-1);
 		OPT_SET("Tool/Style Editor/Last/Width")->SetInt(-1);
 		OPT_SET("Tool/Style Editor/Last/Height")->SetInt(-1);
+		smoke::FlushOwnedWindowTasks(primary);
 		auto open = [&]() -> StyleEditorDialog& {
 			Click(primary, entry);
 			queue.Flush();
