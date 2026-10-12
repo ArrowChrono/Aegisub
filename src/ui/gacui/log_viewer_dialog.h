@@ -1,4 +1,5 @@
 #pragma once
+#include "event_connections.h"
 #include "ui_dispatch.h"
 #include <GacUI.h>
 #include <libaegisub/log.h>
@@ -31,16 +32,11 @@ class LogViewerDialog {
 	std::vector<vl::WString> visible_lines;
 	std::vector<std::pair<vl::vint, std::size_t>> matches;
 	std::unordered_set<std::string> seen;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	std::size_t visible_entries = 0, active_match = 0;
 	std::function<void(std::exception_ptr)> report_error;
 	std::exception_ptr render_failure;
 	bool open = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Append(LogViewerEntry entry);
 	bool AppendVisible(LogViewerEntry const& entry);
 	void Refresh(bool follow);

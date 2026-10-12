@@ -1021,3 +1021,34 @@ modernize/performance findings. The complete fresh C++ run records 2866 cases,
 2843 passed, 23 conditional skips and zero failures in
 `build-dir/g5-search-log-full-desktop.json`. Affected targets and production
 AegisubGac build; Automation Trial is restored OFF. No tests or assertions changed.
+
+### G5 Log Viewer event ownership
+
+LogViewerDialog now uses the existing EventConnections collection for seven
+window/control registrations. The log emitter subscription, activation lifetime,
+delayed MainAsyncIfAlive delivery and virtual-row Rendering handlers retain
+their existing ownership. Normal teardown still detaches the emitter, sends
+synchronous WM_CLOSE for a live window, then disconnects UI handlers.
+
+The generated window owns the controls before registrations begin, so member
+connection cleanup during constructor unwinding runs while its event sources
+are alive. Registration order, filtering/find behavior, persistent log history
+and XML layout are unchanged.
+
+Fresh RelWithDebInfo native evidence:
+`build-gacui/artifacts/g5-search-log/gacui-log-viewer-http-956da957f33344b0800ab44ad3096b03`.
+All three representative groups pass with normal exit: no-subtitle app/log and
+one-window reuse; four actual producer threads, 360 deterministic batch entries,
+ring rollover, active detach/reopen history and 400 physical-line matches;
+severity thresholds, case-insensitive filtering/find, multiline continuations
+and virtual scrolling; valid persisted history with malformed-field handling.
+
+Primary reviewed all three fresh original captures: Find highlighting and
+navigation, filtered virtual-list scrolling and recovered history rows. Toolbar,
+status, scrollbars and footer remain contained; long log lines retain horizontal
+scrolling. Full-rule clang-tidy on log_viewer_dialog.cpp exits zero with no owned
+modernize/performance findings. The same fresh full C++ run records 2866 cases,
+2843 passed, 23 conditional skips and zero failures. Affected targets and
+production AegisubGac build; Automation Trial is restored OFF. Tests and finite
+native process deadlines remain unchanged. No shared production or SDK changes
+are included in either G5 increment.

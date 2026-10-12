@@ -262,7 +262,8 @@ class LogViewerDialog::Rows final : public GuiVirtualTextList {
 	void Append() { dynamic_cast<Provider *>(GetItemProvider())->Append(); }
 };
 LogViewerDialog::LogViewerDialog(std::function<void(std::exception_ptr)> report_error) : report_error(std::move(report_error)) {
-	auto layout = std::make_unique<LogWindow>();
+	window = std::make_unique<LogWindow>();
+	auto *layout = static_cast<LogWindow *>(window.get());
 	search = layout->search;
 	level_combo = layout->levelCombo;
 	mode_combo = layout->modeCombo;
@@ -279,19 +280,18 @@ LogViewerDialog::LogViewerDialog(std::function<void(std::exception_ptr)> report_
 	rows = new Rows(*this);
 	rows->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 	layout->listMount->GetContainerComposition()->AddChild(rows->GetBoundsComposition());
-	Listen(search->TextChanged, [this](auto *, auto&) { active_match = 0; Refresh(true); });
-	Listen(levels->SelectionChanged, [this](auto *, auto&) { active_match = 0; Refresh(true); });
-	Listen(modes->SelectionChanged, [this](auto *, auto&) { active_match = 0; Refresh(true); });
-	Listen(layout->close->Clicked, [this](auto *, auto&) { Close(); });
-	window = std::move(layout);
-	Listen(window->WindowClosed, [this](auto *, auto&) { open = false; Detach(); });
-	Listen(search->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(search->TextChanged, [this](auto *, auto&) { active_match = 0; Refresh(true); });
+	connections.Listen(levels->SelectionChanged, [this](auto *, auto&) { active_match = 0; Refresh(true); });
+	connections.Listen(modes->SelectionChanged, [this](auto *, auto&) { active_match = 0; Refresh(true); });
+	connections.Listen(layout->close->Clicked, [this](auto *, auto&) { Close(); });
+	connections.Listen(window->WindowClosed, [this](auto *, auto&) { open = false; Detach(); });
+	connections.Listen(search->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.shift || args.alt || args.osSuper || args.code != VKEY::KEY_RETURN)
 			return;
 		args.handled = true;
 		NextMatch();
 	});
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->keyUp, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->keyUp, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.shift || args.alt || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE) {
@@ -304,8 +304,7 @@ LogViewerDialog::~LogViewerDialog() {
 	Detach();
 	if (open)
 		SendMessageW(windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle(), WM_CLOSE, 0, 0);
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 void LogViewerDialog::Attach() {
 	activation.Activate();
