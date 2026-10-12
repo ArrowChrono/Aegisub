@@ -918,3 +918,74 @@ Full-rule clang-tidy exits zero for both changed CPP files; 85/121 owned warning
 remain, with no owned modernize/performance findings. Testing uses isolated
 inactive desktops and finite deadlines. No SDK/shared production files or new
 unit tests are included in this increment.
+
+### Editor font chooser: one model for selection, preview and commit
+
+Editor now opts into ready-catalog adoption through `FontCatalogMode::FollowReady`.
+The explicit constructor still defaults to `Fixed`, including injected-model
+fixtures. The Gac-local `FontPickerHooks` receives the current model alongside
+the selection; the shared wx callback DTO and document APIs remain unchanged.
+Editor no longer captures independent model copies in its preview/commit hooks.
+
+The chooser owns an immutable model snapshot. Each external preview retains
+that snapshot for its call; Accept retains one snapshot for selection calculation,
+preview and commit, even if a callback closes the picker. This avoids repeated
+copies of the family list and dangling model references. Adoption defers during
+Accept and clears the earlier cold family-change flag without changing current
+weight/italic or explicit provenance. Publication alone neither rewrites the
+draft nor re-runs a preview; the next deliberate family choice may use ready
+variant policy. Informational style-name interpretation on deliberate Accept
+continues to use the existing shared rules.
+
+Native testing also found an independent keyboard defect introduced by
+`9cd99e3939fa1ac225595583a55a7f7375de3ae2`: the window handler recognized only the
+family popup, so variant-popup Enter accepted the whole dialog before applying
+the pending variant choice. `995404fc0` fixes this independently: variant Enter
+commits the selected list item and closes only its popup; Escape closes that popup.
+
+Fresh evidence under `build-gacui/artifacts/gac-editor-font-ready`:
+
+- `gacui-automation-font-http-a23cf09c5a77496aa8c645def15d0722`
+  passes the eight `-FontCatalog` groups with normal exit:
+  `EditorColdCatalogPublicationIsInformational`,
+  `EditorOpenPopupDefersReadyCatalog`,
+  `EditorReadyPreservesInvalidRawCaretAndChecks`,
+  `EditorReadyRealFamilyVariantPreviewCancelRollback`,
+  `EditorAdoptedListMatchesSameSnapshotWarmPicker`,
+  `EditorClosedPickerIgnoresLatePublication`,
+  `EditorWarmReopenMatchesAdoptedFamilies`, and
+  `EditorReadyCommitUsesOneUndoRedoTransaction`.
+- The real Windows source is gated only in timing. Already-previewed
+  `\fnCourier New` events, raw invalid `1.234`, style checks, UTF-16 carets,
+  selected rows, revision and history survive publication. Complete ordered
+  popup labels remain frozen across 250 ms, then the same native window adopts
+  ready information. An independent warm reopen before invalidation matches
+  the adopted list and the same generation/build1/completed1 snapshot.
+- Actual ready family/variant navigation previews
+  `\fnCourier New\fs31\b1\i1` without history, and Cancel restores source
+  events/bookmarks. Later native acceptance commits
+  `\fnCourier New\fs36\b1\i1\u1` as one Undo/Redo transaction. A second cold
+  build publishes only after cancellation; no third build occurs on reopen.
+- Warm font HTTP: `gacui-automation-font-http-5a00a6b044e04be5b2f3a22ba2f164bd`.
+- Tag-interior HTTP: `gacui-automation-font-tag-interior-http-12f5215bc70f4d7c940b1b560a1ea3d2`.
+- Preferences cold-catalog regression:
+  `gacui-preferences-http-fd3a7160aaf247fc897bf3f1348d525d`.
+- `gacui_font_picker_smoke` passes; injected Fixed callbacks compare catalog
+  identity and complete ordered choices with independent fixture expectations,
+  then consume the supplied model. Existing reentrant close coverage remains.
+
+The explicit Courier New variant scene proves native interaction and document
+transactions, but does not by itself distinguish a stale callback model: explicit
+B/I writes do not require catalog resolution. Callback snapshot pairing is
+additionally established by independent source/lifetime review and the Fixed
+delivery checks; do not describe those explicit ASS tags as standalone proof.
+
+Primary review of fresh ready-invalid, ready Bold Italic and commit-preview
+original images confirms readable information, retained error text and contained
+controls/footers. Full fresh isolated C++ verification records 2866 cases,
+2843 passed, 23 conditional skips and zero failures in
+`build-dir/gac-editor-font-full-desktop.json`. Full-rule clang-tidy completes for
+both production CPPs and both changed fixtures. No new modernize/performance
+findings occur; Editor's existing unrelated value-parameter finding remains.
+Automation Trial is restored OFF and production AegisubGac builds. No new unit
+tests, shared production changes or SDK modifications are included.

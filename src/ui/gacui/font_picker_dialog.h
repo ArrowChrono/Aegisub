@@ -27,6 +27,14 @@ enum class FontPickerAction { Accept,
 							  CopyInformation };
 FontFamilySelectionModel BuildGacFontFamilySelectionModel();
 
+enum class FontCatalogMode { Fixed, FollowReady };
+
+struct FontPickerHooks {
+	std::function<void(FontFaceDialogSelection const&, FontFamilySelectionModel const&)> on_preview;
+	std::function<void(FontFaceDialogSelection const&, FontFamilySelectionModel const&)> on_commit;
+	std::function<void()> on_revert;
+};
+
 class FontPickerDialog {
 	generated::NumericSpinner *size_spinner = nullptr;
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
@@ -39,9 +47,9 @@ class FontPickerDialog {
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiControl *font_group = nullptr, *information_group = nullptr;
 	std::array<vl::presentation::controls::GuiButton *, 3> buttons{};
-	FontFamilySelectionModel model;
+	std::shared_ptr<FontFamilySelectionModel const> model;
 	FontFaceDialogSelection selection;
-	FontFaceDialogHooks hooks;
+	FontPickerHooks hooks;
 	std::unique_ptr<FontVariantResolver> resolver;
 	std::unique_ptr<UiTimer> catalog_timer;
 	std::vector<FontVariantChoice> variant_choices;
@@ -60,14 +68,14 @@ class FontPickerDialog {
 	void SyncControls(bool changed_family);
 	void QueuePreview();
 	void RevertPreview();
-	std::optional<FontFaceDialogSelection> ReadSelection();
+	std::optional<FontFaceDialogSelection> ReadSelection(FontFamilySelectionModel const& current_model);
 	void Accept();
 	void Cancel();
 
 	public:
 	FontPickerDialog(std::string face, int point_size, std::function<void(std::optional<std::pair<std::string, int>>)> completed);
-	FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontFaceDialogHooks hooks,
-					 std::function<void(std::optional<FontFaceDialogSelection>)> completed);
+	FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontPickerHooks hooks,
+					 std::function<void(std::optional<FontFaceDialogSelection>)> completed, FontCatalogMode catalog_mode = FontCatalogMode::Fixed);
 	~FontPickerDialog();
 	FontPickerDialog(FontPickerDialog const&) = delete;
 	FontPickerDialog& operator=(FontPickerDialog const&) = delete;

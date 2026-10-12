@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [ValidateSet('http', 'direct')] [string] $Transport = 'http',
     [ValidateSet('color', 'style', 'manager', 'font', 'font-tag-interior', 'resample', 'shift-times', 'font-collector','export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto','associated-media','audio-open')] [string] $Scenario = 'color',
+    [switch] $FontCatalog,
     [switch] $DecisionProbe,
     [switch] $CaptureDialogs,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
@@ -15,6 +16,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Get-Location).Path
+if ($FontCatalog -and ($Scenario -cne 'font' -or $Transport -cne 'http' -or $DecisionProbe)) { throw 'FontCatalog requires the complete native HTTP font scenario.' }
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath = [IO.Path]::GetFullPath($ArtifactsRoot, $repo)
@@ -44,6 +46,7 @@ if (!$Worker) {
     if ($Scenario -eq 'audio-open') {
         $start.ArgumentList.Add('-AudioOpenVideo'); $start.ArgumentList.Add((Resolve-Path -LiteralPath $AudioOpenVideo).Path)
     }
+    if ($FontCatalog) { $start.ArgumentList.Add('-FontCatalog') }
     if ($DecisionProbe) { $start.ArgumentList.Add('-DecisionProbe') }
     if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
@@ -56,7 +59,7 @@ if (!$Worker) {
     $timedOut = $false
     $exitCode = -1
     $started = $false
-    $workerDeadlineMs = $(if ($Scenario -eq 'export') { 175000 } elseif ($Scenario -eq 'scenechange') { 155000 } elseif ($Scenario -in @('scenechange-auto','associated-media')) { 225000 } elseif ($Scenario -eq 'audio-open') { 115000 } else { 85000 })
+    $workerDeadlineMs = $(if ($FontCatalog) { 155000 } elseif ($Scenario -eq 'export') { 175000 } elseif ($Scenario -eq 'scenechange') { 155000 } elseif ($Scenario -in @('scenechange-auto','associated-media')) { 225000 } elseif ($Scenario -eq 'audio-open') { 115000 } else { 85000 })
     try {
         if (!$process.Start()) { throw 'Could not start the automation supervisor worker.' }
         $started = $true
@@ -77,7 +80,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Scenario -eq 'export') { 180 } elseif ($Scenario -eq 'scenechange') { 160 } elseif ($Scenario -in @('scenechange-auto','associated-media')) { 230 } elseif ($Scenario -eq 'audio-open') { 120 } else { 90 }); request_timeout_seconds = 5
+            timeout_seconds = $(if ($FontCatalog) { 160 } elseif ($Scenario -eq 'export') { 180 } elseif ($Scenario -eq 'scenechange') { 160 } elseif ($Scenario -in @('scenechange-auto','associated-media')) { 230 } elseif ($Scenario -eq 'audio-open') { 120 } else { 90 }); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -164,6 +167,7 @@ if ($Scenario -eq 'scenechange-auto') {
     [IO.File]::WriteAllText((Join-Path $outputPath 'links/scenechange-linked.ass'),$linked,[Text.UTF8Encoding]::new($false))
 }
 [IO.File]::WriteAllText((Join-Path $outputPath 'fixture-mode.txt'),$Scenario)
+if ($FontCatalog) { [IO.File]::WriteAllText((Join-Path $outputPath 'font-catalog-mode.txt'),'real-platform-held') }
 if ($Scenario -in @('scenechange','scenechange-auto','associated-media')) {
     [IO.File]::WriteAllText((Join-Path $outputPath 'scenechange-video.txt'), (Resolve-Path -LiteralPath $SceneChangeVideo).Path)
 }
@@ -228,7 +232,7 @@ $client.Timeout = [TimeSpan]::FromSeconds(5)
 $base = "http://localhost:$Port/Automation/AegisubColourFixture"
 $script:requestNumber = 0
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$scenarioDeadlineSeconds = $(if ($Scenario -eq 'export') { 170 } elseif ($Scenario -eq 'scenechange') { 130 } elseif ($Scenario -in @('scenechange-auto','associated-media')) { 200 } elseif ($Scenario -eq 'audio-open') { 105 } else { 75 })
+$scenarioDeadlineSeconds = $(if ($FontCatalog) { 145 } elseif ($Scenario -eq 'export') { 170 } elseif ($Scenario -eq 'scenechange') { 130 } elseif ($Scenario -in @('scenechange-auto','associated-media')) { 200 } elseif ($Scenario -eq 'audio-open') { 105 } else { 75 })
 $result = [ordered]@{ status = 'failed'; transport = $Transport; scenario = $Scenario; assertions = @(); normal_exit = $false }
 
 function Read-SharedText([string] $Path) {
@@ -392,6 +396,166 @@ function Font-Family([string] $Name) {
     $null = Wait-State { param($s) $s.face -ceq $Name -and $s.family_popup -and $s.family_choice -ceq $Name }
     Font-Key 'Enter'
     return Wait-State { param($s) $s.face -ceq $Name -and !$s.family_popup -and $s.family_selected -ge 0 }
+}
+function FontCatalog-Capture([string] $Label) {
+    $state = Wait-State { param($s) $null -ne $s.font_catalog }
+    $state | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $outputPath "font-catalog-$Label.json") -Encoding utf8NoBOM
+    $script:fontCatalogResults.boundaries += $Label
+    if ($state.open) { Font-Capture }
+    return $state
+}
+function FontCatalog-Unchanged($State, $Baseline) {
+    foreach ($name in @('events','selection','body_caret','active_row','selected_rows','revision','can_undo','can_redo','modified','draft','start','end','actor','effect','body')) {
+        if (($State.$name | ConvertTo-Json -Depth 20 -Compress) -cne ($Baseline.$name | ConvertTo-Json -Depth 20 -Compress)) {
+            throw "Informational catalog publication changed Editor document/history/draft/bookmark field $name."
+        }
+    }
+}
+function FontCatalog-Invalid($State) {
+    if (!$State.open -or $State.face -cne 'Courier New' -or $State.size -cne '1.234' -or
+        !$State.bold -or $State.italic -or $State.underline -or $State.replace -or
+        $State.face_caret_begin -ne 0 -or $State.face_caret_end -ne 3 -or
+        $State.accept_enabled -or $State.size_up_enabled -or $State.size_down_enabled) {
+        throw 'Catalog adoption changed raw invalid draft, face UTF-16 caret, checks or invalid action disabling.'
+    }
+}
+function FontCatalog-Frozen($State, $Popup) {
+    if (!$State.family_popup -or $State.family_count -ne $Popup.family_count -or
+        ($State.family_labels | ConvertTo-Json -Compress) -cne ($Popup.family_labels | ConvertTo-Json -Compress) -or
+        $State.family_selected -ne $Popup.family_selected -or $State.information -cne $Popup.information -or $State.size_status -cne $Popup.size_status) {
+        throw 'Ready publication replaced/reordered the actual open family popup or its information/status.'
+    }
+}
+function FontCatalog-Variant {
+    $state = Wait-State { param($s) $s.open -and ($s.variant_labels -join ',') -ceq 'Regular,Bold,Italic,Bold Italic' }
+    $target=$state.targets.variant; $id=Window-Id $true $target.bounds $target.window_title
+    $null=Request 'IO' $id "!LeftClick:$($target.bounds.x2-5),$($target.center[1])"
+    Font-Key 'Home'
+    Font-Key 'Down'; Font-Key 'Down'; Font-Key 'Down'; Font-Key 'Enter'
+    return Wait-State { param($s) $s.variant_selected -eq 3 -and $s.bold -and $s.italic }
+}
+function Run-FontCatalog {
+    $script:fontCatalogResults = [ordered]@{status='running';source='actual Windows platform catalog with timing gate';boundaries=@();groups=@()}
+    try {
+        $events = Font-Events
+        $initial = Wait-State { param($s) !$s.open -and $null -ne $s.font_catalog }
+        Font-Assert $initial $events $false $false $false $false
+        if (($initial.selection -join ',') -cne '3,3,3' -or ($initial.body_caret -join ',') -cne '3,3') { throw 'Independent Unicode Editor bookmark seed is missing.' }
+        Type-Target 'start' '0:00:01.75' $false
+        $owner = Wait-State { param($s) $s.draft }
+        Font-Assert $owner $events $true $false $false $false
+        Click-Target 'open' $false
+        $cold = Wait-State { param($s) $s.open -and !$s.font_catalog.ready -and $s.font_catalog.gate_waiting -and $s.font_catalog.build_count -eq 1 -and $s.font_catalog.completed -eq 0 }
+        if (!$cold.information.Contains('Catalog match: Font catalog unavailable')) { throw 'Cold Editor picker did not expose unavailable real catalog without waiting.' }
+        $generation = $cold.font_catalog.generation
+        $window = Window-Id $true
+        $script:fontCatalogResults.first_window_id = $window
+        FontCatalog-Unchanged $cold $owner
+        $null = FontCatalog-Capture 'cold-open'
+        Type-Target 'face' 'Courier New'
+        $preview = Font-WaitEvents (Font-Events '\fnCourier New')
+        Font-Assert $preview (Font-Events '\fnCourier New') $true $false $false $false
+        Type-Target 'size' '1.234'; Click-Target 'bold' $true
+        Click-Target 'face' $true; Font-Key 'Home'
+        Font-Key 'Shift+Right'; Font-Key 'Shift+Right'; Font-Key 'Shift+Right'
+        $invalid = Wait-State { param($s) $s.face_caret_begin -eq 0 -and $s.face_caret_end -eq 3 -and $s.bold -and $s.size -ceq '1.234' }
+        FontCatalog-Invalid $invalid
+        Font-Assert $invalid (Font-Events '\fnCourier New') $true $false $false $false
+        if (!$invalid.family_popup) {
+            $target=$invalid.targets.family; $id=Window-Id $true
+            $null=Request 'IO' $id "!LeftClick:$($target.bounds.x2-5),$($target.center[1])"
+        }
+        $popup = Wait-State { param($s) $s.family_popup }
+        FontCatalog-Invalid $popup
+        if ($popup.font_catalog.ready -or $popup.family_count -lt 1) { throw 'Actual fallback family popup is absent before publication.' }
+        $popup = FontCatalog-Capture 'popup-before-publication'
+        Font-Key 'Ctrl+Shift+F8'
+        $published = Wait-State { param($s) $s.font_catalog.ready -and $s.font_catalog.has_arial -and $s.font_catalog.has_courier_new -and !$s.font_catalog.gate_waiting -and $s.font_catalog.completed -eq 1 }
+        if ($published.font_catalog.generation -ne $generation -or $published.font_catalog.build_count -ne 1) { throw 'Publication used a different real cache build or generation.' }
+        FontCatalog-Frozen $published $popup; FontCatalog-Invalid $published; FontCatalog-Unchanged $published $popup
+        $interval=[Diagnostics.Stopwatch]::StartNew()
+        do {
+            $published=Wait-State { param($s) $s.open }
+            FontCatalog-Frozen $published $popup; FontCatalog-Invalid $published; FontCatalog-Unchanged $published $popup
+            Start-Sleep -Milliseconds 16
+        } while ($interval.ElapsedMilliseconds -lt 250)
+        $null=FontCatalog-Capture 'published-popup-frozen'
+        Font-Key 'Esc'
+        $ready = Wait-State { param($s) $s.open -and !$s.family_popup -and $s.information.Contains('Catalog match: Exact') -and $s.information.Contains('Localized family name: Courier New') }
+        if ((Window-Id $true) -cne $window) { throw 'Ready snapshot did not update the same live native picker window.' }
+        FontCatalog-Invalid $ready; FontCatalog-Unchanged $ready $popup
+        $adoptedLabels=$ready.family_labels | ConvertTo-Json -Compress
+        $null=FontCatalog-Capture 'ready-invalid-no-preview'
+        $script:fontCatalogResults.groups += 'EditorColdCatalogPublicationIsInformational','EditorOpenPopupDefersReadyCatalog','EditorReadyPreservesInvalidRawCaretAndChecks'
+        Type-Target 'size' '31'; $null=Wait-State { param($s) $s.accept_enabled }
+        $null=Font-Family 'Courier New'; $null=FontCatalog-Variant
+        $preview=Font-WaitEvents (Font-Events '\fnCourier New\fs31\b1\i1')
+        Font-Assert $preview (Font-Events '\fnCourier New\fs31\b1\i1') $true $false $false $false
+        $null=FontCatalog-Capture 'ready-real-family-variant-preview'
+        Click-Target 'cancel' $true
+        $cancelled=Wait-State { param($s) !$s.open }
+        Font-Assert $cancelled $events $true $false $false $false
+        if (($cancelled.selection -join ',') -cne '3,3,3' -or ($cancelled.body_caret -join ',') -cne '3,3') { throw 'Cancel did not restore exact owner Unicode bookmark.' }
+        $script:fontCatalogResults.groups += 'EditorReadyRealFamilyVariantPreviewCancelRollback'
+        $null=FontCatalog-Capture 'cancelled-owner-restored'
+        Click-Target 'open' $false
+        $sameSnapshot=Wait-State { param($s) $s.open -and $s.information.Contains('Catalog match: Exact') }
+        if ($sameSnapshot.font_catalog.generation -ne $generation -or $sameSnapshot.font_catalog.build_count -ne 1 -or
+            $sameSnapshot.font_catalog.completed -ne 1 -or ($sameSnapshot.family_labels | ConvertTo-Json -Compress) -cne $adoptedLabels) {
+            throw 'Independently constructed warm picker differs from the adopted full ordered labels of the same ready snapshot.'
+        }
+        Font-Assert $sameSnapshot $events $true $false $false $false
+        $null=FontCatalog-Capture 'same-generation-warm-list'
+        Click-Target 'cancel' $true
+        $sameClosed=Wait-State { param($s) !$s.open }
+        Font-Assert $sameClosed $events $true $false $false $false
+        $script:fontCatalogResults.groups += 'EditorAdoptedListMatchesSameSnapshotWarmPicker'
+        $id=Window-Id $false; $null=Request 'IO' $id '!KeyPress:Ctrl+Shift+F9'
+        $null=Wait-State { param($s) !$s.font_catalog.ready -and $s.font_catalog.generation -eq ($generation+1) }
+        Click-Target 'open' $false
+        $second=Wait-State { param($s) $s.open -and !$s.font_catalog.ready -and $s.font_catalog.gate_waiting -and $s.font_catalog.build_count -eq 2 }
+        Click-Target 'cancel' $true; $null=Wait-State { param($s) !$s.open }
+        $id=Window-Id $false; $null=Request 'IO' $id '!KeyPress:Ctrl+Shift+F8'
+        $late=Wait-State { param($s) $s.font_catalog.ready -and $s.font_catalog.completed -eq 2 }
+        if ($late.open -or $late.font_catalog.generation -ne ($generation+1)) { throw 'Late publication reopened a cancelled picker or published the wrong generation.' }
+        Font-Assert $late $events $true $false $false $false
+        $null=FontCatalog-Capture 'late-publication-after-close'
+        Click-Target 'open' $false
+        $warm=Wait-State { param($s) $s.open -and $s.information.Contains('Catalog match: Exact') }
+        if ($warm.font_catalog.build_count -ne 2 -or $warm.font_catalog.completed -ne 2 -or ($warm.family_labels | ConvertTo-Json -Compress) -cne $adoptedLabels) { throw 'Reopened warm picker differs from adopted actual ordered family list or rebuilt the catalog.' }
+        $null=FontCatalog-Capture 'reopened-ready-same-list'
+        $null=Font-Family 'Courier New'; Type-Target 'size' '36'; $null=FontCatalog-Variant
+        Click-Target 'underline' $true; Click-Target 'replace' $true
+        $tags='\fnCourier New\fs36\b1\i1\u1'; $expected=Font-Events $tags
+        $preview=Font-WaitEvents $expected
+        Font-Assert $preview $expected $true $false $false $false
+        $null=FontCatalog-Capture 'commit-preview'
+        Click-Target 'accept' $true; $accepted=Wait-State { param($s) !$s.open -and $s.can_undo }
+        Font-Assert $accepted $expected $true $true $false $true
+        $bookmark=3+$tags.Length+2
+        if (($accepted.selection -join ',') -cne "$bookmark,$bookmark,$bookmark") { throw 'Ready commit lost independently expected ASS/UTF-16 bookmark.' }
+        $id=Window-Id $false; $null=Request 'IO' $id '!KeyPress:Ctrl+Shift+D'
+        $discarded=Wait-State { param($s) !$s.draft }
+        Font-Assert $discarded $expected $false $true $false $true
+        if ($discarded.revision -ne $accepted.revision) { throw 'Owner draft discard created document history.' }
+        Click-Target 'undo' $false; $undone=Wait-State { param($s) !$s.can_undo -and $s.can_redo }
+        Font-Assert $undone $events $false $false $true $false
+        if (($undone.selection -join ',') -cne '3,3,3') { throw 'One Undo failed to restore original exact bookmark.' }
+        $null=FontCatalog-Capture 'one-undo'
+        Click-Target 'redo' $false; $redone=Wait-State { param($s) $s.can_undo -and !$s.can_redo }
+        Font-Assert $redone $expected $false $true $false $true
+        if (($redone.selection -join ',') -cne "$bookmark,$bookmark,$bookmark") { throw 'Redo failed to restore ready-model exact bookmark.' }
+        $null=FontCatalog-Capture 'one-redo'
+        Click-Target 'undo' $false; $final=Wait-State { param($s) !$s.can_undo -and $s.can_redo }
+        Font-Assert $final $events $false $false $true $false
+        $script:fontCatalogResults.groups += 'EditorClosedPickerIgnoresLatePublication','EditorWarmReopenMatchesAdoptedFamilies','EditorReadyCommitUsesOneUndoRedoTransaction'
+        $result.assertions += $script:fontCatalogResults.groups
+        $script:fontCatalogResults.status='passed'
+    } catch {
+        $script:fontCatalogResults.status='failed'; $script:fontCatalogResults.error=$_.Exception.ToString(); throw
+    } finally {
+        $script:fontCatalogResults | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $outputPath 'font-catalog-results.json') -Encoding utf8NoBOM
+    }
 }
 function Font-Scenario {
     $events = Font-Events
@@ -1153,7 +1317,7 @@ try {
     if ($Scenario -eq 'associated-media') { AssociatedMedia-Fixtures }
     if ($Scenario -eq 'media-recent') { MediaRecent-Fixtures }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
-    if ($Scenario -eq 'font') { Font-Scenario }
+    if ($Scenario -eq 'font') { if ($FontCatalog) { Run-FontCatalog } else { Font-Scenario } }
     elseif ($Scenario -eq 'font-tag-interior') { Font-InteriorScenario }
     elseif ($Scenario -eq 'manager') {
         if ($DecisionProbe) { Manager-DecisionProbe } else { Manager-Scenario }

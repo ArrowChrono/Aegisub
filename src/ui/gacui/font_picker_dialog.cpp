@@ -136,25 +136,13 @@ FontFamilySelectionModel BuildGacFontFamilySelectionModel() {
 }
 
 FontPickerDialog::FontPickerDialog(std::string face, int point_size, std::function<void(std::optional<std::pair<std::string, int>>)> completed)
-	: FontPickerDialog(Seed(std::move(face), point_size), BuildGacFontFamilySelectionModel(), {},
-					   [completed = std::move(completed)](std::optional<FontFaceDialogSelection> result) {
+	: FontPickerDialog(Seed(std::move(face), point_size), BuildGacFontFamilySelectionModel(), {}, [completed = std::move(completed)](std::optional<FontFaceDialogSelection> result) {
 						   if (completed)
-							   completed(result ? std::make_optional(std::pair{result->face_name, result->point_size}) : std::nullopt);
-					   }) {
-	if (!model.catalog) {
-		auto timers = GetUiTimerHost();
-		if (!timers)
-			throw std::logic_error("Font catalog readiness requires a UI timer host");
-		catalog_timer = timers->CreateTimer([this, weak = activation.GetLifetime()] {
-			if (!weak.expired())
-				AdoptReadyCatalog();
-		});
-	}
-}
+							   completed(result ? std::make_optional(std::pair{result->face_name, result->point_size}) : std::nullopt); }, FontCatalogMode::FollowReady) {}
 
-FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontFaceDialogHooks hooks,
-								   std::function<void(std::optional<FontFaceDialogSelection>)> completed)
-	: model(std::move(model)), selection(std::move(initial)), hooks(std::move(hooks)), resolver(CreatePlatformFontVariantResolver()), completed(std::move(completed)) {
+FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySelectionModel model, FontPickerHooks hooks,
+								   std::function<void(std::optional<FontFaceDialogSelection>)> completed, FontCatalogMode catalog_mode)
+	: model(std::make_shared<FontFamilySelectionModel const>(std::move(model))), selection(std::move(initial)), hooks(std::move(hooks)), resolver(CreatePlatformFontVariantResolver()), completed(std::move(completed)) {
 	window = std::make_unique<PickerWindow>();
 	auto *layout = static_cast<PickerWindow *>(window.get());
 	font_group = layout->fontGroup;
@@ -194,10 +182,10 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	bold->SetSelected(selection.bold);
 	italic->SetSelected(selection.italic);
 	underline->SetSelected(selection.underline);
-	vertical->SetVisible(this->model.UsesCompactVerticalToggle());
-	vertical->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(this->model.UsesCompactVerticalToggle() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
+	vertical->SetVisible(this->model->UsesCompactVerticalToggle());
+	vertical->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(this->model->UsesCompactVerticalToggle() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
 	replace_explicit->SetSelected(selection.allow_replace_explicit);
-	for (auto const& choice : this->model.choices)
+	for (auto const& choice : this->model->choices)
 		families->GetItems().Add(vl::Ptr(new list::TextItem(ToWide(choice.label))));
 	SyncControls(false);
 	connections.Listen(face->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -311,31 +299,41 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	});
 	window->GetBoundsComposition()->ForceCalculateSizeImmediately();
 	static_cast<PickerWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
+	if (catalog_mode == FontCatalogMode::FollowReady && !this->model->catalog) {
+		auto timers = GetUiTimerHost();
+		if (!timers)
+			throw std::logic_error("Font catalog readiness requires a UI timer host");
+		catalog_timer = timers->CreateTimer([this, weak = activation.GetLifetime()] {
+			if (!weak.expired())
+				AdoptReadyCatalog();
+		});
+	}
 }
 
 void FontPickerDialog::AdoptReadyCatalog() {
-	if (!open || closing || family_combo->GetSubMenuOpening())
+	if (!open || closing || accepting || family_combo->GetSubMenuOpening())
 		return;
 	auto catalog = font_family_catalog_cache::GetReadySnapshot();
 	if (!catalog)
 		return;
 	std::vector<std::string> vertical_faces;
-	vertical_faces.reserve(model.vertical_capable_bare_names.size());
-	for (auto const& name : model.vertical_capable_bare_names)
+	vertical_faces.reserve(model->vertical_capable_bare_names.size());
+	for (auto const& name : model->vertical_capable_bare_names)
 		vertical_faces.push_back("@" + name);
-	auto ready = BuildFontFamilySelectionModel(std::move(catalog), model.prefer_localized);
+	auto ready = BuildFontFamilySelectionModel(std::move(catalog), model->prefer_localized);
 	if (ready.catalog->empty())
-		ready.choices = model.choices;
-	ready.vertical_ui_mode = model.vertical_ui_mode;
+		ready.choices = model->choices;
+	ready.vertical_ui_mode = model->vertical_ui_mode;
 	FillVerticalCapability(ready, vertical_faces);
 	if (!ready.UsesCompactVerticalToggle())
 		AppendVerticalFacenameChoices(ready, vertical_faces);
-	model = std::move(ready);
+	model = std::make_shared<FontFamilySelectionModel const>(std::move(ready));
 	syncing = true;
+	family_changed = false;
 	selection.selected_family_id.reset();
 	family_combo->SetSelectedIndex(-1);
 	families->GetItems().Clear();
-	for (auto const& choice : model.choices)
+	for (auto const& choice : model->choices)
 		families->GetItems().Add(vl::Ptr(new list::TextItem(ToWide(choice.label))));
 	syncing = false;
 	SyncControls(false);
@@ -345,17 +343,17 @@ void FontPickerDialog::AdoptReadyCatalog() {
 void FontPickerDialog::MatchFamilies(bool opening) {
 	if (!open || closing || syncing)
 		return;
-	auto const match = MatchFontFamilyInput(face->GetText(), model.choices, config::GetBoolOptionOrDefault("Subtitle/Font/Use Contains Matching", true));
+	auto const match = MatchFontFamilyInput(face->GetText(), model->choices, config::GetBoolOptionOrDefault("Subtitle/Font/Use Contains Matching", true));
 	RevealFontFamilyInputMatch(*family_combo, *families, match.first_match, opening,
 							   config::GetBoolOptionOrDefault("Subtitle/Font/Auto Expand List On Input", true));
 }
 
 void FontPickerDialog::CommitFamilyChoice(vl::vint index) {
-	if (syncing || index < 0 || std::cmp_greater_equal(index, model.choices.size()))
+	if (syncing || index < 0 || std::cmp_greater_equal(index, model->choices.size()))
 		return;
-	auto const& item = model.choices[static_cast<std::size_t>(index)];
-	bool const want_vertical = vertical->GetSelected() && model.SupportsVerticalWriting(item.family_id, item.label);
-	selection.face_name = model.UsesCompactVerticalToggle() ? FontFamilyCatalog::JoinVerticalPrefix(want_vertical, item.label) : item.label;
+	auto const& item = model->choices[static_cast<std::size_t>(index)];
+	bool const want_vertical = vertical->GetSelected() && model->SupportsVerticalWriting(item.family_id, item.label);
+	selection.face_name = model->UsesCompactVerticalToggle() ? FontFamilyCatalog::JoinVerticalPrefix(want_vertical, item.label) : item.label;
 	selection.selected_family_id = item.family_id ? std::make_optional(item.family_id) : std::nullopt;
 	syncing = true;
 	face->SetText(ToWide(selection.face_name));
@@ -369,11 +367,11 @@ void FontPickerDialog::CommitFamilyChoice(vl::vint index) {
 
 void FontPickerDialog::SyncControls(bool changed_family) {
 	syncing = true;
-	auto const *record = selection.selected_family_id ? model.ResolveChoice(*selection.selected_family_id) : model.ResolveRecord(selection.face_name);
-	if (!record && model.catalog) {
-		auto named = model.catalog->ResolveInformationalName(selection.face_name);
+	auto const *record = selection.selected_family_id ? model->ResolveChoice(*selection.selected_family_id) : model->ResolveRecord(selection.face_name);
+	if (!record && model->catalog) {
+		auto named = model->catalog->ResolveInformationalName(selection.face_name);
 		if (named.family)
-			record = model.catalog->Find(*named.family);
+			record = model->catalog->Find(*named.family);
 	}
 	if (changed_family && !selection.variant_modified) {
 		if (!selection.implicit_variant_pinned) {
@@ -417,7 +415,7 @@ void FontPickerDialog::SyncControls(bool changed_family) {
 	variant_combo->SetSelectedIndex(selected_variant);
 	variant_combo->SetVisible(variant_choices.size() > 1);
 	variant_combo->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(variant_choices.size() > 1 ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
-	bool const capable = model.SupportsVerticalWriting(record ? record->id : 0, selection.face_name);
+	bool const capable = model->SupportsVerticalWriting(record ? record->id : 0, selection.face_name);
 	vertical->SetEnabled(capable);
 	vertical->SetSelected(!FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).first.empty());
 	bool uncertain = record && std::ranges::any_of(record->variant_profile.outcomes, [](auto const& outcome) { return outcome.status != FontVariantStatus::Canonical; });
@@ -430,8 +428,8 @@ void FontPickerDialog::SyncControls(bool changed_family) {
 	status->SetVisible(status->GetText().Length() > 0);
 	status->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(status->GetVisible() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
 	std::string text = "Selected ASS name: " + selection.face_name + "\n";
-	if (model.catalog) {
-		auto match = selection.selected_family_id && model.ResolveChoice(*selection.selected_family_id) ? FontFamilyMatchKind::Exact : model.catalog->Resolve(selection.face_name).match;
+	if (model->catalog) {
+		auto match = selection.selected_family_id && model->ResolveChoice(*selection.selected_family_id) ? FontFamilyMatchKind::Exact : model->catalog->Resolve(selection.face_name).match;
 		text += "Catalog match: " + ToNarrow(MatchLabel(match)) + "\n";
 	}
 	else
@@ -460,22 +458,22 @@ void FontPickerDialog::SyncControls(bool changed_family) {
 			}
 	}
 	information->LoadTextAndClearUndoRedo(ToWide(text));
-	GetButton(FontPickerAction::Accept)->SetEnabled(ReadSelection().has_value());
+	GetButton(FontPickerAction::Accept)->SetEnabled(ReadSelection(*model).has_value());
 	syncing = false;
 }
 
-std::optional<FontFaceDialogSelection> FontPickerDialog::ReadSelection() {
+std::optional<FontFaceDialogSelection> FontPickerDialog::ReadSelection(FontFamilySelectionModel const& current_model) {
 	auto value = selection;
 	if (value.face_name.empty() || !size_spinner->GetValid())
 		return std::nullopt;
 	value.point_size = static_cast<int>(size_spinner->GetParsedValue().Value());
-	if (model.catalog && !value.selected_family_id && !model.ResolveRecord(value.face_name)) {
-		auto named = model.catalog->ResolveInformationalName(value.face_name);
+	if (current_model.catalog && !value.selected_family_id && !current_model.ResolveRecord(value.face_name)) {
+		auto named = current_model.catalog->ResolveInformationalName(value.face_name);
 		if (named.family && named.variant_role != FontVariantRole::Unknown) {
-			auto const *record = model.catalog->Find(*named.family);
+			auto const *record = current_model.catalog->Find(*named.family);
 			if (record) {
 				value.selected_family_id = record->id;
-				value.face_name = FontFamilyCatalog::JoinVerticalPrefix(!FontFamilyCatalog::SplitVerticalPrefix(value.face_name).first.empty(), model.catalog->PreferredWriteName(*record, model.prefer_localized));
+				value.face_name = FontFamilyCatalog::JoinVerticalPrefix(!FontFamilyCatalog::SplitVerticalPrefix(value.face_name).first.empty(), current_model.catalog->PreferredWriteName(*record, current_model.prefer_localized));
 				value.effective_weight = named.variant_role == FontVariantRole::Bold || named.variant_role == FontVariantRole::BoldItalic ? 700 : 400;
 				value.bold = value.effective_weight == 700;
 				value.italic = named.variant_role == FontVariantRole::Italic || named.variant_role == FontVariantRole::BoldItalic;
@@ -484,7 +482,7 @@ std::optional<FontFaceDialogSelection> FontPickerDialog::ReadSelection() {
 		}
 	}
 	if ((family_changed || value.implicit_variant_pinned) && !value.variant_modified) {
-		auto const *record = value.selected_family_id ? model.ResolveChoice(*value.selected_family_id) : model.ResolveRecord(value.face_name);
+		auto const *record = value.selected_family_id ? current_model.ResolveChoice(*value.selected_family_id) : current_model.ResolveRecord(value.face_name);
 		auto profile = record && resolver ? BuildFontVariantProfileForFamily(*resolver, *record, value.charset, value.point_size) : std::nullopt;
 		auto adjusted = profile ? AdjustFamilySelection({.weight = implicit_base_weight, .italic = implicit_base_italic, .has_explicit_bold = value.has_explicit_weight, .has_explicit_italic = value.has_explicit_italic}, *profile, {.family_changed = true, .allow_replace_explicit = value.allow_replace_explicit}) : FontVariantAdjustment{};
 		value.effective_weight = adjusted.applied_implicit_selection ? adjusted.selection.weight : implicit_base_weight;
@@ -504,10 +502,11 @@ void FontPickerDialog::QueuePreview() {
 		preview_pending = false;
 		if (!open || closing)
 			return;
-		if (auto value = ReadSelection()) {
+		auto current_model = model;
+		if (auto value = ReadSelection(*current_model)) {
 			auto preview = hooks.on_preview;
 			preview_dirty = true;
-			preview(*value);
+			preview(*value, *current_model);
 		}
 	},
 											   16);
@@ -555,7 +554,7 @@ void FontPickerDialog::Show(GuiWindow& owner) {
 		});
 	});
 	face->SetFocused();
-	if (catalog_timer && !model.catalog)
+	if (catalog_timer && !model->catalog)
 		catalog_timer->StartRepeating(100);
 }
 void FontPickerDialog::Accept() {
@@ -570,7 +569,8 @@ void FontPickerDialog::Accept() {
 		committed_family = selection.face_name;
 		SyncControls(true);
 	}
-	auto value = ReadSelection();
+	auto current_model = model;
+	auto value = ReadSelection(*current_model);
 	if (!value) {
 		accepting = false;
 		return;
@@ -579,7 +579,7 @@ void FontPickerDialog::Accept() {
 	auto commit = hooks.on_commit;
 	if (preview) {
 		preview_dirty = true;
-		preview(*value);
+		preview(*value, *current_model);
 		if (weak.expired())
 			return;
 		if (!open || closing)
@@ -590,7 +590,7 @@ void FontPickerDialog::Accept() {
 	closing = true;
 	accepting = false;
 	if (commit) {
-		commit(*value);
+		commit(*value, *current_model);
 		if (weak.expired())
 			return;
 		if (!open)

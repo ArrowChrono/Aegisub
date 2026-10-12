@@ -1182,20 +1182,20 @@ void EditorWindow::PickFont() {
 		grid->RefreshRows(false);
 		RefreshState(false);
 	};
-	FontFaceDialogHooks hooks;
-	hooks.on_preview = [this, weak = activation.GetLifetime(), model, update](FontFaceDialogSelection const& selected) {
+	FontPickerHooks hooks;
+	hooks.on_preview = [this, weak = activation.GetLifetime(), update](FontFaceDialogSelection const& selected, FontFamilySelectionModel const& current_model) {
 		if (weak.expired())
 			return;
-		auto const changed = document.PreviewFontSelection(selected, model);
+		auto const changed = document.PreviewFontSelection(selected, current_model);
 		if (weak.expired())
 			return;
 		if (changed)
 			update();
 	};
-	hooks.on_commit = [this, weak = activation.GetLifetime(), model, update](FontFaceDialogSelection const& selected) {
+	hooks.on_commit = [this, weak = activation.GetLifetime(), update](FontFaceDialogSelection const& selected, FontFamilySelectionModel const& current_model) {
 		if (weak.expired())
 			return;
-		auto const changed = document.CommitFontSelection(selected, model);
+		auto const changed = document.CommitFontSelection(selected, current_model);
 		if (weak.expired())
 			return;
 		if (changed) {
@@ -1204,14 +1204,12 @@ void EditorWindow::PickFont() {
 		}
 	};
 	hooks.on_revert = [this, weak = activation.GetLifetime(), update] { document.CancelFontPreview(); if(!weak.expired()) update(); };
-	font_picker_dialog = std::make_unique<FontPickerDialog>(*seed, std::move(model), std::move(hooks),
-															[this, weak = activation.GetLifetime(), update](std::optional<FontFaceDialogSelection> const&) {
+	font_picker_dialog = std::make_unique<FontPickerDialog>(*seed, std::move(model), std::move(hooks), [this, weak = activation.GetLifetime(), update](std::optional<FontFaceDialogSelection> const&) {
 																if (weak.expired())
 																	return;
 																document.CancelFontPreview();
 																update();
-																FocusBody();
-															});
+																FocusBody(); }, FontCatalogMode::FollowReady);
 	font_picker_dialog->Show(window);
 }
 void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {

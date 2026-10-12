@@ -234,9 +234,9 @@ class Scenario {
 		Require(document.BeginFontPreview(), "Cannot begin font transaction");
 		auto seed = document.EffectiveFontSelectionAtCaret(model);
 		Require(seed && seed->effective_weight == 650 && seed->has_explicit_weight && seed->italic, "Numeric weight/italic seed lost ASS provenance");
-		FontFaceDialogHooks hooks;
-		hooks.on_preview = [this](auto const& selection) { ++previews; document.PreviewFontSelection(selection, model); CheckHistoryClean(); if(close_on_preview){close_on_preview=false;auto *form=windows::GetWindowsForm(picker->GetWindow()->GetNativeWindow());SendMessageW(form->GetWindowHandle(),WM_CLOSE,0,0);} };
-		hooks.on_commit = [this](auto const& selection) { ++commits; document.CommitFontSelection(selection, model); };
+		FontPickerHooks hooks;
+		hooks.on_preview = [this](auto const& selection, auto const& current_model) { Require(current_model.catalog == model.catalog && current_model.choices == model.choices, "Injected fixed font model changed during preview"); ++previews; document.PreviewFontSelection(selection, current_model); CheckHistoryClean(); if(close_on_preview){close_on_preview=false;auto *form=windows::GetWindowsForm(picker->GetWindow()->GetNativeWindow());SendMessageW(form->GetWindowHandle(),WM_CLOSE,0,0);} };
+		hooks.on_commit = [this](auto const& selection, auto const& current_model) { Require(current_model.catalog == model.catalog && current_model.choices == model.choices, "Injected fixed font model changed during commit"); ++commits; document.CommitFontSelection(selection, current_model); };
 		hooks.on_revert = [this] { ++reverts; document.CancelFontPreview(); };
 		picker = std::make_unique<FontPickerDialog>(*seed, model, std::move(hooks), [this](auto result) { ++completions; accepted = std::move(result); document.CancelFontPreview(); });
 		picker->Show(*owner);
