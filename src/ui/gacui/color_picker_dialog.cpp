@@ -1,6 +1,7 @@
 #include "color_picker_dialog.h"
 #include "AegisubColorPicker.h"
 #include "colorspace.h"
+#include "event_connections.h"
 #include "native_bitmaps.h"
 #include "libresrc/bitmap.h"
 #include "options.h"
@@ -196,7 +197,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 	public:
 	std::unique_ptr<PickerWindow> window = std::make_unique<PickerWindow>();
 	std::array<std::array<GuiSinglelineTextBox *, 3>, 3> channels;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	agi::Color initial, current;
 	std::optional<agi::Color> result;
@@ -212,11 +213,6 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 	Point grab;
 	int drag_axis = -1;
 
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	[[nodiscard]] HWND Handle() const {
 		auto *native = window->GetNativeWindow();
 		return native ? windows::GetWindowsForm(native)->GetWindowHandle() : nullptr;
@@ -241,37 +237,37 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 		for (int space = 0; space < 3; ++space)
 			for (int channel = 0; channel < 3; ++channel) {
 				auto *field = channels[space][channel];
-				Listen(field->TextChanged, [this, space](GuiGraphicsComposition *, GuiEventArgs&) { UpdateChannels(space); });
-				Listen(field->GetFocusableComposition()->GetEventReceiver()->keyDown, [this, space, channel](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+				connections.Listen(field->TextChanged, [this, space](GuiGraphicsComposition *, GuiEventArgs&) { UpdateChannels(space); });
+				connections.Listen(field->GetFocusableComposition()->GetEventReceiver()->keyDown, [this, space, channel](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 					if (!args.ctrl && !args.alt && !args.shift && !args.osSuper && (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)) {
 						Step(space, channel, args.code == VKEY::KEY_UP ? 1 : -1);
 						args.handled = true;
 					}
 				});
-				Listen(down[space][channel]->Clicked, [this, space, channel](GuiGraphicsComposition *, GuiEventArgs&) { Step(space, channel, -1); });
-				Listen(up[space][channel]->Clicked, [this, space, channel](GuiGraphicsComposition *, GuiEventArgs&) { Step(space, channel, 1); });
+				connections.Listen(down[space][channel]->Clicked, [this, space, channel](GuiGraphicsComposition *, GuiEventArgs&) { Step(space, channel, -1); });
+				connections.Listen(up[space][channel]->Clicked, [this, space, channel](GuiGraphicsComposition *, GuiEventArgs&) { Step(space, channel, 1); });
 			}
-		Listen(window->ass->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(0); });
-		Listen(window->html->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(1); });
-		Listen(window->alpha->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(2); });
-		Listen(window->alphaHex->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(3); });
-		Listen(window->alpha->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		connections.Listen(window->ass->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(0); });
+		connections.Listen(window->html->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(1); });
+		connections.Listen(window->alpha->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(2); });
+		connections.Listen(window->alphaHex->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { UpdateText(3); });
+		connections.Listen(window->alpha->GetFocusableComposition()->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 			if (!args.ctrl && !args.alt && !args.shift && !args.osSuper && (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)) {
 				StepAlpha(args.code == VKEY::KEY_UP ? 1 : -1);
 				args.handled = true;
 			}
 		});
-		Listen(window->alphaUp->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepAlpha(1); });
-		Listen(window->alphaDown->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepAlpha(-1); });
-		Listen(window->mode->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		connections.Listen(window->alphaUp->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepAlpha(1); });
+		connections.Listen(window->alphaDown->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepAlpha(-1); });
+		connections.Listen(window->mode->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 			if (config::opt)
 				OPT_SET("Tool/Colour Picker/Mode")->SetInt(Mode());
 			window->GetGraphicsHost()->RequestRender();
 		});
-		Listen(window->accept->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
-		Listen(window->cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
-		Listen(window->help->Clicked, [](GuiGraphicsComposition *, GuiEventArgs&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Colour_Picker/", nullptr, nullptr, SW_SHOWNORMAL); });
-		Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		connections.Listen(window->accept->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
+		connections.Listen(window->cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
+		connections.Listen(window->help->Clicked, [](GuiGraphicsComposition *, GuiEventArgs&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Colour_Picker/", nullptr, nullptr, SW_SHOWNORMAL); });
+		connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 			if (args.ctrl || args.shift || args.alt || args.osSuper)
 				return;
 			if (args.code == VKEY::KEY_ESCAPE) {
@@ -291,22 +287,22 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 		AttachGraphics(window->dropperGrid, 5);
 		for (int axis = 0; axis < 3; ++axis) {
 			auto *control = Spectrum(axis);
-			Listen(control->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this, axis](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+			connections.Listen(control->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this, axis](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 				if (args.button != NativeMouseButton::Left)
 					return;
 				drag_axis = axis;
 				PickSpectrum(axis, args.x, args.y);
 				args.handled = true;
 			});
-			Listen(control->GetBoundsComposition()->GetEventReceiver()->mouseMove, [this, axis](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+			connections.Listen(control->GetBoundsComposition()->GetEventReceiver()->mouseMove, [this, axis](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 				if (drag_axis == axis && args.left) {
 					PickSpectrum(axis, args.x, args.y);
 					args.handled = true;
 				}
 			});
-			Listen(control->GetBoundsComposition()->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs&) { drag_axis = -1; });
+			connections.Listen(control->GetBoundsComposition()->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs&) { drag_axis = -1; });
 		}
-		Listen(window->recent->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		connections.Listen(window->recent->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 			if (args.button != NativeMouseButton::Left)
 				return;
 			auto const size = window->recent->GetBoundsComposition()->GetCachedBounds().GetSize();
@@ -319,7 +315,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 			Notify();
 			args.handled = true;
 		});
-		Listen(window->dropperGrid->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		connections.Listen(window->dropperGrid->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 			if (args.button != NativeMouseButton::Left || sampled.size() != 49)
 				return;
 			auto const size = window->dropperGrid->GetBoundsComposition()->GetCachedBounds().GetSize();
@@ -333,7 +329,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 			Notify();
 			args.handled = true;
 		});
-		Listen(window->dropper->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		connections.Listen(window->dropper->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 			if (args.button != NativeMouseButton::Left)
 				return;
 			sampling = true;
@@ -363,8 +359,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 			SendMessageW(handle, WM_CLOSE, 0, 0);
 		if (restore_focus && previous_focus && owner && owner->GetNativeWindow())
 			owner->GetGraphicsHost()->SetFocus(previous_focus);
-		for (auto& detach : disconnect)
-			detach();
+		connections.DisconnectAll();
 	}
 	void StepAlpha(int delta) {
 		auto const value = Decimal(window->alpha->GetText());
@@ -572,8 +567,8 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 	}
 	void AttachGraphics(GuiControl *control, int kind) {
 		auto element = vl::Ptr(GuiDirect2DElement::Create());
-		Listen(element->Rendering, [this, kind](GuiGraphicsComposition *, GuiDirect2DElementEventArgs& args) { Draw(args, kind); });
 		control->GetBoundsComposition()->SetOwnedElement(element);
+		connections.Listen(element->Rendering, [this, kind](GuiGraphicsComposition *, GuiDirect2DElementEventArgs& args) { Draw(args, kind); });
 	}
 	void Draw(GuiDirect2DElementEventArgs& args, int kind) {
 		if (!args.rt || args.bounds.Width() <= 0 || args.bounds.Height() <= 0)

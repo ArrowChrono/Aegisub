@@ -1052,3 +1052,39 @@ modernize/performance findings. The same fresh full C++ run records 2866 cases,
 production AegisubGac build; Automation Trial is restored OFF. Tests and finite
 native process deadlines remain unchanged. No shared production or SDK changes
 are included in either G5 increment.
+
+### G5 Color Picker event ownership
+
+ColorPickerDialog::Impl now uses the existing EventConnections collection for
+its control, pointer and drawing registrations instead of a private detach
+vector and Listen wrapper. Callback bodies and event order are preserved.
+Sampling cancellation, native-window listener removal, activation lifetime,
+preview rollback, deferred completion and focus restoration keep their own
+responsibilities. Explicit disconnection remains at the end of that teardown.
+
+The window is declared before the connection collection. Six constructor-only
+drawing elements are installed in their window compositions before Rendering
+registration, so recorded event sources remain owned during constructor
+unwinding. These long-lived drawing elements differ from virtual-row renderers;
+no general rendering-handler ownership policy is introduced.
+
+Fresh RelWithDebInfo evidence:
+
+- `gacui_color_picker_smoke` passes all five existing groups in
+  `build-gacui/artifacts/gacui-color-picker-3e7280f402134c0480fbf0161b3148d3`:
+  ancestor allocation, channels/hex/alpha/preview/commit, spectrum/recent/cancel,
+  owned sampling failure/lifetime, and inline Unicode/history/save.
+- Native color HTTP passes all three groups and exits normally in
+  `build-gacui/artifacts/g5-color-progress/gacui-automation-http-3a8763f36d1d4c3a88a386336eeb2523`.
+  RGB input leaves alpha independent, Cancel does not commit, and ASS BGR plus
+  alpha acceptance completes once.
+- Primary reviewed fresh no-alpha form and edited-alpha HTTP original images.
+  ASS RGB and alpha remain separate; channel controls, spectrum and footer are
+  contained. Color math, serialization and XML layout are unchanged.
+
+Changed-line formatting and full-rule clang-tidy completed without owned
+modernize/performance findings. Full fresh C++ results are 2866 cases,
+2843 passed, 23 conditional skips and zero failures in
+`build-dir/g5-color-progress-full-desktop.json`. Affected targets and production
+AegisubGac build; Automation Trial is restored OFF. Existing tests and deadlines
+remain unchanged; no shared production or SDK code is modified.
