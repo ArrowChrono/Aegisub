@@ -10,6 +10,7 @@
 namespace agi {
 class NotificationSink;
 class InteractionSink;
+class FileDialogService;
 }
 namespace aegisub::gacui {
 class FontPickerDialog;
@@ -18,6 +19,7 @@ class PreferencesDialog {
 	std::unique_ptr<FontPickerDialog> font_picker;
 	std::shared_ptr<agi::NotificationSink> notifications;
 	std::shared_ptr<agi::InteractionSink> interactions;
+	std::shared_ptr<agi::FileDialogService> files;
 	vl::presentation::controls::GuiWindow *owner = nullptr;
 	int show_generation = 0;
 	agi::ui::UiActivationScope activation;
@@ -30,6 +32,7 @@ class PreferencesDialog {
 	void Refresh();
 	void Apply(bool close);
 	void PickFont(bool grid);
+	void PickBackupPath();
 	void RestoreDefaults();
 	void Close();
 

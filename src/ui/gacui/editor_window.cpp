@@ -34,6 +34,7 @@
 #include "progress_dialog.h"
 #include "row_clipboard.h"
 #include "subtitle_edit_ops.h"
+#include "subtitle_format.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
 #include "time_display_mode.h"
@@ -53,6 +54,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
+#undef GetMessage
 
 #include <algorithm>
 #include <iomanip>
@@ -76,6 +78,26 @@ vl::WString ToGac(std::string const& text) {
 std::string ToUtf8(vl::WString const& text) {
 	auto bytes = vl::wtou8(text);
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+void BackupLoadedSubtitles(SubtitleDocument const& loaded) {
+	if (!config::opt || !OPT_GET("App/Auto/Backup")->GetBool() || loaded.Path().empty())
+		return;
+	auto const& source = loaded.Path();
+	if (!SubtitleFormat::GetWriter(source)->CanSave(loaded.ReadOnlyFile()))
+		return;
+	auto const configured = OPT_GET("Path/Auto/Backup")->GetString();
+	agi::Path paths = *config::path;
+	paths.SetToken("?script", std::filesystem::absolute(source).parent_path());
+	auto const directory = configured.empty() ? source.parent_path() : paths.Decode(configured);
+	auto const name = agi::fs::PathFromString(agi::fs::PathToString(source.stem()) + ".ORIGINAL" + agi::fs::PathToString(source.extension()));
+	auto const destination = directory / name;
+	try {
+		agi::fs::Copy(source, destination);
+	}
+	catch (agi::Exception const& error) {
+		throw agi::EnvironmentError("Could not back up subtitles to " + agi::fs::PathToString(destination) + ": " + error.GetMessage());
+	}
 }
 
 // The colour buttons defer the dialog a lone click reports for exactly as long as
@@ -2810,6 +2832,7 @@ void EditorWindow::Open() {
 				report_error(result.error);
 			}
 			else {
+				BackupLoadedSubtitles(*result.document);
 				document.Adopt(std::move(*result.document));
 				SetActivity(L"Loaded.");
 				// Line ids are per file, so a replaced document must not inherit the

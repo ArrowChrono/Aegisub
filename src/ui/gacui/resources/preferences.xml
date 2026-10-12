@@ -61,6 +61,8 @@ prop VideoScroll : int = 0 {}
 prop VideoCtrlScroll : int = 0 {}
 prop VideoShiftScroll : int = 0 {}
 prop DefaultZoom : int = 0 {}
+prop BackupEnabled : bool = true {}
+prop BackupPath : string = "" {}
 prop ScreenshotPath : string = "" {}
 prop SpectrumCacheMemory : string = "" {}
 prop SpectrumCacheAvailable : bool = false {}
@@ -2972,31 +2974,28 @@ prop PreviewValues : string[] = {} {}
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel172" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enable">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                      <ez:Column CellOption="composeType:Absolute absolute:72">
+                                        <Label ref.Name="previewLabel172" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enable" />
                                       </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue172" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 170 ? self.PreviewValues[170] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <CheckBox ref.Name="previewValue172" Selected-bind="self.BackupEnabled">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel173" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Path">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                      <ez:Column CellOption="composeType:Absolute absolute:72">
+                                        <Label ref.Name="previewLabel173" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Path" Enabled-bind="self.BackupEnabled" />
                                       </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue173" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 171 ? self.PreviewValues[171] : 'Unavailable'">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <SinglelineTextBox ref.Name="previewValue173" Enabled-bind="self.BackupEnabled" Text-bind="self.BackupPath">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:Absolute absolute:76">
+                                        <Button ref.Name="chooseBackupPath" Text="Browse..." Enabled-bind="self.BackupEnabled">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        </Button>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

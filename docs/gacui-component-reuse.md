@@ -1128,3 +1128,18 @@ records 2866 cases, 2843 passed, 23 conditional skips and zero failures.
 Production AegisubGac builds with Automation Trial restored OFF. No existing
 assertions/deadlines, task policies, layout, shared production or SDK files are
 changed in this increment.
+
+## Backup reuse boundary
+
+Automatic Backup reuses the existing Preferences pending-form/Apply/defaults
+flow and native `FileDialogService::RequestSelectDirectory`. Its controls and
+checkbox-dependent availability remain in XML/`ez:Layout`. The accepted-load
+consumer is a small Gac hook before document adoption, copying the original
+source rather than serializing editor state. Candidate-relative path resolution
+uses a local `agi::Path` copy; it introduces no global token mutation or shared
+backup controller. See `gacui-preferences-port.md` for semantics and validation.
+
+Periodic/change-triggered autosave remains a separate increment. Before reuse,
+identify permanent commits independently of reversible font previews and retain
+an immutable save snapshot. Presentation revisions and ordinary Save are not
+suitable substitutes for that boundary.

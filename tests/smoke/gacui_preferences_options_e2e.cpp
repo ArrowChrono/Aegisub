@@ -79,6 +79,24 @@ void ExpectedLinked(json::UnknownElement& tree, std::int64_t policy, bool audio)
 	static_cast<json::Object&>(video)["Open Audio"] = audio;
 }
 
+void BackupState(bool enabled, std::string const& path) {
+	auto const options = ReadPreferencesOptions();
+	Require(options.backup_enabled == enabled && options.backup_path == path,
+			"Backup Preferences projection differs from independent literal state");
+	Require(OPT_GET("App/Auto/Backup")->GetBool() == enabled && OPT_GET("Path/Auto/Backup")->GetString() == path,
+			"Actual backup options differ from independent literal state");
+	LiteralState(true);
+}
+
+void ExpectedBackup(json::UnknownElement& tree, bool enabled, std::string const& path) {
+	auto& app = static_cast<json::Object&>(tree)["App"];
+	auto& automatic = static_cast<json::Object&>(app)["Auto"];
+	static_cast<json::Object&>(automatic)["Backup"] = enabled;
+	auto& paths = static_cast<json::Object&>(tree)["Path"];
+	auto& automatic_paths = static_cast<json::Object&>(paths)["Auto"];
+	static_cast<json::Object&>(automatic_paths)["Backup"] = path;
+}
+
 void Phase(fs::path const& artifacts, std::string const& phase) {
 	auto const user = artifacts / "profile/user";
 	fs::create_directories(user);
@@ -103,7 +121,45 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 		throw std::runtime_error("Headless AppRuntime initialization failed: " + error);
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
 	auto const config = user / "config.json";
-	if (phase == "linked-apply") {
+
+	if (phase == "backup-apply") {
+		Require(ReadPreferencesOptions().backup_enabled && ReadPreferencesOptions().backup_path == "?user/autoback",
+				"Original backup defaults must remain true and ?user/autoback");
+		OPT_SET("Audio/Lead/IN")->SetInt(137);
+		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		config::opt->Flush();
+		auto baseline = Read(config);
+		Write(artifacts / "baseline-config.json", baseline);
+		for (auto const& path : {std::string{"?user/backups/nested"}, std::string{}, std::string{"invalid-directory-is-retained"}}) {
+			auto before = Read(config);
+			auto const live = ReadPreferencesOptions();
+			auto pending = live;
+			pending.backup_enabled = false;
+			pending.backup_path = path;
+			BackupState(live.backup_enabled, live.backup_path);
+			Require(Canonical(Read(config)) == Canonical(before), "Pending backup form altered configuration");
+			WritePreferencesOptions(pending);
+			BackupState(false, path);
+			ExpectedBackup(baseline, false, path);
+			Require(Canonical(Read(config)) == Canonical(baseline), "Backup Apply changed beyond its two existing keys");
+		}
+		Write(artifacts / "applied-config.json", Read(config));
+	}
+	else if (phase == "backup-reset") {
+		BackupState(false, "invalid-directory-is-retained");
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process altered persisted backup tree");
+		Write(artifacts / "reopened-config.json", Read(config));
+		ResetPreferencesOptions();
+		BackupState(true, "?user/autoback");
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Backup Restore changed unrelated defaults or sentinels");
+		Write(artifacts / "restored-config.json", Read(config));
+	}
+	else if (phase == "backup-verify") {
+		BackupState(true, "?user/autoback");
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process lost restored backup defaults or sentinels");
+		Write(artifacts / "final-config.json", Read(config));
+	}
+	else if (phase == "linked-apply") {
 		Require(ReadPreferencesOptions().linked_file_policy == 2 && ReadPreferencesOptions().video_open_audio, "Linked-media defaults must be Ask and true");
 		OPT_SET("Audio/Lead/IN")->SetInt(137);
 		OPT_SET("Audio/Lead/OUT")->SetInt(239);
@@ -195,6 +251,10 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 		evidence["linked_file_policy"] = int64_t{phase == "linked-apply" ? 0 : 2};
 		evidence["video_open_audio"] = phase != "linked-apply";
 	}
+	if (phase.starts_with("backup-")) {
+		evidence["backup_enabled"] = phase != "backup-apply";
+		evidence["backup_path"] = phase == "backup-apply" ? "invalid-directory-is-retained" : "?user/autoback";
+	}
 	evidence["audio_lead_in"] = int64_t{137};
 	evidence["audio_lead_out"] = int64_t{239};
 	evidence["gui_created"] = false;
@@ -242,7 +302,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--linked-media | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--linked-media | --backup | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -266,13 +326,14 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify", "Invalid process phase");
+			Require(requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
-			bool const linked = argc == 3;
-			Require(!linked || std::string(argv[2]) == "--linked-media", "Invalid parent scenario argument");
+			bool const backup = argc == 3 && std::string(argv[2]) == "--backup";
+			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
+			Require(argc == 2 || linked || backup, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -284,13 +345,15 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			for (auto const *child_phase : linked ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"} : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
+			for (auto const *child_phase : backup ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"} : linked ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
+																																				  : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
 				phase = child_phase;
 				Child(artifacts, phase);
 			}
 			json::Object result;
 			result["status"] = "passed";
-			result["scenario"] = linked ? "headless-preferences-linked-media-persistence" : "headless-preferences-time-input-persistence";
+			result["scenario"] = backup ? "headless-preferences-backup-persistence" : linked ? "headless-preferences-linked-media-persistence"
+																							 : "headless-preferences-time-input-persistence";
 			result["fresh_processes"] = int64_t{3};
 			result["child_timeout_seconds"] = int64_t{30};
 			result["gui_consumer_acceptance"] = false;

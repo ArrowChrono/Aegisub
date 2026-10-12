@@ -3644,3 +3644,13 @@ Changed-line formatting and full-rule separate-database clang-tidy were run on
 EditorWindow. The changed caption line introduces no modernize/performance
 finding; the existing Shift Times exception-pointer-copy warning remains outside
 this change. No SDK, shared timing algorithm or XML layout changed.
+
+## Backup page increment
+
+Automatic Backup Enable and Path are now editable, including the existing native
+folder chooser. The pending checkbox controls path/Browse availability through
+XML bindings. Apply/Cancel/defaults retain the established Preferences behavior.
+Accepted eligible source opens produce the original-byte `.ORIGINAL` copy before
+adoption; failed copy leaves the old editor state available. Periodic autosave,
+autosave after every change and external-change detection remain gray previews.
+See `gacui-preferences-port.md` for the precise consumer and reuse boundaries.

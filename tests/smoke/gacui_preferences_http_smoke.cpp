@@ -21,6 +21,7 @@
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/ui_services.h"
 #include <libaegisub/fs.h>
+#include <libaegisub/exception.h>
 #include <libaegisub/color.h>
 #include <libaegisub/option_value.h>
 #include <libaegisub/hotkey.h>
@@ -34,6 +35,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
+#include <exception>
 namespace {
 using namespace vl;
 using namespace vl::presentation;
@@ -66,6 +68,17 @@ constexpr bool spectrum_cache_available = true;
 #else
 constexpr bool spectrum_cache_available = false;
 #endif
+std::string BackupFailureText(std::exception_ptr const& failure) {
+	try {
+		std::rethrow_exception(failure);
+	}
+	catch (agi::Exception const& error) {
+		return error.GetMessage();
+	}
+	catch (...) {
+		return FailureText(failure);
+	}
+}
 std::string ControlValue(GuiControl *control) {
 	if (auto *choice = dynamic_cast<GuiComboBoxListControl *>(control))
 		return std::to_string(choice->GetSelectedIndex());
@@ -77,28 +90,38 @@ class ObservedDialogs final : public FakeDialogService {
 	GuiWindow *CreateOpenFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial) override {
 		file_model = model;
 		file_name = nullptr;
+		file_accept = nullptr;
 		file = FakeDialogService::CreateOpenFileDialog(model, initial);
-		file->WindowClosed.AttachLambda([this](auto *, auto&) { file = nullptr; file_name = nullptr; });
+		file->WindowClosed.AttachLambda([this](auto *, auto&) { file = nullptr; file_name = nullptr; file_accept = nullptr; });
 		return file;
 	}
 	GuiWindow *CreateMessageBoxDialog(Ptr<IMessageBoxDialogViewModel> model) override {
 		message = FakeDialogService::CreateMessageBoxDialog(model);
 		yes = nullptr;
 		no = nullptr;
+		ok = nullptr;
+		message_cancel = nullptr;
+		message_text.clear();
 		std::vector<GuiGraphicsComposition *> pending{message->GetBoundsComposition()};
 		while (!pending.empty()) {
 			auto *node = pending.back();
 			pending.pop_back();
+			if (auto *control = node->GetAssociatedControl(); control && control->GetText().Length() > 0)
+				message_text += Narrow(control->GetText()) + "\n";
 			if (auto *button = dynamic_cast<GuiButton *>(node->GetAssociatedControl())) {
 				if (button->GetText() == L"Yes")
 					yes = button;
 				if (button->GetText() == L"No")
 					no = button;
+				if (button->GetText() == L"OK")
+					ok = button;
+				if (button->GetText() == L"Cancel")
+					message_cancel = button;
 			}
 			for (auto *child : node->Children())
 				pending.push_back(child);
 		}
-		message->WindowClosed.AttachLambda([this](auto *, auto&) { message = nullptr; yes = nullptr; no = nullptr; });
+		message->WindowClosed.AttachLambda([this](auto *, auto&) { message = nullptr; yes = nullptr; no = nullptr; ok = nullptr; message_cancel = nullptr; });
 		return message;
 	}
 
@@ -106,6 +129,8 @@ class ObservedDialogs final : public FakeDialogService {
 	GuiWindow *message = nullptr;
 	GuiWindow *file = nullptr;
 	GuiSinglelineTextBox *file_name = nullptr;
+	GuiButton *file_accept = nullptr;
+	int file_accept_before = 0, file_accept_after = 0;
 	Ptr<IFileDialogViewModel> file_model;
 	bool file_active = false, file_accepted = false;
 	int file_returned = 0;
@@ -122,7 +147,8 @@ class ObservedDialogs final : public FakeDialogService {
 		++file_returned;
 		return file_accepted;
 	}
-	GuiButton *yes = nullptr, *no = nullptr;
+	GuiButton *yes = nullptr, *no = nullptr, *ok = nullptr, *message_cancel = nullptr;
+	std::string message_text;
 };
 class PreferencesDialogsPlugin : public Object, public IGuiPlugin {
 	public:
@@ -201,7 +227,7 @@ class Fixture final : public INativeControllerListener {
 	DummyVideoDialog *observed_dummy = nullptr;
 	VideoJumpDialog *observed_jump = nullptr;
 	std::vector<agi::signal::Connection> document_connections;
-	int preference_chars = 0;
+	int preference_chars = 0, backup_browse_before = 0, backup_browse_returned = 0;
 	void Target(std::ostream& output, char const *name, GuiWindow& host, GuiGraphicsComposition *composition) {
 		auto bounds = composition->GetGlobalBounds();
 		output << Json(name) << R"(:{"window_title":)" << Json(Narrow(host.GetText())) << R"(,"center":[)" << (bounds.x1 + bounds.x2) / 2 << ',' << (bounds.y1 + bounds.y2) / 2
@@ -254,6 +280,18 @@ class Fixture final : public INativeControllerListener {
 		if (preferences && !observed_preferences) {
 			observed_preferences = true;
 			CaptureKey(*preferences->GetWindow());
+			if (std::filesystem::exists("backup-mode.txt")) {
+				static_cast<GuiButton *>(preferences->GetControl("chooseBackupPath"))->BeforeClicked.AttachLambda([this](auto *, auto&) {
+					++backup_browse_before;
+					std::ofstream("backup-browse-events.jsonl", std::ios::app) << R"({"phase":"before","sequence":)" << backup_browse_before
+																			   << R"(,"enabled":)" << (preferences->GetControl("chooseBackupPath")->GetEnabled() ? "true" : "false")
+																			   << R"(,"path":)" << Json(Narrow(preferences->GetControl("backupPath")->GetText())) << "}\n";
+				});
+				static_cast<GuiButton *>(preferences->GetControl("chooseBackupPath"))->Clicked.AttachLambda([this](auto *, auto&) {
+					++backup_browse_returned;
+					std::ofstream("backup-browse-events.jsonl", std::ios::app) << R"({"phase":"returned","sequence":)" << backup_browse_returned << "}\n";
+				});
+			}
 			preferences->GetWindow()->GetBoundsComposition()->GetEventReceiver()->previewCharInput.AttachLambda([this](auto *, GuiCharEventArgs&) { ++preference_chars; });
 			for (auto name : {"apply", "accept"})
 				static_cast<GuiButton *>(preferences->GetControl(name))->BeforeClicked.AttachLambda([this](auto *, auto&) { ++applied; });
@@ -270,6 +308,12 @@ class Fixture final : public INativeControllerListener {
 		auto& observed = PreferencesDialogsPlugin::instance->dialogs;
 		bool file_open = observed.file && observed.file->GetOpening();
 		auto options = ReadPreferencesOptions();
+		std::vector<std::string> parsed_file_names;
+		if (file_open && observed.file_name)
+			for (auto const& name : observed.file_model->ParseDisplayString(observed.file_name->GetText()))
+				parsed_file_names.push_back(Narrow(name));
+		auto file_filter = file_open ? observed.file_model->GetSelectedFilter() : Ptr<IFileDialogFilter>{};
+		auto file_folder = file_open ? observed.file_model->GetSelectedFolder() : Ptr<IFileDialogFolder>{};
 		std::ostringstream output;
 		output << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
 			   << R"(,"preference_chars":)" << preference_chars << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
@@ -296,10 +340,11 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			output << options.media_values[index];
 		}
-		output << R"(],"screenshot_path":)" << Json(options.screenshot_path);
+		output << R"(],"screenshot_path":)" << Json(options.screenshot_path)
+			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
-			   << R"(},"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
+			   << R"(},"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
 		bool comma = false;
@@ -310,6 +355,17 @@ class Fixture final : public INativeControllerListener {
 				comma = true;
 				output << Json(line.GetEntryData());
 			}
+		output << R"(],"file_accept_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetEnabled())
+			   << R"(,"file_accept_visually_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetVisuallyEnabled())
+			   << R"(,"file_accept_before":)" << observed.file_accept_before << R"(,"file_accept_after":)" << observed.file_accept_after
+			   << R"(,"file_filter":)" << Json(file_filter ? Narrow(file_filter->GetFilter()) : "")
+			   << R"(,"file_default_extension":)" << Json(file_open ? Narrow(observed.file_model->GetDefaultExtension()) : "")
+			   << R"(,"file_folder":)" << Json(file_folder ? Narrow(file_folder->GetFullPath()) : "") << R"(,"file_parsed_names":[)";
+		for (std::size_t i = 0; i < parsed_file_names.size(); ++i) {
+			if (i)
+				output << ',';
+			output << Json(parsed_file_names[i]);
+		}
 		output << R"(],"file_names":[)";
 		for (std::size_t i = 0; i < observed.file_names.size(); ++i) {
 			if (i)
@@ -526,13 +582,22 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"spectrumCacheDefault":)" << cache->GetDefaultValue() << R"(,"spectrumCachePlaces":)" << cache->GetDecimalPlaces()
 				   << R"(,"spectrumCacheUp_enabled":)" << cache->GetIncreaseButton()->GetEnabled()
 				   << R"(,"spectrumCacheDown_enabled":)" << cache->GetDecreaseButton()->GetEnabled() << ',';
+			Require(preferences->GetControl("backupEnabled") == preferences->GetControl("previewValue172") &&
+						preferences->GetControl("backupPath") == preferences->GetControl("previewValue173"),
+					"Backup aliases must reuse their original descriptor controls");
+			Require(dynamic_cast<GuiSelectableButton *>(preferences->GetControl("backupEnabled")) &&
+						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("backupPath")) &&
+						dynamic_cast<GuiButton *>(preferences->GetControl("chooseBackupPath")),
+					"Backup must expose stock checkbox, path textbox and Browse button controls");
+			output << R"("backup_browse_before":)" << backup_browse_before << R"(,"backup_browse_returned":)" << backup_browse_returned
+				   << R"(,"backup_browse_enabled":)" << preferences->GetControl("chooseBackupPath")->GetEnabled() << ',';
 			output << R"("apply_enabled":)" << preferences->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << preferences->GetControl("accept")->GetEnabled() << R"(,"choose_enabled":)" << preferences->GetControl("chooseFont")->GetEnabled();
 			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups << R"(,"grid_font_key_ups":)" << grid_font_key_ups << R"(,"choose_grid_enabled":)" << preferences->GetControl("chooseGridFont")->GetEnabled();
 			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown", "gridFontUp", "gridFontDown"})
 				output << ',' << Json(std::string{name} + "_enabled") << ':' << preferences->GetControl(name)->GetEnabled();
-			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize"})
+			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize", "backupPath"})
 				output << ',' << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
-			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation"})
+			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled"})
 				output << ',' << Json(name) << ':' << static_cast<GuiSelectableButton *>(preferences->GetControl(name))->GetSelected();
 		}
 		std::ostringstream layout;
@@ -597,7 +662,7 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 				auto const& field = PreferencesPlaceholderFields()[index];
 				auto *control = preferences->GetControl(PreviewName(index));
-				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control)) << '}';
+				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"group":)" << Json(field.group) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control)) << '}';
 			}
 		}
 		output << R"(],"targets":{)";
@@ -712,7 +777,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown"}) {
+			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -761,7 +826,30 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 					Target(output, "fileName", *observed.file, field);
 				}
+				if (auto *button = dynamic_cast<GuiButton *>(control); button && (button->GetText() == L"Cancel" || button->GetText() == L"&Cancel")) {
+					output << ',';
+					Target(output, "fileCancel", *observed.file, button);
+				}
 				if (auto *button = dynamic_cast<GuiButton *>(control); button && (button->GetText() == L"Open" || button->GetText() == L"&Open")) {
+					if (observed.file_accept != button) {
+						observed.file_accept = button;
+						button->BeforeClicked.AttachLambda([this](auto *, auto&) {
+							auto& dialog = PreferencesDialogsPlugin::instance->dialogs;
+							++dialog.file_accept_before;
+							if (std::filesystem::exists("backup-mode.txt"))
+								std::ofstream("backup-file-accept-events.jsonl", std::ios::app) << R"({"phase":"before","sequence":)" << dialog.file_accept_before
+																								<< R"(,"enabled":)" << (dialog.file_accept->GetEnabled() ? "true" : "false")
+																								<< R"(,"visually_enabled":)" << (dialog.file_accept->GetVisuallyEnabled() ? "true" : "false")
+																								<< R"(,"loading":)" << (dialog.file_model->GetIsLoadingFiles() ? "true" : "false")
+																								<< R"(,"file_text":)" << Json(dialog.file_name ? Narrow(dialog.file_name->GetText()) : "") << "}\n";
+						});
+						button->Clicked.AttachLambda([](auto *, auto&) {
+							auto& dialog = PreferencesDialogsPlugin::instance->dialogs;
+							++dialog.file_accept_after;
+							if (std::filesystem::exists("backup-mode.txt"))
+								std::ofstream("backup-file-accept-events.jsonl", std::ios::app) << R"({"phase":"after","sequence":)" << dialog.file_accept_after << "}\n";
+						});
+					}
 					output << ',';
 					Target(output, "fileAccept", *observed.file, button);
 				}
@@ -791,6 +879,14 @@ class Fixture final : public INativeControllerListener {
 			Target(output, "viewMenu", owner, view_menu);
 		}
 		auto& dialogs = PreferencesDialogsPlugin::instance->dialogs;
+		if (dialogs.message && dialogs.message_cancel) {
+			output << ',';
+			Target(output, "confirmCancel", *dialogs.message, dialogs.message_cancel);
+		}
+		if (dialogs.message && dialogs.ok) {
+			output << ',';
+			Target(output, "notificationOk", *dialogs.message, dialogs.ok);
+		}
 		if (dialogs.message && dialogs.yes && dialogs.no) {
 			output << ',';
 			Target(output, "confirmYes", *dialogs.message, dialogs.yes);
@@ -847,7 +943,11 @@ class Fixture final : public INativeControllerListener {
 		owner.SetText(L"Automation preferences owner");
 		owner.SetClientSize(Size(1280, 900));
 		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
-		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) { error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
+		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
+			if (std::filesystem::exists("backup-mode.txt"))
+				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", BackupFailureText(failure));
+			else
+				error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
 		editor = &workspace->Editor();
 		for (auto const& [control, counter] : std::array<std::pair<GuiControl *, int *>, 2>{{{editor->GetTextEditor(), &body_navigation_keys}, {editor->GetGrid(), &grid_navigation_keys}}}) {
 			control->GetFocusableComposition()->GetEventReceiver()->keyDown.AttachLambda([counter](auto *, GuiKeyEventArgs& args) {

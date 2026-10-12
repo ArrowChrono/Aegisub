@@ -884,3 +884,82 @@ Its `preferences-media-results.json` records five named cases and actual source
 facts. General Never/Always and Video false/true controls and footers were checked
 in fresh original images. See `gacui-associated-media.md` for precise case coverage,
 active VFR/source FPS distinction and remaining in-flight/playback limits.
+
+## Automatic Backup settings and accepted-open consumer
+
+The Backup page now exposes the existing Automatic Backup Enable and Path
+options. XML and `ez:Layout` describe the checkbox, path editor and adjacent
+Browse button; the path row follows the pending checkbox state. Browse uses the
+existing native directory service and edits only the pending form. Apply/OK,
+Cancel/reopen and Restore Defaults include these two keys without enabling the
+remaining Backup previews. Effective scope is 34 keys with Gac Skia audio and
+33 without it, compared with the linked-media checkpoint's 32/31.
+
+On successful uncancelled load, an eligible ASS/SSA source is copied byte for
+byte to `<stem>.ORIGINAL<extension>`. Eligibility follows the existing writer's
+`CanSave` result. Empty configured paths use the source directory; configured
+macros are decoded once through a local path-service copy, whose `?script`
+token refers to the candidate source directory. Global tokens remain unchanged.
+Repeated opens replace the same original backup. Draft edits are not serialized
+into this copy. Apply alone, New, Save, disabled backup, failed parse and cancelled
+opens do not create this accepted-load copy.
+
+The copy precedes document adoption. A copy failure follows the existing error
+presentation and leaves the previous document, history and editor draft intact.
+This preserves Gac's atomic failed-open contract; it does not change wx's loading
+order or claim a shared-layer repair.
+
+Periodic autosave, autosave after every change and external-change detection
+remain readonly previews. Permanent document changes need a committed snapshot
+or generation boundary before autosave can consume them: font previews alter
+presentation revisions without creating a permanent history entry. Reusing that
+revision or ordinary Save would conflate preview, persistence and backup.
+
+The Backup native runner preserves Windows profile environment variables and
+isolates application settings through explicit AppRuntime user/local overrides,
+with isolated TEMP/TMP. The existing attachment Shell validation established
+that replacing OS profile variables before first Shell initialization prevents
+the classic folder dialog from creating in this environment. No production
+picker, COM initialization or SDK change is required.
+
+### Acceptance evidence
+
+The complete Backup native HTTP scene passes all 14 named groups with a normal
+exit in 32.036 seconds. Its supervisor reports exit code zero, no timeout,
+an inactive owned desktop, no global input and no real clipboard access:
+`build-gacui/artifacts/gac-backup/gacui-preferences-http-1c58698fe1134c73ae3eb02ad06e624d/result.json`.
+The adjacent `backup-results.json` records seven exact original-source copies,
+eight successful-open generation boundaries and real folder Cancel/OK captures.
+Copies use independent bytes saved before file acceptance, including BOM,
+comments, Unicode, ASS and SSA. Complete configuration, old document, history,
+raw metadata/timing drafts, row IDs and UTF16 caret/selection remain checked.
+The real blocked-directory failure identifies the backup destination together
+with the original filesystem error, and correcting the directory permits retry.
+
+The fresh-process `backup-apply`, `backup-reset` and `backup-verify` phases pass in
+`build-gacui/artifacts/gac-backup-options/preferences-options-17917701782122970-40888`.
+The existing full Preferences HTTP regression also passes, with normal exit:
+`build-gacui/artifacts/gacui-preferences-http-4f0d64a8d2b34e7dbff21e549c45370d`.
+Existing `gacui_grid_smoke`, `gacui_editor_smoke` and
+`gacui_preferences_options_process_e2e` pass. The fresh complete C++ gate
+records 2866 cases, 2843 passes, 23 conditional skips and zero failures/errors in
+`build-dir/gac-backup-full-desktop.json` and its result XML.
+
+Primary reviewed the fresh successful-run original images for disabled/enabled
+Backup fields, the actual native directory chooser and retained invalid metadata
+after copy failure. The field row and footer remain contained and readable;
+long paths remain editable within the textbox. These are actual captures from
+the passing run, not reused earlier images.
+
+The increment exposed three independent Gac validation/host problems, committed
+separately: `779fab602` installs the real timer host in the editor fixture;
+`39bcaae77` bounds diagnostic grid mapping during a shrinking document's nested
+UI pump; `904789ac4` separates metadata availability from value projection on
+loading, cancellation and errors. CDB traces in
+`build-gacui/backup-ssa-cdb` and `build-gacui/backup-metadata-cdb` establish the latter
+two call chains. None requires a shared document or SDK change.
+
+RelWithDebInfo production AegisubGac builds with Automation Trial restored OFF.
+Changed-line formatting and final clang-tidy complete without new owned
+modernize/performance findings; the existing unrelated exception-pointer copy
+warning remains outside this increment.
