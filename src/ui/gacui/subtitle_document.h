@@ -125,6 +125,7 @@ class SubtitleDocument {
 	FileFingerprint saved_file;
 	SubtitleTextSelection text_selection;
 	presentation::Revision revision = 0;
+	presentation::Revision committed_revision = 0;
 	int active_row = -1;
 	int anchor_row = -1;
 	int text_commit_id = -1;
@@ -133,7 +134,7 @@ class SubtitleDocument {
 	std::chrono::steady_clock::time_point last_text_edit;
 	agi::signal::Signal<> content_changed;
 	agi::signal::Signal<AssFileCommitDetails> commit_details;
-	void NotifyContentChanged(int type, AssDialogueCommitSpan changed = {});
+	void NotifyContentChanged(int type, AssDialogueCommitSpan changed = {}, bool committed = true);
 	agi::signal::Signal<> active_line_changed;
 	agi::signal::Signal<> text_selection_changed;
 	agi::signal::Signal<> selected_set_changed;
@@ -190,6 +191,8 @@ class SubtitleDocument {
 	[[nodiscard]] bool HasDocument() const { return static_cast<bool>(file); }
 	[[nodiscard]] int RowCount() const { return static_cast<int>(rows.size()); }
 	[[nodiscard]] presentation::Revision Revision() const { return revision; }
+	[[nodiscard]] presentation::Revision CommittedRevision() const { return committed_revision; }
+	[[nodiscard]] std::unique_ptr<AssFile> CreateSaveSnapshot() const;
 	[[nodiscard]] int ActiveRow() const { return active_row; }
 	[[nodiscard]] int AnchorRow() const { return anchor_row; }
 	[[nodiscard]] std::vector<int> const& SelectedRows() const { return selected_rows; }

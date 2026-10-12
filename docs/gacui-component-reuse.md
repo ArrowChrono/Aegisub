@@ -1143,3 +1143,64 @@ Periodic/change-triggered autosave remains a separate increment. Before reuse,
 identify permanent commits independently of reversible font previews and retain
 an immutable save snapshot. Presentation revisions and ordinary Save are not
 suitable substitutes for that boundary.
+
+## Committed content and detached save snapshots
+
+`SubtitleDocument::CommittedRevision()` advances for committed subtitle edits,
+Undo/Redo, loading and document replacement, including edits coalesced into one
+history entry. Temporary font preview, preview cancellation and no-op acceptance
+leave this clock unchanged while the existing presentation revision continues to
+refresh the display. The receiving document retains its own clock during Adopt.
+
+`CreateSaveSnapshot()` makes one owned AssFile copy on demand on the document-owner thread. It preserves current
+Info, styles, dialogue metadata, attachments, extradata and project properties.
+When a font preview is active, a temporary source-pointer index replaces only the
+still-matching preview text in the copy with its pristine committed text. It does
+not retire the live preview or change history, selection, caret, dirty state or
+source path. Later edits cannot alter the detached saved content. Background writers receive this owned copy rather than borrowed live document rows.
+
+The content clock describes subtitle commits. Project/view properties modified
+without a content commit remain included in the next snapshot; they do not turn
+frequent video-position changes into new subtitle edits. The shared AssFile copy
+and core ASS writer remain the existing serialization path. This increment adds
+one document clock and an on-demand temporary index, with no persistent full-file
+cache or GUI-specific save controller.
+
+The next consumer is periodic recovery-file saving through the existing timer
+and background-write facilities. Save-on-every-change remains a following step:
+wx writes the original file and marks the written revision saved there, so it
+must keep its distinct publication and history semantics.
+
+### Save snapshot acceptance
+
+The extended native font-picker scene passes all eight named groups with normal
+exit in 4.85 seconds:
+`build-gacui/artifacts/gacui-font-picker-badf8a4dca6a4e2fa790ae25a9886b96`.
+Its three new groups are
+`CustomFontSaveSnapshotExcludesNativePreviewWithoutRetiringIt`,
+`CustomFontSaveSnapshotsPreserveDirtyPermanentStateAndDetachFromLaterEdits`, and
+`CustomFontSaveSnapshotDocumentReplacementAndEmptyBoundary`.
+
+The dirty preview artifact contains temporary `\fs45` tags in both selected live
+rows; `font-dirty-preview-snapshot.ass` retains their permanent Unicode edits
+without those tags. Independent fixture literals and actual shared-writer output
+check all events, styles, Info, attachments, extradata and project properties.
+Nonserialized automation settings and extradata allocation state have separate
+nonempty literal and source-preservation assertions. Captures also preserve live
+row identities/addresses, dirty/history, caret/selection, revisions and source
+bytes. Held copies remain unchanged after further native preview and acceptance.
+The scene verifies coalesced edits, no-op, Cancel, Undo/Redo, Save, New/Load/Adopt
+and empty-document rejection without changing existing deadlines.
+
+Existing editor and style-editor native regressions pass. The latter exposed an
+older fixture readiness omission: independent commit `73c1bc2` adds one call to
+the existing bounded owned-window task barrier, retaining all original checks.
+Its final successful scene is
+`build-gacui/artifacts/gacui-style-editor-3cc688555af54d06ae93e8710d2f5cc9`.
+The complete C++ suite reports 2866 cases, 2843 passes, 23 conditional skips and
+zero failures/errors in `build-dir/gac-save-snapshot-full-desktop.json`.
+
+Primary reviewed the fresh original native preview capture and the concrete live
+and detached ASS artifacts. RelWithDebInfo AegisubGac builds with Automation Trial
+OFF; changed-line formatting and clang-tidy complete with no new owned modernize
+or performance findings. The shared history, writer and SDK remain unchanged.

@@ -2,6 +2,10 @@
 #include "gacui_layout_capture.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_attachment.h"
+#include "ass_info.h"
+#include "ass_style.h"
+#include "ass_io_core.h"
 #include "font_family_catalog.h"
 #include "font_variant_policy.h"
 #include "options.h"
@@ -15,10 +19,13 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/vfr.h>
 #include <array>
 #include <fstream>
 #include <filesystem>
 #include <memory>
+#include <map>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -40,6 +47,32 @@ std::vector<std::string> Texts(SubtitleDocument const& doc) {
 	for (auto const& line : doc.ReadOnlyFile()->Events)
 		values.push_back(line.Text.get());
 	return values;
+}
+std::string ReadBytes(char const *path) {
+	std::ifstream input(path, std::ios::binary);
+	Require(input.good(), "Cannot read snapshot artifact");
+	return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+void WriteSnapshot(AssFile const& file, std::string const& path) {
+	WriteAssFileForCore(&file, path, agi::vfr::Framerate(), "UTF-8", {.write_generator = false, .generator_header = {}, .write_project_garbage = true, .write_ui_state = true, .write_extradata = true});
+}
+std::vector<std::string> PristineTexts() {
+	return {"{\\b650\\i1}你好 🌏\\N日本語, café", "{\\rReset}second 😀 line", "unselected unchanged"};
+}
+void CheckSnapshot(AssFile const& snapshot, std::vector<std::string> const& expected_text, std::string const& name) {
+	auto expected = ReadAssFileForCore("font-fixture.ass", "UTF-8");
+	Require(expected_text.size() == 3 && snapshot.Events.size() == 3, "Snapshot event count differs from independent fixture");
+	std::size_t index = 0;
+	for (auto& line : expected.Events)
+		line.Text = expected_text[index++];
+	WriteSnapshot(expected, name + "-expected.ass");
+	WriteSnapshot(snapshot, name + ".ass");
+	Require(ReadBytes((name + ".ass").c_str()) == ReadBytes((name + "-expected.ass").c_str()), "Snapshot lost permanent events, styles, info, project state, extradata or attachment bytes");
+	Require(snapshot.next_extradata_id == 8 && snapshot.Extradata.size() == 1 && snapshot.Extradata[0].id == 7 && snapshot.Extradata[0].key == "font.snapshot" && snapshot.Extradata[0].value == "persistent payload", "Snapshot lost extradata identity or allocation state");
+	Require(snapshot.Attachments.size() == 1 && snapshot.Attachments[0].GetFileName(true) == "snapshot.bin" && snapshot.Attachments[0].GetEntryData() == "filename: snapshot.bin\r\n!!!!\r\n", "Snapshot lost complete encoded attachment");
+	auto const expected_settings = std::map<std::string, std::string>{{" snapshot", "preserved"}};
+	Require(expected.Properties.automation_settings == expected_settings && snapshot.Properties.automation_settings == expected_settings, "Fixture or snapshot lost independent automation settings sentinel");
+	Require(snapshot.Properties.automation_settings == expected.Properties.automation_settings, "Snapshot lost automation settings omitted by shared writer");
 }
 FontFamilySelectionModel Catalog() {
 	std::vector<FontFamilyRecord> records;
@@ -68,6 +101,24 @@ void Fixture() {
 ScriptType: v4.00+
 PlayResX: 1280
 PlayResY: 720
+Title: Unicode snapshot 保留
+[Aegisub Project Garbage]
+Automation Scripts: $snapshot.lua
+Automation Settings snapshot: preserved
+Export Filters: snapshot-filter
+Export Encoding: UTF-8
+Last Style Storage: Snapshot styles
+Audio File: snapshot-audio.wav
+Video File: snapshot-video.mkv
+Timecodes File: snapshot-timecodes.txt
+Keyframes File: snapshot-keyframes.txt
+Secondary Subtitles File: snapshot-secondary.ass
+Video Zoom Percent: 0.75
+Scroll Position: 2
+Active Line: 1
+Video Position: 27
+Video AR Mode: 2
+Video AR Value: 1.5
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
@@ -77,6 +128,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:04.00,Default,A,0,0,0,,{\b650\i1}你好 🌏\N日本語, café
 Dialogue: 1,0:00:01.20,0:00:04.20,Default,B,0,0,0,,{\rReset}second 😀 line
 Dialogue: 0,0:00:05.00,0:00:06.00,Default,C,0,0,0,,unselected unchanged
+[Graphics]
+filename: snapshot.bin
+!!!!
+[Aegisub Extradata]
+Data: 7,font.snapshot,epersistent payload
 )";
 }
 class Scenario {
@@ -91,6 +147,10 @@ class Scenario {
 	bool close_on_preview = false;
 	std::string failure;
 	std::optional<FontFaceDialogSelection> accepted;
+	std::unique_ptr<AssFile> retained_snapshot;
+	aegisub::presentation::Revision preview_committed_revision = 0;
+	aegisub::presentation::Revision preview_presentation_revision = 0;
+	bool dirty_snapshot_phase = false;
 	AppRuntime runtime;
 	MainQueue queue{[this](std::exception_ptr const& error) {try{std::rethrow_exception(error);}catch(std::exception const& e){failure=e.what();} }};
 	SubtitleDocument editor_document;
@@ -98,7 +158,42 @@ class Scenario {
 	std::unique_ptr<SubtitleLoader> editor_loader;
 	std::unique_ptr<EditorWindow> editor_controller;
 	SubtitleTextSelection initial_selection{.insertion_point = 10, .selection_start = 10, .selection_end = 10};
-	void CheckHistoryClean() { Require(!document.IsModified() && !document.CanUndo() && !document.CanRedo(), "Preview altered persistent dirty/undo/redo state"); }
+	void CheckHistoryClean() { Require(document.IsModified() == dirty_snapshot_phase && document.CanUndo() == dirty_snapshot_phase && !document.CanRedo(), "Preview altered persistent dirty/undo/redo state"); }
+	std::unique_ptr<AssFile> CaptureSnapshot(std::vector<std::string> const& expected_text, std::string const& name) {
+		auto const revision = document.Revision(), permanent = document.CommittedRevision();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto const selection = document.TextSelection();
+		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow(), anchor = document.AnchorRow();
+		auto const texts = Texts(document);
+		auto const source_bytes = ReadBytes("font-fixture.ass");
+		auto const path = document.Path();
+		auto const automation_settings = document.ReadOnlyFile()->Properties.automation_settings;
+		auto const next_extradata_id = document.ReadOnlyFile()->next_extradata_id;
+		WriteSnapshot(*document.ReadOnlyFile(), name + "-live-before.ass");
+		std::vector<int> ids;
+		std::vector<AssDialogue const *> addresses;
+		for (auto const& line : document.ReadOnlyFile()->Events) {
+			ids.push_back(line.Id);
+			addresses.push_back(&line);
+		}
+		auto snapshot = document.CreateSaveSnapshot();
+		Require(snapshot && snapshot.get() != document.ReadOnlyFile(), "Save snapshot borrowed the live file");
+		CheckSnapshot(*snapshot, expected_text, name);
+		Require(document.Revision() == revision && document.CommittedRevision() == permanent && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo, "Snapshot capture/write changed revisions, dirty state or history");
+		auto const after = document.TextSelection();
+		Require(after.insertion_point == selection.insertion_point && after.selection_start == selection.selection_start && after.selection_end == selection.selection_end && document.SelectedRows() == selected && document.ActiveRow() == active && document.AnchorRow() == anchor, "Snapshot capture/write moved selection or UTF-16 caret");
+		Require(Texts(document) == texts && document.Path() == path && ReadBytes("font-fixture.ass") == source_bytes, "Snapshot capture/write changed live text, path or source bytes");
+		WriteSnapshot(*document.ReadOnlyFile(), name + "-live-after.ass");
+		Require(ReadBytes((name + "-live-before.ass").c_str()) == ReadBytes((name + "-live-after.ass").c_str()), "Snapshot capture/write changed non-text live ASS content");
+		Require(document.ReadOnlyFile()->Properties.automation_settings == automation_settings && document.ReadOnlyFile()->next_extradata_id == next_extradata_id, "Snapshot capture/write changed live settings or extradata allocation state omitted by shared writer");
+		std::size_t index = 0;
+		for (auto const& line : document.ReadOnlyFile()->Events) {
+			Require(line.Id == ids[index] && &line == addresses[index], "Snapshot capture replaced live rows or identities");
+			++index;
+		}
+		return snapshot;
+	}
 	void Later(std::function<void()> action) {
 		GetApplication()->DelayExecuteInMainThread([this, action = std::move(action)] {
 			try {
@@ -231,11 +326,13 @@ class Scenario {
 		Require(caret.x2 <= document_bounds.Width(), "Information second-line suffix is clipped by its document viewport");
 	}
 	void Open() {
+		preview_committed_revision = document.CommittedRevision();
+		preview_presentation_revision = document.Revision();
 		Require(document.BeginFontPreview(), "Cannot begin font transaction");
 		auto seed = document.EffectiveFontSelectionAtCaret(model);
 		Require(seed && seed->effective_weight == 650 && seed->has_explicit_weight && seed->italic, "Numeric weight/italic seed lost ASS provenance");
 		FontPickerHooks hooks;
-		hooks.on_preview = [this](auto const& selection, auto const& current_model) { Require(current_model.catalog == model.catalog && current_model.choices == model.choices, "Injected fixed font model changed during preview"); ++previews; document.PreviewFontSelection(selection, current_model); CheckHistoryClean(); if(close_on_preview){close_on_preview=false;auto *form=windows::GetWindowsForm(picker->GetWindow()->GetNativeWindow());SendMessageW(form->GetWindowHandle(),WM_CLOSE,0,0);} };
+		hooks.on_preview = [this](auto const& selection, auto const& current_model) { Require(current_model.catalog == model.catalog && current_model.choices == model.choices, "Injected fixed font model changed during preview"); ++previews; document.PreviewFontSelection(selection, current_model); CheckHistoryClean(); Require(document.CommittedRevision() == preview_committed_revision, "Font preview advanced permanent generation"); if(close_on_preview){close_on_preview=false;auto *form=windows::GetWindowsForm(picker->GetWindow()->GetNativeWindow());SendMessageW(form->GetWindowHandle(),WM_CLOSE,0,0);} };
 		hooks.on_commit = [this](auto const& selection, auto const& current_model) { Require(current_model.catalog == model.catalog && current_model.choices == model.choices, "Injected fixed font model changed during commit"); ++commits; document.CommitFontSelection(selection, current_model); };
 		hooks.on_revert = [this] { ++reverts; document.CancelFontPreview(); };
 		picker = std::make_unique<FontPickerDialog>(*seed, model, std::move(hooks), [this](auto result) { ++completions; accepted = std::move(result); document.CancelFontPreview(); });
@@ -301,6 +398,7 @@ class Scenario {
 			Later([this] {
 				CheckHistoryClean();
 				Require(previews > 0 && Texts(document) != original, "Chooser did not apply a live document preview");
+				retained_snapshot = CaptureSnapshot(PristineTexts(), "font-clean-preview-snapshot");
 				Require(document.ActiveText().find("\\b650") != std::string::npos && document.ActiveText().find("\\i1") != std::string::npos, "Preview replaced protected explicit numeric/italic tags");
 				Click(picker->GetButton(FontPickerAction::CopyInformation));
 				Require(GetCurrentController()->ClipboardService()->ReadClipboard()->GetText() == picker->GetInformationControl()->GetText(), "Copy All bypassed fake clipboard or copied different information");
@@ -311,10 +409,12 @@ class Scenario {
 		});
 	}
 	void Cancelled() {
+		Require(document.CommittedRevision() == preview_committed_revision, "Cancel advanced permanent generation");
 		Require(completions == 1 && !accepted && reverts == 1 && commits == 0 && Texts(document) == original, "Cancel did not revert preview exactly once");
 		CheckHistoryClean();
 		Require(document.TextSelection().selection_start == initial_selection.selection_start && document.TextSelection().selection_end == initial_selection.selection_end, "Cancel drifted UTF-16 caret bookmark");
 		report << "PASS CustomFontXmlSearchInformationAndCancelPreserveDocument\n"
+			   << "PASS CustomFontSaveSnapshotExcludesNativePreviewWithoutRetiringIt\n"
 			   << std::flush;
 		picker.reset();
 		Open();
@@ -338,6 +438,8 @@ class Scenario {
 		});
 	}
 	void Committed() {
+		Require(document.CommittedRevision() > preview_committed_revision, "Accepted font did not advance permanent generation");
+		CheckSnapshot(*retained_snapshot, PristineTexts(), "font-clean-snapshot-after-accept");
 		Require(completions == 2 && commits == 1 && accepted && accepted->selected_family_id == 102 && accepted->effective_weight == 700 && !accepted->italic && accepted->underline, "Commit did not retain selected catalog identity and full variant state");
 		Require(document.IsModified() && document.CanUndo() && !document.CanRedo(), "Commit did not create one dirty undo entry");
 		auto final = Texts(document);
@@ -394,7 +496,9 @@ class Scenario {
 		document.SetTextSelection(initial_selection);
 		Require(document.BeginFontPreview(), "Cannot begin pristine-text no-op preview");
 		document.PreviewFontSelection(selected, model);
+		auto const before_pristine_noop = document.CommittedRevision();
 		Require(!document.ApplyText(original[0]) && Texts(document) == original && !document.IsModified() && !document.CanUndo(), "Applying pristine text recorded transient font differences as a user edit");
+		Require(document.CommittedRevision() == before_pristine_noop, "Pristine-text no-op advanced committed generation");
 		document.SetTextSelection(initial_selection);
 		Require(document.BeginFontPreview(), "Cannot begin splicer preview");
 		document.PreviewFontSelection(selected, model);
@@ -423,8 +527,87 @@ class Scenario {
 			picker.reset();
 			report << "PASS CustomFontReentrantPreviewCloseNeverCommits\n"
 				   << std::flush;
-			OwnerTeardown(0);
+			DirtySnapshotPreview();
 		});
+	}
+	void DirtySnapshotPreview() {
+		auto const before_edit = document.CommittedRevision();
+		Require(document.UpdateText("{\\b650\\i1}永久修改 😀 first", initial_selection, initial_selection), "First permanent body edit was empty");
+		auto const first_edit = document.CommittedRevision();
+		Require(first_edit > before_edit, "First body edit did not advance permanent generation");
+		Require(document.UpdateText("{\\b650\\i1}永久修改 😀 final\\N日本語, café", initial_selection, initial_selection), "Second permanent body edit was empty");
+		Require(document.CommittedRevision() > first_edit, "Coalesced body edit reused permanent generation");
+		dirty_snapshot_phase = true;
+		auto const permanent = document.CommittedRevision();
+		Require(!document.UpdateText(document.ActiveText(), initial_selection, initial_selection) && document.CommittedRevision() == permanent, "No-op body update advanced permanent generation");
+		Open();
+		Text(picker->GetSizeEditor(), L"45");
+		Later([this] {
+			auto const expected = std::vector<std::string>{"{\\b650\\i1}永久修改 😀 final\\N日本語, café", "{\\b650\\i1}永久修改 😀 final\\N日本語, café", "unselected unchanged"};
+			Require(Texts(document) != expected && document.Revision() > preview_presentation_revision, "Dirty snapshot fixture lacks transient live font text");
+			retained_snapshot = CaptureSnapshot(expected, "font-dirty-preview-snapshot");
+			Text(picker->GetSizeEditor(), L"47");
+			Later([this, expected] {
+				CheckSnapshot(*retained_snapshot, expected, "font-dirty-snapshot-after-preview");
+				CaptureSnapshot(expected, "font-dirty-second-preview-snapshot");
+				Click(picker->GetButton(FontPickerAction::Cancel));
+				Later([this, expected] {
+					Require(Texts(document) == expected && document.CommittedRevision() == preview_committed_revision && document.IsModified(), "Cancel discarded existing permanent edits or advanced generation");
+					auto const before_undo = document.CommittedRevision();
+					Require(document.Undo() && Texts(document) == PristineTexts() && !document.CanUndo() && document.CommittedRevision() > before_undo, "One Undo did not restore coalesced permanent edits with a new generation");
+					auto const before_redo = document.CommittedRevision();
+					Require(document.Redo() && Texts(document) == expected && document.CommittedRevision() > before_redo, "Redo lost permanent body text or failed to advance generation");
+					picker.reset();
+					document.SetTextSelection(initial_selection);
+					Open();
+					Text(picker->GetSizeEditor(), L"49");
+					Later([this, expected] {
+						Click(picker->GetButton(FontPickerAction::Accept));
+						Later([this, expected] {
+							Require(document.CommittedRevision() > preview_committed_revision && accepted && Texts(document) != expected, "Dirty font acceptance did not produce a permanent edit");
+							CheckSnapshot(*retained_snapshot, expected, "font-dirty-snapshot-after-accept");
+							auto const permanent = document.CommittedRevision();
+							document.SaveAs("font-dirty-accepted.ass");
+							Require(document.CommittedRevision() == permanent && !document.IsModified(), "Save advanced permanent generation or failed to establish saved baseline");
+							picker.reset();
+							dirty_snapshot_phase = false;
+							report << "PASS CustomFontSaveSnapshotsPreserveDirtyPermanentStateAndDetachFromLaterEdits\n"
+								   << std::flush;
+							SnapshotReplacementBoundaries();
+							OwnerTeardown(0);
+						});
+					});
+				});
+			});
+		});
+	}
+	void SnapshotReplacementBoundaries() {
+		SubtitleDocument replacement;
+		auto const empty_revision = replacement.CommittedRevision();
+		bool rejected = false;
+		try {
+			auto snapshot = replacement.CreateSaveSnapshot();
+		}
+		catch (agi::InvalidInputException const&) {
+			rejected = true;
+		}
+		Require(rejected && !replacement.HasDocument() && replacement.CommittedRevision() == empty_revision, "Snapshot without a document did not reject without side effects");
+		replacement.New();
+		Require(replacement.CommittedRevision() > empty_revision, "New document did not advance permanent generation");
+		auto const new_revision = replacement.CommittedRevision();
+		auto default_snapshot = replacement.CreateSaveSnapshot();
+		Require(default_snapshot && !default_snapshot->Events.empty() && replacement.CommittedRevision() == new_revision && !replacement.IsModified(), "Default document snapshot changed generation or history");
+		replacement.Load("font-fixture.ass");
+		Require(replacement.CommittedRevision() > new_revision, "Load did not advance permanent generation");
+		auto const loaded_revision = replacement.CommittedRevision();
+		SubtitleDocument prepared;
+		prepared.Load("font-fixture.ass");
+		replacement.Adopt(std::move(prepared));
+		Require(replacement.CommittedRevision() > loaded_revision && !replacement.IsModified() && !replacement.CanUndo(), "Adopt failed to establish a fresh permanent generation and history");
+		auto snapshot = replacement.CreateSaveSnapshot();
+		CheckSnapshot(*snapshot, PristineTexts(), "font-adopted-save-snapshot");
+		report << "PASS CustomFontSaveSnapshotDocumentReplacementAndEmptyBoundary\n"
+			   << std::flush;
 	}
 	void OwnerTeardown(int mode) {
 		editor_document.Load("font-fixture.ass");

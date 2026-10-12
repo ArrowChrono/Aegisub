@@ -166,9 +166,12 @@ try {
         'STATUS passed'
     ) } elseif ($Suite -eq 'font-picker') { @(
         'PASS CustomFontXmlSearchInformationAndCancelPreserveDocument',
+        'PASS CustomFontSaveSnapshotExcludesNativePreviewWithoutRetiringIt',
         'PASS CustomFontCommitWritesFullSelectionOnceAndUndoRedo',
         'PASS CustomFontStalePreviewNeverOverwritesNewerEdits',
         'PASS CustomFontReentrantPreviewCloseNeverCommits',
+        'PASS CustomFontSaveSnapshotsPreserveDirtyPermanentStateAndDetachFromLaterEdits',
+        'PASS CustomFontSaveSnapshotDocumentReplacementAndEmptyBoundary',
         'PASS CustomFontEditorOwnerTeardownPreservesPreviewAndPendingCommit',
         'STATUS passed'
     ) } elseif ($Suite -eq 'style-editor') { @(

@@ -3654,3 +3654,12 @@ Accepted eligible source opens produce the original-byte `.ORIGINAL` copy before
 adoption; failed copy leaves the old editor state available. Periodic autosave,
 autosave after every change and external-change detection remain gray previews.
 See `gacui-preferences-port.md` for the precise consumer and reuse boundaries.
+
+## Autosave document boundary
+
+The Gac document now supplies a committed-content revision and an owned save
+snapshot that excludes temporary font-preview text. Existing ASS serialization
+is reused; layout and pending-input behavior are unchanged. Periodic autosave,
+autosave after every change and external-change detection remain readonly until
+their actual consumers are connected. See `gacui-component-reuse.md` for the
+content-clock scope, snapshot contract and validation evidence.

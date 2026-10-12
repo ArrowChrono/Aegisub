@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -321,6 +322,27 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded) {
 	active_line_changed();
 }
 
+std::unique_ptr<AssFile> SubtitleDocument::CreateSaveSnapshot() const {
+	if (!file)
+		throw agi::InvalidInputException("No subtitle document is open");
+	auto snapshot = std::make_unique<AssFile>(*file);
+	if (font_preview_lines.empty())
+		return snapshot;
+	std::unordered_map<AssDialogue const *, FontPreviewLine const *> previews;
+	for (auto const& preview : font_preview_lines)
+		previews.emplace(preview.line, &preview);
+	auto copy = snapshot->Events.begin();
+	for (auto const& original : file->Events) {
+		if (auto found = previews.find(&original); found != previews.end()) {
+			auto const& preview = *found->second;
+			if (original.Id == preview.line_id && original.Text.get() == preview.rendered)
+				copy->Text = preview.pristine;
+		}
+		++copy;
+	}
+	return snapshot;
+}
+
 bool SubtitleDocument::IsModified() const { return history && history->IsModified(); }
 bool SubtitleDocument::CanSave() const { return file && agi::fs::HasExtension(filename, "ass"); }
 bool SubtitleDocument::CanUndo() const { return history && history->CanUndo(); }
@@ -482,7 +504,9 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 	return true;
 }
 
-void SubtitleDocument::NotifyContentChanged(int type, AssDialogueCommitSpan changed) {
+void SubtitleDocument::NotifyContentChanged(int type, AssDialogueCommitSpan changed, bool committed) {
+	if (committed)
+		++committed_revision;
 	content_changed();
 	commit_details({type, changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr, changed});
 }
@@ -714,7 +738,7 @@ void SubtitleDocument::RetireFontPreview() {
 	if (!changed.empty()) {
 		file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr, changed);
 		++revision;
-		NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, changed);
+		NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, changed, false);
 	}
 }
 
@@ -811,7 +835,7 @@ bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selecti
 		else if (!refresh.empty()) {
 			file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, refresh.size() == 1 ? const_cast<AssDialogue *>(refresh.front()) : nullptr, refresh);
 			++revision;
-			NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, refresh);
+			NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, refresh, false);
 		}
 		return !changed.empty();
 	}
@@ -819,7 +843,7 @@ bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selecti
 		file->Commit("", AssFile::COMMIT_DIAG_TEXT, -1, refresh.size() == 1 ? const_cast<AssDialogue *>(refresh.front()) : nullptr, refresh);
 		++revision;
 		font_preview_revision = revision;
-		NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, refresh);
+		NotifyContentChanged(AssFile::COMMIT_DIAG_TEXT, refresh, false);
 	}
 	return !refresh.empty();
 }
