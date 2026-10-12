@@ -7,6 +7,7 @@
 #include "font_family_catalog_cache.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
+#include "ui/gacui/runtime_host.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
@@ -205,6 +206,7 @@ class EditorSmoke {
 	std::condition_variable pending_cv;
 	std::deque<agi::dispatch::Thunk> pending;
 	std::vector<std::string> errors;
+	std::shared_ptr<UiTimerHost> ui_timers;
 	std::thread::id gui_thread = std::this_thread::get_id();
 	bool dispatch_initialized = false;
 	bool completed = false;
@@ -218,6 +220,18 @@ class EditorSmoke {
 	void Pass(char const *name) {
 		report << "PASS " << name << '\n'
 			   << std::flush;
+	}
+
+	void ReportError(std::exception_ptr const& error) {
+		try {
+			std::rethrow_exception(error);
+		}
+		catch (agi::Exception const& exception) {
+			errors.push_back(exception.GetMessage());
+		}
+		catch (std::exception const& exception) {
+			errors.emplace_back(exception.what());
+		}
 	}
 
 	void OpenUnicodeOverrideFixture() {
@@ -1097,28 +1111,80 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		}
 	}
 
-	// The font button opens the same kind of modal: the entry is filled from a
-	// deferred task that the modal loop runs, and the result is checked in a
-	// third task once the dialog's completion has reached the document.
+	void TraceFontFlow(char const *action) {
+		auto *dialog = editor->GetFontPickerDialog();
+		bool const actual_open = dialog && dialog->GetWindow()->GetOpening();
+		std::size_t queued;
+		{
+			std::scoped_lock lock(pending_mutex);
+			queued = pending.size();
+		}
+		auto *color = editor->GetColorPickerDialog();
+		std::ofstream trace("editor-font-flow.tsv", std::ios::app);
+		trace << "action\t" << action << "\tdialog\t" << static_cast<bool>(dialog)
+			  << "\tface\t" << (dialog ? FromGac(dialog->GetFaceEditor()->GetText()) : "")
+			  << "\tsize\t" << (dialog ? FromGac(dialog->GetSizeEditor()->GetText()) : "")
+			  << "\tstatus\t" << (dialog ? FromGac(dialog->GetStatusControl()->GetText()) : "")
+			  << "\taccept-enabled\t" << (dialog && dialog->GetButton(FontPickerAction::Accept)->GetEnabled())
+			  << "\tis-open\t" << (dialog && dialog->IsOpen()) << "\tactual-open\t" << actual_open
+			  << "\tcompletion-pending\t" << (dialog && dialog->IsOpen() && !actual_open)
+			  << "\tmain-queue\t" << queued << "\tcheck-attempt\t" << picker_retries
+			  << "\tfont-button-enabled\t" << editor->GetButton(EditorAction::Font)->GetEnabled()
+			  << "\towner-enabled\t" << window->GetEnabled() << "\tcommands-blocked\t" << editor->CommandsBlocked()
+			  << "\tfont-command-enabled\t" << editor->QueryCommand("edit/font").enabled
+			  << "\terrors-count\t" << errors.size() << "\tlatest-error\t" << (errors.empty() ? "" : errors.back())
+			  << "\thas-draft\t" << editor->HasDraft() << "\tloader-loading\t" << loader.IsLoading()
+			  << "\tactive-line\t" << static_cast<bool>(ui_document.ActiveLine()) << "\tselected-rows\t";
+		for (auto row : ui_document.SelectedRows())
+			trace << row << ',';
+		trace << "\tcolor-is-open\t" << (color && color->IsOpen())
+			  << "\tcolor-actual-open\t" << (color && color->GetWindow()->GetOpening()) << '\n';
+		Require(static_cast<bool>(trace), "Could not write the font flow trace");
+	}
+
 	void StartFontFlow() {
-		GetApplication()->DelayExecuteInMainThread([this] {
-			auto *dialog = editor->GetFontPickerDialog();
-			if (!dialog)
-				return;
-			dialog->GetFaceEditor()->LoadTextAndClearUndoRedo(ToGac("Times New Roman"));
-			dialog->GetSizeEditor()->LoadTextAndClearUndoRedo(ToGac("28"));
-			auto *accept = dialog->GetButton(FontPickerAction::Accept);
-			GuiEventArgs event(accept->GetBoundsComposition());
-			accept->Clicked.Execute(event);
-		},
-												   10);
-		// ShowModal blocks this task while the modal loop runs the fill above.
+		std::ofstream("editor-font-flow.tsv", std::ios::trunc).close();
+		TraceFontFlow("before-font-click");
+		Require(window->GetEnabled() && editor->QueryCommand("edit/font").enabled,
+				"The font command was not ready after closing the colour picker");
 		Click(EditorAction::Font);
+		TraceFontFlow("after-font-click-original");
+		auto *dialog = editor->GetFontPickerDialog();
+		Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening(), "The font click did not open a live chooser");
+		GetApplication()->DelayExecuteInMainThread([this] { FillAndAcceptFont(); }, 10);
 		GetApplication()->DelayExecuteInMainThread([this] { FinishFontCheck(); }, 20);
 	}
 
+	void FillAndAcceptFont() {
+		try {
+			TraceFontFlow("fill-callback-original");
+			auto *dialog = editor->GetFontPickerDialog();
+			Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening(), "The font chooser was not open when its fill callback ran");
+			dialog->GetFaceEditor()->LoadTextAndClearUndoRedo(ToGac("Times New Roman"));
+			dialog->GetSizeEditor()->LoadTextAndClearUndoRedo(ToGac("28"));
+			TraceFontFlow("filled-before-accept");
+			auto *accept = dialog->GetButton(FontPickerAction::Accept);
+			Require(accept->GetEnabled(), "The filled font chooser disabled Accept");
+			GuiEventArgs event(accept->GetBoundsComposition());
+			accept->Clicked.Execute(event);
+			TraceFontFlow("after-accept-action");
+			return;
+		}
+		catch (std::exception const& error) {
+			ui_failure = error.what();
+		}
+		catch (agi::Exception const& error) {
+			ui_failure = error.GetMessage();
+		}
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		completed = true;
+		window->Close();
+	}
+
 	void FinishFontCheck() {
+		TraceFontFlow("check-callback-before-drain");
 		DrainMainThreadQueue();
+		TraceFontFlow("check-callback-after-drain");
 		if (auto *dialog = editor->GetFontPickerDialog(); dialog && dialog->IsOpen() && picker_retries < 60) {
 			++picker_retries;
 			GetApplication()->DelayExecuteInMainThread([this] { FinishFontCheck(); }, 20);
@@ -1630,19 +1696,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			}
 			pending_cv.notify_one(); }, [this] { return std::this_thread::get_id() == gui_thread; });
 		dispatch_initialized = true;
+		ui_timers = aegisub::gacui::CreateUiTimerHost([this](std::exception_ptr const& error) { ReportError(error); });
+		InstallUiTimerHost(ui_timers);
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		window->SetText(L"AegisubGac editor smoke");
 		window->SetClientSize(Size(960, 640));
-		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) {
-																	try {
-																		std::rethrow_exception(error);
-																	}
-																	catch (agi::Exception const& exception) {
-																		errors.push_back(exception.GetMessage());
-																	}
-																	catch (std::exception const& exception) {
-																		errors.emplace_back(exception.what());
-																	} }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
+		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				EditorRefreshesRealizedCells();
@@ -1685,6 +1744,11 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 	~EditorSmoke() {
 		loader.CancelAndWait();
 		editor.reset();
+		window.reset();
+		if (ui_timers) {
+			ResetUiTimerHost();
+			ui_timers.reset();
+		}
 		if (dispatch_initialized) {
 			agi::dispatch::Shutdown();
 		}
