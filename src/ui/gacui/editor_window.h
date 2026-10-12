@@ -402,7 +402,7 @@ class EditorWindow {
 	void BuildOriginalControls(EditorMounts const& mounts);
 	void SetShowOriginal(bool show);
 	void ApplyOriginalTextEdit(EditorAction action);
-	void RefreshMetadata();
+	void RefreshMetadata(bool refresh_values = true);
 	void RefreshCharacterCount();
 	void CommitMetadataField(SubtitleMetadataEdit const& edit);
 	void RefreshStyleChoices();

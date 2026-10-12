@@ -325,7 +325,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		activity_timer = timer_host->CreateTimer([this, weak = activation.GetLifetime()] {
 			if (!weak.expired()) {
 				activity = {};
-				RefreshState();
+				RefreshState(false);
 			}
 		});
 	}
@@ -1060,15 +1060,27 @@ void EditorWindow::RefreshStyleChoices() {
 		style_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(style))));
 }
 
-void EditorWindow::RefreshMetadata() {
+void EditorWindow::RefreshMetadata(bool refresh_values) {
 	if (!comment_check)
 		return;
 	auto const line = document.ActiveLine();
+	auto const enabled = !loader.IsLoading() && line != nullptr;
+	comment_check->SetEnabled(enabled);
+	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
+		control->SetEnabled(enabled);
+	if (!refresh_values) {
+		if (style_combo)
+			style_combo->SetEnabled(enabled && !style_names.empty());
+		if (style_edit) {
+			auto const *file = document.ReadOnlyFile();
+			style_edit->SetEnabled(enabled && file && ass_style_resolution::ResolveEventStyle(*file, line->Style));
+		}
+		return;
+	}
 	updating_metadata = true;
 	auto reset = agi::make_scope_exit([this] { updating_metadata = false; });
 	RefreshStyleMetadata();
 	comment_check->SetSelected(line && line->Comment);
-	comment_check->SetEnabled(!loader.IsLoading() && line != nullptr);
 	auto set_text = [](GuiSinglelineTextBox *control, vl::WString const& text) {
 		if (control->GetText() != text)
 			control->LoadTextAndClearUndoRedo(text);
@@ -1078,8 +1090,6 @@ void EditorWindow::RefreshMetadata() {
 	set_text(layer_editor, line ? vl::itow(line->Layer) : vl::WString{});
 	for (std::size_t index = 0; index < margin_editors.size(); ++index)
 		set_text(margin_editors[index], line ? vl::itow(line->Margin[index]) : vl::WString{});
-	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
-		control->SetEnabled(!loader.IsLoading() && line != nullptr);
 	RefreshCharacterCount();
 }
 
@@ -1336,7 +1346,7 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 	}
 	catch (...) {
 		SetActivity(L"Operation failed; unsaved text and timing are retained.");
-		RefreshState();
+		RefreshState(false);
 		report_error(std::current_exception());
 	}
 }
@@ -1503,8 +1513,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	duration_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	RefreshVideoState();
 	NotifyCommandChanged();
-	if (refresh_metadata)
-		RefreshMetadata();
+	RefreshMetadata(refresh_metadata);
 	if (loading)
 		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
 	else if (incomplete_body)
@@ -2810,10 +2819,10 @@ void EditorWindow::Open() {
 				// A replaced document restarts from its format's own default mode.
 				SyncTimeDisplayModeFromFile(true);
 			}
-			RefreshState();
+			RefreshState(!result.cancelled && !result.error);
 		});
 	});
-	RefreshState();
+	RefreshState(false);
 }
 
 void EditorWindow::CancelLoad() {
@@ -2821,7 +2830,7 @@ void EditorWindow::CancelLoad() {
 		return;
 	loader.Cancel();
 	cancel_requested = true;
-	RefreshState();
+	RefreshState(false);
 }
 
 bool EditorWindow::RequestClose() {
