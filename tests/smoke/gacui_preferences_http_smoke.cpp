@@ -36,6 +36,8 @@
 #include <mutex>
 #include <stdexcept>
 #include <exception>
+#include <iomanip>
+#include <limits>
 namespace {
 using namespace vl;
 using namespace vl::presentation;
@@ -315,7 +317,7 @@ class Fixture final : public INativeControllerListener {
 		auto file_filter = file_open ? observed.file_model->GetSelectedFilter() : Ptr<IFileDialogFilter>{};
 		auto file_folder = file_open ? observed.file_model->GetSelectedFolder() : Ptr<IFileDialogFolder>{};
 		std::ostringstream output;
-		output << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
+		output << std::setprecision(std::numeric_limits<double>::max_digits10) << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
 			   << R"(,"preference_chars":)" << preference_chars << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
 			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading()
@@ -341,6 +343,7 @@ class Fixture final : public INativeControllerListener {
 			output << options.media_values[index];
 		}
 		output << R"(],"screenshot_path":)" << Json(options.screenshot_path)
+			   << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
@@ -374,14 +377,14 @@ class Fixture final : public INativeControllerListener {
 		}
 		auto begin = editor->GetTextEditor()->GetCaretBegin(), end = editor->GetTextEditor()->GetCaretEnd();
 		auto selection = document.TextSelection();
-		output << R"(],"owner_fields":{"start":)" << Json(Narrow(editor->GetStartEditor()->GetText()))
+		output << R"(],"editor":{"status":)" << Json(Narrow(editor->GetStatusLabel()->GetText())) << R"(},"owner_fields":{"start":)" << Json(Narrow(editor->GetStartEditor()->GetText()))
 			   << R"(,"end":)" << Json(Narrow(editor->GetEndEditor()->GetText()))
 			   << R"(,"actor":)" << Json(Narrow(editor->GetActorEditor()->GetText()))
 			   << R"(,"effect":)" << Json(Narrow(editor->GetEffectEditor()->GetText()))
 			   << R"(,"layer":)" << Json(Narrow(editor->GetLayerEditor()->GetText()))
 			   << R"(,"margin":)" << Json(Narrow(editor->GetMarginEditor(0)->GetText()))
 			   << R"(,"body":)" << Json(Narrow(editor->GetTextEditor()->GetText())) << R"(},"body_caret":[)" << begin.row << ',' << begin.column << ',' << end.row << ',' << end.column
-			   << R"(],"selection":[)" << selection.insertion_point << ',' << selection.selection_start << ',' << selection.selection_end << R"(],"revision":)" << document.Revision() << R"(,"active":)" << document.ActiveRow() << R"(,"anchor":)" << document.AnchorRow();
+			   << R"(],"selection":[)" << selection.insertion_point << ',' << selection.selection_start << ',' << selection.selection_end << R"(],"revision":)" << document.Revision() << R"(,"committed_revision":)" << document.CommittedRevision() << R"(,"active":)" << document.ActiveRow() << R"(,"anchor":)" << document.AnchorRow();
 
 		auto *grid = editor->GetGrid();
 		auto snapshot = grid->DebugSnapshot();
@@ -457,7 +460,17 @@ class Fixture final : public INativeControllerListener {
 			output << document.QueryRows(row, 1).rows.front().line_id;
 		}
 		output << "]}";
+		output << R"(,"project_references":{)";
+		if (auto const *file = document.ReadOnlyFile()) {
+			auto const& properties = file->Properties;
+			output << R"("audio":)" << Json(properties.audio_file) << R"(,"video":)" << Json(properties.video_file)
+				   << R"(,"timecodes":)" << Json(properties.timecodes_file) << R"(,"keyframes":)" << Json(properties.keyframes_file)
+				   << R"(,"secondary_subtitles":)" << Json(properties.secondary_subtitles_file) << R"(,"automation_scripts":)" << Json(properties.automation_scripts);
+		}
+		output << '}';
 		auto *picker = preferences ? preferences->GetFontPickerDialog() : nullptr;
+		if (std::filesystem::exists("autosave-mode.txt") && (!picker || !picker->GetWindow()->GetOpening()))
+			picker = editor->GetFontPickerDialog();
 		bool picker_open = picker && picker->GetWindow()->GetOpening();
 		if (font_catalog_source && !picker_open)
 			observed_picker = nullptr;
@@ -589,15 +602,23 @@ class Fixture final : public INativeControllerListener {
 						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("backupPath")) &&
 						dynamic_cast<GuiButton *>(preferences->GetControl("chooseBackupPath")),
 					"Backup must expose stock checkbox, path textbox and Browse button controls");
+			Require(preferences->GetControl("autosaveEnabled") == preferences->GetControl("previewValue168") &&
+						preferences->GetControl("autosaveInterval") == dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue169"))->GetTextEditor() &&
+						preferences->GetControl("autosavePath") == preferences->GetControl("previewValue170"),
+					"Autosave aliases must reuse original descriptor controls");
+			auto *autosave = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue169"));
+			Require(autosave && dynamic_cast<GuiButton *>(preferences->GetControl("chooseAutosavePath")), "Autosave spinner or native Browse unavailable");
+			output << R"("autosaveMinimum":)" << autosave->GetMinimum() << R"(,"autosaveMaximum":)" << autosave->GetMaximum()
+				   << R"(,"autosaveValid":)" << autosave->GetValid() << R"(,"autosave_browse_enabled":)" << preferences->GetControl("chooseAutosavePath")->GetEnabled() << ',';
 			output << R"("backup_browse_before":)" << backup_browse_before << R"(,"backup_browse_returned":)" << backup_browse_returned
 				   << R"(,"backup_browse_enabled":)" << preferences->GetControl("chooseBackupPath")->GetEnabled() << ',';
 			output << R"("apply_enabled":)" << preferences->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << preferences->GetControl("accept")->GetEnabled() << R"(,"choose_enabled":)" << preferences->GetControl("chooseFont")->GetEnabled();
 			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups << R"(,"grid_font_key_ups":)" << grid_font_key_ups << R"(,"choose_grid_enabled":)" << preferences->GetControl("chooseGridFont")->GetEnabled();
 			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown", "gridFontUp", "gridFontDown"})
 				output << ',' << Json(std::string{name} + "_enabled") << ':' << preferences->GetControl(name)->GetEnabled();
-			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize", "backupPath"})
+			for (auto name : {"fontFace", "fontSize", "findHistory", "gridFontFace", "gridFontSize", "backupPath", "autosaveInterval", "autosavePath"})
 				output << ',' << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText()));
-			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled"})
+			for (auto name : {"localized", "contains", "expand", "compact", "ignoreWhitespace", "ignorePunctuation", "backupEnabled", "autosaveEnabled"})
 				output << ',' << Json(name) << ':' << static_cast<GuiSelectableButton *>(preferences->GetControl(name))->GetSelected();
 		}
 		std::ostringstream layout;
@@ -693,6 +714,20 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
+		if (std::filesystem::exists("autosave-mode.txt")) {
+			output << ',';
+			Target(output, "editorFont", owner, editor->GetButton(EditorAction::Font));
+			for (auto const& [command, button] : editor->GetMainToolbarButtons())
+				if (command == "app/options") {
+					output << ',';
+					Target(output, "preferencesToolbar", owner, button);
+				}
+
+			output << ',';
+			for (auto const& [command, button] : editor->GetMainToolbarButtons())
+				if (command == "subtitle/new")
+					Target(output, "newDocument", owner, button);
+		}
 		for (int row : snapshot.visible_row_indices) {
 			if (auto *style = grid->GetArranger()->GetVisibleStyle(row)) {
 				output << ',';
@@ -777,7 +812,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath"}) {
+			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';

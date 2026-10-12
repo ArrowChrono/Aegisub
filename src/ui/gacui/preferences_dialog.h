@@ -32,7 +32,7 @@ class PreferencesDialog {
 	void Refresh();
 	void Apply(bool close);
 	void PickFont(bool grid);
-	void PickBackupPath();
+	void PickDirectory(vl::presentation::controls::GuiSinglelineTextBox& text, std::string const& title);
 	void RestoreDefaults();
 	void Close();
 

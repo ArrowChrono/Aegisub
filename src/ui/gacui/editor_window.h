@@ -458,6 +458,7 @@ class EditorWindow {
 	EditorWindow& operator=(EditorWindow const&) = delete;
 
 	void Open();
+	void ShowAutosaveStatus(std::string const& message);
 	bool New();
 	// Body edits are already live; structural edits reset uncommitted audio timing.
 	bool InsertLine(bool before);

@@ -16,6 +16,7 @@
 namespace aegisub::gacui {
 
 class WorkspaceMediaCommands;
+class PeriodicAutosave;
 class WorkspaceLayout;
 class KeyboardShortcuts;
 class ResizeRepaint;
@@ -85,6 +86,7 @@ class WorkspaceWindow {
 	std::unique_ptr<VideoWindow> video;
 	std::unique_ptr<AudioWindow> audio;
 	std::unique_ptr<EditorWindow> editor;
+	std::unique_ptr<PeriodicAutosave> autosave;
 	std::unique_ptr<PlaybackController> playback;
 	std::unique_ptr<WorkspaceMediaCommands> media_commands;
 	std::unique_ptr<AlignToVideoDialog> align_dialog;

@@ -3663,3 +3663,20 @@ is reused; layout and pending-input behavior are unchanged. Periodic autosave,
 autosave after every change and external-change detection remain readonly until
 their actual consumers are connected. See `gacui-component-reuse.md` for the
 content-clock scope, snapshot contract and validation evidence.
+
+## Periodic recovery-file consumer
+
+AutoSave Enable, interval and Path on the Backup page are now connected to a
+periodic committed-snapshot consumer. The interval uses the existing common
+NumericSpinner and the path uses the standard native folder chooser. XML owns
+the enable bindings and ez:Layout rows. Original-source Backup keeps its separate
+accepted-open behavior; save-on-every-change and external-change detection remain
+gray previews. Recovery files preserve committed content and project-reference
+targets without marking the editor saved or dismissing pending drafts.
+
+Final acceptance uses the twelve-group periodic native scene and the full
+Preferences regression documented in gacui-preferences-port.md. Primary
+review of the fresh original enabled/disabled form images confirms the compact
+interval and unchanged native directory chooser. Live control geometry checks
+alignment and relative field width. The shared reference fix and Gac-specific
+Automation base configuration fix are independent commits; the SDK is unchanged.

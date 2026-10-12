@@ -1,4 +1,5 @@
 #include "workspace_window.h"
+#include "periodic_autosave.h"
 #include "styling_assistant_dialog.h"
 #include "align_to_video_dialog.h"
 #include "align_video_fade.h"
@@ -126,6 +127,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	if (!background_runners)
 		background_runners = CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime());
 	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts());
+	autosave = std::make_unique<PeriodicAutosave>(document, timers, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
 	// A double-clicked colour button samples the frame this pane is showing.
 	editor->SetVideoColorPick([this](VideoColorPickCallback done) { return video->BeginColorPick(std::move(done)); },
 							  [this] { video->CancelColorPick(); });
@@ -665,6 +667,7 @@ void WorkspaceWindow::ShowAlignToVideo() {
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	autosave.reset();
 	timeline_activation.Deactivate();
 	editor->SetExternalCommandsBlocked({});
 	editor->SetSaveAsCallback({});

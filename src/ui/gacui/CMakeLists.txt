@@ -4,6 +4,7 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    periodic_autosave.cpp
     subtitle_document_automation.cpp
     automation_manager_dialog.cpp
     automation_parameter_dialog.cpp

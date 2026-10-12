@@ -963,3 +963,97 @@ RelWithDebInfo production AegisubGac builds with Automation Trial restored OFF.
 Changed-line formatting and final clang-tidy complete without new owned
 modernize/performance findings; the existing unrelated exception-pointer copy
 warning remains outside this increment.
+
+## Periodic recovery-file autosave
+
+The Backup page exposes the existing AutoSave Enable, interval and directory
+settings. The interval uses the common integer NumericSpinner (1..2147483
+seconds, step 1, default/empty default 60). Enable controls the interval,
+directory and native Browse availability through XML. Editing and folder
+selection remain pending until Apply; Restore includes these three keys.
+Save-on-every-change and external-change detection remain readonly previews.
+The effective editable/reset scope is 37 keys with Gac Skia audio, 36 without.
+
+Workspace owns one periodic adapter using the existing UI timer. A tick captures
+one detached snapshot only for a dirty committed revision not already saved.
+One background worker writes UTF-8 ASS with project properties, UI state and
+extradata. Successful completion records the captured revision; failed writes
+remain eligible for the next tick. Clean documents and temporary font preview
+alone do not create recovery files. Preview text is excluded from the snapshot,
+while live preview, selection, drafts, history and dirty state remain unchanged.
+
+Configured directory macros resolve against a local Path copy. An empty
+directory uses the source subtitle directory; an untitled document uses the
+current directory. The absolute destination is frozen before background work.
+Names retain the source filename and extension, followed by a timestamp and
+`.AUTOSAVE.ass`; untitled documents use `Untitled`. The exp-first shared
+RelocateProjectReferences helper changes only snapshot properties so media,
+timeline, secondary subtitles and local-script references retain their targets
+when the recovery parent differs from the source parent. Dummy media and
+non-subtitle script-reference semantics remain intact.
+
+This path does not call ordinary Save, mark the document saved or flush pending
+editor drafts. The adapter stops its timer, invalidates completion callbacks and
+joins an accepted write before its workspace is destroyed. Slow storage can
+therefore delay closing while an already accepted write completes.
+
+### Periodic recovery acceptance
+
+The final native HTTP scene passes all 12 named groups in 73.916 seconds:
+`build-gacui/artifacts/gac-periodic-autosave/gacui-preferences-http-8e7b933600f54d2296055126326f3a0d/result.json`.
+Its supervisor records exit zero, no timeout, an inactive owned desktop, no global
+input and no real clipboard access. The adjacent autosave-results.json records
+nine independently checked ASS copies, four accepted source opens, twelve visual
+boundaries and two real directory-dialog Cancel/OK captures. The scene uses real
+one-second UI timers; only the font-preview group uses five seconds to establish
+an unambiguous preview before the first copy. Clean and unchanged revisions are
+observed across multiple timer periods. Failed filesystem publication retries
+the same committed revision after correcting the destination.
+
+Native source loading may canonicalize script reference prefixes through the
+existing shortest-reference serializer. The script scene first checks adopted
+references against independent original file targets, then requires recovery to
+preserve adopted nonlocal tokens exactly and to rebase local tokens without
+changing those targets. A valid isolated global script base and an owned
+cross-volume temporary Lua file avoid missing-script prompts. This scene checks
+absolute targets; it does not claim native Load retains the original slash
+marker. Its pseudo/global/absolute scene records native_reopen=false; the normal
+relative scene actually reopens its recovery file with clean history and verifies
+all media/timeline/secondary/local-script targets. Source bytes remain unchanged.
+
+Primary review of the final original enabled/disabled Backup-page images confirms
+readable labels, aligned interval/path inputs, adjacent small step buttons and a
+compact interval control. Actual composition coordinates record interval editor
+width 128, path editor width 243 and left-edge difference zero; the test compares
+these live bounds rather than reading XML properties. Native folder images and
+the live font chooser are normal rendered frames. Long native folder paths use
+the standard horizontal-scrolling textbox; the full chosen path is also checked
+through the pending field and persisted option. ez:Layout fills direct payloads,
+so a standard Bounds wrapper retains the spinner's fixed preferred width. Rows
+in one layout share compatible column options; no SDK change is required.
+
+The full existing Preferences native regression passes 13 named assertion groups
+in 83.784 seconds with normal exit:
+`build-gacui/artifacts/gac-periodic-autosave-preferences-regression/gacui-preferences-http-25f78e07bb80426385a64d1b786644d1/result.json`.
+The autosave-apply/reset/verify fresh-process persistence phases pass in
+`build-gacui/artifacts/gac-periodic-autosave-options/preferences-options-17917889624208059-51700`.
+Existing gacui_grid_smoke, gacui_editor_smoke and
+{{CRG_GENERIC_API_KEY_fngsgbeq}} all pass. A fresh complete C++
+run records 2866 cases, 2843 passes, 23 conditional skips, zero failures/errors
+and normal exit in 33.983 seconds:
+`build-dir/gac-periodic-autosave-global-base-full-desktop.json` and its result XML.
+
+The shared recovery-reference fix was completed exp-first in 6240f1c32 and
+imported as 7eae696d1. A separately committed Gac-only initialization defect,
+c75928651, now honors the existing Automation base-path option; integration
+c08da79bb had hardcoded the default directory. The Automation Base editing UI
+remains readonly. The earlier invalid column layout threw during generated
+window construction and its unwind encountered an event-detach heap failure;
+CDB logs under the periodic-autosave-debug artifacts retain that chain. Correct
+XML removes the trigger; generated code and the SDK were not patched.
+
+RelWithDebInfo production AegisubGac builds with Automation Trial restored OFF
+and Gac Skia audio kept ON. New handwritten files pass repository formatting;
+changed C++ static analysis retains diagnostics without new owned
+modernize/performance findings. No runtime hashing or whole-file integrity
+inventory was introduced.

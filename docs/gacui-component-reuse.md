@@ -1166,8 +1166,9 @@ and core ASS writer remain the existing serialization path. This increment adds
 one document clock and an on-demand temporary index, with no persistent full-file
 cache or GUI-specific save controller.
 
-The next consumer is periodic recovery-file saving through the existing timer
-and background-write facilities. Save-on-every-change remains a following step:
+Periodic recovery-file saving now consumes this boundary through the existing
+timer and background-write facilities, as described below. Save-on-every-change
+remains a following step:
 wx writes the original file and marks the written revision saved there, so it
 must keep its distinct publication and history semantics.
 
@@ -1204,3 +1205,40 @@ Primary reviewed the fresh original native preview capture and the concrete live
 and detached ASS artifacts. RelWithDebInfo AegisubGac builds with Automation Trial
 OFF; changed-line formatting and clang-tidy complete with no new owned modernize
 or performance findings. The shared history, writer and SDK remain unchanged.
+
+## Periodic snapshot consumer
+
+PeriodicAutosave remains a Gac host adapter without widget types. Workspace
+owns it alongside the document and supplies the existing timer and short status
+callback. It keeps only an in-flight flag and the last successfully written
+committed revision; these represent independent transitions. The timer captures
+one save snapshot and absolute destination on the UI thread. The worker receives
+owned values and posts completion through a weak lifetime state.
+
+Reference relocation reuses the exp-first shared project_save_references helper
+on that same snapshot. No second AssFile clone, GUI save controller, persistent
+full-file cache or Gac-specific duplicate reference algorithm is introduced.
+The live document, global path tokens, ordinary save semantics and source file
+remain outside recovery-file publication. Failed publication does not advance
+the successful revision and can retry at the next real timer tick.
+
+The Preferences folder picker now shares one host method between original-source
+Backup and periodic AutoSave. Its native chooser still modifies only pending
+text and checks dialog lifetime and show generation before publication. XML
+retains enabled-state and layout ownership; the interval reuses NumericSpinner.
+
+### Periodic consumer evidence
+
+The final twelve-group native scene, exact recovery/reference oracles, original
+visual review, fresh persistence processes and complete C++ gate are recorded in
+`gacui-preferences-port.md`. Independent lifecycle and assertion reviews
+found no remaining critical gap after the ASS Format oracle was strengthened.
+Changed handwritten C++ files complete clang-tidy; final periodic, workspace and
+HTTP fixture passes have no owned modernize/performance findings. The inherited
+exception-pointer copy warning in the editor lies outside this increment.
+
+EasyLayout fills its direct payload composition. Keep column constraints
+compatible across rows in one grid, and use an ordinary Bounds payload when a
+nested control needs a compact fixed width inside a growing column. This keeps
+layout ownership in XML without duplicating numeric behavior or adding widget
+logic to the periodic adapter.

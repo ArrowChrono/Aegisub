@@ -1341,6 +1341,12 @@ void EditorWindow::SetActivity(vl::WString text) {
 	}
 }
 
+void EditorWindow::ShowAutosaveStatus(std::string const& message) {
+	SetActivity(ToGac(message));
+	if (status)
+		status->SetText(activity);
+}
+
 void EditorWindow::SetLastCommand(vl::WString const& caption) {
 	if (!status_panel.table)
 		return;
