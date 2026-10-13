@@ -7,6 +7,7 @@
 #include "AegisubPreferences.h"
 #include "font_picker_dialog.h"
 #include "options.h"
+#include "include/aegisub/toolbar.h"
 #include "ass_style_storage.h"
 #include "preferences_placeholders.h"
 #include "ui_services.h"
@@ -223,7 +224,6 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue162)
 	EXPOSE(previewValue163)
 	EXPOSE(previewValue164)
-	EXPOSE(previewValue165)
 	EXPOSE(previewValue166)
 	EXPOSE(previewValue167)
 	EXPOSE(previewValue168)
@@ -291,6 +291,17 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(visualToolsScroll)
 	EXPOSE(interfaceScroll)
 	EXPOSE(colorsScroll)
+	EXPOSE(commandButtonList)
+	EXPOSE(commandButtonNew)
+	EXPOSE(commandButtonSeparator)
+	EXPOSE(commandButtonEdit)
+	EXPOSE(commandButtonDelete)
+	EXPOSE(commandButtonUp)
+	EXPOSE(commandButtonDown)
+	EXPOSE(commandButtonDisplayName)
+	EXPOSE(commandButtonCommand)
+	EXPOSE(commandButtonCommandChoice)
+	EXPOSE(commandButtonCommandItems)
 	EXPOSE(commandsBarScroll)
 	EXPOSE(hotkeysScroll)
 	EXPOSE(hotkeyList)
@@ -331,7 +342,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
-	for (auto *check : {layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
+	for (auto *check : {layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
@@ -396,6 +407,19 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 		ChangeHotkey();
 		args.handled = true;
 	});
+	connections.Listen(layout->commandButtonList->SelectionChanged, [this](auto *, auto&) { if (!command_button_syncing) SelectCommandButton(); });
+	connections.Listen(layout->commandButtonNew->Clicked, [this](auto *, auto&) { NewCommandButton(true); });
+	connections.Listen(layout->commandButtonSeparator->Clicked, [this](auto *, auto&) { NewCommandButton(false); });
+	connections.Listen(layout->commandButtonEdit->Clicked, [this](auto *, auto&) { EditCommandButton(); });
+	connections.Listen(layout->commandButtonDelete->Clicked, [this](auto *, auto&) { DeleteCommandButton(); });
+	connections.Listen(layout->commandButtonUp->Clicked, [this](auto *, auto&) { MoveCommandButton(-1); });
+	connections.Listen(layout->commandButtonDown->Clicked, [this](auto *, auto&) { MoveCommandButton(1); });
+	connections.Listen(layout->commandButtonDisplayName->TextChanged, [this](auto *, auto&) { if (!command_button_syncing) ChangeCommandButton(); });
+	connections.Listen(layout->commandButtonCommand->TextChanged, [this](auto *, auto&) { if (!command_button_syncing) ChangeCommandButton(); });
+	connections.Listen(layout->commandButtonCommandChoice->SelectedIndexChanged, [this, layout](auto *, auto&) {
+		if (!command_button_syncing && editing_command_button >= 0 && layout->commandButtonCommandChoice->GetSelectedIndex() >= 0)
+			layout->commandButtonCommand->SetText(layout->commandButtonCommandChoice->GetText());
+	});
 	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
 	connections.Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
 	connections.Listen(layout->restore->Clicked, [this](auto *, auto&) { RestoreDefaults(); });
@@ -420,7 +444,7 @@ PreferencesDialog::~PreferencesDialog() {
 GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	std::map<std::string, GuiControl *> const controls{
-		{"hotkeySearch", layout->previewValue166}, {"hotkeyCapture", layout->previewValue167}, {"hotkeyList", layout->hotkeyList}, {"hotkeyNew", layout->hotkeyNew}, {"hotkeyEdit", layout->hotkeyEdit}, {"hotkeyDelete", layout->hotkeyDelete}, {"hotkeyCommand", layout->hotkeyCommand}, {"hotkeyCommandChoice", layout->hotkeyCommandChoice}, {"autosaveEnabled", layout->previewValue168}, {"autosaveOnEveryChange", layout->previewValue171}, {"reloadExternalChanges", layout->previewValue174}, {"previewLabel174", layout->previewLabel174}, {"previewLabel171", layout->previewLabel171}, {"autosaveInterval", layout->previewValue169->GetTextEditor()}, {"autosaveUp", layout->previewValue169->GetIncreaseButton()}, {"autosaveDown", layout->previewValue169->GetDecreaseButton()}, {"autosavePath", layout->previewValue170}, {"chooseAutosavePath", layout->chooseAutosavePath}, {"previewLabel168", layout->previewLabel168}, {"previewLabel169", layout->previewLabel169}, {"previewLabel170", layout->previewLabel170}, {"backupEnabled", layout->previewValue172}, {"backupPath", layout->previewValue173}, {"chooseBackupPath", layout->chooseBackupPath}, {"previewLabel172", layout->previewLabel172}, {"previewLabel173", layout->previewLabel173}, {"spectrumCacheMemory", layout->previewValue193->GetTextEditor()}, {"spectrumCacheUp", layout->previewValue193->GetIncreaseButton()}, {"spectrumCacheDown", layout->previewValue193->GetDecreaseButton()}, {"pages", layout->pages}, {"previewValue000", layout->previewValue000}, {"previewValue001", layout->previewValue001}, {"previewValue002", layout->previewValue002}, {"previewValue003", layout->previewValue003}, {"previewValue004", layout->previewValue004}, {"previewValue005", layout->previewValue005}, {"previewValue006", layout->previewValue006}, {"previewValue007", layout->previewValue007}, {"previewValue008", layout->previewValue008}, {"previewValue009", layout->previewValue009}, {"previewValue010", layout->previewValue010}, {"previewValue011", layout->previewValue011}, {"previewValue012", layout->previewValue012}, {"previewValue013", layout->previewValue013}, {"previewValue014", layout->previewValue014}, {"previewValue015", layout->previewValue015}, {"previewValue016", layout->previewValue016}, {"previewValue017", layout->previewValue017}, {"previewValue018", layout->previewValue018}, {"previewValue019", layout->previewValue019}, {"previewValue020", layout->previewValue020}, {"previewValue021", layout->previewValue021}, {"previewValue022", layout->previewValue022}, {"previewValue023", layout->previewValue023}, {"previewValue024", layout->previewValue024}, {"previewValue025", layout->previewValue025}, {"previewValue026", layout->previewValue026}, {"previewValue027", layout->previewValue027}, {"previewValue028", layout->previewValue028}, {"previewValue029", layout->previewValue029}, {"previewValue030", layout->previewValue030}, {"previewValue031", layout->previewValue031}, {"previewValue032", layout->previewValue032}, {"previewValue033", layout->previewValue033}, {"previewValue034", layout->previewValue034}, {"previewValue035", layout->previewValue035}, {"previewValue036", layout->previewValue036}, {"previewValue037", layout->previewValue037}, {"previewValue038", layout->previewValue038}, {"previewValue039", layout->previewValue039}, {"previewValue040", layout->previewValue040}, {"previewValue041", layout->previewValue041}, {"previewValue042", layout->previewValue042}, {"previewValue043", layout->previewValue043}, {"previewValue044", layout->previewValue044}, {"previewValue045", layout->previewValue045}, {"previewValue046", layout->previewValue046}, {"previewValue047", layout->previewValue047}, {"previewValue048", layout->previewValue048}, {"previewValue049", layout->previewValue049}, {"previewValue050", layout->previewValue050}, {"previewValue051", layout->previewValue051}, {"previewValue052", layout->previewValue052}, {"previewValue053", layout->previewValue053}, {"previewValue054", layout->previewValue054}, {"previewValue055", layout->previewValue055}, {"previewValue056", layout->previewValue056}, {"previewValue057", layout->previewValue057}, {"previewValue058", layout->previewValue058}, {"previewValue059", layout->previewValue059}, {"previewValue060", layout->previewValue060}, {"previewValue061", layout->previewValue061}, {"previewValue062", layout->previewValue062}, {"previewValue063", layout->previewValue063}, {"previewValue064", layout->previewValue064}, {"previewValue065", layout->previewValue065}, {"previewValue066", layout->previewValue066}, {"previewValue067", layout->previewValue067}, {"previewValue068", layout->previewValue068}, {"previewValue069", layout->previewValue069}, {"previewValue070", layout->previewValue070}, {"previewValue071", layout->previewValue071}, {"previewValue072", layout->previewValue072}, {"previewValue073", layout->previewValue073}, {"previewValue074", layout->previewValue074}, {"previewValue075", layout->previewValue075}, {"previewValue076", layout->previewValue076}, {"previewValue077", layout->previewValue077}, {"previewValue078", layout->previewValue078}, {"previewValue079", layout->previewValue079}, {"previewValue080", layout->previewValue080}, {"previewValue081", layout->previewValue081}, {"previewValue082", layout->previewValue082}, {"previewValue083", layout->previewValue083}, {"previewValue084", layout->previewValue084}, {"previewValue085", layout->previewValue085}, {"previewValue086", layout->previewValue086}, {"previewValue087", layout->previewValue087}, {"previewValue088", layout->previewValue088}, {"previewValue089", layout->previewValue089}, {"previewValue090", layout->previewValue090}, {"previewValue091", layout->previewValue091}, {"previewValue092", layout->previewValue092}, {"previewValue093", layout->previewValue093}, {"previewValue094", layout->previewValue094}, {"previewValue095", layout->previewValue095}, {"previewValue096", layout->previewValue096}, {"previewValue097", layout->previewValue097}, {"previewValue098", layout->previewValue098}, {"previewValue099", layout->previewValue099}, {"previewValue100", layout->previewValue100}, {"previewValue101", layout->previewValue101}, {"previewValue102", layout->previewValue102}, {"previewValue103", layout->previewValue103}, {"previewValue104", layout->previewValue104}, {"previewValue105", layout->previewValue105}, {"previewValue106", layout->previewValue106}, {"previewValue107", layout->previewValue107}, {"previewValue108", layout->previewValue108}, {"previewValue109", layout->previewValue109}, {"previewValue110", layout->previewValue110}, {"previewValue111", layout->previewValue111}, {"previewValue112", layout->previewValue112}, {"previewValue113", layout->previewValue113}, {"previewValue114", layout->previewValue114}, {"previewValue117", layout->previewValue117}, {"previewValue118", layout->previewValue118}, {"previewValue119", layout->previewValue119}, {"previewValue120", layout->previewValue120}, {"previewValue121", layout->previewValue121}, {"previewValue122", layout->previewValue122}, {"previewValue123", layout->previewValue123}, {"previewValue124", layout->previewValue124}, {"previewValue125", layout->previewValue125}, {"previewValue126", layout->previewValue126}, {"previewValue127", layout->previewValue127}, {"previewValue128", layout->previewValue128}, {"previewValue129", layout->previewValue129}, {"previewValue130", layout->previewValue130}, {"previewValue131", layout->previewValue131}, {"previewValue132", layout->previewValue132}, {"previewValue133", layout->previewValue133}, {"previewValue134", layout->previewValue134}, {"previewValue135", layout->previewValue135}, {"previewValue136", layout->previewValue136}, {"previewValue137", layout->previewValue137}, {"previewValue138", layout->previewValue138}, {"previewValue139", layout->previewValue139}, {"previewValue140", layout->previewValue140}, {"previewValue141", layout->previewValue141}, {"previewValue142", layout->previewValue142}, {"previewValue143", layout->previewValue143}, {"previewValue144", layout->previewValue144}, {"previewValue145", layout->previewValue145}, {"previewValue146", layout->previewValue146}, {"previewValue147", layout->previewValue147}, {"previewValue148", layout->previewValue148}, {"previewValue149", layout->previewValue149}, {"previewValue150", layout->previewValue150}, {"previewValue151", layout->previewValue151}, {"previewValue152", layout->previewValue152}, {"previewValue153", layout->previewValue153}, {"previewValue154", layout->previewValue154}, {"previewValue155", layout->previewValue155}, {"previewValue156", layout->previewValue156}, {"previewValue157", layout->previewValue157}, {"previewValue158", layout->previewValue158}, {"previewValue159", layout->previewValue159}, {"previewValue160", layout->previewValue160}, {"previewValue161", layout->previewValue161}, {"previewValue162", layout->previewValue162}, {"previewValue163", layout->previewValue163}, {"previewValue164", layout->previewValue164}, {"previewValue165", layout->previewValue165}, {"previewValue166", layout->previewValue166}, {"previewValue167", layout->previewValue167}, {"previewValue168", layout->previewValue168}, {"previewValue169", layout->previewValue169}, {"previewValue170", layout->previewValue170}, {"previewValue171", layout->previewValue171}, {"previewValue172", layout->previewValue172}, {"previewValue173", layout->previewValue173}, {"previewValue174", layout->previewValue174}, {"previewValue175", layout->previewValue175}, {"previewValue176", layout->previewValue176}, {"previewValue177", layout->previewValue177}, {"previewValue178", layout->previewValue178}, {"previewValue179", layout->previewValue179}, {"previewValue180", layout->previewValue180}, {"previewValue181", layout->previewValue181}, {"previewValue182", layout->previewValue182}, {"previewValue183", layout->previewValue183}, {"previewValue184", layout->previewValue184}, {"previewValue185", layout->previewValue185}, {"previewValue186", layout->previewValue186}, {"previewValue187", layout->previewValue187}, {"previewValue188", layout->previewValue188}, {"previewValue189", layout->previewValue189}, {"previewValue190", layout->previewValue190}, {"previewValue191", layout->previewValue191}, {"previewValue192", layout->previewValue192}, {"previewValue193", layout->previewValue193}, {"previewValue194", layout->previewValue194}, {"previewValue195", layout->previewValue195}, {"previewValue196", layout->previewValue196}, {"previewValue197", layout->previewValue197}, {"previewValue198", layout->previewValue198}, {"previewValue199", layout->previewValue199}, {"previewValue200", layout->previewValue200}, {"previewValue201", layout->previewValue201}, {"previewValue202", layout->previewValue202}, {"previewValue203", layout->previewValue203}, {"previewValue204", layout->previewValue204}, {"previewValue205", layout->previewValue205}, {"previewValue206", layout->previewValue206}, {"previewValue207", layout->previewValue207}, {"previewValue208", layout->previewValue208}, {"previewValue209", layout->previewValue209}, {"previewValue210", layout->previewValue210}, {"previewValue211", layout->previewValue211}, {"previewValue212", layout->previewValue212}, {"previewValue213", layout->previewValue213}, {"previewValue214", layout->previewValue214}, {"previewValue215", layout->previewValue215}, {"page:general", layout->generalScroll}, {"page:defaultStyles", layout->defaultStylesScroll}, {"page:discord", layout->discordScroll}, {"page:audio", layout->audioScroll}, {"page:video", layout->videoScroll}, {"page:visualTools", layout->visualToolsScroll}, {"page:interface", layout->interfaceScroll}, {"page:colors", layout->colorsScroll}, {"page:commandsBar", layout->commandsBarScroll}, {"page:hotkeys", layout->hotkeysScroll}, {"page:backup", layout->backupScroll}, {"page:automation", layout->automationScroll}, {"page:advanced", layout->advancedScroll}, {"page:advancedAudio", layout->advancedAudioScroll}, {"page:advancedVideo", layout->advancedVideoScroll}, {"recentGroup", layout->recentGroup}, {"fontNamesGroup", layout->fontNamesGroup}, {"editGroup", layout->editGroup}, {"counterGroup", layout->counterGroup}, {"localized", layout->localized}, {"contains", layout->contains}, {"expand", layout->expand}, {"compact", layout->compact}, {"ignoreWhitespace", layout->ignoreWhitespace}, {"ignorePunctuation", layout->ignorePunctuation}, {"fontFace", layout->fontFace}, {"fontSize", layout->fontSize->GetTextEditor()}, {"findHistory", layout->findHistory->GetTextEditor()}, {"historyUp", layout->findHistory->GetIncreaseButton()}, {"historyDown", layout->findHistory->GetDecreaseButton()}, {"fontUp", layout->fontSize->GetIncreaseButton()}, {"fontDown", layout->fontSize->GetDecreaseButton()}, {"chooseFont", layout->chooseFont}, {"gridFontFace", layout->gridFontFace}, {"gridFontSize", layout->gridFontSize->GetTextEditor()}, {"gridFontUp", layout->gridFontSize->GetIncreaseButton()}, {"gridFontDown", layout->gridFontSize->GetDecreaseButton()}, {"chooseGridFont", layout->chooseGridFont}, {"validation", layout->validation}, {"accept", layout->accept}, {"cancel", layout->cancel}, {"apply", layout->apply}, {"restore", layout->restore}, {"help", layout->help}};
+		{"commandButtonList", layout->commandButtonList}, {"commandButtonNew", layout->commandButtonNew}, {"commandButtonSeparator", layout->commandButtonSeparator}, {"commandButtonEdit", layout->commandButtonEdit}, {"commandButtonDelete", layout->commandButtonDelete}, {"commandButtonUp", layout->commandButtonUp}, {"commandButtonDown", layout->commandButtonDown}, {"commandButtonDisplayName", layout->commandButtonDisplayName}, {"commandButtonCommand", layout->commandButtonCommand}, {"commandButtonCommandChoice", layout->commandButtonCommandChoice}, {"commandButtonsEnabled", layout->previewValue164}, {"hotkeySearch", layout->previewValue166}, {"hotkeyCapture", layout->previewValue167}, {"hotkeyList", layout->hotkeyList}, {"hotkeyNew", layout->hotkeyNew}, {"hotkeyEdit", layout->hotkeyEdit}, {"hotkeyDelete", layout->hotkeyDelete}, {"hotkeyCommand", layout->hotkeyCommand}, {"hotkeyCommandChoice", layout->hotkeyCommandChoice}, {"autosaveEnabled", layout->previewValue168}, {"autosaveOnEveryChange", layout->previewValue171}, {"reloadExternalChanges", layout->previewValue174}, {"previewLabel174", layout->previewLabel174}, {"previewLabel171", layout->previewLabel171}, {"autosaveInterval", layout->previewValue169->GetTextEditor()}, {"autosaveUp", layout->previewValue169->GetIncreaseButton()}, {"autosaveDown", layout->previewValue169->GetDecreaseButton()}, {"autosavePath", layout->previewValue170}, {"chooseAutosavePath", layout->chooseAutosavePath}, {"previewLabel168", layout->previewLabel168}, {"previewLabel169", layout->previewLabel169}, {"previewLabel170", layout->previewLabel170}, {"backupEnabled", layout->previewValue172}, {"backupPath", layout->previewValue173}, {"chooseBackupPath", layout->chooseBackupPath}, {"previewLabel172", layout->previewLabel172}, {"previewLabel173", layout->previewLabel173}, {"spectrumCacheMemory", layout->previewValue193->GetTextEditor()}, {"spectrumCacheUp", layout->previewValue193->GetIncreaseButton()}, {"spectrumCacheDown", layout->previewValue193->GetDecreaseButton()}, {"pages", layout->pages}, {"previewValue000", layout->previewValue000}, {"previewValue001", layout->previewValue001}, {"previewValue002", layout->previewValue002}, {"previewValue003", layout->previewValue003}, {"previewValue004", layout->previewValue004}, {"previewValue005", layout->previewValue005}, {"previewValue006", layout->previewValue006}, {"previewValue007", layout->previewValue007}, {"previewValue008", layout->previewValue008}, {"previewValue009", layout->previewValue009}, {"previewValue010", layout->previewValue010}, {"previewValue011", layout->previewValue011}, {"previewValue012", layout->previewValue012}, {"previewValue013", layout->previewValue013}, {"previewValue014", layout->previewValue014}, {"previewValue015", layout->previewValue015}, {"previewValue016", layout->previewValue016}, {"previewValue017", layout->previewValue017}, {"previewValue018", layout->previewValue018}, {"previewValue019", layout->previewValue019}, {"previewValue020", layout->previewValue020}, {"previewValue021", layout->previewValue021}, {"previewValue022", layout->previewValue022}, {"previewValue023", layout->previewValue023}, {"previewValue024", layout->previewValue024}, {"previewValue025", layout->previewValue025}, {"previewValue026", layout->previewValue026}, {"previewValue027", layout->previewValue027}, {"previewValue028", layout->previewValue028}, {"previewValue029", layout->previewValue029}, {"previewValue030", layout->previewValue030}, {"previewValue031", layout->previewValue031}, {"previewValue032", layout->previewValue032}, {"previewValue033", layout->previewValue033}, {"previewValue034", layout->previewValue034}, {"previewValue035", layout->previewValue035}, {"previewValue036", layout->previewValue036}, {"previewValue037", layout->previewValue037}, {"previewValue038", layout->previewValue038}, {"previewValue039", layout->previewValue039}, {"previewValue040", layout->previewValue040}, {"previewValue041", layout->previewValue041}, {"previewValue042", layout->previewValue042}, {"previewValue043", layout->previewValue043}, {"previewValue044", layout->previewValue044}, {"previewValue045", layout->previewValue045}, {"previewValue046", layout->previewValue046}, {"previewValue047", layout->previewValue047}, {"previewValue048", layout->previewValue048}, {"previewValue049", layout->previewValue049}, {"previewValue050", layout->previewValue050}, {"previewValue051", layout->previewValue051}, {"previewValue052", layout->previewValue052}, {"previewValue053", layout->previewValue053}, {"previewValue054", layout->previewValue054}, {"previewValue055", layout->previewValue055}, {"previewValue056", layout->previewValue056}, {"previewValue057", layout->previewValue057}, {"previewValue058", layout->previewValue058}, {"previewValue059", layout->previewValue059}, {"previewValue060", layout->previewValue060}, {"previewValue061", layout->previewValue061}, {"previewValue062", layout->previewValue062}, {"previewValue063", layout->previewValue063}, {"previewValue064", layout->previewValue064}, {"previewValue065", layout->previewValue065}, {"previewValue066", layout->previewValue066}, {"previewValue067", layout->previewValue067}, {"previewValue068", layout->previewValue068}, {"previewValue069", layout->previewValue069}, {"previewValue070", layout->previewValue070}, {"previewValue071", layout->previewValue071}, {"previewValue072", layout->previewValue072}, {"previewValue073", layout->previewValue073}, {"previewValue074", layout->previewValue074}, {"previewValue075", layout->previewValue075}, {"previewValue076", layout->previewValue076}, {"previewValue077", layout->previewValue077}, {"previewValue078", layout->previewValue078}, {"previewValue079", layout->previewValue079}, {"previewValue080", layout->previewValue080}, {"previewValue081", layout->previewValue081}, {"previewValue082", layout->previewValue082}, {"previewValue083", layout->previewValue083}, {"previewValue084", layout->previewValue084}, {"previewValue085", layout->previewValue085}, {"previewValue086", layout->previewValue086}, {"previewValue087", layout->previewValue087}, {"previewValue088", layout->previewValue088}, {"previewValue089", layout->previewValue089}, {"previewValue090", layout->previewValue090}, {"previewValue091", layout->previewValue091}, {"previewValue092", layout->previewValue092}, {"previewValue093", layout->previewValue093}, {"previewValue094", layout->previewValue094}, {"previewValue095", layout->previewValue095}, {"previewValue096", layout->previewValue096}, {"previewValue097", layout->previewValue097}, {"previewValue098", layout->previewValue098}, {"previewValue099", layout->previewValue099}, {"previewValue100", layout->previewValue100}, {"previewValue101", layout->previewValue101}, {"previewValue102", layout->previewValue102}, {"previewValue103", layout->previewValue103}, {"previewValue104", layout->previewValue104}, {"previewValue105", layout->previewValue105}, {"previewValue106", layout->previewValue106}, {"previewValue107", layout->previewValue107}, {"previewValue108", layout->previewValue108}, {"previewValue109", layout->previewValue109}, {"previewValue110", layout->previewValue110}, {"previewValue111", layout->previewValue111}, {"previewValue112", layout->previewValue112}, {"previewValue113", layout->previewValue113}, {"previewValue114", layout->previewValue114}, {"previewValue117", layout->previewValue117}, {"previewValue118", layout->previewValue118}, {"previewValue119", layout->previewValue119}, {"previewValue120", layout->previewValue120}, {"previewValue121", layout->previewValue121}, {"previewValue122", layout->previewValue122}, {"previewValue123", layout->previewValue123}, {"previewValue124", layout->previewValue124}, {"previewValue125", layout->previewValue125}, {"previewValue126", layout->previewValue126}, {"previewValue127", layout->previewValue127}, {"previewValue128", layout->previewValue128}, {"previewValue129", layout->previewValue129}, {"previewValue130", layout->previewValue130}, {"previewValue131", layout->previewValue131}, {"previewValue132", layout->previewValue132}, {"previewValue133", layout->previewValue133}, {"previewValue134", layout->previewValue134}, {"previewValue135", layout->previewValue135}, {"previewValue136", layout->previewValue136}, {"previewValue137", layout->previewValue137}, {"previewValue138", layout->previewValue138}, {"previewValue139", layout->previewValue139}, {"previewValue140", layout->previewValue140}, {"previewValue141", layout->previewValue141}, {"previewValue142", layout->previewValue142}, {"previewValue143", layout->previewValue143}, {"previewValue144", layout->previewValue144}, {"previewValue145", layout->previewValue145}, {"previewValue146", layout->previewValue146}, {"previewValue147", layout->previewValue147}, {"previewValue148", layout->previewValue148}, {"previewValue149", layout->previewValue149}, {"previewValue150", layout->previewValue150}, {"previewValue151", layout->previewValue151}, {"previewValue152", layout->previewValue152}, {"previewValue153", layout->previewValue153}, {"previewValue154", layout->previewValue154}, {"previewValue155", layout->previewValue155}, {"previewValue156", layout->previewValue156}, {"previewValue157", layout->previewValue157}, {"previewValue158", layout->previewValue158}, {"previewValue159", layout->previewValue159}, {"previewValue160", layout->previewValue160}, {"previewValue161", layout->previewValue161}, {"previewValue162", layout->previewValue162}, {"previewValue163", layout->previewValue163}, {"previewValue164", layout->previewValue164}, {"previewValue166", layout->previewValue166}, {"previewValue167", layout->previewValue167}, {"previewValue168", layout->previewValue168}, {"previewValue169", layout->previewValue169}, {"previewValue170", layout->previewValue170}, {"previewValue171", layout->previewValue171}, {"previewValue172", layout->previewValue172}, {"previewValue173", layout->previewValue173}, {"previewValue174", layout->previewValue174}, {"previewValue175", layout->previewValue175}, {"previewValue176", layout->previewValue176}, {"previewValue177", layout->previewValue177}, {"previewValue178", layout->previewValue178}, {"previewValue179", layout->previewValue179}, {"previewValue180", layout->previewValue180}, {"previewValue181", layout->previewValue181}, {"previewValue182", layout->previewValue182}, {"previewValue183", layout->previewValue183}, {"previewValue184", layout->previewValue184}, {"previewValue185", layout->previewValue185}, {"previewValue186", layout->previewValue186}, {"previewValue187", layout->previewValue187}, {"previewValue188", layout->previewValue188}, {"previewValue189", layout->previewValue189}, {"previewValue190", layout->previewValue190}, {"previewValue191", layout->previewValue191}, {"previewValue192", layout->previewValue192}, {"previewValue193", layout->previewValue193}, {"previewValue194", layout->previewValue194}, {"previewValue195", layout->previewValue195}, {"previewValue196", layout->previewValue196}, {"previewValue197", layout->previewValue197}, {"previewValue198", layout->previewValue198}, {"previewValue199", layout->previewValue199}, {"previewValue200", layout->previewValue200}, {"previewValue201", layout->previewValue201}, {"previewValue202", layout->previewValue202}, {"previewValue203", layout->previewValue203}, {"previewValue204", layout->previewValue204}, {"previewValue205", layout->previewValue205}, {"previewValue206", layout->previewValue206}, {"previewValue207", layout->previewValue207}, {"previewValue208", layout->previewValue208}, {"previewValue209", layout->previewValue209}, {"previewValue210", layout->previewValue210}, {"previewValue211", layout->previewValue211}, {"previewValue212", layout->previewValue212}, {"previewValue213", layout->previewValue213}, {"previewValue214", layout->previewValue214}, {"previewValue215", layout->previewValue215}, {"page:general", layout->generalScroll}, {"page:defaultStyles", layout->defaultStylesScroll}, {"page:discord", layout->discordScroll}, {"page:audio", layout->audioScroll}, {"page:video", layout->videoScroll}, {"page:visualTools", layout->visualToolsScroll}, {"page:interface", layout->interfaceScroll}, {"page:colors", layout->colorsScroll}, {"page:commandsBar", layout->commandsBarScroll}, {"page:hotkeys", layout->hotkeysScroll}, {"page:backup", layout->backupScroll}, {"page:automation", layout->automationScroll}, {"page:advanced", layout->advancedScroll}, {"page:advancedAudio", layout->advancedAudioScroll}, {"page:advancedVideo", layout->advancedVideoScroll}, {"recentGroup", layout->recentGroup}, {"fontNamesGroup", layout->fontNamesGroup}, {"editGroup", layout->editGroup}, {"counterGroup", layout->counterGroup}, {"localized", layout->localized}, {"contains", layout->contains}, {"expand", layout->expand}, {"compact", layout->compact}, {"ignoreWhitespace", layout->ignoreWhitespace}, {"ignorePunctuation", layout->ignorePunctuation}, {"fontFace", layout->fontFace}, {"fontSize", layout->fontSize->GetTextEditor()}, {"findHistory", layout->findHistory->GetTextEditor()}, {"historyUp", layout->findHistory->GetIncreaseButton()}, {"historyDown", layout->findHistory->GetDecreaseButton()}, {"fontUp", layout->fontSize->GetIncreaseButton()}, {"fontDown", layout->fontSize->GetDecreaseButton()}, {"chooseFont", layout->chooseFont}, {"gridFontFace", layout->gridFontFace}, {"gridFontSize", layout->gridFontSize->GetTextEditor()}, {"gridFontUp", layout->gridFontSize->GetIncreaseButton()}, {"gridFontDown", layout->gridFontSize->GetDecreaseButton()}, {"chooseGridFont", layout->chooseGridFont}, {"validation", layout->validation}, {"accept", layout->accept}, {"cancel", layout->cancel}, {"apply", layout->apply}, {"restore", layout->restore}, {"help", layout->help}};
 	return controls.at(name);
 }
 GuiTreeView *PreferencesDialog::GetPageTree() const {
@@ -496,7 +520,104 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.linked_file_policy = layout->previewValue004->GetSelectedIndex(),
 		.video_open_audio = layout->previewValue052->GetSelected(),
 		.find_history = static_cast<int>(history.Value()),
-		.spectrum_cache_memory = layout->GetSpectrumCacheAvailable() ? static_cast<std::int64_t>(layout->previewValue193->GetParsedValue().Value()) : baseline.spectrum_cache_memory};
+		.spectrum_cache_memory = layout->GetSpectrumCacheAvailable() ? static_cast<std::int64_t>(layout->previewValue193->GetParsedValue().Value()) : baseline.spectrum_cache_memory,
+		.command_buttons_enabled = layout->previewValue164->GetSelected(),
+		.command_buttons = command_buttons};
+}
+void PreferencesDialog::RefreshCommandButtons(int selected) {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	command_button_syncing = true;
+	layout->commandButtonList->GetItems().Clear();
+	for (auto const& entry : command_buttons) {
+		auto [command, display] = toolbar::ParseCommandEntry(entry);
+		auto item = Ptr(new list::ListViewItem);
+		item->SetText(Wide(display));
+		item->GetSubItems().Add(Wide(command.empty() ? "-" : command));
+		auto found = command_descriptions.find(command);
+		auto label = hotkey_commands.find(command);
+		item->GetSubItems().Add(Wide(command.empty() ? "Separator" : found != command_descriptions.end() ? found->second
+																 : label != hotkey_commands.end()        ? label->second
+																										 : "Unknown command"));
+		layout->commandButtonList->GetItems().Add(item);
+	}
+	if (selected >= 0 && static_cast<std::size_t>(selected) < command_buttons.size())
+		layout->commandButtonList->SetSelected(selected, true);
+	command_button_syncing = false;
+	if (editing_command_button < 0)
+		SelectCommandButton();
+}
+void PreferencesDialog::SelectCommandButton() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->commandButtonList->GetSelectedItems();
+	int row = selected.Count() == 1 ? static_cast<int>(selected[0]) : -1;
+	editing_command_button = -1;
+	command_button_syncing = true;
+	layout->commandButtonEdit->SetEnabled(row >= 0);
+	layout->commandButtonDelete->SetEnabled(row >= 0);
+	layout->commandButtonUp->SetEnabled(row > 0);
+	layout->commandButtonDown->SetEnabled(row >= 0 && static_cast<std::size_t>(row + 1) < command_buttons.size());
+	auto entry = row >= 0 ? toolbar::ParseCommandEntry(command_buttons[row]) : std::pair<std::string, std::string>{};
+	layout->commandButtonDisplayName->SetText(Wide(entry.second));
+	layout->commandButtonCommand->SetText(Wide(entry.first));
+	layout->commandButtonDisplayName->SetEnabled(false);
+	layout->commandButtonCommand->SetEnabled(false);
+	layout->commandButtonCommandChoice->SetEnabled(false);
+	command_button_syncing = false;
+}
+void PreferencesDialog::EditCommandButton() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->commandButtonList->GetSelectedItems();
+	if (selected.Count() != 1)
+		return;
+	editing_command_button = static_cast<int>(selected[0]);
+	layout->commandButtonDisplayName->SetEnabled(true);
+	layout->commandButtonCommand->SetEnabled(true);
+	layout->commandButtonCommandChoice->SetEnabled(true);
+	layout->commandButtonDisplayName->SetFocused();
+}
+void PreferencesDialog::NewCommandButton(bool edit) {
+	command_buttons.emplace_back();
+	editing_command_button = -1;
+	RefreshCommandButtons(static_cast<int>(command_buttons.size() - 1));
+	if (edit)
+		EditCommandButton();
+	Refresh();
+}
+void PreferencesDialog::DeleteCommandButton() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->commandButtonList->GetSelectedItems();
+	if (selected.Count() != 1)
+		return;
+	int row = static_cast<int>(selected[0]);
+	command_buttons.erase(command_buttons.begin() + row);
+	editing_command_button = -1;
+	RefreshCommandButtons(std::min(row, static_cast<int>(command_buttons.size()) - 1));
+	Refresh();
+}
+void PreferencesDialog::MoveCommandButton(int direction) {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->commandButtonList->GetSelectedItems();
+	if (selected.Count() != 1)
+		return;
+	int row = static_cast<int>(selected[0]);
+	int destination = row + direction;
+	if (destination < 0 || static_cast<std::size_t>(destination) >= command_buttons.size())
+		return;
+	std::swap(command_buttons[row], command_buttons[destination]);
+	editing_command_button = -1;
+	RefreshCommandButtons(destination);
+	Refresh();
+}
+void PreferencesDialog::ChangeCommandButton() {
+	if (editing_command_button < 0)
+		return;
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto display = Narrow(layout->commandButtonDisplayName->GetText());
+	agi::util::strings::trim_inplace(display);
+	auto command = toolbar::NormalizeCommandButtonValue(Narrow(layout->commandButtonCommand->GetText()));
+	command_buttons[editing_command_button] = toolbar::MakeCommandEntry(command, display);
+	RefreshCommandButtons(editing_command_button);
+	Refresh();
 }
 void PreferencesDialog::LoadHotkeys() {
 	hotkey_syncing = true;
@@ -645,12 +766,19 @@ void PreferencesDialog::ApplyHotkeys() {
 void PreferencesDialog::Load() {
 	baseline = ReadPreferencesOptions();
 	LoadHotkeys();
+	command_buttons = baseline.command_buttons;
+	editing_command_button = -1;
+	RefreshCommandButtons();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto preview = vl::reflection::description::IValueList::Create();
 	for (auto const& field : ReadPreferencesPlaceholderSnapshot(*config::opt))
 		preview->Add(vl::reflection::description::BoxValue(Wide(field.value)));
 	layout->SetPreviewValues(preview);
 	syncing = true;
+	layout->previewValue164->SetSelected(baseline.command_buttons_enabled);
+	layout->commandButtonCommandItems->GetItems().Clear();
+	for (auto const& [name, description] : hotkey_commands)
+		layout->commandButtonCommandItems->GetItems().Add(Ptr(new list::TextItem(Wide(name))));
 	std::vector<WString> catalogs{L"Default"};
 	for (auto const& name : AssStyleStorage::GetCatalogs())
 		catalogs.push_back(Wide(name));

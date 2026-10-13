@@ -274,6 +274,15 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 										 if (!row.id.empty())
 											 labels[row.id] = row.name;
 									 return labels;
+								 },
+								 [this](std::string_view name) {
+									 auto state = media_commands->QueryCommand(name);
+									 if (state.exists)
+										 return state;
+									 auto found = std::ranges::find_if(automation_menu_rows, [name](auto const& row) { return row.id == name; });
+									 if (found != automation_menu_rows.end())
+										 return EditorCommandState{.exists = true, .enabled = found->enabled && !editor->CommandsBlocked(), .checked = false};
+									 return EditorCommandState{};
 								 });
 	editor->SetTranslationPlayback({.ready = [this](bool wants_video) {
             if (wants_video) return video->Snapshot().loaded && !video->Snapshot().opening && !audio->Snapshot().opening;
@@ -498,6 +507,7 @@ void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
 	auto toolbar = std::find_if(editor->GetMainToolbarButtons().begin(), editor->GetMainToolbarButtons().end(), [](auto const& item) { return item.first == "am/meta"; });
 	if (toolbar != editor->GetMainToolbarButtons().end())
 		toolbar->second->SetEnabled(idle);
+	editor->RefreshConfiguredCommandButtons();
 }
 
 void WorkspaceWindow::ShowAutomationManager() {

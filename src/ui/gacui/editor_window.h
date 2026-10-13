@@ -187,6 +187,7 @@ class EditorWindow {
 	std::function<std::string()> workspace_key_context;
 	std::function<bool(std::string const&, bool)> workspace_command;
 	std::function<std::map<std::string, std::string>()> workspace_command_labels;
+	std::function<EditorCommandState(std::string_view)> workspace_command_query;
 	struct CommandEntry {
 		vl::presentation::controls::GuiButton *button;
 		std::function<void()> execute;
@@ -207,6 +208,15 @@ class EditorWindow {
 	std::vector<agi::signal::Connection> option_connections;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> main_toolbar_buttons;
+	vl::presentation::compositions::GuiFlowComposition *command_buttons_row = nullptr;
+	vl::presentation::compositions::GuiCellComposition *command_buttons_cell = nullptr;
+	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> command_buttons;
+	std::vector<std::string> command_buttons_signature;
+	std::vector<std::string> command_buttons_warning_entries;
+	bool command_buttons_rebuild_queued = false;
+	void RefreshCommandButtons();
+	void UpdateEditorHeightRequest();
+	[[nodiscard]] EditorCommandState QueryCommandButton(std::string_view name) const;
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
@@ -308,6 +318,7 @@ class EditorWindow {
 	std::function<bool()> can_align_to_video;
 	std::function<void()> stop_video;
 	std::function<void(vl::vint)> editor_height_request;
+	vl::vint editor_requested_extra_height = -1;
 	std::function<void()> timing_state_changed;
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
@@ -563,7 +574,8 @@ class EditorWindow {
 	// this editor. The workspace unregisters these callbacks before teardown.
 	void SetWorkspaceCommands(std::function<std::string()> key_context,
 							  std::function<bool(std::string const&, bool)> execute,
-							  std::function<std::map<std::string, std::string>()> labels = {});
+							  std::function<std::map<std::string, std::string>()> labels = {},
+							  std::function<EditorCommandState(std::string_view)> query = {});
 	[[nodiscard]] bool CommandsBlocked() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
 	[[nodiscard]] bool HasExternalReloadEdits() const;
@@ -617,6 +629,9 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
 	[[nodiscard]] auto const& GetMainToolbarButtons() const { return main_toolbar_buttons; }
+	void RefreshConfiguredCommandButtons() { RefreshCommandButtons(); }
+	[[nodiscard]] auto const& GetCommandButtons() const { return command_buttons; }
+	[[nodiscard]] auto *GetCommandButtonsRow() const { return command_buttons_row; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));
 	}

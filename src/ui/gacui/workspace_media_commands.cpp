@@ -178,6 +178,7 @@ class WorkspaceMediaCommands::Impl final {
 		video.RefreshContextCommands();
 		if (automation_refresh)
 			automation_refresh();
+		editor.RefreshConfiguredCommandButtons();
 	}
 
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
@@ -383,6 +384,13 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	void RefreshState() { RefreshMenus(); }
+	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const {
+		auto const found = commands.find(name);
+		if (found == commands.end())
+			return {};
+		auto const& command = found->second;
+		return {.exists = true, .enabled = !CommandsBlocked() && command.enabled(), .checked = command.checked && command.checked()};
+	}
 	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
 
 	bool Execute(std::string const& name, bool repeat) {
@@ -445,6 +453,7 @@ WorkspaceMediaCommands::WorkspaceMediaCommands(GuiWindow& window, WorkspaceMenuV
 	: impl(std::make_unique<Impl>(window, menu_view, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), is_detached)) {}
 WorkspaceMediaCommands::~WorkspaceMediaCommands() = default;
 void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
+EditorCommandState WorkspaceMediaCommands::QueryCommand(std::string_view name) const { return impl->QueryCommand(name); }
 
 void WorkspaceMediaCommands::SetAutomationRefresh(std::function<void()> refresh) { impl->SetAutomationRefresh(std::move(refresh)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }

@@ -18,6 +18,7 @@
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/automation_manager_dialog.h"
 #include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/style_manager_dialog.h"
 #include "ui/gacui/style_editor_dialog.h"
@@ -78,6 +79,17 @@ constexpr bool spectrum_cache_available = true;
 #else
 constexpr bool spectrum_cache_available = false;
 #endif
+std::string FixtureFailureText(std::exception_ptr const& failure) {
+	try {
+		std::rethrow_exception(failure);
+	}
+	catch (vl::Error const& exception) {
+		return Narrow(WString(exception.Description()));
+	}
+	catch (...) {
+		return FailureText(failure);
+	}
+}
 std::string BackupFailureText(std::exception_ptr const& failure) {
 	try {
 		std::rethrow_exception(failure);
@@ -86,7 +98,7 @@ std::string BackupFailureText(std::exception_ptr const& failure) {
 		return error.GetMessage();
 	}
 	catch (...) {
-		return FailureText(failure);
+		return FixtureFailureText(failure);
 	}
 }
 std::string ControlValue(GuiControl *control) {
@@ -223,7 +235,7 @@ class GatedFontCatalogSource final : public IFontFamilyCatalogSource {
 };
 class Fixture final : public INativeControllerListener {
 	std::string error, last_observation, last_layout;
-	MainQueue queue{[this](auto const& failure) { error = FailureText(failure); }};
+	MainQueue queue{[this](auto const& failure) { error = FixtureFailureText(failure); }};
 	AppRuntime runtime;
 	std::shared_ptr<GatedFontCatalogSource> font_catalog_source;
 	agi::ui::UiActivationScope activation;
@@ -237,12 +249,57 @@ class Fixture final : public INativeControllerListener {
 			++sequence;
 		}
 	} owner_keys;
+	struct NativeCaptureObserver final : INativeWindowListener {
+		std::function<void(NativeWindowKeyInfo const&)> key_up;
+		void KeyUp(NativeWindowKeyInfo const& info) override {
+			if (key_up)
+				key_up(info);
+		}
+	} owner_capture, preferences_capture;
+	INativeWindow *owner_capture_native = nullptr, *preferences_capture_native = nullptr;
+	int capture_native_key_ups = 0, capture_native_triggers = 0, capture_width = 0, capture_height = 0;
+	std::string capture_title;
+	void CaptureRenderer(GuiWindow& host) {
+		auto const next = captures + 1;
+		auto const path = "preferences-" + std::to_string(next) + ".bmp";
+		CaptureWindow(host, path);
+		auto const size = host.GetNativeWindow()->GetClientSize();
+		capture_width = static_cast<int>(size.x.value);
+		capture_height = static_cast<int>(size.y.value);
+		capture_title = Narrow(host.GetText());
+		captures = next;
+	}
+	void AttachNativeCapture(GuiWindow& host, NativeCaptureObserver& observer, INativeWindow *& native) {
+		auto *current = host.GetNativeWindow();
+		if (native == current || !current)
+			return;
+		Require(!native, "Previous native capture window was not detached");
+		native = current;
+		observer.key_up = [this, &host](NativeWindowKeyInfo const& info) {
+			++capture_native_key_ups;
+			if (info.code == VKEY::KEY_F10 && !info.ctrl && !info.alt && !info.shift && !info.osSuper) {
+				++capture_native_triggers;
+				CaptureRenderer(host);
+			}
+		};
+		Require(current->InstallListener(&observer), "Could not attach native renderer capture observer");
+		host.WindowReadyToClose.AttachLambda([&observer, &native, current](auto *, auto&) {
+			if (native == current) {
+				Require(current->UninstallListener(&observer), "Could not detach native renderer capture observer");
+				native = nullptr;
+				observer.key_up = {};
+			}
+		});
+	}
 	bool owner_keys_installed = false;
 	GuiWindow owner{theme::ThemeName::Window};
 	std::unique_ptr<WorkspaceWindow> workspace;
 	EditorWindow *editor = nullptr;
 	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
 	PreferencesDialog *preferences = nullptr;
+	GuiButton *preferences_toolbar = nullptr;
+	int preferences_toolbar_before = 0, preferences_toolbar_clicked = 0;
+	int preferences_open_before = 0, preferences_open_clicked = 0;
 	std::map<std::string, GuiButton *> commands;
 	std::map<std::string, generated::NumericSpinner *> parameter_spinners;
 	std::map<std::string, GuiControl *> parameter_controls;
@@ -275,7 +332,8 @@ class Fixture final : public INativeControllerListener {
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
 	}
 	std::string PreviewName(std::size_t index) {
-		auto number = std::to_string(index < 115 ? index : index + 2);
+		auto number = std::to_string(index < 115 ? index : index < 163 ? index + 2
+																	   : index + 3);
 		return "previewValue" + std::string(3 - number.size(), '0') + number;
 	}
 	GuiScrollContainer *ActivePage() {
@@ -303,7 +361,7 @@ class Fixture final : public INativeControllerListener {
 				args.handled = true;
 				OPT_SET("App/Auto/Reload External Changes")->SetBool(true);
 			}
-			if (args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+			if (!std::filesystem::exists("commands-bar-mode.txt") && args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
 				auto const next = captures + 1;
 				CaptureWindow(host, "preferences-" + std::to_string(next) + ".bmp");
@@ -342,6 +400,8 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 		bool open = preferences && preferences->GetWindow()->GetOpening();
+		if (open && std::filesystem::exists("commands-bar-mode.txt"))
+			AttachNativeCapture(*preferences->GetWindow(), preferences_capture, preferences_capture_native);
 		auto& observed = PreferencesDialogsPlugin::instance->dialogs;
 		bool file_open = observed.file && observed.file->GetOpening();
 		if (observed.message && observed.message_generation != observed_message_generation) {
@@ -656,6 +716,8 @@ class Fixture final : public INativeControllerListener {
 		auto owner_bounds = owner.GetBoundsComposition()->GetGlobalBounds();
 		auto native_client = owner.GetNativeWindow()->GetClientSize();
 		output << R"(,"native_client_size":[)" << native_client.x.value << ',' << native_client.y.value << ']';
+		auto logical_client = owner.GetClientSize();
+		output << R"(,"logical_client_size":[)" << logical_client.x << ',' << logical_client.y << ']';
 		output << R"(,"capture_size":[)" << owner_bounds.Width() << ',' << owner_bounds.Height() << R"(],"video":{"loaded":)" << video_state.loaded << R"(,"opening":)" << video_state.opening
 			   << R"(,"requested":)" << video_state.requested_frame << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
 			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
@@ -708,6 +770,12 @@ class Fixture final : public INativeControllerListener {
 			map.emplace("foreign/preserved", agi::hotkey::Combo("Later foreign context", "foreign/preserved", "Ctrl-F24"));
 			hotkeys->SetHotkeyMap(std::move(map));
 		}
+		output << R"(},"capture_native":{"owner_attached":)" << static_cast<bool>(owner_capture_native) << R"(,"preferences_attached":)" << static_cast<bool>(preferences_capture_native)
+			   << R"(,"key_ups":)" << capture_native_key_ups << R"(,"triggers":)" << capture_native_triggers << R"(,"title":)" << Json(capture_title)
+			   << R"(,"source":"direct2d-final-composition","width":)" << capture_width << R"(,"height":)" << capture_height;
+		output << R"(},"preferences_entry":{"toolbar_before":)" << preferences_toolbar_before << R"(,"toolbar_clicked":)" << preferences_toolbar_clicked
+			   << R"(,"toolbar_enabled":)" << preferences_toolbar->GetEnabled() << R"(,"toolbar_visually_enabled":)" << preferences_toolbar->GetVisuallyEnabled()
+			   << R"(,"fixture_before":)" << preferences_open_before << R"(,"fixture_clicked":)" << preferences_open_clicked;
 		output << R"(},"owner_key_sequence":)" << owner_keys.sequence << R"(,"owner_last_chord":)" << Json(owner_keys.chord) << R"(,"fixture_pid":)" << GetCurrentProcessId() << R"(,"hotkey_map":[)";
 		bool hotkey_comma = false;
 		for (auto const& [command, combo] : hotkeys->GetHotkeyMap()) {
@@ -872,7 +940,43 @@ class Fixture final : public INativeControllerListener {
 				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"group":)" << Json(field.group) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control)) << '}';
 			}
 		}
-		output << R"(],"targets":{)";
+		output << R"(],"command_bar":{"enabled":)" << options.command_buttons_enabled << R"(,"entries":[)";
+		for (std::size_t i = 0; i < options.command_buttons.size(); ++i) {
+			if (i)
+				output << ',';
+			output << Json(options.command_buttons[i]);
+		}
+		output << R"(],"buttons":[)";
+		for (std::size_t i = 0; i < editor->GetCommandButtons().size(); ++i) {
+			if (i)
+				output << ',';
+			auto const& [command, button] = editor->GetCommandButtons()[i];
+			output << R"({"command":)" << Json(command) << R"(,"caption":)" << Json(Narrow(button->GetText())) << R"(,"enabled":)" << button->GetEnabled() << R"(,"geometry":)";
+			Geometry(output, button->GetBoundsComposition());
+			output << '}';
+		}
+		output << R"(],"row":)";
+		Geometry(output, editor->GetCommandButtonsRow());
+		auto *automation_manager = workspace->GetAutomationManagerDialog();
+		bool automation_open = automation_manager && automation_manager->IsOpen();
+		output << R"(},"command_bar_automation":{"open":)" << automation_open << R"(,"initialized":)" << workspace->IsAutomationInitialized() << R"(},"command_bar_ui":{)";
+		if (open) {
+			auto *list = static_cast<GuiListView *>(preferences->GetControl("commandButtonList"));
+			output << R"("selected":)" << (list->GetSelectedItems().Count() == 1 ? list->GetSelectedItems()[0] : -1) << R"(,"rows":[)";
+			for (vint i = 0; i < list->GetItems().Count(); ++i) {
+				if (i)
+					output << ',';
+				auto item = list->GetItems()[i];
+				output << '[' << Json(Narrow(item->GetText()));
+				for (auto const& value : item->GetSubItems())
+					output << ',' << Json(Narrow(value));
+				output << ']';
+			}
+			output << ']';
+			for (auto name : {"commandButtonsEnabled", "commandButtonNew", "commandButtonSeparator", "commandButtonEdit", "commandButtonDelete", "commandButtonUp", "commandButtonDown", "commandButtonDisplayName", "commandButtonCommand"})
+				output << ',' << Json(name) << ":{\"value\":" << Json(ControlValue(preferences->GetControl(name))) << ",\"enabled\":" << preferences->GetControl(name)->GetEnabled() << '}';
+		}
+		output << R"(},"targets":{)";
 		comma = false;
 		for (auto const& [name, control] : commands) {
 			if (comma)
@@ -881,6 +985,14 @@ class Fixture final : public INativeControllerListener {
 			Target(output, name.c_str(), owner, control);
 		}
 
+		if (automation_open) {
+			output << ',';
+			Target(output, "commandBarAutomationClose", *automation_manager->GetWindow(), automation_manager->GetControl("close"));
+		}
+		for (std::size_t i = 0; i < editor->GetCommandButtons().size(); ++i) {
+			output << ',';
+			Target(output, ("commandBar" + std::to_string(i)).c_str(), owner, editor->GetCommandButtons()[i].second);
+		}
 		output << ',';
 		Target(output, "grid", owner, grid);
 		output << ',';
@@ -1068,6 +1180,12 @@ class Fixture final : public INativeControllerListener {
 						Target(output, ("hotkeyRow" + std::to_string(i)).c_str(), *preferences->GetWindow(), list->GetArranger()->GetCallback()->GetItemBounds(style));
 					}
 			}
+			if (preferences->SelectedPage() == 8) {
+				for (auto name : {"commandButtonsEnabled", "commandButtonList", "commandButtonNew", "commandButtonSeparator", "commandButtonEdit", "commandButtonDelete", "commandButtonUp", "commandButtonDown", "commandButtonDisplayName", "commandButtonCommand", "commandButtonCommandChoice"}) {
+					output << ',';
+					Target(output, name, *preferences->GetWindow(), preferences->GetControl(name));
+				}
+			}
 			for (auto name : {"pages", "accept", "cancel", "apply", "restore", "help"}) {
 				output << ',';
 				Target(output, name, *preferences->GetWindow(), preferences->GetControl(name));
@@ -1192,7 +1310,7 @@ class Fixture final : public INativeControllerListener {
 			Observe();
 		}
 		catch (...) {
-			error = FailureText(std::current_exception());
+			error = FixtureFailureText(std::current_exception());
 			std::ofstream("fixture-result.txt") << "STATUS failed\n"
 												<< error;
 		}
@@ -1205,7 +1323,7 @@ class Fixture final : public INativeControllerListener {
 		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/local");
 		options.path_overrides.allow_portable_config = false;
 		options.main_queue_hooks = queue.Hooks();
-		options.ui_timer_host = CreateUiTimerHost([this](auto const& failure) { error = FailureText(failure); });
+		options.ui_timer_host = CreateUiTimerHost([this](auto const& failure) { error = FixtureFailureText(failure); });
 		options.initialize_commands = false;
 		options.initialize_ui_locale = false;
 		options.register_automation_script_factory = false;
@@ -1226,7 +1344,7 @@ class Fixture final : public INativeControllerListener {
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
 		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
-		if (std::filesystem::exists("hotkeys-mode.txt"))
+		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt")))
 			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
 		else
 			hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
@@ -1243,8 +1361,21 @@ class Fixture final : public INativeControllerListener {
 			else if (std::filesystem::exists("backup-mode.txt"))
 				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", BackupFailureText(failure));
 			else
-				error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
+				error = FixtureFailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
 		editor = &workspace->Editor();
+		for (auto const& [command, button] : editor->GetMainToolbarButtons())
+			if (command == "app/options") {
+				preferences_toolbar = button;
+				button->BeforeClicked.AttachLambda([this](auto *, auto&) {
+					++preferences_toolbar_before;
+					std::ofstream("preferences-entry-events.jsonl", std::ios::app) << R"({"entry":"toolbar","phase":"before","count":)" << preferences_toolbar_before << "}\n";
+				});
+				button->Clicked.AttachLambda([this](auto *, auto&) {
+					++preferences_toolbar_clicked;
+					std::ofstream("preferences-entry-events.jsonl", std::ios::app) << R"({"entry":"toolbar","phase":"clicked","count":)" << preferences_toolbar_clicked << "}\n";
+				});
+			}
+		Require(preferences_toolbar, "Actual app/options toolbar button unavailable");
 		for (auto const& [control, counter] : std::array<std::pair<GuiControl *, int *>, 2>{{{editor->GetTextEditor(), &body_navigation_keys}, {editor->GetGrid(), &grid_navigation_keys}}}) {
 			control->GetFocusableComposition()->GetEventReceiver()->keyDown.AttachLambda([counter](auto *, GuiKeyEventArgs& args) {
 				if (args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN)
@@ -1268,7 +1399,15 @@ class Fixture final : public INativeControllerListener {
 			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 			commands[name] = button;
 		}
+		commands["open"]->BeforeClicked.AttachLambda([this](auto *, auto&) {
+			++preferences_open_before;
+			std::ofstream("preferences-entry-events.jsonl", std::ios::app) << R"({"entry":"fixture","phase":"before","count":)" << preferences_open_before << "}\n";
+		});
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
+		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) {
+			++preferences_open_clicked;
+			std::ofstream("preferences-entry-events.jsonl", std::ios::app) << R"({"entry":"fixture","phase":"clicked","count":)" << preferences_open_clicked << "}\n";
+		});
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
 		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { if (document.HasDocument()) document.SaveAs("final.ass"); owner.Close(); });
 		for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
@@ -1277,8 +1416,8 @@ class Fixture final : public INativeControllerListener {
 				 {"hotkeyAudioBlank", [this] { workspace->MediaCommands().Execute("audio/open/blank"); }}}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
 			button->SetText(Wide(name));
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(1100, name == std::string_view{"discardDraft"} ? 850 : name == std::string_view{"hotkeyForeignContext"} ? 810
-																																												 : 770),
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(std::filesystem::exists("commands-bar-mode.txt") ? 350 : 1100, name == std::string_view{"discardDraft"} ? 850 : name == std::string_view{"hotkeyForeignContext"} ? 810
+																																																										  : 770),
 																   Size(170, 32)));
 			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 			commands[name] = button;
@@ -1356,7 +1495,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
-		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt")) {
+		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt")) {
 			struct NumericSample {
 				char const *name;
 				double minimum, maximum, default_value, step;
@@ -1421,12 +1560,14 @@ class Fixture final : public INativeControllerListener {
 		}
 		CaptureKey(owner);
 		owner.WindowOpened.AttachLambda([this](auto *, auto&) {
-			if (std::filesystem::exists("hotkeys-mode.txt") && !owner_keys_installed) {
+			if (std::filesystem::exists("commands-bar-mode.txt"))
+				AttachNativeCapture(owner, owner_capture, owner_capture_native);
+			if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt")) && !owner_keys_installed) {
 				owner.GetNativeWindow()->InstallListener(&owner_keys);
 				owner_keys_installed = true;
 			}
 		});
-		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (owner_keys_installed) { owner.GetNativeWindow()->UninstallListener(&owner_keys); owner_keys_installed = false; } if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (owner_capture_native) { Require(owner_capture_native->UninstallListener(&owner_capture), "Could not detach owner renderer capture observer"); owner_capture_native = nullptr; owner_capture.key_up = {}; } if (owner_keys_installed) { owner.GetNativeWindow()->UninstallListener(&owner_keys); owner_keys_installed = false; } if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto cleanup = agi::make_scope_exit([this] { running=false; GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;
@@ -1460,6 +1601,6 @@ void GuiMain() {
 	}
 	catch (...) {
 		std::ofstream("fixture-result.txt", std::ios::app) << "STATUS failed\n"
-														   << FailureText(std::current_exception()) << '\n';
+														   << FixtureFailureText(std::current_exception()) << '\n';
 	}
 }

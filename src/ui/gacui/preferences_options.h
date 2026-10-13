@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 namespace aegisub::gacui {
 struct PreferencesOptions {
 	std::array<std::string, 5> default_style_catalogs{};
@@ -33,6 +34,8 @@ struct PreferencesOptions {
 	bool video_open_audio = true;
 	std::int64_t find_history = 16;
 	std::int64_t spectrum_cache_memory = 128;
+	bool command_buttons_enabled = false;
+	std::vector<std::string> command_buttons;
 	bool operator==(PreferencesOptions const&) const = default;
 };
 PreferencesOptions ReadPreferencesOptions();

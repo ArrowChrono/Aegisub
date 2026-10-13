@@ -30,6 +30,7 @@
 #include "font_check.h"
 #include "keyboard_shortcuts.h"
 #include "options.h"
+#include "include/aegisub/toolbar.h"
 #include "paste_over_dialog.h"
 #include "progress_dialog.h"
 #include "row_clipboard.h"
@@ -46,6 +47,7 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
@@ -642,6 +644,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshGridFrameHighlight, this));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
+		for (auto const *option : {"Subtitle/Edit Box/Command Buttons/Commands", "Subtitle/Edit Box/Command Buttons/Enabled"})
+			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshCommandButtons(); }));
 	}
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
 	// only, before text controls, so a physical gesture executes at most once.
@@ -991,8 +995,7 @@ void EditorWindow::SetShowOriginal(bool show) {
 	original_editor->SetEnabled(show);
 	original_editor->SetVisible(show);
 	original_row->SetVisible(show);
-	if (editor_height_request)
-		editor_height_request(show ? OriginalRowHeight : 0);
+	UpdateEditorHeightRequest();
 	if (edit_table) {
 		// Hiding the controls is not enough: an invisible child still contributes its
 		// preferred minimum to the table's minimum, which left the body editor pinned
@@ -1923,6 +1926,8 @@ void EditorWindow::RefreshTimingSource(std::optional<std::pair<std::int64_t, std
 
 void EditorWindow::SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback) {
 	editor_height_request = std::move(callback);
+	editor_requested_extra_height = -1;
+	UpdateEditorHeightRequest();
 }
 
 bool EditorWindow::SnapTiming(bool set_start) {
@@ -3147,12 +3152,159 @@ void EditorWindow::SetCommandChangedCallback(std::function<void()> callback) {
 	command_changed = std::move(callback);
 }
 
+EditorCommandState EditorWindow::QueryCommandButton(std::string_view name) const {
+	auto state = QueryCommand(name);
+	if (!state.exists && workspace_command_query)
+		state = workspace_command_query(name);
+	state.enabled = state.enabled && !CommandsBlocked();
+	return state;
+}
+
+void EditorWindow::UpdateEditorHeightRequest() {
+	if (!activation.IsActive() || !editor_height_request)
+		return;
+	auto extra = show_original ? OriginalRowHeight : 0;
+	if (command_buttons_row && command_buttons_row->GetVisible()) {
+		auto const margin = command_buttons_row->GetAlignmentToParent();
+		extra += command_buttons_row->GetCachedBounds().Height() + margin.top + margin.bottom + edit_table->GetCellPadding();
+	}
+	if (extra != editor_requested_extra_height) {
+		editor_requested_extra_height = extra;
+		editor_height_request(extra);
+	}
+}
+
+void EditorWindow::RefreshCommandButtons() {
+	if (!activation.IsActive() || !config::opt || !edit_table)
+		return;
+	auto entries = toolbar::NormalizeCommandButtonCommands(toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands")));
+	if (entries != command_buttons_warning_entries) {
+		command_buttons_warning_entries = entries;
+		if (entries.size() > 64)
+			LOG_W("gacui/commands-bar") << "Commands Bar has " << entries.size() << " configured items; showing at most 64 items";
+	}
+	if (entries.size() > 64)
+		entries.resize(64);
+	if (command_buttons_rebuild_queued) {
+		for (auto const& item : command_buttons)
+			item.second->SetEnabled(false);
+		return;
+	}
+	auto labels = workspace_command_labels ? workspace_command_labels() : std::map<std::string, std::string>{};
+	for (auto const& [name, entry] : commands)
+		labels[name] = ToUtf8(entry.display_name);
+	std::vector<std::string> signature;
+	for (auto const& entry : entries) {
+		auto const [name, custom] = toolbar::ParseCommandEntry(entry);
+		auto const label = labels.find(name);
+		signature.push_back(entry + "\n" + (label == labels.end() ? name : label->second) + "\n" + (QueryCommandButton(name).exists ? "1" : "0"));
+	}
+	if (!command_buttons_cell) {
+		auto const row = edit_table->GetRows();
+		edit_table->SetRowsAndColumns(row + 1, edit_table->GetColumns());
+		command_buttons_cell = AddEditorCell(edit_table, static_cast<int>(row), 0);
+		edit_table->SetRowOption(row, GuiCellOption::MinSizeOption());
+	}
+	if (command_buttons_row && signature != command_buttons_signature) {
+		for (auto const& item : command_buttons)
+			item.second->SetEnabled(false);
+		if (!command_buttons_rebuild_queued) {
+			command_buttons_rebuild_queued = true;
+			agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+				command_buttons_rebuild_queued = false;
+				SafeDeleteComposition(std::exchange(command_buttons_row, nullptr));
+				RefreshCommandButtons();
+			});
+		}
+		return;
+	}
+	if (!command_buttons_row) {
+		command_buttons.clear();
+		command_buttons_signature = std::move(signature);
+		command_buttons_row = new GuiFlowComposition;
+		command_buttons_row->SetAlignmentToParent(Margin(0, 2, 0, 2));
+		command_buttons_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+		command_buttons_row->SetRowPadding(2);
+		command_buttons_row->SetColumnPadding(2);
+		command_buttons_row->CachedBoundsChanged.AttachLambda([this](auto *, auto&) { UpdateEditorHeightRequest(); });
+		command_buttons_cell->AddChild(command_buttons_row);
+		bool separator = false;
+		for (auto const& entry : entries) {
+			auto const [name, custom] = toolbar::ParseCommandEntry(entry);
+			if (name.empty()) {
+				separator = true;
+				continue;
+			}
+			if (separator) {
+				auto *item = new GuiFlowItemComposition;
+				item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+				command_buttons_row->AddChild(item);
+				auto *line = new GuiLabel(theme::ThemeName::Label);
+				line->SetText(L"│");
+				line->GetBoundsComposition()->SetPreferredMinSize(Size(8, 28));
+				item->AddChild(line->GetBoundsComposition());
+				separator = false;
+			}
+			if (!QueryCommandButton(name).exists)
+				continue;
+			auto label = custom.empty() ? (labels.contains(name) ? labels.at(name) : name) : custom;
+			if (custom.empty()) {
+				std::string display;
+				for (std::size_t i = 0; i < label.size(); ++i) {
+					if (label[i] != '&')
+						display += label[i];
+					else if (i + 1 < label.size() && label[i + 1] == '&') {
+						display += '&';
+						++i;
+					}
+				}
+				agi::util::strings::trim_inplace(display);
+				label = display.empty() ? name : display;
+			}
+			auto *button = new GuiToolstripButton(theme::ThemeName::ToolstripButton);
+			button->SetAutoSelection(false);
+			button->SetText(ToGac(label));
+			button->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
+			auto *caption = new GuiLabel(theme::ThemeName::Label);
+			caption->SetText(ToGac(label));
+			caption->GetBoundsComposition()->SetAlignmentToParent(Margin(3, 0, 3, 0));
+			caption->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+			button->AddChild(caption);
+			auto *help = new GuiLabel(theme::ThemeName::Label);
+			help->SetText(ToGac(name));
+			InstallTooltip(button, help);
+			auto *item = new GuiFlowItemComposition;
+			item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+			command_buttons_row->AddChild(item);
+			item->AddChild(button->GetBoundsComposition());
+			button->Clicked.AttachLambda([this, name](auto *, auto&) {
+				if (!command_buttons_rebuild_queued && QueryCommandButton(name).enabled) {
+					ExecuteCommand(name);
+					NotifyCommandChanged();
+				}
+			});
+			command_buttons.emplace_back(name, button);
+		}
+	}
+	bool const visible = OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool();
+	command_buttons_row->SetVisible(visible);
+	edit_table->SetRowOption(edit_table->GetRows() - 1, visible ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
+	for (auto const& [name, button] : command_buttons) {
+		auto const state = QueryCommandButton(name);
+		button->SetEnabled(state.enabled);
+		static_cast<GuiSelectableButton *>(button)->SetSelected(state.checked);
+	}
+	UpdateEditorHeightRequest();
+}
+
 void EditorWindow::NotifyCommandChanged() {
 	if (!activation.IsActive())
 		return;
 	RefreshVideoCommandState();
 	if (command_changed)
 		command_changed();
+	RefreshCommandButtons();
 }
 
 bool EditorWindow::ExecuteCommand(std::string const& name) {
@@ -3180,10 +3332,13 @@ bool EditorWindow::CommandsBlocked() const {
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
 										std::function<bool(std::string const&, bool)> execute,
-										std::function<std::map<std::string, std::string>()> labels) {
+										std::function<std::map<std::string, std::string>()> labels,
+										std::function<EditorCommandState(std::string_view)> query) {
+	workspace_command_query = std::move(query);
 	workspace_command_labels = std::move(labels);
 	workspace_key_context = std::move(key_context);
 	workspace_command = std::move(execute);
+	RefreshCommandButtons();
 }
 
 bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {

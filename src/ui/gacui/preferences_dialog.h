@@ -48,6 +48,17 @@ class PreferencesDialog {
 	std::unique_ptr<KeyboardShortcuts> hotkey_keyboard;
 	int editing_hotkey = -1;
 	bool hotkeys_changed = false, hotkey_syncing = false;
+	std::map<std::string, std::string> command_descriptions;
+	std::vector<std::string> command_buttons;
+	bool command_button_syncing = false;
+	int editing_command_button = -1;
+	void RefreshCommandButtons(int selected = -1);
+	void SelectCommandButton();
+	void EditCommandButton();
+	void NewCommandButton(bool edit);
+	void DeleteCommandButton();
+	void MoveCommandButton(int direction);
+	void ChangeCommandButton();
 	void LoadHotkeys();
 	void FilterHotkeys();
 	void SelectHotkey();
@@ -73,6 +84,7 @@ class PreferencesDialog {
 	~PreferencesDialog();
 	void Show(vl::presentation::controls::GuiWindow& owner);
 	void SetCommandLabels(std::map<std::string, std::string> labels) { hotkey_commands = std::move(labels); }
+	void SetCommandDescriptions(std::map<std::string, std::string> descriptions) { command_descriptions = std::move(descriptions); }
 	[[nodiscard]] bool IsOpen() const { return open; }
 	[[nodiscard]] int ShowGeneration() const { return show_generation; }
 	[[nodiscard]] auto *GetWindow() const { return window.get(); }

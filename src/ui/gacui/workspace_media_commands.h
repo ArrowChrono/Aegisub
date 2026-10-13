@@ -5,6 +5,7 @@
 #include <memory>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,7 @@ class GuiToolstripButton;
 namespace aegisub::gacui {
 
 class EditorWindow;
+struct EditorCommandState;
 class AudioWindow;
 class VideoWindow;
 class PlaybackController;
@@ -60,6 +62,7 @@ class WorkspaceMediaCommands final {
 
 	// Known disabled/repeated commands are consumed without execution.
 	void RefreshState();
+	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;
 	void SetAutomationRefresh(std::function<void()> refresh);
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;

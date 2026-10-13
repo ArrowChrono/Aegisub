@@ -1,5 +1,6 @@
 #include "preferences_options.h"
 #include "options.h"
+#include "include/aegisub/toolbar.h"
 namespace aegisub::gacui {
 namespace {
 constexpr std::array<char const *, 5> default_style_catalog_options{
@@ -55,9 +56,13 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.automation_autoload_path = OPT_GET("Path/Automation/Autoload")->GetString();
 	result.automation_trace_level = OPT_GET("Automation/Trace Level")->GetInt();
 	result.automation_autoreload_mode = OPT_GET("Automation/Autoreload Mode")->GetInt();
+	result.command_buttons_enabled = OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool();
+	result.command_buttons = toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands"));
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->Reset();
+	OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->Reset();
 	for (auto const *option : default_style_catalog_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("Automation/Autoreload Mode")->Reset();
@@ -91,6 +96,10 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool() != options.command_buttons_enabled)
+		OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->SetBool(options.command_buttons_enabled);
+	if (toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands")) != options.command_buttons)
+		OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->SetListString(options.command_buttons);
 	for (std::size_t index = 0; index < default_style_catalog_options.size(); ++index)
 		if (OPT_GET(default_style_catalog_options[index])->GetString() != options.default_style_catalogs[index])
 			OPT_SET(default_style_catalog_options[index])->SetString(options.default_style_catalogs[index]);

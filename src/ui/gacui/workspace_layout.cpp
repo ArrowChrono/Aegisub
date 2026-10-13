@@ -317,18 +317,19 @@ void WorkspaceLayout::SetEditorExtraHeight(vl::vint extra) {
 	extra = std::max<vl::vint>(extra, 0);
 	if (extra == editor_extra_height)
 		return;
-	// The band height is remembered when the row appears, so hiding it gives back
-	// exactly what the reveal took rather than leaving the grid permanently shorter.
-	if (extra > 0) {
+	if (editor_extra_height == 0) {
 		band_before_extra = workTable->GetRowOption(0).absolute;
 		audio_before_extra = audioTable->GetRowOption(0).absolute;
 	}
+	auto const delta = extra - editor_extra_height;
 	editor_extra_height = extra;
 	if (extra == 0) {
 		workTable->SetRowOption(0, GuiCellOption::AbsoluteOption(band_before_extra));
 		if (audio_visible)
 			audioTable->SetRowOption(0, GuiCellOption::AbsoluteOption(audio_before_extra));
 	}
+	else
+		workTable->SetRowOption(0, GuiCellOption::AbsoluteOption(workTable->GetRowOption(0).absolute + delta));
 	ClampSizes();
 }
 
