@@ -1200,6 +1200,10 @@ void MediaSmoke::RangesAndSteps() {
 }
 void MediaSmoke::NativeMenus() {
 	Reset(false, false);
+	queue.Until([&] {
+		auto const& rows = workspace->GetAutomationMenuRows();
+		return workspace->IsAutomationInitialized() && rows.size() == 3 && rows[0].enabled && rows[1].enabled && !rows[2].enabled;
+	});
 	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
 	Require(bar && bar->GetToolstripItems().Count() == 9, "Workspace did not expose all nine wx top-level menus");
 	std::array names{L"File", L"Edit", L"Subtitle", L"Timing", L"Video", L"Audio", L"Automation", L"View", L"Help"};
@@ -1211,10 +1215,43 @@ void MediaSmoke::NativeMenus() {
 	}
 	auto const before_unimplemented = State();
 	auto *automation = dynamic_cast<GuiToolstripButton *>(bar->GetToolstripItems().Get(6));
-	Require(!automation->GetEnabled(), "Unavailable automation host advertised an executable menu");
+	Require(automation->GetEnabled(), "Empty Automation host hid its management menu");
 	Click(automation);
-	Require(!automation->GetSubMenuOpening() && State() == before_unimplemented,
-			"Disabled Automation menu opened or changed the subtitle document");
+	auto *automation_popup = automation->GetToolstripSubMenu();
+	Require(automation->GetSubMenuOpening() && automation_popup->GetOpening() && State() == before_unimplemented,
+			"Native Automation management menu did not open without changing the document");
+	automation_popup->ForceCalculateSizeImmediately();
+	std::array automation_labels{L"Automation Manager...", L"Reload All Scripts", L"No automation macros loaded"};
+	std::array automation_enabled{true, true, false};
+	std::size_t automation_index = 0;
+	smoke::OwnedKeyIo automation_io(*automation_popup);
+	std::vector<GuiToolstripButton *> automation_buttons;
+	std::function<void(GuiControl *)> collect_automation_buttons = [&](GuiControl *control) {
+		if (auto *item = dynamic_cast<GuiToolstripButton *>(control))
+			automation_buttons.push_back(item);
+		for (vl::vint child = 0; child < control->GetChildrenCount(); ++child)
+			collect_automation_buttons(control->GetChild(child));
+	};
+	collect_automation_buttons(automation_popup);
+	std::ranges::sort(automation_buttons, [](auto *left, auto *right) {
+		return left->GetBoundsComposition()->GetGlobalBounds().y1 < right->GetBoundsComposition()->GetGlobalBounds().y1;
+	});
+	for (auto *item : automation_buttons) {
+		std::ofstream("automation-menu-state.txt", std::ios::app) << "Automation menu item " << automation_index << ": " << vl::wtoa(item->GetText()).Buffer()
+																  << " enabled=" << item->GetEnabled() << '\n';
+		Require(automation_index < automation_labels.size() && item->GetText() == automation_labels[automation_index] &&
+					item->GetEnabled() == automation_enabled[automation_index],
+				"Automation menu omitted, reordered or mis-enabled an empty-host operation");
+		if (automation_index == 2) {
+			Click(automation_io, item->GetBoundsComposition());
+			Require(State() == before_unimplemented && automation->GetSubMenuOpening(), "Disabled empty-macro item executed or dismissed its popup");
+		}
+		++automation_index;
+	}
+	Require(automation_index == automation_labels.size(), "Automation menu did not expose its exact three empty-host operations");
+	automation->SetSubMenuOpening(false);
+	DrainClose(*automation_popup);
+	Require(!automation->GetSubMenuOpening() && !automation_popup->GetOpening(), "Automation popup remained open before native owner commands");
 	auto *help = dynamic_cast<GuiToolstripButton *>(bar->GetToolstripItems().Get(8));
 	Click(help);
 	auto *help_popup = help->GetToolstripSubMenu();
