@@ -2,6 +2,10 @@
 #include "options.h"
 namespace aegisub::gacui {
 namespace {
+constexpr std::array<char const *, 5> default_style_catalog_options{
+	"Subtitle Format/ASS/Default Style Catalog", "Subtitle Format/MicroDVD/Default Style Catalog",
+	"Subtitle Format/SRT/Default Style Catalog", "Subtitle Format/TTXT/Default Style Catalog",
+	"Subtitle Format/TXT/Default Style Catalog"};
 constexpr std::array<char const *, 6> flag_options{
 	"Subtitle/Font/Prefer Localized Family Names",
 	"Subtitle/Font/Use Contains Matching",
@@ -18,6 +22,8 @@ constexpr std::array<char const *, 7> media_value_options{
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
+	for (std::size_t index = 0; index < default_style_catalog_options.size(); ++index)
+		result.default_style_catalogs[index] = OPT_GET(default_style_catalog_options[index])->GetString();
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
 		result.flags[index] = OPT_GET(flag_options[index])->GetBool();
 	for (std::size_t index = 0; index < media_flag_options.size(); ++index)
@@ -52,6 +58,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	return result;
 }
 void ResetPreferencesOptions() {
+	for (auto const *option : default_style_catalog_options)
+		OPT_SET(option)->Reset();
 	OPT_SET("Automation/Autoreload Mode")->Reset();
 	OPT_SET("Path/Automation/Base")->Reset();
 	OPT_SET("Path/Automation/Include")->Reset();
@@ -83,6 +91,9 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	for (std::size_t index = 0; index < default_style_catalog_options.size(); ++index)
+		if (OPT_GET(default_style_catalog_options[index])->GetString() != options.default_style_catalogs[index])
+			OPT_SET(default_style_catalog_options[index])->SetString(options.default_style_catalogs[index]);
 	if (OPT_GET("Automation/Autoreload Mode")->GetInt() != options.automation_autoreload_mode)
 		OPT_SET("Automation/Autoreload Mode")->SetInt(options.automation_autoreload_mode);
 	if (OPT_GET("Path/Automation/Base")->GetString() != options.automation_base_path)

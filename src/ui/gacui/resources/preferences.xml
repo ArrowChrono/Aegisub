@@ -319,71 +319,61 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel007" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="New files">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue007" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 7 ? self.PreviewValues[7] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue007">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <att.ListControl><TextList ref.Name="defaultCatalogItems007" /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel008" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="MicroDVD import">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue008" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 8 ? self.PreviewValues[8] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue008">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <att.ListControl><TextList ref.Name="defaultCatalogItems008" /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel009" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="SRT import">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue009" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 9 ? self.PreviewValues[9] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue009">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <att.ListControl><TextList ref.Name="defaultCatalogItems009" /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel010" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="TTXT import">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue010" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 10 ? self.PreviewValues[10] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue010">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <att.ListControl><TextList ref.Name="defaultCatalogItems010" /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel011" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Plain text import">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue011" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 11 ? self.PreviewValues[11] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue011">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <att.ListControl><TextList ref.Name="defaultCatalogItems011" /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

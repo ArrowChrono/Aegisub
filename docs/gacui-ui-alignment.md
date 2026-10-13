@@ -4019,3 +4019,81 @@ rerun passes the original 18 assertions with unchanged deadlines and product
 code; this is not evidence of a product fix. The final gate records and source
 manifest are in `build-gacui/artifacts/srt-final-gates/summary.json` and
 `build-gacui/artifacts/srt-final-oracle-source-sha.json`.
+
+### Default style catalog Preferences and shared consumers
+
+The five default style catalog fields are now editable stock choices. Their
+candidate list combines the shared disk catalog names, the literal `Default`
+and all five configured strings, including empty and missing names. Gac sorts
+and deduplicates wide strings to match the current Windows wx string ordering.
+Apply retains the current candidate list; reopening Preferences or confirmed
+Restore rebuilds it. Pending selections use the existing Apply/OK/Cancel
+transaction, and all five restored defaults are the literal `Default`.
+
+The next native New ASS, ordinary SRT Open or accepted external SRT reload
+consumes the selected catalog through the existing shared default-file
+initialization. Missing and empty catalog names retain the built-in style
+without rewriting the option. A catalog without a `Default` definition adds its
+other styles while retaining the built-in `Default`. Changing Preferences does
+not restyle the current document or consume its drafts. SRT keeps its shared
+format save decision and writer; this increment adds no other ordinary Open
+formats. See `docs/gacui-default-styles-workflow.md` for the native scenario,
+complete document/configuration oracles and reproducible command.
+
+The scenario prepares catalogs through actual native Style Manager transfer,
+style editing and color selection. A fixture-only configuration Flush fence
+then persists the earlier ColorPicker RAM state before measuring Preferences
+Apply. The fence checks the full document and full configuration, allowing only
+the previously selected ColorPicker last coordinates and recent-color list.
+The subsequent Apply comparison excludes exactly the five catalog leaves and
+checks every other configuration value. The initial disabled-choice failure,
+the earlier preparation/configuration failures and the corrected three-digit
+millisecond-input failure are retained separately. No shared production defect
+was established by those setup and typing fixture failures.
+
+The bounded parallel Preferences click diagnosis remains inconclusive. Two
+attempts retained the original click, observation and exit assertions and their
+finite deadlines. The first was stopped by startup symbol-loading interference;
+the second observed native input, command dispatch, Preferences Show and state
+publication for all nine show generations, but CDB stopped at the process exit
+event and the original five-second exit check failed. The second diagnostic is
+therefore a failed runner with no accepted assertions, not a passing gate or a
+product fix. The old missing-publication failure was not reproduced, and the
+trace lacks per-request correlation. Its actual result and limitations are in
+`build-gacui/artifacts/preferences-click-cdb-rva/status.md`; the first attempt
+is retained under `build-gacui/artifacts/preferences-click-cdb`.
+
+Periodic recovery verification exposed a separate shared atomic-save failure.
+The longer final artifact roots included valid 247- and 248-character targets
+whose derived temporary names had 13 additional characters. The Windows stream
+could not open that temporary path. Actual failed states reported filesystem
+errors; the shorter diagnostic roots had passed because their derived paths
+fit below the same boundary. The temporary trace source was restored exactly,
+and the post-failure dump scenario completed normally without creating a dump.
+Neither diagnostic run is used as the final Periodic acceptance.
+
+The shared repair landed first on exp as `00bc00610a9b` and was integrated into
+Gac as `96f8c4631dbf`. It preserves temporary basename, extension, same-directory
+placement and close/rename semantics, using the extended absolute Windows path
+form only when the temporary path reaches the CRT limit. The test-first actual
+staging/Close/whole-byte/ASS-writer/reopen scene
+`atomic_ass_save_temporary_path_boundary` fails the inherited implementation and
+passes all eight strict checks after the repair. The complete exp neutral run
+passes 29 cases and 201 checks, and its full C++ gate passes 2,808 tests with
+two conditional skips. UNC and drive-relative handling received source review;
+the new dynamic boundary sample uses a local Windows destination.
+The final post-shared Gac gates use the closed eight-source manifest in
+`build-gacui/artifacts/default-styles-final-gates/post-shared-source-sha.json`.
+All seven native scenes passed with normal process exit and unchanged deadlines:
+Default Styles 23, Generic Preferences 13, SRT 29, External File 43, Every Change
+18, Periodic 12 and Backup 14 assertions. Periodic passed in the original long
+`native-periodic` artifact root after the shared repair. The final default-style
+large-load cancellation completed in 483 ms for 300,000 events and 21,488,898
+bytes. Document operations passed 14 cases, neutral runtime E2E passed 29 cases
+and 201 checks, and the full RelWithDebInfo C++ run passed 2,843 tests with 23
+conditional skips. Changed-source tidy checks reported no new modernize or
+performance warnings. The accepted results, retained failures, source hashes
+and bounded click-diagnosis limitations are indexed by `post-shared-summary.json`
+in the same artifact directory. The independent final review confirmed the
+actual native results, process supervisors, unchanged runner contracts and all
+eight current source hashes; the separate click-publication issue remains unknown.

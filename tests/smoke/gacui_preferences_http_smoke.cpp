@@ -17,6 +17,9 @@
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/style_manager_dialog.h"
+#include "ui/gacui/style_editor_dialog.h"
+#include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/preferences_placeholders.h"
@@ -238,6 +241,7 @@ class Fixture final : public INativeControllerListener {
 	int history_key_ups = 0, font_key_ups = 0, grid_font_key_ups = 0;
 	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
 	int srt_expected_errors = 0;
+	int default_config_fences = 0;
 	int body_navigation_keys = 0, grid_navigation_keys = 0;
 	FontPickerDialog *observed_picker = nullptr;
 	GuiWindow *observed_message = nullptr;
@@ -336,6 +340,12 @@ class Fixture final : public INativeControllerListener {
 		}
 		if (!observed.message)
 			observed_message = nullptr;
+		auto *manager = editor->GetStyleManagerDialog();
+		bool manager_open = manager && manager->GetWindow()->GetOpening();
+		auto *style_editor = manager ? manager->GetStyleEditor() : nullptr;
+		bool style_editor_open = style_editor && style_editor->GetWindow()->GetOpening();
+		auto *style_color = style_editor ? style_editor->GetColorDialog() : nullptr;
+		bool style_color_open = style_color && style_color->IsOpen();
 		auto options = ReadPreferencesOptions();
 		std::vector<std::string> parsed_file_names;
 		if (file_open && observed.file_name)
@@ -356,6 +366,12 @@ class Fixture final : public INativeControllerListener {
 			if (index)
 				output << ',';
 			output << options.flags[index];
+		}
+		output << R"(],"default_style_catalogs":[)";
+		for (std::size_t index = 0; index < options.default_style_catalogs.size(); ++index) {
+			if (index)
+				output << ',';
+			output << Json(options.default_style_catalogs[index]);
 		}
 		output << R"(],"media_flags":[)";
 		for (std::size_t index = 0; index < options.media_flags.size(); ++index) {
@@ -413,6 +429,39 @@ class Fixture final : public INativeControllerListener {
 				output << Json(attachment.GetEntryData());
 			}
 		output << R"(],"can_save":)" << document.CanSave() << R"(,"save_charset":)" << Json(OPT_GET("App/Save Charset")->GetString());
+		output << R"(,"default_config_fences":)" << default_config_fences << R"(,"color_options":{"x":)" << OPT_GET("Tool/Colour Picker/Last/X")->GetInt() << R"(,"y":)" << OPT_GET("Tool/Colour Picker/Last/Y")->GetInt() << R"(,"recent":[)";
+		auto const& recent_colors = OPT_GET("Tool/Colour Picker/Recent Colours")->GetListColor();
+		for (std::size_t i = 0; i < recent_colors.size(); ++i) {
+			if (i)
+				output << ',';
+			output << Json(recent_colors[i].GetRgbFormatted());
+		}
+		output << "]}";
+		output << R"(,"style_manager":{"open":)" << manager_open << R"(,"prompt":)" << static_cast<bool>(manager && manager->GetPromptWindow()) << R"(,"editor":)" << style_editor_open << R"(,"color":)" << style_color_open << R"(,"catalog":)" << Json(manager_open ? Narrow(manager->GetCatalogControl()->GetText()) : "") << R"(,"storage":[)";
+		if (manager_open)
+			for (vint i = 0; i < manager->GetStorageList()->GetItems().Count(); ++i) {
+				if (i)
+					output << ',';
+				output << Json(Narrow(manager->GetStorageList()->GetItems()[i]->GetText()));
+			}
+		output << R"(],"current":[)";
+		if (manager_open)
+			for (vint i = 0; i < manager->GetCurrentList()->GetItems().Count(); ++i) {
+				if (i)
+					output << ',';
+				output << Json(Narrow(manager->GetCurrentList()->GetItems()[i]->GetText()));
+			}
+		output << R"(],"editor_fields":{)";
+		if (style_editor_open) {
+			bool field_comma = false;
+			for (auto name : {"name", "family", "fontsize", "margin0", "margin1", "margin2"}) {
+				if (field_comma)
+					output << ',';
+				field_comma = true;
+				output << Json(name) << ':' << Json(Narrow(style_editor->GetControl(name)->GetText()));
+			}
+		}
+		output << "}}";
 
 		output << R"(,"file_accept_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetEnabled())
 			   << R"(,"file_accept_visually_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetVisuallyEnabled())
@@ -642,6 +691,24 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(},"fields":{)";
 		if (open) {
+
+			output << R"("default_catalog_choices":[)";
+			for (int i = 7; i < 12; ++i) {
+				if (i != 7)
+					output << ',';
+				auto *choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl(PreviewName(i)));
+				Require(choice, "Actual default style catalog ComboBox unavailable");
+				auto *items = dynamic_cast<GuiTextList *>(choice->GetContainedListControl());
+				Require(items, "Actual default style catalog TextList unavailable");
+				output << R"({"index":)" << choice->GetSelectedIndex() << R"(,"value":)" << Json(Narrow(choice->GetText())) << R"(,"items":[)";
+				for (vint j = 0; j < items->GetItems().Count(); ++j) {
+					if (j)
+						output << ',';
+					output << Json(Narrow(items->GetItems()[j]->GetText()));
+				}
+				output << "]}";
+			}
+			output << "],";
 			auto *linked_choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue004"));
 			Require(linked_choice, "Actual linked-file policy ComboBox unavailable");
 			auto *linked_items = dynamic_cast<GuiTextList *>(linked_choice->GetContainedListControl());
@@ -788,7 +855,7 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt"))) {
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
 				if (command == "subtitle/save") {
 					output << ',';
@@ -816,6 +883,43 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 
+		if (manager_open) {
+			auto& host = *manager->GetWindow();
+			for (auto name : {"catalogNew", "currentTransfer", "storageEdit", "storageNew", "close"}) {
+				output << ',';
+				Target(output, (std::string{"manager"} + name).c_str(), host, manager->GetButton(name));
+			}
+			output << ',';
+			Target(output, "managerCatalog", host, manager->GetCatalogControl());
+			output << ',';
+			Target(output, "managerStorage", host, manager->GetStorageList());
+			output << ',';
+			Target(output, "managerCurrent", host, manager->GetCurrentList());
+			if (auto *prompt = manager->GetPromptWindow()) {
+				output << ',';
+				Target(output, "catalogName", *prompt, manager->GetCatalogNameEditor());
+				output << ',';
+				Target(output, "catalogAccept", *prompt, manager->GetPromptAcceptButton());
+				output << ',';
+				Target(output, "catalogCancel", *prompt, manager->GetPromptCancelButton());
+			}
+		}
+		if (style_editor_open) {
+			auto& host = *style_editor->GetWindow();
+			for (auto name : {"name", "family", "fontsize", "margin0", "margin1", "margin2", "color0", "accept", "cancel"}) {
+				output << ',';
+				Target(output, (std::string{"style"} + name).c_str(), host, style_editor->GetControl(name));
+			}
+		}
+		if (style_color_open) {
+			auto& host = *style_color->GetWindow();
+			output << ',';
+			Target(output, "styleColorHtml", host, style_color->GetHtmlEditor());
+			output << ',';
+			Target(output, "styleColorAccept", host, style_color->GetButton(ColorPickerAction::Accept));
+			output << ',';
+			Target(output, "styleColorCancel", host, style_color->GetButton(ColorPickerAction::Cancel));
+		}
 		if (dummy_open) {
 			for (auto name : {"width", "height", "fps", "frames", "accept", "cancel"}) {
 				output << ',';
@@ -1100,7 +1204,7 @@ class Fixture final : public INativeControllerListener {
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
 		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt"))) {
 			int history_x = 940;
 			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"undo", "edit/undo"}, {"redo", "edit/redo"}}}) {
 				auto *button = new GuiButton(theme::ThemeName::Button);
@@ -1113,6 +1217,24 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 
+		if (std::filesystem::exists("default-styles-mode.txt")) {
+			int index = 0;
+			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"defaultManager", "tool/style/manager"}, {"srtSaveAs", "subtitle/save/as"}}}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(10 + index * 160, 810), Size(150, 32)));
+				++index;
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
+			}
+			auto *flush = new GuiButton(theme::ThemeName::Button);
+			flush->SetText(L"Config fence");
+			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810), Size(150, 32)));
+			owner.GetContainerComposition()->AddChild(flush->GetBoundsComposition());
+			commands["defaultConfigFence"] = flush;
+			flush->Clicked.AttachLambda([this](auto *, auto&) { config::opt->Flush(); ++default_config_fences; });
+		}
 		if (std::filesystem::exists("srt-mode.txt")) {
 			int index = 0;
 			for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
@@ -1153,7 +1275,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
-		if (!std::filesystem::exists("srt-mode.txt")) {
+		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt")) {
 			struct NumericSample {
 				char const *name;
 				double minimum, maximum, default_value, step;

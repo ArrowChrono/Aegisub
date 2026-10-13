@@ -4,6 +4,7 @@
 #include <string>
 namespace aegisub::gacui {
 struct PreferencesOptions {
+	std::array<std::string, 5> default_style_catalogs{};
 	std::array<bool, 6> flags{};
 	std::array<bool, 6> media_flags{};
 	std::array<std::int64_t, 7> media_values{};

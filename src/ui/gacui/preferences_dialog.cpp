@@ -3,6 +3,7 @@
 #include "AegisubPreferences.h"
 #include "font_picker_dialog.h"
 #include "options.h"
+#include "ass_style_storage.h"
 #include "preferences_placeholders.h"
 #include "ui_services.h"
 #include <libaegisub/exception.h>
@@ -12,6 +13,8 @@
 #include <shellapi.h>
 #include <exception>
 #include <map>
+#include <algorithm>
+#include <vector>
 namespace aegisub::gacui {
 namespace {
 using namespace vl;
@@ -315,6 +318,8 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
+	for (auto *choice : {layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
+		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue179->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue178->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue004->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
@@ -373,6 +378,9 @@ GuiGraphicsComposition *PreferencesDialog::GetComposition(std::string const& nam
 }
 std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	for (auto *choice : {layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
+		if (choice->GetSelectedIndex() < 0)
+			return {};
 	auto size = layout->fontSize->GetParsedValue();
 	auto history = layout->findHistory->GetParsedValue();
 	if (!layout->fontSize->GetValid() || !layout->gridFontSize->GetValid() || !layout->findHistory->GetValid())
@@ -400,6 +408,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 	if (layout->GetSpectrumCacheAvailable() && !layout->previewValue193->GetValid())
 		return {};
 	return PreferencesOptions{
+		.default_style_catalogs = {Narrow(layout->previewValue007->GetText()), Narrow(layout->previewValue008->GetText()), Narrow(layout->previewValue009->GetText()), Narrow(layout->previewValue010->GetText()), Narrow(layout->previewValue011->GetText())},
 		.flags = {layout->localized->GetSelected(), layout->contains->GetSelected(), layout->expand->GetSelected(), layout->compact->GetSelected(), layout->ignoreWhitespace->GetSelected(), layout->ignorePunctuation->GetSelected()},
 		.media_flags = {layout->previewValue018->GetSelected(), layout->previewValue020->GetSelected(), layout->previewValue021->GetSelected(), layout->previewValue023->GetSelected(), layout->previewValue040->GetSelected(), layout->previewValue051->GetSelected()},
 		.media_values = {static_cast<std::int64_t>(layout->previewValue031->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue032->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue034->GetParsedValue().Value()), layout->previewValue053->GetSelectedIndex(), layout->previewValue054->GetSelectedIndex(), layout->previewValue055->GetSelectedIndex(), layout->previewValue056->GetSelectedIndex()},
@@ -437,6 +446,23 @@ void PreferencesDialog::Load() {
 		preview->Add(vl::reflection::description::BoxValue(Wide(field.value)));
 	layout->SetPreviewValues(preview);
 	syncing = true;
+	std::vector<WString> catalogs{L"Default"};
+	for (auto const& name : AssStyleStorage::GetCatalogs())
+		catalogs.push_back(Wide(name));
+	for (auto const& name : baseline.default_style_catalogs)
+		catalogs.push_back(Wide(name));
+	std::ranges::sort(catalogs);
+	auto unique = std::ranges::unique(catalogs);
+	catalogs.erase(unique.begin(), unique.end());
+	std::array choices{layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011};
+	for (std::size_t index = 0; index < choices.size(); ++index) {
+		auto *items = static_cast<GuiTextList *>(choices[index]->GetContainedListControl());
+		items->GetItems().Clear();
+		for (auto const& name : catalogs)
+			items->GetItems().Add(vl::Ptr(new list::TextItem(name)));
+		auto selected = std::ranges::find(catalogs, Wide(baseline.default_style_catalogs[index]));
+		choices[index]->SetSelectedIndex(static_cast<vint>(selected - catalogs.begin()));
+	}
 	layout->SetLocalized(baseline.flags[0]);
 	layout->SetContains(baseline.flags[1]);
 	layout->SetExpand(baseline.flags[2]);

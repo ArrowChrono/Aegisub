@@ -17,14 +17,15 @@ param(
     [switch] $AutosaveEveryChange,
     [switch] $ExternalChanges,
     [switch] $Srt,
+    [switch] $DefaultStyles,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -61,6 +62,7 @@ if (!$Worker) {
     if ($AutosaveEveryChange) { $start.ArgumentList.Add('-AutosaveEveryChange') }
     if ($ExternalChanges) { $start.ArgumentList.Add('-ExternalChanges') }
     if ($Srt) { $start.ArgumentList.Add('-Srt') }
+    if ($DefaultStyles) { $start.ArgumentList.Add('-DefaultStyles') }
     if ($Autosave) {
         $autosaveOsTemp=[IO.Path]::GetFullPath($env:TEMP)
         if ([IO.Path]::GetPathRoot($autosaveOsTemp) -ceq [IO.Path]::GetPathRoot($RunDirectory)) { throw 'Absolute-script semantics require a different volume from recovery artifacts.' }
@@ -71,7 +73,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -85,7 +87,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -104,7 +106,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -198,13 +200,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -217,8 +219,9 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
     if ($Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'srt-mode.txt'), 'real SRT open save workflow') }
+    if ($DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'default-styles-mode.txt'), 'real catalogs and consumer workflow') }
     if ($ExternalChanges) { [IO.File]::WriteAllText((Join-Path $outputPath 'external-changes-mode.txt'), 'real filewatch and native external-change decisions') }
     if ($AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-every-change-mode.txt'), 'real original-file autosave') }
 }
@@ -237,6 +240,14 @@ if ($Autosave) {
     [IO.File]::WriteAllText((Join-Path $globalDirectory 'global.lua'),"script_name = 'Recovery reference oracle'`nscript_description = 'No registered macros'`nscript_author = 'E2E'`nscript_version = '1'`n")
 }
 
+if ($DefaultStyles) {
+    $config=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json -AsHashtable
+    $config['Subtitle Format']=@{}
+    $names=@('Missing ASS','','Missing SRT','😀 Astral',' BMP')
+    $formats=@('ASS','MicroDVD','SRT','TTXT','TXT')
+    for($i=0;$i -lt 5;$i++) { $config['Subtitle Format'][$formats[$i]]=@{'Default Style Catalog'=$names[$i]} }
+    $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+}
 if ($FontCatalog) {
     [IO.File]::WriteAllText((Join-Path $outputPath 'font-catalog-mode.txt'),'real gated Windows source')
     $config = Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -319,7 +330,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -440,7 +451,7 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
-$script:mediaNames=@('previewValue004','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173','previewValue174','previewValue175','previewValue176','previewValue177','previewValue178','previewValue179')
+$script:mediaNames=@('previewValue004','previewValue007','previewValue008','previewValue009','previewValue010','previewValue011','previewValue018','previewValue020','previewValue021','previewValue023','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173','previewValue174','previewValue175','previewValue176','previewValue177','previewValue178','previewValue179')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
         ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
@@ -500,6 +511,9 @@ function Disk-Defaults {
         $config.Path.Automation.Include -cne '?user/automation/include/|?data/automation/include/' -or
         $config.Path.Automation.Autoload -cne '?user/automation/autoload/|?data/automation/autoload/' -or
         $config.Automation.'Trace Level' -ne 3 -or $config.Automation.'Autoreload Mode' -ne 1) { throw 'Restore must persist all five literal Automation defaults.' }
+    foreach($format in @('ASS','MicroDVD','SRT','TTXT','TXT')) {
+        if($config.'Subtitle Format'.$format.'Default Style Catalog' -cne 'Default') { throw 'Restore must persist all five literal Default style catalog defaults.' }
+    }
     return $raw
 }
 function Without-LiveOptions([string] $Raw) {
@@ -528,10 +542,11 @@ function Without-LiveOptions([string] $Raw) {
     if ($script:spectrumCacheAvailable) { $null=$config.Audio.Renderer.Spectrum.Remove('Memory Max') }
     foreach ($key in @('Base','Include','Autoload')) { $null=$config.Path.Automation.Remove($key) }
     foreach ($key in @('Trace Level','Autoreload Mode')) { $null=$config.Automation.Remove($key) }
+    foreach($format in @('ASS','MicroDVD','SRT','TTXT','TXT')) { if($config.ContainsKey('Subtitle Format') -and $config.'Subtitle Format'.ContainsKey($format)) { $null=$config.'Subtitle Format'.$format.Remove('Default Style Catalog') } }
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
-    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {'preferencesToolbar'} else {'open'})
     $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
     if ($state.layout.selected_page -in @(0,6)) {
         Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
@@ -2317,7 +2332,7 @@ function Run-GridFont {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.grid.size -eq 11}
     Grid-Font $s 'Tahoma' 11; Grid-Unchanged $s $baseline; Check-Readonly $s
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 48 (49 with spectrum cache support) effective preference keys.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 53 (54 with spectrum cache support) effective preference keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $small.grid.first}; Grid-Font $new 'Tahoma' 11; Grid-Unchanged $new $baseline
@@ -2435,7 +2450,7 @@ function Run-GridDisplay {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
     if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
-    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 48 (49 with spectrum cache support) effective keys, including changing display mode.' }
+    $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly 53 (54 with spectrum cache support) effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
     Grid-Scroll 8; $new=Wait-State {param($s) $s.grid.first -gt $baseline.grid.first}; Grid-Texts $new '☀'; Grid-Unchanged $new $baseline
@@ -2452,7 +2467,7 @@ function Run-GridDisplay {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
-    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly48 (49 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
+    $result.assertions += 'Native View/Options editable preview114 retains complete Unicode/non-BMP multichar and empty replacement strings; Apply updates actual realized labels with independent multiple/adjacent/no-tag/unterminated-tag literals; Cancel/reopen and immediate Restore No/Yes preserve mode while resetting exactly53 (54 with spectrum cache support)keys; multiple selection/nonfirst active/invalid metadata/timing/UTF16 caret/IDs/source/history/events/viewport/native columns preserved; new realized rows, native tag-mode toolbar cycles Hide/Show/Replace without document edits, F10 frames, paired actual texts and final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -2589,7 +2604,7 @@ function Run-GridFocus {
     Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
     Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly48 (49 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore changed options outside exactly53 (54 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
@@ -2728,7 +2743,7 @@ function Run-GridFrame {
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
     Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly48 (49 with spectrum cache support)effective keys.' }
+    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly53 (54 with spectrum cache support)effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
@@ -2786,6 +2801,236 @@ function Srt-BeginOpen([string] $Name) {
     $null=Wait-State {param($s) $s.file_text -ceq (Join-Path $outputPath $Name) -and $s.file_accept_enabled}
     Click 'fileAccept'; $s=Wait-State {param($s) $s.file_returned -eq ($returned+1) -and !$s.file_active}
     if ($s.confirm -and $s.notification_text -notmatch 'Parsing SRT') { Click 'confirmNo' }
+}
+function Default-Evidence([string] $Id, $State) {
+    $State | ConvertTo-Json -Depth 35 | Set-Content (Join-Path $outputPath ($Id+'.json')) -Encoding utf8NoBOM
+    $result.assertions += $Id
+}
+function Default-Candidates($State, [string[]] $Expected) {
+    if($State.fields.default_catalog_choices.Count -ne 5) { throw 'Five actual default catalog ComboBoxes are required.' }
+    foreach($choice in $State.fields.default_catalog_choices) {
+        if((ConvertTo-Json -InputObject @($choice.items) -Compress) -cne (ConvertTo-Json -InputObject $Expected -Compress)) { throw 'Exact shared candidate list, uniqueness or UTF16 ordering differs.' }
+    }
+}
+function Default-Choice([int] $Slot, [string] $Value) {
+    $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 1}
+    $items=@($s.fields.default_catalog_choices[$Slot].items)
+    $index=[Array]::IndexOf($items,$Value)
+    if($index -lt 0) { throw 'Actual catalog candidate is missing.' }
+    $name='previewValue'+(7+$Slot).ToString('000')
+    Click $name; Key $name 'Home'
+    for($i=0;$i -lt $index;$i++) { Key $name 'Down' }
+    Key $name 'Enter'
+    $null=Wait-State {param($s) $s.fields.default_catalog_choices[$Slot].index -eq $index -and $s.fields.default_catalog_choices[$Slot].value -ceq $Value}
+}
+function Default-Page {
+    $s=Open-Preferences; Click 'page:defaultStyles'
+    return Wait-State {param($s) $s.layout_ready -and $s.layout.selected_page -eq 1}
+}
+function Default-Options($State, [string[]] $Expected) {
+    if((ConvertTo-Json -InputObject @($State.options.default_style_catalogs) -Compress) -cne (ConvertTo-Json -InputObject $Expected -Compress)) { throw 'All five applied catalog strings differ from literal oracle.' }
+    $config=Read-SharedText (Join-Path $outputPath 'profile/user/config.json') | ConvertFrom-Json
+    $formats=@('ASS','MicroDVD','SRT','TTXT','TXT')
+    for($i=0;$i -lt 5;$i++) {
+        if($config.'Subtitle Format'.$($formats[$i]).'Default Style Catalog' -cne $Expected[$i]) { throw 'Immediate persisted five catalog strings differ from literal oracle.' }
+    }
+}
+function Default-OnlyConfig([string] $Raw) {
+    $config=$Raw | ConvertFrom-Json -AsHashtable
+    foreach($format in @('ASS','MicroDVD','SRT','TTXT','TXT')) { $null=$config.'Subtitle Format'.$format.Remove('Default Style Catalog') }
+    return $config | ConvertTo-Json -Depth 100 -Compress
+}
+function Default-Styles($State, [string[]] $Styles) {
+    if(($State.styles -join "`n") -cne ($Styles -join "`n")) { throw 'Complete actual document styles differ from independent literal oracle.' }
+}
+function Default-Catalog([string] $Name) {
+    Click 'managercatalogNew'
+    $null=Wait-State {param($s) $s.style_manager.prompt -and $s.targets.catalogName}
+    Text 'catalogName' $Name; Click 'catalogAccept'
+    return Wait-State {param($s) $s.style_manager.open -and !$s.style_manager.prompt -and $s.style_manager.catalog -ceq $Name -and $s.style_manager.storage.Count -eq 0}
+}
+function Default-NewStyle([string] $Name, [string] $Family, [string] $Size) {
+    Click 'managerstorageNew'; $null=Wait-State {param($s) $s.style_manager.editor -and $s.targets.stylename}
+    Text 'stylename' $Name; Text 'stylefamily' $Family; Text 'stylefontsize' $Size
+    $null=Wait-State {param($s) $s.style_manager.editor_fields.name -ceq $Name -and $s.style_manager.editor_fields.family -ceq $Family -and $s.style_manager.editor_fields.fontsize -ceq $Size}
+    Click 'styleaccept'
+    return Wait-State {param($s) $s.style_manager.open -and !$s.style_manager.editor -and $s.style_manager.storage -ccontains $Name}
+}
+function Default-NewDocument {
+    $s=Wait-State {param($s) $s.owner_enabled -and !$s.loading -and !$s.open -and !$s.style_manager.open}
+    $active=$s.source_events[1]
+    Click 'newDocument'; $s=Wait-State {param($s) $s.confirm -or ($s.owner_enabled -and $s.source_events[1] -gt $active)}
+    if($s.confirm) { Click 'confirmNo' }
+    return Wait-State {param($s) $s.owner_enabled -and !$s.confirm -and !$s.loading -and $s.source_events[1] -gt $active -and $s.source -ceq '' -and !$s.modified -and !$s.draft}
+}
+function Run-DefaultStyles {
+    $script:srtOpenGenerations=@(); $script:backupResults=[ordered]@{boundaries=@();open_generations=@()}
+    $initial=@('Missing ASS','','Missing SRT','😀 Astral',' BMP')
+    $candidates=@('','Default','Missing ASS','Missing SRT','😀 Astral',' BMP')
+    $s=Default-Page
+    foreach($name in @('previewValue007','previewValue008','previewValue009','previewValue010','previewValue011')) {
+        $field=@($s.previews | Where-Object name -ceq $name)
+        if($field.Count -ne 1 -or !$field[0].enabled) { throw 'DefaultStylesNativeEditableChoices: default style catalog choice remains disabled.' }
+    }
+    Default-Candidates $s $candidates; Default-Options $s $initial
+    if($s.fields.apply_enabled) { throw 'Catalog initial state must be clean.' }
+    Default-Evidence 'DefaultStylesNativeEditableChoicesAndUtf16CandidateUnion' $s
+    $configBefore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    Default-Choice 0 'Default'; Default-Choice 2 ''
+    Click 'cancel'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    if((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $configBefore) { throw 'Cancel wrote staged catalog choices.' }
+    $s=Default-Page; Default-Options $s $initial; Default-Candidates $s $candidates
+    Default-Evidence 'DefaultStylesCancelAndReopenPreserveAllFiveStoredStrings' $s
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s=Srt-Picker 'load' 'input.ass'
+    $sourceEvents=$s.events; $sourceStyles=$s.styles
+    Click 'defaultManager'; $s=Wait-State {param($s) $s.style_manager.open -and $s.targets.managercatalogNew}
+    $s=Default-Catalog 'Atlas Ω😀'
+    Click 'managerCurrent'; Key 'managerCurrent' 'Home'; Click 'managercurrentTransfer'
+    $s=Wait-State {param($s) $s.style_manager.storage.Count -eq 1 -and $s.style_manager.storage[0] -ceq 'Default'}
+    Click 'managerstorageEdit'; $null=Wait-State {param($s) $s.style_manager.editor -and $s.targets.stylefamily}
+    Text 'stylefamily' 'Tahoma'; Text 'stylefontsize' '36'; Text 'stylemargin0' '31'; Text 'stylemargin1' '47'; Text 'stylemargin2' '59'
+    Click 'stylecolor0'; $null=Wait-State {param($s) $s.style_manager.color -and $s.targets.styleColorHtml}
+    Text 'styleColorHtml' '#315A7C'; Click 'styleColorAccept'; $null=Wait-State {param($s) !$s.style_manager.color -and $s.style_manager.editor}
+    Click 'styleaccept'; $null=Wait-State {param($s) !$s.style_manager.editor -and $s.style_manager.storage.Count -eq 1}
+    $s=Default-NewStyle 'Accent' 'Arial' '48'
+    $atlas=@('Style: Default,Tahoma,36,&H007C5A31,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,31,47,59,1', 'Style: Accent,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1')
+    $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/catalog/Atlas Ω😀.sty'))
+    if(($actual -join "`n") -cne ($atlas -join "`n")) { throw 'Native Style Manager catalog complete disk bytes differ from literal Default/Accent styles.' }
+    Default-Evidence 'DefaultStylesNativeStyleManagerCreatesAndEditsCompleteCatalog' $s
+    $s=Default-Catalog 'NoDefault'; $s=Default-NewStyle 'Secondary' 'Courier New' '28'
+    $secondary='Style: Secondary,Courier New,28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1'
+    if((Get-Content -LiteralPath (Join-Path $outputPath 'profile/user/catalog/NoDefault.sty') -Raw).TrimEnd("`r","`n") -cne $secondary) { throw 'Actual no-Default catalog disk content differs from literal style.' }
+    Click 'managerclose'; $s=Wait-State {param($s) !$s.style_manager.open -and $s.owner_enabled}
+    Default-Styles $s $sourceStyles
+    if(($s.events -join "`n") -cne ($sourceEvents -join "`n")) { throw 'Storage catalog edits changed current document events.' }
+    Default-Evidence 'DefaultStylesStorageOnlyEditsPreserveCurrentDocument' $s
+    $fenceSnapshot=Srt-Snapshot $s; $fenceCount=$s.default_config_fences; $colorBefore=$s.color_options | ConvertTo-Json -Depth 8 -Compress
+    $fenceRaw=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'DefaultStylesConfigBeforeFence.json'),$fenceRaw)
+    $s | ConvertTo-Json -Depth 35 | Set-Content (Join-Path $outputPath 'DefaultStylesStateBeforeFence.json') -Encoding utf8NoBOM
+    Click 'defaultConfigFence'; $s=Wait-State {param($s) $s.default_config_fences -eq ($fenceCount+1)}
+    Srt-Unchanged $s $fenceSnapshot
+    if(($s.color_options | ConvertTo-Json -Depth 8 -Compress) -cne $colorBefore -or $s.color_options.recent.Count -ne 32 -or $s.color_options.recent[0] -cne 'rgb(49, 90, 124)') { throw 'Setup config fence changed native ColorPicker RAM state or lost its accepted color.' }
+    $afterFence=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'DefaultStylesConfigAfterFence.json'),$afterFence)
+    $expectedFence=$fenceRaw | ConvertFrom-Json -AsHashtable
+    $expectedFence.Tool.'Colour Picker'.Last.X=$s.color_options.x; $expectedFence.Tool.'Colour Picker'.Last.Y=$s.color_options.y
+    $expectedFence.Tool.'Colour Picker'.'Recent Colours'=@($s.color_options.recent | ForEach-Object { [ordered]@{color=$_} })
+    if(($expectedFence | ConvertTo-Json -Depth 100 -Compress) -cne (($afterFence | ConvertFrom-Json -AsHashtable) | ConvertTo-Json -Depth 100 -Compress)) { throw 'Setup config fence persisted changes beyond the preceding real ColorPicker state.' }
+    Default-Evidence 'DefaultStylesSetupConfigFencePublishesPriorColorPickerStateOnly' $s
+    Text 'start'  '0:00:00.85'; Text 'actor' 'Staged catalog actor Ω'
+    $s=Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:00:00.85' -and $s.owner_fields.actor -ceq 'Staged catalog actor Ω'}; $snapshot=Srt-Snapshot $s
+    $s | ConvertTo-Json -Depth 35 | Set-Content (Join-Path $outputPath 'DefaultStylesDraftBeforePreferences.json') -Encoding utf8NoBOM
+    $beforeConfig=Read-SharedText (Join-Path $outputPath 'profile/user/config.json'); [IO.File]::WriteAllText((Join-Path $outputPath 'DefaultStylesConfigBeforeApply.json'),$beforeConfig); $scope=Default-OnlyConfig $beforeConfig
+    $s=Default-Page; $candidates=@('','Atlas Ω😀','Default','Missing ASS','Missing SRT','NoDefault','😀 Astral',' BMP'); Default-Candidates $s $candidates
+    Default-Choice 0 'Atlas Ω😀'; Default-Choice 1 'NoDefault'; Default-Choice 2 'Atlas Ω😀'; Default-Choice 3 'NoDefault'; Default-Choice 4 ''
+    Click 'apply'; $s=Wait-State {param($s) $s.open -and !$s.fields.apply_enabled}
+    $applied=@('Atlas Ω😀','NoDefault','Atlas Ω😀','NoDefault',''); Default-Options $s $applied; Default-Candidates $s $candidates; Srt-Unchanged $s $snapshot
+    $afterConfig=Read-SharedText (Join-Path $outputPath 'profile/user/config.json'); [IO.File]::WriteAllText((Join-Path $outputPath 'DefaultStylesConfigAfterApply.json'),$afterConfig)
+    if((Default-OnlyConfig $afterConfig) -cne $scope) { throw 'Catalog Apply changed other complete config values.' }
+    Default-Evidence 'DefaultStylesApplyPersistsFiveOnlyAndPreservesComplexDraft' $s
+    Key 'previewValue007' 'F10'; $null=Wait-State {param($s) $s.captureDone -ge 1}
+    Default-Choice 0 'Default'; Default-Choice 2 'Missing SRT'; Click 'cancel'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
+    $s=Default-Page; Default-Options $s $applied
+    Default-Candidates $s @('','Atlas Ω😀','Default','NoDefault')
+    Default-Evidence 'DefaultStylesApplyRetainsCurrentCandidatesAndReopenRebuildsUnion' $s
+    Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
+    $s=Default-NewDocument; Default-Styles $s $atlas
+    if(($s.events -join "`n") -cne 'Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,') { throw 'New ASS default event changed.' }
+    Default-Evidence 'DefaultStylesNextNativeNewAssUsesSelectedSharedCatalog' $s
+    $input="1`r`n00:00:01,234 --> 00:00:02,345`r`n<b>Catalog Ω😀</b>`r`nsecond line`r`n`r`n2`r`n00:00:04,567 --> 00:00:07,891`r`n<i>Second café</i>`r`n"
+    [IO.File]::WriteAllText((Join-Path $outputPath 'catalog.srt'),$input,[Text.UTF8Encoding]::new($false))
+    $events=@('Dialogue: 0,0:00:01.23,0:00:02.35,Default,,0,0,0,,{\b1}Catalog Ω😀{\b}\Nsecond line','Dialogue: 0,0:00:04.57,0:00:07.89,Default,,0,0,0,,{\i1}Second café{\i}')
+    $s=Srt-Picker 'load' 'catalog.srt'; Default-Styles $s $atlas
+    if(($s.events -join "`n") -cne ($events -join "`n") -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne '[[1234,2345],[4567,7891]]' -or !$s.can_save) { throw 'Selected SRT catalog altered complete events, exact milliseconds or shared CanSave predicate.' }
+    Default-Evidence 'DefaultStylesSrtOpenUsesCatalogWithExtraDefinitionAndExactTimes' $s
+    Text 'body' '{\b1}Saved catalog Ω😀{\b}\Nsecond line'; $s=Wait-State {param($s) $s.modified}
+    $events[0]='Dialogue: 0,0:00:01.23,0:00:02.35,Default,,0,0,0,,{\b1}Saved catalog Ω😀{\b}\Nsecond line'
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open}; Default-Styles $s $atlas
+    $output="1`r`n00:00:01,234 --> 00:00:02,345`r`n<b>Saved catalog Ω😀</b>`r`nsecond line`r`n`r`n2`r`n00:00:04,567 --> 00:00:07,891`r`n<i>Second café</i>`r`n`r`n"
+    $bytes=[Text.UTF8Encoding]::new($true).GetPreamble()+[Text.Encoding]::UTF8.GetBytes($output)
+    if((EveryChange-Bytes 'catalog.srt') -cne [Convert]::ToBase64String($bytes)) { throw 'SRT Save whole-file bytes differ from independent BOM/timestamps/tags/newlines oracle.' }
+    $s=Srt-Picker 'load' 'catalog.srt'; Default-Styles $s $atlas
+    if(($s.events -join "`n") -cne ($events -join "`n") -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne '[[1234,2345],[4567,7891]]') { throw 'SRT Save/reopen lost full events or milliseconds.' }
+    Default-Evidence 'DefaultStylesSrtNativeSaveAndReopenPreserveExactContent' $s
+    $s=Srt-Picker 'srtSaveAs' 'catalog.ass'; $saved=$s.events
+    $s=Srt-Picker 'load' 'catalog.ass'; Default-Styles $s $atlas
+    if(($s.events -join "`n") -cne ($saved -join "`n")) { throw 'ASS SaveAs/reopen lost complete saved events.' }
+    Default-Evidence 'DefaultStylesSrtAssSaveAsAndReopenPreserveCompleteStyles' $s
+    $s=Default-Page; Default-Choice 0 'NoDefault'; Default-Choice 2 'NoDefault'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    $noDefault=@('Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1',$secondary)
+    $s=Default-NewDocument; Default-Styles $s $noDefault
+    $s=Srt-Picker 'load' 'catalog.srt'; Default-Styles $s $noDefault
+    Default-Evidence 'DefaultStylesCatalogWithoutDefaultPreservesBuiltinForAssAndSrt' $s
+    $s=Default-Page; Default-Choice 0 ''; Default-Choice 2 ''; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    $s=Default-NewDocument; Default-Styles $s @($noDefault[0])
+    $s=Srt-Picker 'load' 'catalog.srt'; Default-Styles $s @($noDefault[0])
+    Default-Evidence 'DefaultStylesEmptyCatalogUsesSharedBuiltinFallback' $s
+    $s=Default-Page; Default-Choice 0 'Atlas Ω😀'; Default-Choice 2 'Atlas Ω😀'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    Remove-Item -LiteralPath (Join-Path $outputPath 'profile/user/catalog/Atlas Ω😀.sty')
+    $s=Default-Page; Default-Candidates $s @('','Atlas Ω😀','Default','NoDefault')
+    if($s.fields.default_catalog_choices[0].value -cne 'Atlas Ω😀' -or $s.fields.default_catalog_choices[2].value -cne 'Atlas Ω😀') { throw 'Missing configured catalog must remain selected in every relevant ComboBox.' }
+    Click 'cancel'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    $s=Default-NewDocument; Default-Styles $s @($noDefault[0]); $s=Srt-Picker 'load' 'catalog.srt'; Default-Styles $s @($noDefault[0])
+    Default-Evidence 'DefaultStylesMissingCatalogRetainsConfiguredNameAndSharedFallback' $s
+    Text 'body' '{\pos(321,654)}Unsaved catalog Ω😀'; Text 'start' '0:00:01.730'; Text 'actor' 'Pending catalog actor Ω'
+    $s=Wait-State {param($s) $s.modified -and $s.draft -and $s.owner_fields.body -ceq '{\pos(321,654)}Unsaved catalog Ω😀' -and $s.owner_fields.start -ceq '0:00:01.730' -and $s.owner_fields.actor -ceq 'Pending catalog actor Ω'}
+    $snapshot=Srt-Snapshot $s; $sourceBytes=EveryChange-Bytes 'catalog.srt'
+    [IO.File]::WriteAllText((Join-Path $outputPath 'malformed.srt'),"1`r`nThis is not a timestamp`r`nMalformed Ω`r`n")
+    Srt-BeginOpen 'malformed.srt'
+    $s=Wait-State {param($s) $s.confirm -and $s.notification_text.Contains('Parsing SRT: Expected timestamp pair at line 2') -and $s.targets.notificationOk}
+    Click 'notificationOk'; $s=Wait-State {param($s) !$s.confirm -and !$s.loading -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
+    if((EveryChange-Bytes 'catalog.srt') -cne $sourceBytes) { throw 'Failed shared SRT read changed original source bytes.' }
+    Default-Evidence 'DefaultStylesFailedSrtLoadPreservesCompleteDirtyDraftAndSource' $s
+    $large=[IO.StreamWriter]::new((Join-Path $outputPath 'cancel-large.srt'),$false,[Text.UTF8Encoding]::new($true))
+    try { for($i=1;$i -le 300000;$i++) { $large.WriteLine($i); $large.WriteLine('00:00:01,234 --> 00:00:02,345'); $large.WriteLine('Default catalog cancel Ω😀'); $large.WriteLine() } } finally { $large.Dispose() }
+    Srt-BeginOpen 'cancel-large.srt'; $null=Wait-State {param($s) $s.loading -and $s.cancel_load_enabled -and $s.targets.cancelLoad}
+    $cancelWatch=[Diagnostics.Stopwatch]::StartNew(); Click 'cancelLoad'
+    $null=Wait-State {param($s) $s.loading -and !$s.cancel_load_enabled -and $s.editor.status.StartsWith('Cancelling load')}
+    $s=Wait-State {param($s) !$s.loading -and $s.source -ceq 'catalog.srt' -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
+    if((EveryChange-Bytes 'catalog.srt') -cne $sourceBytes) { throw 'Cancelled shared SRT read changed original source bytes.' }
+    [ordered]@{cancel_latency_ms=$cancelWatch.ElapsedMilliseconds;source_bytes=[IO.FileInfo]::new((Join-Path $outputPath 'cancel-large.srt')).Length;event_count=300000} | ConvertTo-Json | Set-Content (Join-Path $outputPath 'DefaultStylesCancelLatency.json') -Encoding utf8NoBOM
+    Default-Evidence 'DefaultStylesCancelledLargeSrtLoadPreservesCompleteDirtyDraft' $s
+    $s=Srt-Picker 'load' 'catalog.srt'; Default-Styles $s @($noDefault[0]); $snapshot=Srt-Snapshot $s
+    $s=Default-Page; Default-Choice 2 'NoDefault'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
+    Default-Evidence 'DefaultStylesOkPersistsNewCatalogWithoutRestylingCurrentSrt' $s
+    Text 'body' 'Dirty catalog external Ω😀'; Text 'start' '0:00:01.730'; Text 'actor' 'Pending external catalog Ω'
+    $s=Wait-State {param($s) $s.modified -and $s.draft -and $s.owner_fields.body -ceq 'Dirty catalog external Ω😀' -and $s.owner_fields.start -ceq '0:00:01.730' -and $s.owner_fields.actor -ceq 'Pending external catalog Ω'}; $snapshot=Srt-Snapshot $s
+    $script:externalEvidence=@(); $external=[IO.File]::ReadAllText((Join-Path $outputPath 'catalog.srt')).Replace('Saved catalog Ω😀','External first Ω😀')
+    $disk=External-Write 'catalog.srt' $external
+    $null=External-Prompt 'reload' $true; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}; Srt-Unchanged $s $snapshot
+    if((EveryChange-Bytes 'catalog.srt') -cne $disk) { throw 'External reload No overwrote external SRT source.' }
+    Default-Evidence 'DefaultStylesExternalReloadNoPreservesCompleteDirtyDraft' $s
+    $external=$external.Replace('External first Ω😀','External accepted Ω😀'); $null=External-Write 'catalog.srt' $external
+    $null=External-Prompt 'reload' $true; Click 'confirmYes'
+    $s=Wait-State {param($s) !$s.confirm -and !$s.loading -and !$s.modified -and !$s.draft -and $s.owner_fields.body -ceq '{\b1}External accepted Ω😀{\b}\Nsecond line'}
+    Default-Styles $s $noDefault
+    $externalEvents=@('Dialogue: 0,0:00:01.23,0:00:02.35,Default,,0,0,0,,{\b1}External accepted Ω😀{\b}\Nsecond line',$events[1])
+    if(($s.events -join "`n") -cne ($externalEvents -join "`n") -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne '[[1234,2345],[4567,7891]]' -or $s.can_undo -or $s.can_redo) { throw 'External reload Yes lost exact full events or clean history.' }
+    Default-Evidence 'DefaultStylesExternalReloadYesConsumesNewCatalogAndExactEvents' $s
+    Text 'body' 'Own save catalog Ω😀'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Own save catalog Ω😀'}
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open}; $generation=$s.message_generation
+    $s=External-Quiet $generation 'Default catalog SRT own Save'; Default-Styles $s $noDefault
+    Default-Evidence 'DefaultStylesOwnSrtSaveUpdatesExternalBaseline' $s
+    $s=Srt-Picker 'srtSaveAs' 'watch-target.ass'; $snapshot=Srt-Snapshot $s; $generation=$s.message_generation
+    $null=External-Write 'catalog.srt' $external.Replace('External accepted Ω😀','Changed former source Ω😀')
+    $s=External-Quiet $generation 'Default catalog SaveAs former SRT target'; Srt-Unchanged $s $snapshot
+    Default-Evidence 'DefaultStylesAssSaveAsSeparatesPreviousExternalTarget' $s
+    $s=Default-Page; $snapshot=Srt-Snapshot $s
+    Click 'restore' ; $s=Wait-State {param($s) $s.confirm -and $s.notification_text -match 'Restore defaults'}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm -and $s.open}; Srt-Unchanged $s $snapshot
+    Default-Evidence 'DefaultStylesRestoreNoPreservesCatalogsAndCurrentDocument' $s
+    $scope=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
+    Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'; $s=Wait-State {param($s) $s.open -and $s.layout_ready -and !$s.confirm -and !$s.fields.apply_enabled}
+    Default-Options $s @('Default','Default','Default','Default','Default'); Default-Candidates $s @('Default','NoDefault')
+    $restored=Disk-Defaults
+    if((Without-LiveOptions $restored) -cne $scope) { throw 'Restore changed complete unrelated configuration.' }
+    Srt-Unchanged $s $snapshot; Default-Evidence 'DefaultStylesRestoreYesPersistsFiveDefaultsAndRebuildsCandidates' $s
+    Click 'cancel'; $null=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    Key 'body' 'F10'; $null=Wait-State {param($s) $s.captureDone -ge 2}
+    Click 'finish'
+    if($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'Default styles workflow did not exit normally.' }
+    $result.status='passed'; $result.normal_exit=$true
 }
 function Run-Srt {
     $script:srtOpenGenerations=@()
@@ -3009,7 +3254,8 @@ try {
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
     if ($FontCatalog) { Run-FontCatalog; return }
-    if ($Srt) { Run-Srt; return }
+    if ($DefaultStyles) { Run-DefaultStyles; return }
+    elseif ($Srt) { Run-Srt; return }
     if ($ExternalChanges) { Run-ExternalChanges; return }
     if ($AutosaveEveryChange) { Run-AutosaveEveryChange; return }
     if ($Autosave) { Run-Autosave; return }
@@ -3378,7 +3624,7 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 48 (49 with spectrum cache support) approved editable keys.' }
+    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 53 (54 with spectrum cache support) approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -3390,13 +3636,13 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 48 (49 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 53 (54 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Key 'body' 'Ctrl+Shift+D'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
-    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 48 (49 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
+    $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 53 (54 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }
