@@ -449,8 +449,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		Listen(GetButton(action)->Clicked, [this, callback](GuiGraphicsComposition *, GuiEventArgs&) { RunAction(callback); });
 	};
 	listen_button(VideoAction::Open, [this] { Open(); });
-	listen_button(VideoAction::Previous, [this] { Seek(Snapshot().requested_frame - 1); });
-	listen_button(VideoAction::Next, [this] { Seek(Snapshot().requested_frame + 1); });
+	listen_button(VideoAction::Previous, [this] { if (execute_context_command) execute_context_command("video/frame/prev"); else Seek(Snapshot().requested_frame - 1); });
+	listen_button(VideoAction::Next, [this] { if (execute_context_command) execute_context_command("video/frame/next"); else Seek(Snapshot().requested_frame + 1); });
 	listen_button(VideoAction::Close, [this] { Close(); });
 	listen_button(VideoAction::CancelOpen, [this] { CancelOpen(); });
 	listen_button(VideoAction::Play, [this] { if (on_play && !Snapshot().scenechange_pending) on_play(); });

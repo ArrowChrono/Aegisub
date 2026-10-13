@@ -1,4 +1,5 @@
 #include "workspace_media_commands.h"
+#include "audio_playback_section.h"
 #include "about_dialog.h"
 
 #include "audio_waveform.h"
@@ -88,6 +89,15 @@ class WorkspaceMediaCommands::Impl final {
 	[[nodiscard]] bool HasDraftRange() const {
 		auto const& range = audio.Waveform().Snapshot().range;
 		return range && range->first >= 0 && range->second > range->first;
+	}
+
+	void StepVideo(int direction) {
+		auto const& state = video.Snapshot();
+		auto const target = std::clamp(state.requested_frame + direction, 0, state.frame_count - 1);
+		auto const range = aegisub::audio_playback_section::SteppedFrame(state.summary.timecodes, target, direction);
+		video.Seek(target);
+		if (AudioReady() && OPT_GET(aegisub::audio_playback_section::StepOption)->GetBool())
+			audio.PlayRangeForVideo(range.begin, range.end);
 	}
 
 	void AdjustTiming(std::int64_t start_delta, std::int64_t end_delta) {
@@ -322,8 +332,8 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, L"Play Applied Line");
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, L"Stop");
-		BindItem(nullptr, "video/frame/prev", [this] { this->video.Seek(this->video.Snapshot().requested_frame - 1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, L"Previous Frame");
-		BindItem(nullptr, "video/frame/next", [this] { this->video.Seek(this->video.Snapshot().requested_frame + 1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, L"Next Frame");
+		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, L"Previous Frame");
+		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, L"Next Frame");
 		for (auto const& [name, direction] : {std::pair{"video/zoom/in", 1}, {"video/zoom/out", -1}})
 			BindItem(nullptr, name, [this, direction] { this->video.SetZoom(std::max(kVideoZoomStep, this->video.GetZoom() + direction * kVideoZoomStep)); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, {}, direction > 0 ? L"Zoom In" : L"Zoom Out");
 		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {

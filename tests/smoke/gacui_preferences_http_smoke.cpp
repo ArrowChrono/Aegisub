@@ -309,6 +309,7 @@ class Fixture final : public INativeControllerListener {
 	int history_key_ups = 0, font_key_ups = 0, grid_font_key_ups = 0;
 	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
 	int srt_expected_errors = 0;
+	std::string audio_opening_guard = "null", video_opening_guard = "null", audio_unloaded_guard = "null";
 	int default_config_fences = 0;
 	int body_navigation_keys = 0, grid_navigation_keys = 0;
 	FontPickerDialog *observed_picker = nullptr;
@@ -456,7 +457,14 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			output << options.media_values[index];
 		}
-		output << R"(],"screenshot_path":)" << Json(options.screenshot_path)
+		output << R"(],"audio_playback_lengths":[)";
+		for (std::size_t i = 0; i < options.audio_playback_lengths.size(); ++i) {
+			if (i)
+				output << ',';
+			output << options.audio_playback_lengths[i];
+		}
+		output << R"(],"audio_when_video_stepping":)" << options.audio_when_video_stepping;
+		output << R"(,"screenshot_path":)" << Json(options.screenshot_path)
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
@@ -786,7 +794,20 @@ class Fixture final : public INativeControllerListener {
 		}
 		auto const& audio = workspace->Audio().Snapshot();
 		auto const& wave = workspace->Audio().Waveform().Snapshot();
-		output << R"(],"hotkey_audio":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening << R"(,"start":)" << wave.viewport_start_ms << R"(,"end":)" << wave.viewport_end_ms << R"(,"zoom":)" << wave.zoom_level << R"(},"hotkey_ui":{)";
+		if (std::filesystem::exists("audio-playback-mode.txt")) {
+			std::ofstream log("audio-playback-observations.jsonl", std::ios::app);
+			log << std::boolalpha << R"({"sequence":)" << sequence << R"(,"id":)" << audio.playback_id
+				<< R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"completed":)" << audio.completed
+				<< R"(,"current":)" << audio.current_sample << R"(,"first":)" << audio.range_start_sample << R"(,"end":)" << audio.range_end_sample << "}\n";
+		}
+		output << R"(],"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
+			   << R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"stopping":)" << audio.stopping
+			   << R"(,"completed":)" << audio.completed << R"(,"id":)" << audio.playback_id << R"(,"current":)" << audio.current_sample
+			   << R"(,"first":)" << audio.range_start_sample << R"(,"end":)" << audio.range_end_sample
+			   << R"(,"rate":)" << audio.sample_rate << R"(,"samples":)" << audio.total_samples
+			   << R"(,"provider":)" << Json(audio.selected_provider) << R"(,"error":)" << Json(audio.error)
+			   << R"(},"audio_opening_guard":)" << audio_opening_guard << R"(,"video_opening_guard":)" << video_opening_guard << R"(,"audio_unloaded_guard":)" << audio_unloaded_guard
+			   << R"(,"hotkey_audio":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening << R"(,"start":)" << wave.viewport_start_ms << R"(,"end":)" << wave.viewport_end_ms << R"(,"zoom":)" << wave.zoom_level << R"(},"hotkey_ui":{)";
 		if (open) {
 			output << R"("search":)" << Json(Narrow(preferences->GetControl("hotkeySearch")->GetText()))
 				   << R"(,"capture":)" << Json(Narrow(preferences->GetControl("hotkeyCapture")->GetText()))
@@ -1104,7 +1125,15 @@ class Fixture final : public INativeControllerListener {
 		Target(output, "videoDisplay", owner, workspace->Video().GetDisplayComposition());
 		output << ',';
 		Target(output, "audioDisplay", owner, workspace->Audio().Waveform().GetComposition());
-		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 4>{{{"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
+		if (std::filesystem::exists("audio-playback-mode.txt")) {
+			output << ',';
+			Target(output, "audioMenu", owner, workspace->MediaCommands().GetMenuButton(true));
+			for (auto const& [name, action] : std::array<std::pair<char const *, AudioAction>, 5>{{{"audioBefore", AudioAction::PlayBefore}, {"audioAfter", AudioAction::PlayAfter}, {"audioBegin", AudioAction::PlayBegin}, {"audioEnd", AudioAction::PlayEnd}, {"audioStop", AudioAction::Stop}}}) {
+				output << ',';
+				Target(output, name, owner, workspace->Audio().GetButton(action));
+			}
+		}
+		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 7>{{{"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
 			auto *item = workspace->MediaCommands().GetMenuItem(command);
 			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
 				auto *host = dynamic_cast<GuiWindow *>(item->GetRelatedControlHost());
@@ -1422,6 +1451,61 @@ class Fixture final : public INativeControllerListener {
 			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 			commands[name] = button;
 			button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
+		}
+
+		if (std::filesystem::exists("audio-playback-mode.txt")) {
+			int guard_x = 540;
+			for (auto name : {"audioOpeningGuard", "videoOpeningGuard", "audioUnloadedGuard"}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(name == std::string_view{"audioUnloadedGuard"} ? 540 : guard_x, name == std::string_view{"audioUnloadedGuard"} ? 810 : 850), Size(210, 32)));
+				guard_x += 220;
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([this, name](auto *, auto&) {
+					if (name == std::string_view{"audioUnloadedGuard"}) {
+						auto const before = workspace->Audio().Snapshot();
+						std::ostringstream evidence;
+						evidence << std::boolalpha << R"({"loaded":)" << before.loaded << R"(,"opening":)" << before.opening
+								 << R"(,"before_id":)" << before.playback_id << R"(,"commands":[)";
+						bool comma = false;
+						for (auto command : {"audio/play/selection/before", "audio/play/selection/after", "audio/play/selection/begin", "audio/play/selection/end"}) {
+							if (comma)
+								evidence << ',';
+							comma = true;
+							auto const enabled = workspace->MediaCommands().QueryCommand(command).enabled;
+							auto const old_id = workspace->Audio().Snapshot().playback_id;
+							auto const recognized = workspace->MediaCommands().Execute(command);
+							evidence << R"({"command":)" << Json(command) << R"(,"enabled":)" << enabled << R"(,"recognized":)" << recognized
+									 << R"(,"before_id":)" << old_id << R"(,"after_id":)" << workspace->Audio().Snapshot().playback_id << '}';
+						}
+						evidence << R"(],"after_id":)" << workspace->Audio().Snapshot().playback_id << '}';
+						audio_unloaded_guard = evidence.str();
+						return;
+					}
+					bool const opening_audio = name == std::string_view{"audioOpeningGuard"};
+					if (opening_audio)
+						workspace->Audio().Open(workspace->Audio().Snapshot().path);
+					else
+						workspace->Video().Open(workspace->Video().Snapshot().path);
+					auto const audio_before = workspace->Audio().Snapshot();
+					auto const video_before = workspace->Video().Snapshot();
+					auto const audio_enabled = workspace->MediaCommands().QueryCommand("audio/play/selection/before").enabled;
+					auto const step_enabled = workspace->MediaCommands().QueryCommand("video/frame/next").enabled;
+					auto const audio_recognized = opening_audio && workspace->MediaCommands().Execute("audio/play/selection/before");
+					auto const step_recognized = workspace->MediaCommands().Execute("video/frame/next");
+					auto const& audio_after = workspace->Audio().Snapshot();
+					auto const& video_after = workspace->Video().Snapshot();
+					std::ostringstream evidence;
+					evidence << std::boolalpha << R"({"audio_opening":)" << audio_before.opening << R"(,"video_opening":)" << video_before.opening
+							 << R"(,"audio_enabled":)" << audio_enabled << R"(,"step_enabled":)" << step_enabled
+							 << R"(,"audio_recognized":)" << audio_recognized << R"(,"step_recognized":)" << step_recognized
+							 << R"(,"audio_before_id":)" << audio_before.playback_id << R"(,"audio_after_id":)" << audio_after.playback_id
+							 << R"(,"video_before_frame":)" << video_before.requested_frame << R"(,"video_after_frame":)" << video_after.requested_frame << '}';
+					(opening_audio ? audio_opening_guard : video_opening_guard) = evidence.str();
+					std::ofstream("audio-opening-guards.jsonl", std::ios::app) << evidence.str() << '\n';
+				});
+			}
 		}
 
 		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt"))) {

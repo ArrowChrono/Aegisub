@@ -1,8 +1,12 @@
 #include "preferences_options.h"
 #include "options.h"
+#include "audio_playback_section.h"
 #include "include/aegisub/toolbar.h"
 namespace aegisub::gacui {
 namespace {
+constexpr std::array<char const *, 4> audio_playback_options{
+	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
+	audio_playback_section::BeginOption, audio_playback_section::EndOption};
 constexpr std::array<char const *, 5> default_style_catalog_options{
 	"Subtitle Format/ASS/Default Style Catalog", "Subtitle Format/MicroDVD/Default Style Catalog",
 	"Subtitle Format/SRT/Default Style Catalog", "Subtitle Format/TTXT/Default Style Catalog",
@@ -23,6 +27,9 @@ constexpr std::array<char const *, 7> media_value_options{
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
+	for (std::size_t index = 0; index < audio_playback_options.size(); ++index)
+		result.audio_playback_lengths[index] = OPT_GET(audio_playback_options[index])->GetInt();
+	result.audio_when_video_stepping = OPT_GET(audio_playback_section::StepOption)->GetBool();
 	for (std::size_t index = 0; index < default_style_catalog_options.size(); ++index)
 		result.default_style_catalogs[index] = OPT_GET(default_style_catalog_options[index])->GetString();
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
@@ -61,6 +68,9 @@ PreferencesOptions ReadPreferencesOptions() {
 	return result;
 }
 void ResetPreferencesOptions() {
+	for (auto const *option : audio_playback_options)
+		OPT_SET(option)->Reset();
+	OPT_SET(audio_playback_section::StepOption)->Reset();
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->Reset();
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->Reset();
 	for (auto const *option : default_style_catalog_options)
@@ -96,6 +106,11 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	for (std::size_t index = 0; index < audio_playback_options.size(); ++index)
+		if (OPT_GET(audio_playback_options[index])->GetInt() != options.audio_playback_lengths[index])
+			OPT_SET(audio_playback_options[index])->SetInt(options.audio_playback_lengths[index]);
+	if (OPT_GET(audio_playback_section::StepOption)->GetBool() != options.audio_when_video_stepping)
+		OPT_SET(audio_playback_section::StepOption)->SetBool(options.audio_when_video_stepping);
 	if (OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool() != options.command_buttons_enabled)
 		OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->SetBool(options.command_buttons_enabled);
 	if (toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands")) != options.command_buttons)

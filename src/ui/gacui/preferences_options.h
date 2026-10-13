@@ -9,6 +9,8 @@ struct PreferencesOptions {
 	std::array<bool, 6> flags{};
 	std::array<bool, 6> media_flags{};
 	std::array<std::int64_t, 7> media_values{};
+	std::array<std::int64_t, 4> audio_playback_lengths{};
+	bool audio_when_video_stepping = false;
 	bool autosave_enabled = true;
 	bool autosave_on_every_change = false;
 	bool reload_external_changes = true;
