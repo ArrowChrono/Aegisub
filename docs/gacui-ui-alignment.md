@@ -3949,3 +3949,73 @@ reporting, passes all 13 assertions in
 It exits normally with worker code zero and no timeout under its 120-second
 supervisor. Only report metadata was corrected; the inventory, complete-config
 and reset assertions retain their original strict comparisons.
+
+### Ordinary SRT documents and wx save decisions
+
+Ordinary Open now accepts SRT alongside ASS/SSA. SRT uses the shared format
+reader and its configured default-style catalog; ASS/SSA retain their existing
+UTF8 interpretation. Loading still prepares a separate document and checks
+cancellation and source fingerprints before adoption. Failed and cancelled
+loads retain the old document, history, selection and pending editor input.
+The shared SRT parser has no per-line stop-token interface, so this change
+claims cancellation at the surrounding phases and before publication, rather
+than interruption of each parser iteration.
+
+Ordinary Save consults the actual shared writer's CanSave predicate. A
+representable SRT stays SRT; attachments, non-Default event styles and unsupported
+ASS overrides route Save to the existing ASS-only Save As picker. Cancelling
+that picker preserves drafts and source bytes. Unused non-Default style
+definitions do not cause rejection. Font preview is evaluated using its pristine
+snapshot; committing unsupported font tags makes SRT require ASS Save As.
+
+SRT uses App/Save Charset rather than preserving the input encoding. Its shared
+writer transforms a copy by sorting, removing comments, recombining overlaps
+and merging consecutive identical text. It leaves the live document intact.
+With UTF8 selected, empty and all-comment documents produce a BOM-only file
+and reopen with zero events. Every-change saving uses the same format predicate
+and a staged source-checked publication; periodic recovery copies remain ASS.
+Own writes update the external-file baseline, external SRT reload uses the same
+reader, and Save As changes the watched target. Other formats are outside this
+increment. See `docs/gacui-srt-workflow.md` for the reproducible native scenario
+and final evidence.
+
+A shared detection defect was reproduced through an actual 53-byte no-BOM UTF8
+SRT: uchardet returned no encoding, Detect classified it as binary, and the
+reader failed with Cannot convert from utf-8 to binary. The empty-result binary
+fallback dates to `f733297499`. The repair landed first on exp as `4d41f1d5658`
+and was integrated here as `8cbd8c00148c`. It recognizes strict non-ASCII UTF8
+text before statistical detection, preserving BOM/magic priority and the
+original heuristic fallback for legacy encodings and invalid byte sequences.
+The actual SRT detection/read/write/reopen scenarios include no-BOM Unicode,
+a four-byte codepoint crossing the 64-KiB boundary, Windows-1252 and UTF16 BOM.
+The shared neutral-runtime E2E on exp passes 28 cases and 193 checks, with zero
+skips; this includes the original 22 cases and 167 checks. Invalid-byte fallback
+is compared using the original 64-KiB detector input protocol; it does not claim
+that uchardet never misclassifies invalid UTF8. The optional WITH_UCHARDET=OFF
+branch records real conditional skips and has been statically reviewed; it has
+not received a separate build/run in this increment.
+
+The final native SRT runner passes all 29 stable cases in
+`build-gacui/artifacts/srt-final-oracle-repair-srt/gacui-preferences-http-8df8e5497137408c8bd697d346d37a0b`.
+It exits normally; the 200-second supervisor reports worker exit zero and no
+timeout. The final 300,000-cue cancellation sample is 631 ms; the earlier
+433-ms sample is retained separately. Complete file oracles, exact milliseconds,
+old-document/draft snapshots and picker adoption generations are checked, with
+fixture setup distinguished from native interaction in the dedicated report.
+The related final native gates pass ExternalChanges 43, EveryChange 18,
+Periodic 12, Backup 14 and General Preferences 13; document operations pass 14.
+Integrated neutral-runtime verification passes 28 cases and 193 checks. The
+RelWithDebInfo full C++ gate passes 2,843 tests with 23 conditional skips out
+of 2,866, with process exit zero and no timeout. All five changed Gac C++ units
+have matching static-analysis hashes and no new modernize/performance warnings
+in changed hunks.
+
+The separate Gac test-contract repair `eaa1294c9917` checks the five editable
+Automation default literals and retains a complete comparison of every other
+setting. Its earlier periodic Restore failure is preserved. The first
+EveryChange run also remains preserved: a native Preferences click was queued
+without another state publication, for an unknown reason. One bounded diagnostic
+rerun passes the original 18 assertions with unchanged deadlines and product
+code; this is not evidence of a product fix. The final gate records and source
+manifest are in `build-gacui/artifacts/srt-final-gates/summary.json` and
+`build-gacui/artifacts/srt-final-oracle-source-sha.json`.

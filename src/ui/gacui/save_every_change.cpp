@@ -3,6 +3,7 @@
 #include "ass_file.h"
 #include "ass_io_core.h"
 #include "options.h"
+#include "subtitle_format.h"
 #include "subtitle_document.h"
 
 #include <libaegisub/dispatch.h>
@@ -28,6 +29,7 @@ struct SaveEveryChange::State {
 		std::optional<SubtitleDocument::FileFingerprint> expected;
 		std::uint64_t generation;
 		int revision;
+		std::string encoding;
 	};
 	struct Completion {
 		agi::fs::path target;
@@ -73,13 +75,16 @@ SaveEveryChange::SaveEveryChange(SubtitleDocument& document)
 			}
 			State::Completion completion{.target = request->target, .fingerprint = {}, .error = {}, .generation = request->generation, .revision = request->revision};
 			try {
-				StagingFile staging{agi::fs::UniquePath(request->target.parent_path() / ".aegisub-gac-auto-%%%%%%%%.ass")};
+				StagingFile staging{agi::fs::UniquePath(request->target.parent_path() / (agi::fs::HasExtension(request->target, "srt") ? ".aegisub-gac-auto-%%%%%%%%.srt" : ".aegisub-gac-auto-%%%%%%%%.ass"))};
 				AssWriteOptions options;
 				options.write_project_garbage = true;
 				options.write_ui_state = true;
 				options.write_extradata = true;
-				WriteAssFileForCore(request->snapshot.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
-				{
+				if (agi::fs::HasExtension(request->target, "ass"))
+					WriteAssFileForCore(request->snapshot.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
+				else
+					SubtitleFormat::GetWriter(request->target)->WriteFile(request->snapshot.get(), staging.path, {}, request->encoding);
+				if (agi::fs::HasExtension(request->target, "ass")) {
 					agi::read_file_mapping output(staging.path);
 					std::size_t offset = 0;
 					while (offset < output.size()) {
@@ -190,7 +195,7 @@ void SaveEveryChange::Queue() {
 		if (!snapshot->Extradata.empty())
 			snapshot->CleanExtradata();
 		std::scoped_lock lock(state->mutex);
-		state->pending.emplace(State::Request{.snapshot = std::move(snapshot), .target = document.filename, .expected = expected, .generation = state->generation, .revision = document.history->CurrentRevision()});
+		state->pending.emplace(State::Request{.snapshot = std::move(snapshot), .target = document.filename, .expected = expected, .generation = state->generation, .revision = document.history->CurrentRevision(), .encoding = OPT_GET("App/Save Charset")->GetString()});
 		state->changed.notify_one();
 	}
 	catch (agi::Exception const& error) {

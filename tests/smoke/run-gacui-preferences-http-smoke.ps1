@@ -16,14 +16,15 @@ param(
     [switch] $Autosave,
     [switch] $AutosaveEveryChange,
     [switch] $ExternalChanges,
+    [switch] $Srt,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -59,6 +60,7 @@ if (!$Worker) {
     if ($Autosave) { $start.ArgumentList.Add('-Autosave') }
     if ($AutosaveEveryChange) { $start.ArgumentList.Add('-AutosaveEveryChange') }
     if ($ExternalChanges) { $start.ArgumentList.Add('-ExternalChanges') }
+    if ($Srt) { $start.ArgumentList.Add('-Srt') }
     if ($Autosave) {
         $autosaveOsTemp=[IO.Path]::GetFullPath($env:TEMP)
         if ([IO.Path]::GetPathRoot($autosaveOsTemp) -ceq [IO.Path]::GetPathRoot($RunDirectory)) { throw 'Absolute-script semantics require a different volume from recovery artifacts.' }
@@ -69,7 +71,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -83,7 +85,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -102,7 +104,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -196,13 +198,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -215,7 +217,8 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges) {
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'srt-mode.txt'), 'real SRT open save workflow') }
     if ($ExternalChanges) { [IO.File]::WriteAllText((Join-Path $outputPath 'external-changes-mode.txt'), 'real filewatch and native external-change decisions') }
     if ($AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-every-change-mode.txt'), 'real original-file autosave') }
 }
@@ -316,7 +319,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -528,7 +531,7 @@ function Without-LiveOptions([string] $Raw) {
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
-    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt) {'preferencesToolbar'} else {'open'})
     $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
     if ($state.layout.selected_page -in @(0,6)) {
         Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
@@ -2738,6 +2741,264 @@ function Run-GridFrame {
     $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact48/49scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
+function Srt-Picker([string] $Action, [string] $Name, [bool] $AllowEmpty = $false) {
+    $before=Wait-State {param($s) $s.owner_enabled -and !$s.loading -and !$s.file_open -and !$s.file_active -and !$s.confirm}
+    $returned=$before.file_returned; $activeBefore=$before.source_events[1]
+    Click $Action
+    $s=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName -and $s.targets.fileAccept}
+    if ($Action -eq 'load' -and $s.file_filter -notmatch '\*\.srt') { throw 'SrtNativeOpenFilterExposesSrt: ordinary Open does not offer SRT.' }
+    $pickerText=if($Action -eq 'load'){Join-Path $outputPath $Name}else{$Name}
+    if($Action -ne 'load' -and ![string]::Equals([IO.Path]::GetFullPath($s.file_folder),[IO.Path]::GetFullPath($outputPath),[StringComparison]::OrdinalIgnoreCase)){throw 'SRT SaveAs native folder differs from verified artifact directory.'}
+    Text 'fileName' $pickerText
+    $null=Wait-State {param($s) $s.file_text -ceq $pickerText -and $s.file_accept_enabled -and $s.file_accept_visually_enabled}
+    Click 'fileAccept'
+    $s=Wait-State {param($s) !$s.file_open -and !$s.file_active -and $s.file_returned -eq ($returned+1) -and ($s.confirm -or !$s.loading)}
+    if ($s.confirm) { Click 'confirmNo' }
+    $completed=Wait-State {param($s) !$s.loading -and !$s.confirm -and !$s.file_open -and !$s.file_active -and $s.owner_enabled -and $s.source -ceq [IO.Path]::GetFileName($Name) -and !$s.modified -and !$s.draft -and ($AllowEmpty -or $s.owner_fields.body -ne '') -and $(if($Action -eq 'load'){$s.source_events[1] -gt $activeBefore -and $s.editor.status -ceq 'Loaded.'}else{$s.editor.status.StartsWith('Saved as')})}
+    $script:srtOpenGenerations += [ordered]@{action=$Action;destination=$Name;picker_before=$returned;picker_after=$completed.file_returned;active_before=$activeBefore;active_after=$completed.source_events[1];revision_before=$before.revision;revision_after=$completed.revision;source_after=$completed.source;status_after=$completed.editor.status;clean_after=(!$completed.modified -and !$completed.draft)}
+    $script:srtOpenGenerations | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'srt-open-generations.json') -Encoding utf8NoBOM
+    return $completed
+}
+function Srt-Evidence([string] $Id, $State) {
+    $State | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath ($Id+'.json')) -Encoding utf8NoBOM
+    $result.assertions += $Id
+}
+function Srt-Snapshot($State) {
+    return [ordered]@{owner=(Autosave-Snapshot $State);styles=$State.styles;attachments=$State.attachments;event_times=$State.event_times;video=$State.video;time_mode=$State.time_mode} | ConvertTo-Json -Depth 35 -Compress
+}
+function Srt-Unchanged($State, [string] $Snapshot) {
+    if ((Srt-Snapshot $State) -cne $Snapshot) { throw 'SRT excluded operation changed complete document/styles/attachments/history/selection/drafts/media.' }
+}
+function Srt-CancelSave([string] $Id) {
+    $s=Wait-State {param($s) $s.owner_enabled -and !$s.loading -and !$s.file_open}
+    $snapshot=Srt-Snapshot $s; $bytes=EveryChange-Bytes 'ordinary.srt'
+    Click 'manualSave'; $s=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileCancel}
+    if ($s.file_default_extension -cne 'ass' -or $s.file_filter -match '\*\.srt') { throw 'Unrepresentable SRT must request ASS SaveAs.' }
+    Click 'fileCancel'; $s=Wait-State {param($s) !$s.file_open -and !$s.file_active -and $s.owner_enabled}
+    Srt-Unchanged $s $snapshot
+    if ((EveryChange-Bytes 'ordinary.srt') -cne $bytes) { throw 'Cancelled fallback SaveAs changed original SRT bytes.' }
+    Srt-Evidence $Id $s
+}
+function Srt-BeginOpen([string] $Name) {
+    $before=Wait-State {param($s) $s.owner_enabled -and !$s.loading -and !$s.file_open}; $returned=$before.file_returned
+    Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
+    Text 'fileName' (Join-Path $outputPath $Name)
+    $null=Wait-State {param($s) $s.file_text -ceq (Join-Path $outputPath $Name) -and $s.file_accept_enabled}
+    Click 'fileAccept'; $s=Wait-State {param($s) $s.file_returned -eq ($returned+1) -and !$s.file_active}
+    if ($s.confirm -and $s.notification_text -notmatch 'Parsing SRT') { Click 'confirmNo' }
+}
+function Run-Srt {
+    $script:srtOpenGenerations=@()
+    $script:backupResults=[ordered]@{boundaries=@();open_generations=@()}
+    $s=Wait-State {param($s) $s.geometry_ready -and !$s.loaded}
+    $source="1`r`n00:00:01,250 --> 00:00:03,500`r`n<b>Ω😀 café</b>`r`n<i>第二行</i>`r`n`r`n2`r`n00:00:04,000 --> 00:00:05,750`r`n<u>Under</u> <s>Strike</s>`r`n"
+    [IO.File]::WriteAllText((Join-Path $outputPath 'ordinary.srt'),$source,[Text.UTF8Encoding]::new($true))
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    $expected=@('Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,{\b1}Ω😀 café{\b}\N{\i1}第二行{\i}', 'Dialogue: 0,0:00:04.00,0:00:05.75,Default,,0,0,0,,{\u1}Under{\u} {\s1}Strike{\s}')
+    if (($s.events -join "`n") -cne ($expected -join "`n") -or $s.modified -or $s.can_undo -or $s.active -ne 0 -or ($s.grid.selected -join ',') -cne '0') { throw 'SrtNativeOpenPreservesCompleteSharedReaderEvents: complete events or clean initial state differ from literal oracle.' }
+    Srt-Evidence 'SrtNativeOpenPreservesCompleteSharedReaderEvents' $s
+    Text 'body' '{\b1}Edited Ω😀{\b0}\N第二行'
+    $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq '{\b1}Edited Ω😀{\b0}\N第二行'}
+    $expected[0]='Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,{\b1}Edited Ω😀{\b0}\N第二行'
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open}
+    if (($s.events -join "`n") -cne ($expected -join "`n") -or $s.source -cne 'ordinary.srt') { throw 'SRT Save changed in-memory events or adopted an ASS path.' }
+    $expected[0]=$expected[0].Replace('{\b0}','{\b}')
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    if (($s.events -join "`n") -cne ($expected -join "`n")) { throw 'SRT actual save/reopen lost complete events.' }
+    Srt-Evidence 'SrtNativeEditSaveAndReopenPreservesCompleteEvents' $s
+    Text 'body' '{\pos(123,456)}ASS-only Ω😀'
+    $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq '{\pos(123,456)}ASS-only Ω😀'}
+    Text 'start' '0:00:01.37'; $s=Wait-State {param($s) $s.draft}
+    $snapshot=Backup-Snapshot $s; $bytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'ordinary.srt')))
+    Click 'manualSave'; $s=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileCancel}
+    if ($s.file_default_extension -cne 'ass' -or $s.file_filter -match '\*\.srt') { throw 'Unsupported SRT edit did not require ASS Save As.' }
+    Click 'fileCancel'; $s=Wait-State {param($s) !$s.file_open -and !$s.file_active}; Backup-Unchanged $s $snapshot
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'ordinary.srt'))) -cne $bytes) { throw 'SaveAs Cancel altered SRT source bytes.' }
+    Srt-Evidence 'SrtUnsupportedEditSaveAsCancelPreservesCompleteState' $s
+    $s=Srt-Picker 'srtSaveAs' 'converted.ass'
+    $written=$s.events; $writtenStyles=$s.styles; $writtenAttachments=$s.attachments
+    $s=Srt-Picker 'load' 'converted.ass'
+    if (($s.events -join "`n") -cne ($written -join "`n") -or ($s.styles -join "`n") -cne ($writtenStyles -join "`n") -or ($s.attachments -join "`n") -cne ($writtenAttachments -join "`n")) { throw 'ASS SaveAs/reopen lost complete events/styles/attachments.' }
+    Srt-Evidence 'SrtNativeSaveAsAssAndReopenPreservesCompleteDocument' $s
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    Key 'body' 'F10'; $null=Wait-State {param($s) $s.captureDone -ge 1}
+    Click 'srtExtraStyle'; $s=Wait-State {param($s) $s.styles.Count -eq 2 -and $s.modified -and $s.can_save}
+    $styleSnapshot=($s.styles | ConvertTo-Json -Compress); $eventSnapshot=$s.events
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open}
+    if (($s.styles | ConvertTo-Json -Compress) -cne $styleSnapshot -or ($s.events -join "`n") -cne ($eventSnapshot -join "`n")) { throw 'SRT writer mutated in-memory styles/events.' }
+    Srt-Evidence 'SrtAdditionalStyleDefinitionAllowsOriginalFormatSave' $s
+    Click 'srtEventStyle'; $s=Wait-State {param($s) !$s.can_save -and $s.modified}
+    Srt-CancelSave 'SrtNonDefaultEventStyleRequiresAssSaveAs'
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    Click 'srtAttachment'; $s=Wait-State {param($s) $s.attachments.Count -eq 1 -and !$s.can_save -and $s.modified}
+    Srt-CancelSave 'SrtAttachmentRequiresAssSaveAs'
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    Click 'srtUtf16'; $null=Wait-State {param($s) $s.save_charset -ceq 'UTF-16LE'}
+    Text 'body' 'UTF16 Ω😀 café 日本語'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'UTF16 Ω😀 café 日本語'}
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open}
+    $utf16=[IO.File]::ReadAllBytes((Join-Path $outputPath 'ordinary.srt'))
+    if ($utf16.Length -lt 2 -or $utf16[0] -ne 255 -or $utf16[1] -ne 254 -or ![Text.Encoding]::Unicode.GetString($utf16).Contains('UTF16 Ω😀 café 日本語')) { throw 'SRT save ignored actual UTF16 Save Charset or lost Unicode.' }
+    Copy-Item (Join-Path $outputPath 'ordinary.srt') (Join-Path $outputPath 'saved-utf16.srt')
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    $utfExpected=@('Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,UTF16 Ω😀 café 日本語',$expected[1])
+    if (($s.events -join "`n") -cne ($utfExpected -join "`n")) { throw 'Actual UTF16 SRT reopen did not restore exact complete events.' }
+    Srt-Evidence 'SrtConfiguredUtf16SaveAndAutomaticCharsetReopen' $s
+    Click 'srtUtf8'; $null=Wait-State {param($s) $s.save_charset -ceq 'UTF-8'}
+    $previewBase=Wait-State {param($s) $s.can_save -and !$s.modified}; $previewBytes=EveryChange-Bytes 'ordinary.srt'; $previewSnapshot=Autosave-Snapshot $previewBase
+    Click 'editorFont'; $null=Wait-State {param($s) $s.picker.open}; Text 'pickerFace' 'Tahoma'; Text 'pickerSize' '27'
+    $s=Wait-State {param($s) $s.picker.open -and $s.owner_fields.body.Contains('\fnTahoma') -and $s.owner_fields.body.Contains('\fs27') -and $s.can_save}
+    if ((EveryChange-Bytes 'ordinary.srt') -cne $previewBytes) { throw 'Transient native font preview changed actual SRT source.' }
+    Srt-Evidence 'SrtTransientNativeFontPreviewUsesPristineCanSave' $s
+    Click 'pickerCancel'; $s=Wait-State {param($s) !$s.picker.open -and $s.can_save}; Autosave-FontRestored $s $previewSnapshot
+    if (($s.styles -join "`n") -cne ($previewBase.styles -join "`n") -or (EveryChange-Bytes 'ordinary.srt') -cne $previewBytes) { throw 'Native font Cancel changed SRT styles/source bytes.' }
+    Srt-Evidence 'SrtNativeFontPreviewCancelPreservesPristineDocument' $s
+    Click 'editorFont'; $null=Wait-State {param($s) $s.picker.open}; Text 'pickerFace' 'Tahoma'; Text 'pickerSize' '27'
+    $null=Wait-State {param($s) $s.picker.open -and $s.owner_fields.body.Contains('\fnTahoma') -and $s.can_save}; Click 'pickerAccept'
+    $s=Wait-State {param($s) !$s.picker.open -and $s.modified -and !$s.can_save -and $s.owner_fields.body.Contains('\fnTahoma')}
+    if ((EveryChange-Bytes 'ordinary.srt') -cne $previewBytes) { throw 'Committed unrepresentable font unexpectedly wrote SRT source.' }
+    Srt-Evidence 'SrtCommittedNativeFontRequiresAssSaveAs' $s
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    Click 'srtEveryOn'; $null=Wait-State {param($s) $s.options.autosave_on_every_change}
+    Text 'body' 'Actual SRT automatic Ω😀 café'
+    $s=Wait-State {param($s) !$s.modified -and $s.owner_fields.body -ceq 'Actual SRT automatic Ω😀 café'}
+    if (![IO.File]::ReadAllText((Join-Path $outputPath 'ordinary.srt')).Contains('Actual SRT automatic Ω😀 café')) { throw 'EveryChange did not actually write eligible SRT source.' }
+    Srt-Evidence 'SrtEveryChangeWritesActualOriginalSrt' $s
+    $eligibleBytes=EveryChange-Bytes 'ordinary.srt'
+    Text 'body' '{\pos(123,456)}Automatic forbidden Ω😀'
+    $s=Wait-State {param($s) $s.modified -and !$s.can_save -and $s.owner_fields.body -ceq '{\pos(123,456)}Automatic forbidden Ω😀'}
+    $snapshot=Srt-Snapshot $s; $quiet=[Diagnostics.Stopwatch]::StartNew()
+    do { $s=Wait-State {param($s) !$s.loading}; Srt-Unchanged $s $snapshot; if((EveryChange-Bytes 'ordinary.srt') -cne $eligibleBytes){throw 'Ineligible automatic edit overwrote SRT source.'}; Start-Sleep -Milliseconds 25 } while($quiet.ElapsedMilliseconds -lt 650)
+    Srt-Evidence 'SrtEveryChangeRejectsUnrepresentableEditsWithoutSourceWrite' $s
+    Click 'srtEveryOff'; $null=Wait-State {param($s) !$s.options.autosave_on_every_change}
+    $recoveryDirectory=Join-Path $outputPath 'profile/user/srt-recovery'
+    $s=Autosave-Apply $true 1 '?user/srt-recovery'; $recoverySnapshot=Autosave-Snapshot $s; $recoveryEvents=$s.events; $recoveryBytes=EveryChange-Bytes 'ordinary.srt'
+    $recoveryStyles=$s.styles; $recoveryLive=Srt-Snapshot $s; $recoveryClock=[Diagnostics.Stopwatch]::StartNew(); $recoveryComplete=$false
+    do {
+        Check-Process; $files=Autosave-Files $recoveryDirectory
+        if($files.Count -gt 1){throw 'SRT one committed version produced more than one periodic recovery copy.'}
+        if($files.Count -eq 1){
+            $recoveryRaw=[IO.File]::ReadAllText($files[0].FullName)
+            $actualEvents=@($recoveryRaw -split '\r?\n'|Where-Object {$_ -match '^(Dialogue|Comment):'})
+            $actualStyles=@($recoveryRaw -split '\r?\n'|Where-Object {$_.StartsWith('Style:')})
+            $recoveryComplete=($actualEvents -join "`n") -ceq ($recoveryEvents -join "`n") -and ($actualStyles -join "`n") -ceq ($recoveryStyles -join "`n") -and $recoveryRaw.Contains('[Script Info]') -and $recoveryRaw.Contains('[V4+ Styles]') -and $recoveryRaw.Contains('[Events]')
+            if($recoveryComplete){break}
+        }
+        Start-Sleep -Milliseconds 25
+    } while($recoveryClock.Elapsed.TotalSeconds -lt 8)
+    if(!$recoveryComplete){throw 'Real UiTimer failed to write complete SRT-edit ASS recovery within eight seconds.'}
+    $s=Wait-State {param($s) $s.editor.status.Contains($files[0].Name)}; Srt-Unchanged $s $recoveryLive
+    $s=Autosave-Apply $false 1 '?user/srt-recovery'
+    if((EveryChange-Bytes 'ordinary.srt') -cne $recoveryBytes -or !$s.modified -or $s.can_save){throw 'SRT periodic recovery rewrote source or cleared unrepresentable dirty state.'}
+    $recoveryFile=@(Autosave-Files $recoveryDirectory)[0]
+    Copy-Item -LiteralPath $recoveryFile.FullName -Destination (Join-Path $outputPath 'srt-periodic-recovery.ass')
+    Srt-Evidence 'SrtPeriodicAutosaveCreatesAssRecoveryWithoutSourceOverwrite' $s
+    $s=Srt-Picker 'load' 'srt-periodic-recovery.ass'
+    if(($s.events -join "`n") -cne ($recoveryEvents -join "`n")){throw 'Actual ASS recovery reopen lost complete unrepresentable SRT edits.'}
+    Srt-Evidence 'SrtPeriodicAssRecoveryActualReopenPreservesEdits' $s
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    Text 'body' '{\pos(123,456)}Automatic forbidden Ω😀'; $s=Wait-State {param($s) $s.modified -and !$s.can_save}
+    Text 'start' '0:00:01.37'; Text 'actor' 'Pending SRT Actor Ω'; $s=Wait-State {param($s) $s.draft -and $s.owner_fields.actor -ceq 'Pending SRT Actor Ω'}
+    $snapshot=Srt-Snapshot $s
+    [IO.File]::WriteAllText((Join-Path $outputPath 'malformed.srt'),"1`r`nThis is not a timestamp`r`nMalformed Ω`r`n")
+    [IO.File]::WriteAllText((Join-Path $outputPath 'srt-expected-parse-error.txt'),'Parsing SRT: Expected timestamp pair at line 2')
+    Srt-BeginOpen 'malformed.srt'
+    $s=Wait-State {param($s) $s.confirm -and $s.srt_expected_errors -eq 1 -and $s.notification_text.Contains('Parsing SRT: Expected timestamp pair at line 2') -and $s.targets.notificationOk}
+    Click 'notificationOk'; $s=Wait-State {param($s) !$s.confirm -and !$s.loading -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
+    Remove-Item -LiteralPath (Join-Path $outputPath 'srt-expected-parse-error.txt')
+    Srt-Evidence 'SrtNativeFailedLoadPreservesDocumentAndDraft' $s
+    $large=[IO.StreamWriter]::new((Join-Path $outputPath 'cancel-large.srt'),$false,[Text.UTF8Encoding]::new($true))
+    try { for($i=1;$i -le 300000;$i++) { $large.WriteLine($i);$large.WriteLine('00:00:01,234 --> 00:00:02,345');$large.WriteLine('Large cancellation Ω😀');$large.WriteLine() } } finally { $large.Dispose() }
+    Srt-BeginOpen 'cancel-large.srt'
+    $null=Wait-State {param($s) $s.loading -and $s.targets.cancelLoad -and $s.cancel_load_enabled}
+    $cancelWatch=[Diagnostics.Stopwatch]::StartNew(); Click 'cancelLoad'
+    $null=Wait-State {param($s) $s.loading -and !$s.cancel_load_enabled -and $s.editor.status.StartsWith('Cancelling load')}
+    $s=Wait-State {param($s) !$s.loading -and $s.source -ceq 'ordinary.srt' -and $s.owner_enabled}
+    Srt-Unchanged $s $snapshot
+    [ordered]@{cancel_latency_ms=$cancelWatch.ElapsedMilliseconds;source_bytes=[IO.FileInfo]::new((Join-Path $outputPath 'cancel-large.srt')).Length} | ConvertTo-Json | Set-Content (Join-Path $outputPath 'SrtCancelLatency.json') -Encoding utf8NoBOM
+    Srt-Evidence 'SrtNativeCancelledLoadPreservesDocumentAndDraft' $s
+    $s=Srt-Picker 'load' 'ordinary.srt'
+    $script:externalEvidence=@()
+    $original=[IO.File]::ReadAllText((Join-Path $outputPath 'ordinary.srt'))
+    Text 'body' 'Dirty SRT external Ω😀'; Text 'start' '0:00:01.37'
+    $s=Wait-State {param($s) $s.modified -and $s.draft}; $snapshot=Srt-Snapshot $s
+    $external=$original.Replace('Actual SRT automatic Ω😀 café','First external SRT Ω😀 café')
+    $disk=External-Write 'ordinary.srt' $external
+    $null=External-Prompt 'reload' $true; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}; Srt-Unchanged $s $snapshot
+    if ((EveryChange-Bytes 'ordinary.srt') -cne $disk) { throw 'SRT reload No overwrote external source.' }
+    Srt-Evidence 'SrtExternalReloadNoPreservesCompleteDirtyDraft' $s
+    $external=$external.Replace('First external SRT Ω😀 café','Second external SRT Ω😀 café'); $null=External-Write 'ordinary.srt' $external
+    $null=External-Prompt 'reload' $true; Click 'confirmYes'
+    $s=Wait-State {param($s) !$s.confirm -and !$s.loading -and !$s.modified -and !$s.draft -and $s.owner_fields.body -ceq 'Second external SRT Ω😀 café'}
+    $externalExpected=@('Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,Second external SRT Ω😀 café',$expected[1])
+    if (($s.events -join "`n") -cne ($externalExpected -join "`n") -or $s.can_undo -or $s.can_redo -or $s.styles.Count -ne 1) { throw 'SRT external reload Yes did not adopt exact clean shared-reader events/styles.' }
+    Srt-Evidence 'SrtExternalReloadYesUsesActualSharedSrtReader' $s
+    Text 'body' 'Own saved SRT Ω😀'; $s=Wait-State {param($s) $s.modified}; Click 'manualSave'
+    $s=Wait-State {param($s) !$s.modified -and !$s.confirm}; $s=External-Quiet $s.message_generation 'SrtOwnSaveQuietBaseline'
+    Srt-Evidence 'SrtOwnSaveUpdatesExternalFileBaseline' $s
+    $outside=[IO.File]::ReadAllText((Join-Path $outputPath 'ordinary.srt')).Replace('Own saved SRT Ω😀','Conflicting external SRT Ω😀')
+    $conflict=External-Write 'ordinary.srt' $outside; $null=External-Prompt 'reload'; Click 'confirmNo'; $null=Wait-State {param($s) !$s.confirm}
+    Text 'body' 'Confirmed overwrite SRT Ω😀'; $s=Wait-State {param($s) $s.modified -and $s.owner_fields.body -ceq 'Confirmed overwrite SRT Ω😀'}; $snapshot=Srt-Snapshot $s
+    Click 'manualSave'; $null=External-Prompt 'overwrite'; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}; Srt-Unchanged $s $snapshot
+    if ((EveryChange-Bytes 'ordinary.srt') -cne $conflict) { throw 'Rejected SRT overwrite changed external bytes.' }
+    Srt-Evidence 'SrtExternalOverwriteNoRetainsActualSourceAndEdits' $s
+    Click 'manualSave'; $null=External-Prompt 'overwrite'; Click 'confirmYes'; $s=Wait-State {param($s) !$s.confirm -and !$s.modified}
+    if (![IO.File]::ReadAllText((Join-Path $outputPath 'ordinary.srt')).Contains('Confirmed overwrite SRT Ω😀')) { throw 'Confirmed overwrite did not save actual SRT content.' }
+    Srt-Evidence 'SrtExternalOverwriteYesWritesActualSrt' $s
+    $s=Srt-Picker 'srtSaveAs' 'isolated.ass'; $snapshot=Srt-Snapshot $s; $savedAss=EveryChange-Bytes 'isolated.ass'
+    $null=External-Write 'ordinary.srt' $original; $s=External-Quiet $s.message_generation 'SrtSaveAsStopsOldTargetWatch'; Srt-Unchanged $s $snapshot
+    if ((EveryChange-Bytes 'isolated.ass') -cne $savedAss) { throw 'Old SRT target change rewrote new ASS target.' }
+    Srt-Evidence 'SrtSaveAsSeparatesPreviousExternalTarget' $s
+    $normal="1`r`n00:00:02,000 --> 00:00:04,567`r`nB`r`n`r`n2`r`n00:00:01,234 --> 00:00:03,345`r`nA`r`n`r`n3`r`n00:00:05,123 --> 00:00:06,234`r`nC`r`n`r`n4`r`n00:00:06,234 --> 00:00:07,345`r`nC`r`n"
+    [IO.File]::WriteAllText((Join-Path $outputPath 'normalized.srt'),$normal,[Text.UTF8Encoding]::new($true))
+    $s=Srt-Picker 'load' 'normalized.srt'
+    if ((ConvertTo-Json -InputObject $s.event_times -Compress) -cne '[[2000,4567],[1234,3345],[5123,6234],[6234,7345]]') { throw 'SRT reader rounded millisecond boundaries before publication.' }
+    Click 'srtNormalizeComment'; $s=Wait-State {param($s) $s.events.Count -eq 5 -and $s.events[4].StartsWith('Comment:') -and $s.modified -and $s.can_save}
+    Text 'actor' 'Lossy actor Ω'; Key 'actor' 'Enter'; $s=Wait-State {param($s) $s.events[0].Contains(',Lossy actor Ω,') -and $s.can_save}
+    $beforeEvents=$s.events; $beforeTimes=$s.event_times; $beforeStyles=$s.styles
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open}
+    if (($s.events -join "`n") -cne ($beforeEvents -join "`n") -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne (ConvertTo-Json -InputObject $beforeTimes -Compress) -or ($s.styles -join "`n") -cne ($beforeStyles -join "`n")) { throw 'SRT sorting/overlap/comment conversion mutated live events/styles/timings.' }
+    $normalExpected="1`r`n00:00:01,234 --> 00:00:02,000`r`nA`r`n`r`n2`r`n00:00:02,000 --> 00:00:03,345`r`nB`r`nA`r`n`r`n3`r`n00:00:03,345 --> 00:00:04,567`r`nB`r`n`r`n4`r`n00:00:05,123 --> 00:00:07,345`r`nC`r`n`r`n"
+    $bytesExpected=[byte[]](@(239,187,191)+[Text.Encoding]::UTF8.GetBytes($normalExpected))
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'normalized.srt'))) -cne [Convert]::ToBase64String($bytesExpected)) { throw 'Actual SRT output differs from independent complete sorting/comment/overlap/identical/newline byte oracle.' }
+    Srt-Evidence 'SrtWriterNormalizesCopyWithExactWholeFileOracle' $s
+    $s=Srt-Picker 'load' 'normalized.srt'
+    $normalEvents=@('Dialogue: 0,0:00:01.23,0:00:02.00,Default,,0,0,0,,A','Dialogue: 0,0:00:02.00,0:00:03.35,Default,,0,0,0,,B\NA','Dialogue: 0,0:00:03.35,0:00:04.57,Default,,0,0,0,,B','Dialogue: 0,0:00:05.12,0:00:07.35,Default,,0,0,0,,C')
+    if (($s.events -join "`n") -cne ($normalEvents -join "`n") -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne '[[1234,2000],[2000,3345],[3345,4567],[5123,7345]]') { throw 'Normalized actual SRT reopen lost complete canonical event text or exact millisecond interval boundaries.' }
+    Srt-Evidence 'SrtNormalizedSaveReopenPreservesExactMilliseconds' $s
+    $captureBefore=$s.captureDone; Key 'body' 'F10'; $null=Wait-State {param($s) $s.captureDone -gt $captureBefore}
+    if($s.srt_expected_errors -ne 1 -or (Test-Path (Join-Path $outputPath 'srt-expected-parse-error.txt'))){throw 'SRT exact single expected parse error was not consumed and reset.'}
+    [IO.File]::WriteAllText((Join-Path $outputPath 'all-comment.srt'),$source,[Text.UTF8Encoding]::new($true))
+    $s=Srt-Picker 'load' 'all-comment.srt'
+    Click 'grid'; Key 'grid' 'Home'; $null=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0'}
+    Key 'grid' 'Shift+End'; $s=Wait-State {param($s) $s.grid.selected.Count -eq 2}; Click 'srtComment'
+    $s=Wait-State {param($s) $s.events.Count -eq 2 -and @($s.events|Where-Object {!$_.StartsWith('Comment:')}).Count -eq 0 -and $s.can_save -and $s.modified}
+    $commentEvents=$s.events; $commentTimes=$s.event_times; $commentStyles=$s.styles
+    Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.confirm}
+    if(($s.events -join "`n") -cne ($commentEvents -join "`n") -or ($s.styles -join "`n") -cne ($commentStyles -join "`n") -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne (ConvertTo-Json -InputObject $commentTimes -Compress)){throw 'Comment-only SRT writer mutated live events/styles/times.'}
+    if((EveryChange-Bytes 'all-comment.srt') -cne [Convert]::ToBase64String([byte[]]@(239,187,191))){throw 'Comment-only SRT did not write exactly the UTF8 BOM and no cues.'}
+    Srt-Evidence 'SrtAllCommentSavePreservesLiveDocumentAndWritesEmptySrt' $s
+    $s=Srt-Picker 'load' 'all-comment.srt' $true
+    if($s.events.Count -ne 0 -or $s.event_times.Count -ne 0 -or $s.grid.document_ids.Count -ne 0 -or $s.active -ne -1 -or $s.styles.Count -ne 1 -or !$s.can_save -or $s.modified -or $s.can_undo){throw 'Actual comment-only output reopen did not restore an empty clean SRT document.'}
+    Srt-Evidence 'SrtAllCommentSavedSrtActualReopenIsEmpty' $s
+    [IO.File]::WriteAllBytes((Join-Path $outputPath 'empty.srt'),[byte[]]@(239,187,191))
+    $s=Srt-Picker 'load' 'empty.srt' $true
+    if($s.events.Count -ne 0 -or $s.grid.document_ids.Count -ne 0 -or $s.active -ne -1 -or !$s.can_save){throw 'Native empty SRT open produced spurious events or non-saveable state.'}
+    $beforeEmptyRevision=$s.revision; Click 'manualSave'; $s=Wait-State {param($s) !$s.modified -and !$s.file_open -and $s.revision -gt $beforeEmptyRevision}
+    if((EveryChange-Bytes 'empty.srt') -cne [Convert]::ToBase64String([byte[]]@(239,187,191))){throw 'Empty SRT save did not preserve exact BOM-only bytes.'}
+    $s=Srt-Picker 'load' 'empty.srt' $true
+    if($s.events.Count -ne 0 -or $s.grid.document_ids.Count -ne 0 -or $s.active -ne -1 -or $s.modified -or $s.can_undo -or $s.can_redo){throw 'Actual empty SRT save/reopen created events or dirty/history state.'}
+    Srt-Evidence 'SrtEmptyNativeOpenSaveAndReopenPreservesEmptyFile' $s
+    $noBom="1`r`n00:00:01,234 --> 00:00:02,345`r`n<i>A b, 😀—z!</i>`r`n"
+    [IO.File]::WriteAllText((Join-Path $outputPath 'utf8-no-bom.srt'),$noBom,[Text.UTF8Encoding]::new($false))
+    $s=Srt-Picker 'load' 'utf8-no-bom.srt'
+    $s | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'SrtUtf8NoBomActualOpenObservation.json') -Encoding utf8NoBOM
+    if($s.events.Count -ne 1 -or $s.owner_fields.body -cne '{\i1}A b, 😀—z!{\i}' -or (ConvertTo-Json -InputObject $s.event_times -Compress) -cne '[[1234,2345]]'){throw 'SrtUtf8NoBomActualUnicodeReader: actual ordinary Open misdecoded valid UTF8 emoji/em dash input.'}
+    Srt-Evidence 'SrtUtf8NoBomActualUnicodeReader' $s
+    Click 'finish'
+    if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'SRT workflow fixture failed normal exit.' }
+    $result.status='passed'; $result.normal_exit=$true
+}
+
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($GridFont) { Run-GridFont; return }
@@ -2748,6 +3009,7 @@ try {
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
     if ($FontCatalog) { Run-FontCatalog; return }
+    if ($Srt) { Run-Srt; return }
     if ($ExternalChanges) { Run-ExternalChanges; return }
     if ($AutosaveEveryChange) { Run-AutosaveEveryChange; return }
     if ($Autosave) { Run-Autosave; return }

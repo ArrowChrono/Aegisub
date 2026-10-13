@@ -2284,7 +2284,7 @@ bool EditorWindow::SaveDocument(bool save_as) {
 				before_save();
 			document.Save();
 		}
-		SetActivity(L"Saved as ASS (UTF-8).");
+		SetActivity(agi::fs::HasExtension(document.Path(), "srt") ? L"Saved as SRT." : L"Saved as ASS (UTF-8).");
 		// Saving re-derives the mode from the written file, but only while the user has
 		// not chosen one: an explicit pick survives a save.
 		SyncTimeDisplayModeFromFile(false);
@@ -2848,8 +2848,8 @@ void EditorWindow::Open() {
 	if (loader.IsLoading())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = "Open ASS / SSA subtitles";
-	request.wildcard = "ASS / SSA subtitles (*.ass;*.ssa)|*.ass;*.ssa";
+	request.title = "Open ASS / SSA / SRT subtitles";
+	request.wildcard = "ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)|*.ass;*.ssa;*.srt";
 	auto path = files->RequestOpenFile(request);
 	if (path.empty() || !ConfirmDiscardChanges())
 		return;

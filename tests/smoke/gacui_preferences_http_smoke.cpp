@@ -9,6 +9,8 @@
 #include "font_family_catalog_cache.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_style.h"
+#include "ass_attachment.h"
 #include "options.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -235,6 +237,7 @@ class Fixture final : public INativeControllerListener {
 	int sequence = 0, applied = 0, captures = 0, stable_layout_frames = 0;
 	int history_key_ups = 0, font_key_ups = 0, grid_font_key_ups = 0;
 	int content_events = 0, active_events = 0, selected_events = 0, text_selection_events = 0;
+	int srt_expected_errors = 0;
 	int body_navigation_keys = 0, grid_navigation_keys = 0;
 	FontPickerDialog *observed_picker = nullptr;
 	GuiWindow *observed_message = nullptr;
@@ -344,7 +347,7 @@ class Fixture final : public INativeControllerListener {
 		output << std::setprecision(std::numeric_limits<double>::max_digits10) << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
 			   << R"(,"preference_chars":)" << preference_chars << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
-			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading()
+			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading() << R"(,"cancel_load_enabled":)" << editor->GetButton(EditorAction::CancelLoad)->GetEnabled() << R"(,"srt_expected_errors":)" << srt_expected_errors
 			   << R"(,"modified":)" << document.IsModified() << R"(,"can_undo":)" << document.CanUndo() << R"(,"can_redo":)" << document.CanRedo()
 			   << R"(,"draft":)" << editor->HasDraft() << R"(,"counter":)" << Json(Narrow(editor->GetCharCountLabel()->GetText()))
 			   << R"(,"editor_font_face":)" << Json(Narrow(editor->GetTextEditor()->GetDisplayFont().fontFamily)) << R"(,"editor_font_size":)" << editor->GetTextEditor()->GetDisplayFont().size
@@ -382,7 +385,36 @@ class Fixture final : public INativeControllerListener {
 				comma = true;
 				output << Json(line.GetEntryData());
 			}
-		output << R"(],"file_accept_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetEnabled())
+		output << R"(],"event_times":[)";
+		comma = false;
+		if (document.HasDocument())
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				if (comma)
+					output << ',';
+				comma = true;
+				output << '[' << line.Start.GetMillisecond() << ',' << line.End.GetMillisecond() << ']';
+			}
+		output << R"(],"styles":[)";
+		comma = false;
+		if (document.HasDocument())
+			for (auto const& style : document.ReadOnlyFile()->Styles) {
+				if (comma)
+					output << ',';
+				comma = true;
+				output << Json(style.GetEntryData());
+			}
+		output << R"(],"attachments":[)";
+		comma = false;
+		if (document.HasDocument())
+			for (auto const& attachment : document.ReadOnlyFile()->Attachments) {
+				if (comma)
+					output << ',';
+				comma = true;
+				output << Json(attachment.GetEntryData());
+			}
+		output << R"(],"can_save":)" << document.CanSave() << R"(,"save_charset":)" << Json(OPT_GET("App/Save Charset")->GetString());
+
+		output << R"(,"file_accept_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetEnabled())
 			   << R"(,"file_accept_visually_enabled":)" << (file_open && observed.file_accept && observed.file_accept->GetVisuallyEnabled())
 			   << R"(,"file_accept_before":)" << observed.file_accept_before << R"(,"file_accept_after":)" << observed.file_accept_after
 			   << R"(,"file_filter":)" << Json(file_filter ? Narrow(file_filter->GetFilter()) : "")
@@ -544,7 +576,7 @@ class Fixture final : public INativeControllerListener {
 
 		auto *focused = owner.GetGraphicsHost()->GetFocusedComposition();
 		output << R"(,"focus":{"host_id":)" << reinterpret_cast<std::uintptr_t>(focused) << R"(,"body":)" << editor->GetTextEditor()->GetFocused() << R"(,"grid":)" << grid->GetFocused()
-			   << R"(,"parameter":)" << parameter_spinners.at("parameter")->GetTextEditor()->GetFocused()
+			   << R"(,"parameter":)" << (parameter_spinners.contains("parameter") && parameter_spinners.at("parameter")->GetTextEditor()->GetFocused())
 			   << R"(,"host_body":)" << (focused == editor->GetTextEditor()->GetFocusableComposition()) << R"(,"host_grid":)" << (focused == grid->GetFocusableComposition())
 			   << R"(,"body_navigation_keys":)" << body_navigation_keys << R"(,"grid_navigation_keys":)" << grid_navigation_keys << '}';
 
@@ -750,8 +782,13 @@ class Fixture final : public INativeControllerListener {
 		}
 
 		output << ',';
+		Target(output, "cancelLoad", owner, editor->GetButton(EditorAction::CancelLoad));
+		output << ',';
+		Target(output, "srtComment", owner, editor->GetCommentCheck());
+
+		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt"))) {
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
 				if (command == "subtitle/save") {
 					output << ',';
@@ -1023,7 +1060,16 @@ class Fixture final : public INativeControllerListener {
 		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
 		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
-			if (std::filesystem::exists("backup-mode.txt"))
+			if (std::filesystem::exists("srt-mode.txt")) {
+				auto const text = BackupFailureText(failure);
+				if (!std::filesystem::exists("srt-expected-parse-error.txt") || text.find("Parsing SRT: Expected timestamp pair at line 2") == std::string::npos)
+					error = text;
+				else {
+					++srt_expected_errors;
+					CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
+				}
+			}
+			else if (std::filesystem::exists("backup-mode.txt"))
 				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", BackupFailureText(failure));
 			else
 				error = FailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
@@ -1054,7 +1100,7 @@ class Fixture final : public INativeControllerListener {
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
 		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt"))) {
 			int history_x = 940;
 			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"undo", "edit/undo"}, {"redo", "edit/redo"}}}) {
 				auto *button = new GuiButton(theme::ThemeName::Button);
@@ -1064,6 +1110,29 @@ class Fixture final : public INativeControllerListener {
 				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 				commands[name] = button;
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
+			}
+		}
+
+		if (std::filesystem::exists("srt-mode.txt")) {
+			int index = 0;
+			for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
+					 {"srtSaveAs", [this] { editor->ExecuteCommand("subtitle/save/as"); }},
+					 {"srtUtf16", [] { OPT_SET("App/Save Charset")->SetString("UTF-16LE"); }},
+					 {"srtUtf8", [] { OPT_SET("App/Save Charset")->SetString("UTF-8"); }},
+					 {"srtEveryOn", [] { OPT_SET("App/Auto/Save on Every Change")->SetBool(true); }},
+					 {"srtEveryOff", [] { OPT_SET("App/Auto/Save on Every Change")->SetBool(false); }},
+					 {"srtExtraStyle", [this] { document.RunAutomation(document.Revision(), [](AssFile& file) { AssStyle extra; extra.name = "Extra SRT Style"; extra.font = "Tahoma"; extra.UpdateData(); file.Styles.push_back(*new AssStyle(extra)); file.Commit("SRT fixture style", AssFile::COMMIT_STYLES); }); }},
+					 {"srtEventStyle", [this] { document.ApplyMetadata(SubtitleMetadataEdit{.style = "Extra SRT Style"}); }},
+					 {"srtAttachment", [this] { document.RunAutomation(document.Revision(), [](AssFile& file) { file.Attachments.emplace_back(std::string("fontname: embedded.ttf"), AssEntryGroup::FONT); file.Attachments.back().AddData("!!!!"); file.Commit("SRT fixture attachment", AssFile::COMMIT_ATTACHMENT); }); }},
+					 {"srtExternalOn", [] { OPT_SET("App/Auto/Reload External Changes")->SetBool(true); }},
+					 {"srtNormalizeComment", [this] { document.RunAutomation(document.Revision(), [](AssFile& file) { auto *line = new AssDialogue; line->Comment = true; line->Start = 8000; line->End = 9000; line->Text = "Excluded SRT comment"; file.Events.push_back(*line); file.Commit("SRT fixture comment", AssFile::COMMIT_DIAG_ADDREM); }); }}}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(10 + index * 125, 810), Size(120, 32)));
+				++index;
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
 
@@ -1084,67 +1153,69 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
-		struct NumericSample {
-			char const *name;
-			double minimum, maximum, default_value, step;
-			vint decimal_places;
-			Nullable<double> empty_default;
-			int x, y;
-		};
-		for (auto const& sample : std::array{
-				 NumericSample{.name = "parameter", .minimum = -11, .maximum = 13, .default_value = -5, .step = 3, .decimal_places = 0, .empty_default = Nullable<double>{-2}, .x = 325, .y = 850},
-				 NumericSample{.name = "nullable", .minimum = -4, .maximum = 4, .default_value = 2, .step = 2, .decimal_places = 0, .empty_default = {}, .x = 590, .y = 850},
-				 NumericSample{.name = "decimal", .minimum = -1, .maximum = 1, .default_value = -0.2, .step = 0.1, .decimal_places = 2, .empty_default = Nullable<double>{0.25}, .x = 10, .y = 810},
-				 NumericSample{.name = "milli", .minimum = -0.02, .maximum = 0.03, .default_value = -0.005, .step = 0.005, .decimal_places = 3, .empty_default = {}, .x = 275, .y = 810}}) {
-			auto name = sample.name;
-			auto *spinner = new generated::NumericSpinner;
-			ConfigureNumericSpinner(*spinner);
-			spinner->SetMinimum(sample.minimum);
-			spinner->SetMaximum(sample.maximum);
-			spinner->SetDefaultValue(sample.default_value);
-			spinner->SetStepValue(sample.step);
-			spinner->SetDecimalPlaces(sample.decimal_places);
-			spinner->SetEmptyDefaultValue(sample.empty_default);
-			spinner->ResetToDefault();
-			spinner->GetBoundsComposition()->SetExpectedBounds(Rect(Point(sample.x, sample.y), Size(140, 32)));
-			owner.GetContainerComposition()->AddChild(spinner->GetBoundsComposition());
-			parameter_spinners[name] = spinner;
-			parameter_controls[name] = spinner->GetTextEditor();
-			parameter_controls[std::string{name} + "Up"] = spinner->GetIncreaseButton();
-			parameter_controls[std::string{name} + "Down"] = spinner->GetDecreaseButton();
-			spinner->GetTextEditor()->GetFocusableComposition()->GetEventReceiver()->keyUp.AttachLambda([this, name](auto *, GuiKeyEventArgs& args) {
-				if ((args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN) && !args.ctrl && !args.alt && !args.shift && !args.osSuper)
-					++parameter_key_ups[name];
-			});
-			auto *reset = new GuiButton(theme::ThemeName::Button);
-			reset->SetText(Wide(std::string{name} + " reset"));
-			reset->GetBoundsComposition()->SetExpectedBounds(Rect(Point(sample.x + 145, sample.y), Size(115, 32)));
-			owner.GetContainerComposition()->AddChild(reset->GetBoundsComposition());
-			parameter_controls[std::string{name} + "Reset"] = reset;
-			reset->Clicked.AttachLambda([spinner](auto *, auto&) { spinner->ResetToDefault(); });
+		if (!std::filesystem::exists("srt-mode.txt")) {
+			struct NumericSample {
+				char const *name;
+				double minimum, maximum, default_value, step;
+				vint decimal_places;
+				Nullable<double> empty_default;
+				int x, y;
+			};
+			for (auto const& sample : std::array{
+					 NumericSample{.name = "parameter", .minimum = -11, .maximum = 13, .default_value = -5, .step = 3, .decimal_places = 0, .empty_default = Nullable<double>{-2}, .x = 325, .y = 850},
+					 NumericSample{.name = "nullable", .minimum = -4, .maximum = 4, .default_value = 2, .step = 2, .decimal_places = 0, .empty_default = {}, .x = 590, .y = 850},
+					 NumericSample{.name = "decimal", .minimum = -1, .maximum = 1, .default_value = -0.2, .step = 0.1, .decimal_places = 2, .empty_default = Nullable<double>{0.25}, .x = 10, .y = 810},
+					 NumericSample{.name = "milli", .minimum = -0.02, .maximum = 0.03, .default_value = -0.005, .step = 0.005, .decimal_places = 3, .empty_default = {}, .x = 275, .y = 810}}) {
+				auto name = sample.name;
+				auto *spinner = new generated::NumericSpinner;
+				ConfigureNumericSpinner(*spinner);
+				spinner->SetMinimum(sample.minimum);
+				spinner->SetMaximum(sample.maximum);
+				spinner->SetDefaultValue(sample.default_value);
+				spinner->SetStepValue(sample.step);
+				spinner->SetDecimalPlaces(sample.decimal_places);
+				spinner->SetEmptyDefaultValue(sample.empty_default);
+				spinner->ResetToDefault();
+				spinner->GetBoundsComposition()->SetExpectedBounds(Rect(Point(sample.x, sample.y), Size(140, 32)));
+				owner.GetContainerComposition()->AddChild(spinner->GetBoundsComposition());
+				parameter_spinners[name] = spinner;
+				parameter_controls[name] = spinner->GetTextEditor();
+				parameter_controls[std::string{name} + "Up"] = spinner->GetIncreaseButton();
+				parameter_controls[std::string{name} + "Down"] = spinner->GetDecreaseButton();
+				spinner->GetTextEditor()->GetFocusableComposition()->GetEventReceiver()->keyUp.AttachLambda([this, name](auto *, GuiKeyEventArgs& args) {
+					if ((args.code == VKEY::KEY_UP || args.code == VKEY::KEY_DOWN) && !args.ctrl && !args.alt && !args.shift && !args.osSuper)
+						++parameter_key_ups[name];
+				});
+				auto *reset = new GuiButton(theme::ThemeName::Button);
+				reset->SetText(Wide(std::string{name} + " reset"));
+				reset->GetBoundsComposition()->SetExpectedBounds(Rect(Point(sample.x + 145, sample.y), Size(115, 32)));
+				owner.GetContainerComposition()->AddChild(reset->GetBoundsComposition());
+				parameter_controls[std::string{name} + "Reset"] = reset;
+				reset->Clicked.AttachLambda([spinner](auto *, auto&) { spinner->ResetToDefault(); });
+			}
+			int configuration_x = 545;
+			auto configuration_button = [this, &configuration_x](char const *name, std::function<void()> const& configure) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(configuration_x, 810), Size(100, 32)));
+				configuration_x += 105;
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				parameter_controls[name] = button;
+				button->Clicked.AttachLambda([configure](auto *, auto&) { configure(); });
+			};
+			configuration_button("decimalCap", [this] { parameter_spinners.at("decimal")->SetMaximum(0.3); });
+			configuration_button("decimalWide", [this] { parameter_spinners.at("decimal")->SetMaximum(1.0); });
+			configuration_button("milli2dp", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(2); });
+			configuration_button("milli3dp", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(3); });
+			configuration_button("milliInvalid", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(1075); });
+			configuration_button("milliNegative", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(-1); });
+			configuration_button("milliMaxPlaces", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(1074); });
+			auto *parameter_focus = new GuiButton(theme::ThemeName::Button);
+			parameter_focus->SetText(L"Focus");
+			parameter_focus->GetBoundsComposition()->SetExpectedBounds(Rect(Point(855, 850), Size(80, 32)));
+			owner.GetContainerComposition()->AddChild(parameter_focus->GetBoundsComposition());
+			parameter_controls["parameterFocus"] = parameter_focus;
 		}
-		int configuration_x = 545;
-		auto configuration_button = [this, &configuration_x](char const *name, std::function<void()> const& configure) {
-			auto *button = new GuiButton(theme::ThemeName::Button);
-			button->SetText(Wide(name));
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(configuration_x, 810), Size(100, 32)));
-			configuration_x += 105;
-			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
-			parameter_controls[name] = button;
-			button->Clicked.AttachLambda([configure](auto *, auto&) { configure(); });
-		};
-		configuration_button("decimalCap", [this] { parameter_spinners.at("decimal")->SetMaximum(0.3); });
-		configuration_button("decimalWide", [this] { parameter_spinners.at("decimal")->SetMaximum(1.0); });
-		configuration_button("milli2dp", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(2); });
-		configuration_button("milli3dp", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(3); });
-		configuration_button("milliInvalid", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(1075); });
-		configuration_button("milliNegative", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(-1); });
-		configuration_button("milliMaxPlaces", [this] { parameter_spinners.at("milli")->SetDecimalPlaces(1074); });
-		auto *parameter_focus = new GuiButton(theme::ThemeName::Button);
-		parameter_focus->SetText(L"Focus");
-		parameter_focus->GetBoundsComposition()->SetExpectedBounds(Rect(Point(855, 850), Size(80, 32)));
-		owner.GetContainerComposition()->AddChild(parameter_focus->GetBoundsComposition());
-		parameter_controls["parameterFocus"] = parameter_focus;
 		CaptureKey(owner);
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
 		GetCurrentController()->CallbackService()->InstallListener(this);

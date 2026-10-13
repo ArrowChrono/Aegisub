@@ -2,6 +2,7 @@
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
 
 #include <stdexcept>
 #include <utility>
@@ -30,7 +31,7 @@ void SubtitleLoader::Start(agi::fs::path filename, Completion completion) {
 			SubtitleLoadResult result;
 			try {
 				result.document = std::make_shared<SubtitleDocument>();
-				result.document->Load(filename, "UTF-8", stop);
+				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") ? "" : "UTF-8", stop);
 			}
 			catch (agi::UserCancelException const&) {
 				result.cancelled = true;

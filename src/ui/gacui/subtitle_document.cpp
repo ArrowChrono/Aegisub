@@ -10,6 +10,8 @@
 #include "font_variant_policy.h"
 #include "font_variant_resolver.h"
 #include "ass_io_core.h"
+#include "charset_detect.h"
+#include "subtitle_format.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
 #include "ass_time_projection.h"
@@ -308,7 +310,15 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	auto loaded_path = source_path;
 	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
-	ReadAssFileForCore(loaded.get(), source_path, encoding, stop);
+	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt"))
+		throw agi::InvalidInputException("Choose an ASS, SSA or SRT subtitle file");
+	auto const detected_encoding = encoding.empty() ? CharSetDetect::GetEncoding(source_path, {}) : encoding;
+	if (stop.stop_requested())
+		throw agi::UserCancelException("Subtitle loading cancelled");
+	if (agi::fs::HasExtension(source_path, "srt"))
+		SubtitleFormat::GetReader(source_path, detected_encoding)->ReadFile(loaded.get(), source_path, {}, detected_encoding, {});
+	else
+		ReadAssFileForCore(loaded.get(), source_path, detected_encoding, stop);
 
 	std::vector<AssDialogue const *> indexed_rows;
 	for (auto& line : loaded->Events) {
@@ -409,7 +419,16 @@ std::unique_ptr<AssFile> SubtitleDocument::CreateSaveSnapshot() const {
 }
 
 bool SubtitleDocument::IsModified() const { return history && history->IsModified(); }
-bool SubtitleDocument::CanSave() const { return file && agi::fs::HasExtension(filename, "ass"); }
+bool SubtitleDocument::CanSave() const {
+	if (!file || (!agi::fs::HasExtension(filename, "ass") && !agi::fs::HasExtension(filename, "srt")))
+		return false;
+	auto *writer = SubtitleFormat::GetWriter(filename);
+	if (!writer)
+		return false;
+	if (agi::fs::HasExtension(filename, "srt") && !font_preview_lines.empty())
+		return writer->CanSave(CreateSaveSnapshot().get());
+	return writer->CanSave(file.get());
+}
 bool SubtitleDocument::CanUndo() const { return history && history->CanUndo(); }
 bool SubtitleDocument::CanRedo() const { return history && history->CanRedo(); }
 
@@ -1606,8 +1625,8 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	EndMetadataEdit();
 	if (!file)
 		throw agi::InvalidInputException("No subtitle document is open");
-	if (!agi::fs::HasExtension(path, "ass"))
-		throw agi::InvalidInputException("The GacUI host saves UTF-8 ASS files only; choose an .ass destination");
+	if (!agi::fs::HasExtension(path, "ass") && !agi::fs::HasExtension(path, "srt"))
+		throw agi::InvalidInputException("Choose an ASS or SRT destination");
 	auto destination = path;
 	bool const overwrites_current = !filename.empty() && SameFile(destination, filename);
 	std::optional<FileFingerprint> expected;
@@ -1620,13 +1639,16 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	verify_current_file();
 	RetireFontPreview();
 	ProjectReferencesUpdate references(file->Properties, ScriptPaths(destination), GetTimelineFileReferences(), GetMediaFileReferences());
-	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / ".aegisub-gac-save-%%%%%%%%.ass")};
+	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / (agi::fs::HasExtension(destination, "srt") ? ".aegisub-gac-save-%%%%%%%%.srt" : ".aegisub-gac-save-%%%%%%%%.ass"))};
 	AssWriteOptions options;
 	options.write_project_garbage = true;
 	options.write_ui_state = true;
 	options.write_extradata = true;
-	WriteAssFileForCore(file.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
-	{
+	if (agi::fs::HasExtension(destination, "ass"))
+		WriteAssFileForCore(file.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
+	else
+		SubtitleFormat::GetWriter(destination)->WriteFile(file.get(), staging.path, {}, "");
+	if (agi::fs::HasExtension(destination, "ass")) {
 		agi::read_file_mapping output(staging.path);
 		ValidateUtf8(std::string_view(output.read(), static_cast<std::size_t>(output.size())));
 	}
