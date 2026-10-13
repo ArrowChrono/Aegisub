@@ -4097,3 +4097,36 @@ and bounded click-diagnosis limitations are indexed by `post-shared-summary.json
 in the same artifact directory. The independent final review confirmed the
 actual native results, process supervisors, unchanged runner contracts and all
 eight current source hashes; the separate click-publication issue remains unknown.
+
+### Shortcut preferences editor and shared-map transactions
+
+The Hotkeys page now supports wx command/chord search, context-grouped rows,
+New/Edit/Delete, native keyboard and auxiliary-mouse capture, and the existing
+Apply/OK/Cancel/Restore lifecycle. It edits the same shared hotkey instance and
+retains unsupported commands, duplicates, legacy profiles and valid empty
+configurations. Apply replaces owned snapshot contexts while preserving contexts
+introduced outside that snapshot. Confirmed Restore immediately persists the
+compiled shared defaults plus existing Gac host defaults and reopens the dialog.
+
+The pinned graphics host's Alt-before-shortcuts ordering is corrected by a
+strict build-local patch, with native menu fallback, modal/popup guards and
+owner-disposal checks preserved. Vendor sources and shared parsing, persistence
+and migration code are unchanged. A stale native Automation-menu test is
+corrected independently for the local Lua host introduced in c08da79bb.
+
+The frozen final x64 RelWithDebInfo/Skia build passed the 34-checkpoint continuous
+native workflow across six normal-exit processes, including body, grid, audio,
+video, modal suppression, Restore, reopen and fresh restart. The final hotkey,
+document-ops and complete 15-case media-commands gates passed. Seven inherited
+preference/file workflows passed, covering drafts, load cancellation, default
+styles, SRT, external changes, autosave and backup. The full C++ suite reported
+2866 tests, zero failures and 23 skips. Modified C++ files received clang-tidy
+checks with new modernize/performance warnings corrected.
+
+Source provenance, exact scenario IDs, reproducible commands, screenshots,
+artifact paths and verification limits are recorded in
+[gacui-hotkeys-preferences.md](gacui-hotkeys-preferences.md). The source manifest
+is `build-gacui/artifacts/hotkeys-commit-source.json`; the accepted native
+workflow is `build-gacui/artifacts/hotkeys-commit-validation/gacui-preferences-http-dee882dee4024227972ad44bf1973562/`.
+The older unrelated click-publication issue remains unknown. Commands Bar and
+other ordinary-open formats are outside this increment.

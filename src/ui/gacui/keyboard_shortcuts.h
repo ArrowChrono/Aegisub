@@ -18,6 +18,8 @@ namespace aegisub::gacui {
 
 // Add host-only fallback defaults without changing the shared wx resource or
 // overlaying an existing authoritative user map.
+[[nodiscard]] std::string EditorHotkeyDefaults();
+
 [[nodiscard]] std::unique_ptr<agi::hotkey::Hotkey> LoadEditorHotkeys(agi::fs::path const& config_file, agi::Options& options);
 
 // The window must outlive this adapter. Stacked adapters must be removed in

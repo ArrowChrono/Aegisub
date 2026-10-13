@@ -267,7 +267,14 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	ScheduleAssociatedTimelineFiles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
-								 [this](std::string const& name, bool repeat) { return ExecuteAutomationCommand(name, repeat) || media_commands->Execute(name, repeat); });
+								 [this](std::string const& name, bool repeat) { return ExecuteAutomationCommand(name, repeat) || media_commands->Execute(name, repeat); },
+								 [this] {
+									 auto labels = media_commands->GetHotkeyCommandLabels();
+									 for (auto const& row : automation_menu_rows)
+										 if (!row.id.empty())
+											 labels[row.id] = row.name;
+									 return labels;
+								 });
 	editor->SetTranslationPlayback({.ready = [this](bool wants_video) {
             if (wants_video) return video->Snapshot().loaded && !video->Snapshot().opening && !audio->Snapshot().opening;
             return audio->Snapshot().loaded && !audio->Snapshot().opening; },

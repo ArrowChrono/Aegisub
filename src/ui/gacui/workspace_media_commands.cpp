@@ -406,6 +406,15 @@ class WorkspaceMediaCommands::Impl final {
 		return true;
 	}
 
+	[[nodiscard]] std::map<std::string, std::string> GetHotkeyCommandLabels() const {
+		std::map<std::string, std::string> labels;
+		for (auto const& [name, command] : commands) {
+			auto bytes = vl::wtou8(command.caption);
+			labels.emplace(name, bytes.Length() ? std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())) : name);
+		}
+		return labels;
+	}
+
 	[[nodiscard]] std::string KeyboardContext() const {
 		auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
 		if (focused == audio.Waveform().GetComposition())
@@ -440,6 +449,7 @@ void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
 void WorkspaceMediaCommands::SetAutomationRefresh(std::function<void()> refresh) { impl->SetAutomationRefresh(std::move(refresh)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }
+std::map<std::string, std::string> WorkspaceMediaCommands::GetHotkeyCommandLabels() const { return impl->GetHotkeyCommandLabels(); }
 AboutDialog *WorkspaceMediaCommands::GetAboutDialog() const { return impl->GetAboutDialog(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetHelpMenuButton() const { return impl->GetHelpMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuButton(bool audio) const { return impl->GetMenuButton(audio); }

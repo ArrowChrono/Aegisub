@@ -2566,12 +2566,16 @@ void EditorWindow::SearchLast(bool all) {
 void EditorWindow::ShowPreferences() {
 	if (CommandsBlocked())
 		return;
+	auto catalog = workspace_command_labels ? workspace_command_labels() : std::map<std::string, std::string>{};
+	for (auto const& [name, entry] : commands)
+		catalog[name] = ToUtf8(entry.display_name);
 	if (!preferences_dialog) {
-		preferences_dialog = std::make_unique<PreferencesDialog>();
+		preferences_dialog = std::make_unique<PreferencesDialog>([this] { NotifyCommandChanged(); }, hotkeys);
 		preferences_dialog->GetWindow()->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
 			agi::ui::MainAsyncIfAlive(weak, [this] { NotifyCommandChanged(); });
 		});
 	}
+	preferences_dialog->SetCommandLabels(std::move(catalog));
 	preferences_dialog->Show(window);
 }
 
@@ -3175,7 +3179,9 @@ bool EditorWindow::CommandsBlocked() const {
 }
 
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
-										std::function<bool(std::string const&, bool)> execute) {
+										std::function<bool(std::string const&, bool)> execute,
+										std::function<std::map<std::string, std::string>()> labels) {
+	workspace_command_labels = std::move(labels);
 	workspace_key_context = std::move(key_context);
 	workspace_command = std::move(execute);
 }
@@ -3189,8 +3195,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 			popup->Hide();
 			return true;
 		}
-		// GacUI's Alt-action manager runs before this shortcut manager and owns
-		// menu access keys. Do not let owner shortcuts execute behind a popup.
+		if (info.alt)
+			return false;
 		// Combo dropdowns also use GuiMenu; retain their own native navigation.
 		return !IsFocusedComboPopup(window, popup) || !PreserveControlInput(window, info);
 	}

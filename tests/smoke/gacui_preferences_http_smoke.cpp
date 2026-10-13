@@ -4,6 +4,7 @@
 #include "AegisubSubtitleGridRow.h"
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/audio_window.h"
+#include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/video_jump_dialog.h"
 #include "app_runtime.h"
 #include "font_family_catalog_cache.h"
@@ -17,6 +18,7 @@
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/style_manager_dialog.h"
 #include "ui/gacui/style_editor_dialog.h"
 #include "ui/gacui/color_picker_dialog.h"
@@ -227,6 +229,15 @@ class Fixture final : public INativeControllerListener {
 	agi::ui::UiActivationScope activation;
 	SubtitleDocument document;
 	SubtitleLoader loader;
+	struct OwnerKeyObserver final : INativeWindowListener {
+		int sequence = 0;
+		std::string chord;
+		void KeyDown(NativeWindowKeyInfo const& info) override {
+			chord = KeyChord(info);
+			++sequence;
+		}
+	} owner_keys;
+	bool owner_keys_installed = false;
 	GuiWindow owner{theme::ThemeName::Window};
 	std::unique_ptr<WorkspaceWindow> workspace;
 	EditorWindow *editor = nullptr;
@@ -626,7 +637,7 @@ class Fixture final : public INativeControllerListener {
 		auto *focused = owner.GetGraphicsHost()->GetFocusedComposition();
 		output << R"(,"focus":{"host_id":)" << reinterpret_cast<std::uintptr_t>(focused) << R"(,"body":)" << editor->GetTextEditor()->GetFocused() << R"(,"grid":)" << grid->GetFocused()
 			   << R"(,"parameter":)" << (parameter_spinners.contains("parameter") && parameter_spinners.at("parameter")->GetTextEditor()->GetFocused())
-			   << R"(,"host_body":)" << (focused == editor->GetTextEditor()->GetFocusableComposition()) << R"(,"host_grid":)" << (focused == grid->GetFocusableComposition())
+			   << R"(,"audio":)" << (focused == workspace->Audio().Waveform().GetComposition()) << R"(,"video":)" << (focused == workspace->Video().GetDisplayComposition()) << R"(,"host_body":)" << (focused == editor->GetTextEditor()->GetFocusableComposition()) << R"(,"host_grid":)" << (focused == grid->GetFocusableComposition())
 			   << R"(,"body_navigation_keys":)" << body_navigation_keys << R"(,"grid_navigation_keys":)" << grid_navigation_keys << '}';
 
 		auto const& video_state = workspace->Video().Snapshot();
@@ -643,6 +654,8 @@ class Fixture final : public INativeControllerListener {
 			CaptureKey(*jump->GetWindow());
 		}
 		auto owner_bounds = owner.GetBoundsComposition()->GetGlobalBounds();
+		auto native_client = owner.GetNativeWindow()->GetClientSize();
+		output << R"(,"native_client_size":[)" << native_client.x.value << ',' << native_client.y.value << ']';
 		output << R"(,"capture_size":[)" << owner_bounds.Width() << ',' << owner_bounds.Height() << R"(],"video":{"loaded":)" << video_state.loaded << R"(,"opening":)" << video_state.opening
 			   << R"(,"requested":)" << video_state.requested_frame << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
 			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
@@ -688,6 +701,43 @@ class Fixture final : public INativeControllerListener {
 			else
 				output << "null";
 			output << '}';
+		}
+		if (std::filesystem::exists("hotkey-foreign-context.txt")) {
+			std::filesystem::remove("hotkey-foreign-context.txt");
+			auto map = hotkeys->GetHotkeyMap();
+			map.emplace("foreign/preserved", agi::hotkey::Combo("Later foreign context", "foreign/preserved", "Ctrl-F24"));
+			hotkeys->SetHotkeyMap(std::move(map));
+		}
+		output << R"(},"owner_key_sequence":)" << owner_keys.sequence << R"(,"owner_last_chord":)" << Json(owner_keys.chord) << R"(,"fixture_pid":)" << GetCurrentProcessId() << R"(,"hotkey_map":[)";
+		bool hotkey_comma = false;
+		for (auto const& [command, combo] : hotkeys->GetHotkeyMap()) {
+			if (hotkey_comma)
+				output << ',';
+			hotkey_comma = true;
+			output << '[' << Json(combo.Context()) << ',' << Json(combo.CmdName()) << ',' << Json(combo.Str()) << ']';
+		}
+		auto const& audio = workspace->Audio().Snapshot();
+		auto const& wave = workspace->Audio().Waveform().Snapshot();
+		output << R"(],"hotkey_audio":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening << R"(,"start":)" << wave.viewport_start_ms << R"(,"end":)" << wave.viewport_end_ms << R"(,"zoom":)" << wave.zoom_level << R"(},"hotkey_ui":{)";
+		if (open) {
+			output << R"("search":)" << Json(Narrow(preferences->GetControl("hotkeySearch")->GetText()))
+				   << R"(,"capture":)" << Json(Narrow(preferences->GetControl("hotkeyCapture")->GetText()))
+				   << R"(,"command":)" << Json(Narrow(preferences->GetControl("hotkeyCommand")->GetText()))
+				   << R"(,"capture_enabled":)" << preferences->GetControl("hotkeyCapture")->GetEnabled()
+				   << R"(,"new_enabled":)" << preferences->GetControl("hotkeyNew")->GetEnabled()
+				   << R"(,"edit_enabled":)" << preferences->GetControl("hotkeyEdit")->GetEnabled()
+				   << R"(,"delete_enabled":)" << preferences->GetControl("hotkeyDelete")->GetEnabled() << R"(,"rows":[)";
+			auto *list = static_cast<GuiListView *>(preferences->GetControl("hotkeyList"));
+			for (vint i = 0; i < list->GetItems().Count(); ++i) {
+				if (i)
+					output << ',';
+				auto item = list->GetItems()[i];
+				output << '[' << Json(Narrow(item->GetText()));
+				for (auto const& text : item->GetSubItems())
+					output << ',' << Json(Narrow(text));
+				output << ']';
+			}
+			output << R"(],"selected_index":)" << (list->GetSelectedItems().Count() == 1 ? list->GetSelectedItems()[0] : -1);
 		}
 		output << R"(},"fields":{)";
 		if (open) {
@@ -812,7 +862,7 @@ class Fixture final : public INativeControllerListener {
 			stable_layout_frames = open && layout_positive ? 1 : 0;
 		last_layout = std::move(signature);
 		bool layout_ready = open && stable_layout_frames >= 2;
-		output << R"(},"layout":{)" << last_layout << R"(},"layout_ready":)" << layout_ready << R"(,"options_menu_caption":)" << Json(Narrow(workspace->MediaCommands().GetMenuItem("app/options")->GetText())) << R"(,"geometry_ready":)" << (!open || layout_ready) << R"(,"previews":[)";
+		output << R"(},"layout":{)" << last_layout << R"(},"layout_ready":)" << layout_ready << R"(,"options_menu_caption":)" << Json(Narrow(workspace->MediaCommands().GetMenuItem("app/options")->GetText())) << R"(,"help_menu_open":)" << workspace->MediaCommands().GetHelpMenuButton()->GetSubMenuOpening() << R"(,"commands_ready":)" << !editor->CommandsBlocked() << R"(,"geometry_ready":)" << (!open || layout_ready) << R"(,"previews":[)";
 		if (open) {
 			for (std::size_t index = 0; index < PreferencesPlaceholderFields().size(); ++index) {
 				if (index)
@@ -940,6 +990,8 @@ class Fixture final : public INativeControllerListener {
 		Target(output, "videoMenu", owner, workspace->MediaCommands().GetMenuButton(false));
 		output << ',';
 		Target(output, "videoDisplay", owner, workspace->Video().GetDisplayComposition());
+		output << ',';
+		Target(output, "audioDisplay", owner, workspace->Audio().Waveform().GetComposition());
 		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 4>{{{"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
 			auto *item = workspace->MediaCommands().GetMenuItem(command);
 			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
@@ -1003,6 +1055,18 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 					Target(output, name, *preferences->GetWindow(), control);
 				}
+			}
+			if (preferences->SelectedPage() == 9) {
+				for (auto name : {"hotkeySearch", "hotkeyCapture", "hotkeyList", "hotkeyNew", "hotkeyEdit", "hotkeyDelete", "hotkeyCommand", "hotkeyCommandChoice"}) {
+					output << ',';
+					Target(output, name, *preferences->GetWindow(), preferences->GetControl(name));
+				}
+				auto *list = static_cast<GuiListView *>(preferences->GetControl("hotkeyList"));
+				for (vint i = 0; i < list->GetItems().Count(); ++i)
+					if (auto *style = list->GetArranger()->GetVisibleStyle(i)) {
+						output << ',';
+						Target(output, ("hotkeyRow" + std::to_string(i)).c_str(), *preferences->GetWindow(), list->GetArranger()->GetCallback()->GetItemBounds(style));
+					}
 			}
 			for (auto name : {"pages", "accept", "cancel", "apply", "restore", "help"}) {
 				output << ',';
@@ -1162,7 +1226,10 @@ class Fixture final : public INativeControllerListener {
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
 		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
-		hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
+		if (std::filesystem::exists("hotkeys-mode.txt"))
+			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
+		else
+			hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
 			if (std::filesystem::exists("srt-mode.txt")) {
 				auto const text = BackupFailureText(failure);
@@ -1203,7 +1270,21 @@ class Fixture final : public INativeControllerListener {
 		}
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("app/options"); });
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
-		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
+		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { if (document.HasDocument()) document.SaveAs("final.ass"); owner.Close(); });
+		for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
+				 {"discardDraft", [this] { editor->ExecuteCommand("gacui/edit/discard"); }},
+				 {"hotkeyForeignContext", [this] { auto map = hotkeys->GetHotkeyMap(); map.emplace("foreign/preserved", agi::hotkey::Combo("Later foreign context", "foreign/preserved", "Ctrl-F24")); hotkeys->SetHotkeyMap(std::move(map)); }},
+				 {"hotkeyAudioBlank", [this] { workspace->MediaCommands().Execute("audio/open/blank"); }}}) {
+			auto *button = new GuiButton(theme::ThemeName::Button);
+			button->SetText(Wide(name));
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(1100, name == std::string_view{"discardDraft"} ? 850 : name == std::string_view{"hotkeyForeignContext"} ? 810
+																																												 : 770),
+																   Size(170, 32)));
+			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+			commands[name] = button;
+			button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
+		}
+
 		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt"))) {
 			int history_x = 940;
 			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"undo", "edit/undo"}, {"redo", "edit/redo"}}}) {
@@ -1339,7 +1420,13 @@ class Fixture final : public INativeControllerListener {
 			parameter_controls["parameterFocus"] = parameter_focus;
 		}
 		CaptureKey(owner);
-		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		owner.WindowOpened.AttachLambda([this](auto *, auto&) {
+			if (std::filesystem::exists("hotkeys-mode.txt") && !owner_keys_installed) {
+				owner.GetNativeWindow()->InstallListener(&owner_keys);
+				owner_keys_installed = true;
+			}
+		});
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (owner_keys_installed) { owner.GetNativeWindow()->UninstallListener(&owner_keys); owner_keys_installed = false; } if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto cleanup = agi::make_scope_exit([this] { running=false; GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;

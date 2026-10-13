@@ -2,6 +2,10 @@
 #include "event_connections.h"
 #include "preferences_options.h"
 #include "ui_dispatch.h"
+#include <map>
+#include <set>
+#include <vector>
+#include <utility>
 #include <GacUI.h>
 #include <functional>
 #include <memory>
@@ -11,9 +15,13 @@ namespace agi {
 class NotificationSink;
 class InteractionSink;
 class FileDialogService;
+namespace hotkey {
+class Hotkey;
+}
 }
 namespace aegisub::gacui {
 class FontPickerDialog;
+class KeyboardShortcuts;
 class PreferencesDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::unique_ptr<FontPickerDialog> font_picker;
@@ -24,6 +32,30 @@ class PreferencesDialog {
 	int show_generation = 0;
 	agi::ui::UiActivationScope activation;
 	PreferencesOptions baseline;
+	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
+	struct HotkeyRow {
+		std::string context, command, keys;
+		HotkeyRow(std::string context, std::string command, std::string keys) : context(std::move(context)), command(std::move(command)), keys(std::move(keys)) {}
+		std::string const& Context() const { return context; }
+		std::string const& CmdName() const { return command; }
+		std::string const& Str() const { return keys; }
+	};
+	std::vector<HotkeyRow> hotkey_rows;
+	std::set<std::string> hotkey_contexts;
+	std::vector<int> visible_hotkey_rows;
+	std::vector<std::string> visible_hotkey_contexts;
+	std::map<std::string, std::string> hotkey_commands;
+	std::unique_ptr<KeyboardShortcuts> hotkey_keyboard;
+	int editing_hotkey = -1;
+	bool hotkeys_changed = false, hotkey_syncing = false;
+	void LoadHotkeys();
+	void FilterHotkeys();
+	void SelectHotkey();
+	void EditHotkey();
+	void NewHotkey();
+	void DeleteHotkey();
+	void ChangeHotkey();
+	void ApplyHotkeys();
 	std::function<void()> changed;
 	EventConnections connections;
 	bool open = false, syncing = false, reopen = false;
@@ -37,9 +69,10 @@ class PreferencesDialog {
 	void Close();
 
 	public:
-	explicit PreferencesDialog(std::function<void()> changed = {});
+	explicit PreferencesDialog(std::function<void()> changed = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {}, std::map<std::string, std::string> commands = {});
 	~PreferencesDialog();
 	void Show(vl::presentation::controls::GuiWindow& owner);
+	void SetCommandLabels(std::map<std::string, std::string> labels) { hotkey_commands = std::move(labels); }
 	[[nodiscard]] bool IsOpen() const { return open; }
 	[[nodiscard]] int ShowGeneration() const { return show_generation; }
 	[[nodiscard]] auto *GetWindow() const { return window.get(); }

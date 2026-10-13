@@ -186,6 +186,7 @@ class EditorWindow {
 	std::vector<std::unique_ptr<TimingTextInput>> timing_inputs;
 	std::function<std::string()> workspace_key_context;
 	std::function<bool(std::string const&, bool)> workspace_command;
+	std::function<std::map<std::string, std::string>()> workspace_command_labels;
 	struct CommandEntry {
 		vl::presentation::controls::GuiButton *button;
 		std::function<void()> execute;
@@ -561,7 +562,8 @@ class EditorWindow {
 	// Resolve the shared hotkey map once, then delegate commands not owned by
 	// this editor. The workspace unregisters these callbacks before teardown.
 	void SetWorkspaceCommands(std::function<std::string()> key_context,
-							  std::function<bool(std::string const&, bool)> execute);
+							  std::function<bool(std::string const&, bool)> execute,
+							  std::function<std::map<std::string, std::string>()> labels = {});
 	[[nodiscard]] bool CommandsBlocked() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
 	[[nodiscard]] bool HasExternalReloadEdits() const;

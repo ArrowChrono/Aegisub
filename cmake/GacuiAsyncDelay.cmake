@@ -364,6 +364,33 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
+    set(before [=[
+			void GuiGraphicsHost::KeyDown(const NativeWindowKeyInfo& info)
+			{
+				if (altActionManager->KeyDown(info)) { return; }
+				if (tabActionManager->KeyDown(info, focusedComposition)) { return; }
+				if(shortcutKeyManager && shortcutKeyManager->Execute(info)) { return; }
+]=])
+    set(after [=[
+			void GuiGraphicsHost::KeyDown(const NativeWindowKeyInfo& info)
+			{
+				bool shortcutChecked = false;
+				if (info.alt && shortcutKeyManager)
+				{
+					shortcutChecked = true;
+					auto flag = controlHost->GetDisposedFlag();
+					if (shortcutKeyManager->Execute(info))
+					{
+						if (!flag->IsDisposed()) altActionManager->CloseAltHost();
+						return;
+					}
+					if (flag->IsDisposed()) return;
+				}
+				if (altActionManager->KeyDown(info)) { return; }
+				if (tabActionManager->KeyDown(info, focusedComposition)) { return; }
+				if(!shortcutChecked && shortcutKeyManager && shortcutKeyManager->Execute(info)) { return; }
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
     get_filename_component(output_directory "${output}" DIRECTORY)
     file(MAKE_DIRECTORY "${output_directory}")
     # configure_file preserves the C++ output timestamp when content is equal.

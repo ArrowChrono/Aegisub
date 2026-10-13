@@ -1,5 +1,9 @@
 #include "preferences_dialog.h"
 #include "numeric_spinner.h"
+#include "keyboard_shortcuts.h"
+#include "hotkey_config.h"
+#include <libaegisub/hotkey.h>
+#include <libaegisub/string_utils.h>
 #include "AegisubPreferences.h"
 #include "font_picker_dialog.h"
 #include "options.h"
@@ -15,6 +19,7 @@
 #include <map>
 #include <algorithm>
 #include <vector>
+#include <utility>
 namespace aegisub::gacui {
 namespace {
 using namespace vl;
@@ -23,6 +28,11 @@ using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 class PreferencesWindow final : public generated::PreferencesWindow {
 	public:
+	IDescriptable *QueryService(WString const& identifier) override {
+		if (identifier == IGuiAltActionHost::Identifier && GetOpening() && previewValue167 && previewValue167->GetEnabled() && IsBodyEditorFocused(*this, previewValue167))
+			return nullptr;
+		return generated::PreferencesWindow::QueryService(identifier);
+	}
 #define EXPOSE(name) using generated::PreferencesWindow::name;
 	EXPOSE(pages)
 	EXPOSE(generalPage)
@@ -283,6 +293,13 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(colorsScroll)
 	EXPOSE(commandsBarScroll)
 	EXPOSE(hotkeysScroll)
+	EXPOSE(hotkeyList)
+	EXPOSE(hotkeyNew)
+	EXPOSE(hotkeyEdit)
+	EXPOSE(hotkeyDelete)
+	EXPOSE(hotkeyCommand)
+	EXPOSE(hotkeyCommandChoice)
+	EXPOSE(hotkeyCommandItems)
 	EXPOSE(backupScroll)
 	EXPOSE(automationScroll)
 	EXPOSE(advancedScroll)
@@ -299,7 +316,7 @@ std::string Narrow(WString const& text) {
 }
 
 }
-PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(std::move(changed)) {
+PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_ptr<agi::hotkey::Hotkey> hotkeys, std::map<std::string, std::string> commands) : hotkeys(std::move(hotkeys)), hotkey_commands(std::move(commands)), changed(std::move(changed)) {
 	window = std::make_unique<PreferencesWindow>();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	ConfigureNumericSpinner(*layout->fontSize);
@@ -337,14 +354,56 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 	});
 	connections.Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(false); });
 	connections.Listen(layout->chooseGridFont->Clicked, [this](auto *, auto&) { PickFont(true); });
+	layout->previewValue167->SetAcceptTabInput(true);
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewCharInput, [this, layout](auto *, GuiCharEventArgs& args) {
+		if (editing_hotkey >= 0 && IsBodyEditorFocused(*window, layout->previewValue167))
+			args.handled = true;
+	});
+	connections.Listen(layout->previewValue166->TextChanged, [this](auto *, auto&) { if (!hotkey_syncing) { editing_hotkey = -1; FilterHotkeys(); } });
+	connections.Listen(layout->hotkeyList->SelectionChanged, [this](auto *, auto&) { if (!hotkey_syncing) SelectHotkey(); });
+	connections.Listen(layout->hotkeyNew->Clicked, [this](auto *, auto&) { NewHotkey(); });
+	connections.Listen(layout->hotkeyEdit->Clicked, [this](auto *, auto&) { EditHotkey(); });
+	connections.Listen(layout->hotkeyDelete->Clicked, [this](auto *, auto&) { DeleteHotkey(); });
+	connections.Listen(layout->hotkeyCommand->TextChanged, [this](auto *, auto&) { if (!hotkey_syncing) ChangeHotkey(); });
+	connections.Listen(layout->hotkeyCommandChoice->SelectedIndexChanged, [this, layout](auto *, auto&) {
+		if (!hotkey_syncing && editing_hotkey >= 0 && layout->hotkeyCommandChoice->GetSelectedIndex() >= 0)
+			layout->hotkeyCommand->SetText(layout->hotkeyCommandChoice->GetText());
+	});
+	hotkey_keyboard = std::make_unique<KeyboardShortcuts>(*window, [this, layout](NativeWindowKeyInfo const& info) {
+		if (editing_hotkey < 0 || !IsBodyEditorFocused(*window, layout->previewValue167))
+			return false;
+		auto chord = KeyChord(info);
+		switch (info.code) {
+			case VKEY::KEY_CONTROL:
+			case VKEY::KEY_LCONTROL:
+			case VKEY::KEY_RCONTROL: chord = hotkey_config::FormatChord("Control", {.primary = info.ctrl, .alt = info.alt, .shift = info.shift}); break;
+			case VKEY::KEY_SHIFT:
+			case VKEY::KEY_LSHIFT:
+			case VKEY::KEY_RSHIFT: chord = hotkey_config::FormatChord("Shift", {.primary = info.ctrl, .alt = info.alt, .shift = info.shift}); break;
+			case VKEY::KEY_MENU:
+			case VKEY::KEY_LMENU:
+			case VKEY::KEY_RMENU: chord = hotkey_config::FormatChord("Alt", {.primary = info.ctrl, .alt = info.alt, .shift = info.shift}); break;
+			default: break;
+		}
+		layout->previewValue167->SetText(Wide(chord));
+		ChangeHotkey();
+		return true;
+	});
+	connections.Listen(layout->previewValue167->GetBoundsComposition()->GetEventReceiver()->mouseDown, [this, layout](auto *, GuiMouseEventArgs& args) {
+		if (editing_hotkey < 0 || (args.button != NativeMouseButton::Mouse4 && args.button != NativeMouseButton::Mouse5))
+			return;
+		layout->previewValue167->SetText(Wide(hotkey_config::FormatChord(args.button == NativeMouseButton::Mouse4 ? "MouseBack" : "MouseForward", {.primary = args.ctrl, .alt = args.alt, .shift = args.shift})));
+		ChangeHotkey();
+		args.handled = true;
+	});
 	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
 	connections.Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
 	connections.Listen(layout->restore->Clicked, [this](auto *, auto&) { RestoreDefaults(); });
 	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Close(); });
 	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Options/", nullptr, nullptr, SW_SHOWNORMAL); });
 	connections.Listen(window->WindowClosed, [this](auto *, auto&) { open = false; });
-	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](auto *, GuiKeyEventArgs& args) {
-		if (args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this, layout](auto *, GuiKeyEventArgs& args) {
+		if (!(editing_hotkey >= 0 && IsBodyEditorFocused(*window, layout->previewValue167)) && args.code == VKEY::KEY_ESCAPE && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 			args.handled = true;
 			Close();
 		}
@@ -352,6 +411,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed) : changed(st
 }
 PreferencesDialog::~PreferencesDialog() {
 	activation.Deactivate();
+	hotkey_keyboard.reset();
 	font_picker.reset();
 	if (window->GetOpening())
 		window->Close();
@@ -360,7 +420,7 @@ PreferencesDialog::~PreferencesDialog() {
 GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	std::map<std::string, GuiControl *> const controls{
-		{"autosaveEnabled", layout->previewValue168}, {"autosaveOnEveryChange", layout->previewValue171}, {"reloadExternalChanges", layout->previewValue174}, {"previewLabel174", layout->previewLabel174}, {"previewLabel171", layout->previewLabel171}, {"autosaveInterval", layout->previewValue169->GetTextEditor()}, {"autosaveUp", layout->previewValue169->GetIncreaseButton()}, {"autosaveDown", layout->previewValue169->GetDecreaseButton()}, {"autosavePath", layout->previewValue170}, {"chooseAutosavePath", layout->chooseAutosavePath}, {"previewLabel168", layout->previewLabel168}, {"previewLabel169", layout->previewLabel169}, {"previewLabel170", layout->previewLabel170}, {"backupEnabled", layout->previewValue172}, {"backupPath", layout->previewValue173}, {"chooseBackupPath", layout->chooseBackupPath}, {"previewLabel172", layout->previewLabel172}, {"previewLabel173", layout->previewLabel173}, {"spectrumCacheMemory", layout->previewValue193->GetTextEditor()}, {"spectrumCacheUp", layout->previewValue193->GetIncreaseButton()}, {"spectrumCacheDown", layout->previewValue193->GetDecreaseButton()}, {"pages", layout->pages}, {"previewValue000", layout->previewValue000}, {"previewValue001", layout->previewValue001}, {"previewValue002", layout->previewValue002}, {"previewValue003", layout->previewValue003}, {"previewValue004", layout->previewValue004}, {"previewValue005", layout->previewValue005}, {"previewValue006", layout->previewValue006}, {"previewValue007", layout->previewValue007}, {"previewValue008", layout->previewValue008}, {"previewValue009", layout->previewValue009}, {"previewValue010", layout->previewValue010}, {"previewValue011", layout->previewValue011}, {"previewValue012", layout->previewValue012}, {"previewValue013", layout->previewValue013}, {"previewValue014", layout->previewValue014}, {"previewValue015", layout->previewValue015}, {"previewValue016", layout->previewValue016}, {"previewValue017", layout->previewValue017}, {"previewValue018", layout->previewValue018}, {"previewValue019", layout->previewValue019}, {"previewValue020", layout->previewValue020}, {"previewValue021", layout->previewValue021}, {"previewValue022", layout->previewValue022}, {"previewValue023", layout->previewValue023}, {"previewValue024", layout->previewValue024}, {"previewValue025", layout->previewValue025}, {"previewValue026", layout->previewValue026}, {"previewValue027", layout->previewValue027}, {"previewValue028", layout->previewValue028}, {"previewValue029", layout->previewValue029}, {"previewValue030", layout->previewValue030}, {"previewValue031", layout->previewValue031}, {"previewValue032", layout->previewValue032}, {"previewValue033", layout->previewValue033}, {"previewValue034", layout->previewValue034}, {"previewValue035", layout->previewValue035}, {"previewValue036", layout->previewValue036}, {"previewValue037", layout->previewValue037}, {"previewValue038", layout->previewValue038}, {"previewValue039", layout->previewValue039}, {"previewValue040", layout->previewValue040}, {"previewValue041", layout->previewValue041}, {"previewValue042", layout->previewValue042}, {"previewValue043", layout->previewValue043}, {"previewValue044", layout->previewValue044}, {"previewValue045", layout->previewValue045}, {"previewValue046", layout->previewValue046}, {"previewValue047", layout->previewValue047}, {"previewValue048", layout->previewValue048}, {"previewValue049", layout->previewValue049}, {"previewValue050", layout->previewValue050}, {"previewValue051", layout->previewValue051}, {"previewValue052", layout->previewValue052}, {"previewValue053", layout->previewValue053}, {"previewValue054", layout->previewValue054}, {"previewValue055", layout->previewValue055}, {"previewValue056", layout->previewValue056}, {"previewValue057", layout->previewValue057}, {"previewValue058", layout->previewValue058}, {"previewValue059", layout->previewValue059}, {"previewValue060", layout->previewValue060}, {"previewValue061", layout->previewValue061}, {"previewValue062", layout->previewValue062}, {"previewValue063", layout->previewValue063}, {"previewValue064", layout->previewValue064}, {"previewValue065", layout->previewValue065}, {"previewValue066", layout->previewValue066}, {"previewValue067", layout->previewValue067}, {"previewValue068", layout->previewValue068}, {"previewValue069", layout->previewValue069}, {"previewValue070", layout->previewValue070}, {"previewValue071", layout->previewValue071}, {"previewValue072", layout->previewValue072}, {"previewValue073", layout->previewValue073}, {"previewValue074", layout->previewValue074}, {"previewValue075", layout->previewValue075}, {"previewValue076", layout->previewValue076}, {"previewValue077", layout->previewValue077}, {"previewValue078", layout->previewValue078}, {"previewValue079", layout->previewValue079}, {"previewValue080", layout->previewValue080}, {"previewValue081", layout->previewValue081}, {"previewValue082", layout->previewValue082}, {"previewValue083", layout->previewValue083}, {"previewValue084", layout->previewValue084}, {"previewValue085", layout->previewValue085}, {"previewValue086", layout->previewValue086}, {"previewValue087", layout->previewValue087}, {"previewValue088", layout->previewValue088}, {"previewValue089", layout->previewValue089}, {"previewValue090", layout->previewValue090}, {"previewValue091", layout->previewValue091}, {"previewValue092", layout->previewValue092}, {"previewValue093", layout->previewValue093}, {"previewValue094", layout->previewValue094}, {"previewValue095", layout->previewValue095}, {"previewValue096", layout->previewValue096}, {"previewValue097", layout->previewValue097}, {"previewValue098", layout->previewValue098}, {"previewValue099", layout->previewValue099}, {"previewValue100", layout->previewValue100}, {"previewValue101", layout->previewValue101}, {"previewValue102", layout->previewValue102}, {"previewValue103", layout->previewValue103}, {"previewValue104", layout->previewValue104}, {"previewValue105", layout->previewValue105}, {"previewValue106", layout->previewValue106}, {"previewValue107", layout->previewValue107}, {"previewValue108", layout->previewValue108}, {"previewValue109", layout->previewValue109}, {"previewValue110", layout->previewValue110}, {"previewValue111", layout->previewValue111}, {"previewValue112", layout->previewValue112}, {"previewValue113", layout->previewValue113}, {"previewValue114", layout->previewValue114}, {"previewValue117", layout->previewValue117}, {"previewValue118", layout->previewValue118}, {"previewValue119", layout->previewValue119}, {"previewValue120", layout->previewValue120}, {"previewValue121", layout->previewValue121}, {"previewValue122", layout->previewValue122}, {"previewValue123", layout->previewValue123}, {"previewValue124", layout->previewValue124}, {"previewValue125", layout->previewValue125}, {"previewValue126", layout->previewValue126}, {"previewValue127", layout->previewValue127}, {"previewValue128", layout->previewValue128}, {"previewValue129", layout->previewValue129}, {"previewValue130", layout->previewValue130}, {"previewValue131", layout->previewValue131}, {"previewValue132", layout->previewValue132}, {"previewValue133", layout->previewValue133}, {"previewValue134", layout->previewValue134}, {"previewValue135", layout->previewValue135}, {"previewValue136", layout->previewValue136}, {"previewValue137", layout->previewValue137}, {"previewValue138", layout->previewValue138}, {"previewValue139", layout->previewValue139}, {"previewValue140", layout->previewValue140}, {"previewValue141", layout->previewValue141}, {"previewValue142", layout->previewValue142}, {"previewValue143", layout->previewValue143}, {"previewValue144", layout->previewValue144}, {"previewValue145", layout->previewValue145}, {"previewValue146", layout->previewValue146}, {"previewValue147", layout->previewValue147}, {"previewValue148", layout->previewValue148}, {"previewValue149", layout->previewValue149}, {"previewValue150", layout->previewValue150}, {"previewValue151", layout->previewValue151}, {"previewValue152", layout->previewValue152}, {"previewValue153", layout->previewValue153}, {"previewValue154", layout->previewValue154}, {"previewValue155", layout->previewValue155}, {"previewValue156", layout->previewValue156}, {"previewValue157", layout->previewValue157}, {"previewValue158", layout->previewValue158}, {"previewValue159", layout->previewValue159}, {"previewValue160", layout->previewValue160}, {"previewValue161", layout->previewValue161}, {"previewValue162", layout->previewValue162}, {"previewValue163", layout->previewValue163}, {"previewValue164", layout->previewValue164}, {"previewValue165", layout->previewValue165}, {"previewValue166", layout->previewValue166}, {"previewValue167", layout->previewValue167}, {"previewValue168", layout->previewValue168}, {"previewValue169", layout->previewValue169}, {"previewValue170", layout->previewValue170}, {"previewValue171", layout->previewValue171}, {"previewValue172", layout->previewValue172}, {"previewValue173", layout->previewValue173}, {"previewValue174", layout->previewValue174}, {"previewValue175", layout->previewValue175}, {"previewValue176", layout->previewValue176}, {"previewValue177", layout->previewValue177}, {"previewValue178", layout->previewValue178}, {"previewValue179", layout->previewValue179}, {"previewValue180", layout->previewValue180}, {"previewValue181", layout->previewValue181}, {"previewValue182", layout->previewValue182}, {"previewValue183", layout->previewValue183}, {"previewValue184", layout->previewValue184}, {"previewValue185", layout->previewValue185}, {"previewValue186", layout->previewValue186}, {"previewValue187", layout->previewValue187}, {"previewValue188", layout->previewValue188}, {"previewValue189", layout->previewValue189}, {"previewValue190", layout->previewValue190}, {"previewValue191", layout->previewValue191}, {"previewValue192", layout->previewValue192}, {"previewValue193", layout->previewValue193}, {"previewValue194", layout->previewValue194}, {"previewValue195", layout->previewValue195}, {"previewValue196", layout->previewValue196}, {"previewValue197", layout->previewValue197}, {"previewValue198", layout->previewValue198}, {"previewValue199", layout->previewValue199}, {"previewValue200", layout->previewValue200}, {"previewValue201", layout->previewValue201}, {"previewValue202", layout->previewValue202}, {"previewValue203", layout->previewValue203}, {"previewValue204", layout->previewValue204}, {"previewValue205", layout->previewValue205}, {"previewValue206", layout->previewValue206}, {"previewValue207", layout->previewValue207}, {"previewValue208", layout->previewValue208}, {"previewValue209", layout->previewValue209}, {"previewValue210", layout->previewValue210}, {"previewValue211", layout->previewValue211}, {"previewValue212", layout->previewValue212}, {"previewValue213", layout->previewValue213}, {"previewValue214", layout->previewValue214}, {"previewValue215", layout->previewValue215}, {"page:general", layout->generalScroll}, {"page:defaultStyles", layout->defaultStylesScroll}, {"page:discord", layout->discordScroll}, {"page:audio", layout->audioScroll}, {"page:video", layout->videoScroll}, {"page:visualTools", layout->visualToolsScroll}, {"page:interface", layout->interfaceScroll}, {"page:colors", layout->colorsScroll}, {"page:commandsBar", layout->commandsBarScroll}, {"page:hotkeys", layout->hotkeysScroll}, {"page:backup", layout->backupScroll}, {"page:automation", layout->automationScroll}, {"page:advanced", layout->advancedScroll}, {"page:advancedAudio", layout->advancedAudioScroll}, {"page:advancedVideo", layout->advancedVideoScroll}, {"recentGroup", layout->recentGroup}, {"fontNamesGroup", layout->fontNamesGroup}, {"editGroup", layout->editGroup}, {"counterGroup", layout->counterGroup}, {"localized", layout->localized}, {"contains", layout->contains}, {"expand", layout->expand}, {"compact", layout->compact}, {"ignoreWhitespace", layout->ignoreWhitespace}, {"ignorePunctuation", layout->ignorePunctuation}, {"fontFace", layout->fontFace}, {"fontSize", layout->fontSize->GetTextEditor()}, {"findHistory", layout->findHistory->GetTextEditor()}, {"historyUp", layout->findHistory->GetIncreaseButton()}, {"historyDown", layout->findHistory->GetDecreaseButton()}, {"fontUp", layout->fontSize->GetIncreaseButton()}, {"fontDown", layout->fontSize->GetDecreaseButton()}, {"chooseFont", layout->chooseFont}, {"gridFontFace", layout->gridFontFace}, {"gridFontSize", layout->gridFontSize->GetTextEditor()}, {"gridFontUp", layout->gridFontSize->GetIncreaseButton()}, {"gridFontDown", layout->gridFontSize->GetDecreaseButton()}, {"chooseGridFont", layout->chooseGridFont}, {"validation", layout->validation}, {"accept", layout->accept}, {"cancel", layout->cancel}, {"apply", layout->apply}, {"restore", layout->restore}, {"help", layout->help}};
+		{"hotkeySearch", layout->previewValue166}, {"hotkeyCapture", layout->previewValue167}, {"hotkeyList", layout->hotkeyList}, {"hotkeyNew", layout->hotkeyNew}, {"hotkeyEdit", layout->hotkeyEdit}, {"hotkeyDelete", layout->hotkeyDelete}, {"hotkeyCommand", layout->hotkeyCommand}, {"hotkeyCommandChoice", layout->hotkeyCommandChoice}, {"autosaveEnabled", layout->previewValue168}, {"autosaveOnEveryChange", layout->previewValue171}, {"reloadExternalChanges", layout->previewValue174}, {"previewLabel174", layout->previewLabel174}, {"previewLabel171", layout->previewLabel171}, {"autosaveInterval", layout->previewValue169->GetTextEditor()}, {"autosaveUp", layout->previewValue169->GetIncreaseButton()}, {"autosaveDown", layout->previewValue169->GetDecreaseButton()}, {"autosavePath", layout->previewValue170}, {"chooseAutosavePath", layout->chooseAutosavePath}, {"previewLabel168", layout->previewLabel168}, {"previewLabel169", layout->previewLabel169}, {"previewLabel170", layout->previewLabel170}, {"backupEnabled", layout->previewValue172}, {"backupPath", layout->previewValue173}, {"chooseBackupPath", layout->chooseBackupPath}, {"previewLabel172", layout->previewLabel172}, {"previewLabel173", layout->previewLabel173}, {"spectrumCacheMemory", layout->previewValue193->GetTextEditor()}, {"spectrumCacheUp", layout->previewValue193->GetIncreaseButton()}, {"spectrumCacheDown", layout->previewValue193->GetDecreaseButton()}, {"pages", layout->pages}, {"previewValue000", layout->previewValue000}, {"previewValue001", layout->previewValue001}, {"previewValue002", layout->previewValue002}, {"previewValue003", layout->previewValue003}, {"previewValue004", layout->previewValue004}, {"previewValue005", layout->previewValue005}, {"previewValue006", layout->previewValue006}, {"previewValue007", layout->previewValue007}, {"previewValue008", layout->previewValue008}, {"previewValue009", layout->previewValue009}, {"previewValue010", layout->previewValue010}, {"previewValue011", layout->previewValue011}, {"previewValue012", layout->previewValue012}, {"previewValue013", layout->previewValue013}, {"previewValue014", layout->previewValue014}, {"previewValue015", layout->previewValue015}, {"previewValue016", layout->previewValue016}, {"previewValue017", layout->previewValue017}, {"previewValue018", layout->previewValue018}, {"previewValue019", layout->previewValue019}, {"previewValue020", layout->previewValue020}, {"previewValue021", layout->previewValue021}, {"previewValue022", layout->previewValue022}, {"previewValue023", layout->previewValue023}, {"previewValue024", layout->previewValue024}, {"previewValue025", layout->previewValue025}, {"previewValue026", layout->previewValue026}, {"previewValue027", layout->previewValue027}, {"previewValue028", layout->previewValue028}, {"previewValue029", layout->previewValue029}, {"previewValue030", layout->previewValue030}, {"previewValue031", layout->previewValue031}, {"previewValue032", layout->previewValue032}, {"previewValue033", layout->previewValue033}, {"previewValue034", layout->previewValue034}, {"previewValue035", layout->previewValue035}, {"previewValue036", layout->previewValue036}, {"previewValue037", layout->previewValue037}, {"previewValue038", layout->previewValue038}, {"previewValue039", layout->previewValue039}, {"previewValue040", layout->previewValue040}, {"previewValue041", layout->previewValue041}, {"previewValue042", layout->previewValue042}, {"previewValue043", layout->previewValue043}, {"previewValue044", layout->previewValue044}, {"previewValue045", layout->previewValue045}, {"previewValue046", layout->previewValue046}, {"previewValue047", layout->previewValue047}, {"previewValue048", layout->previewValue048}, {"previewValue049", layout->previewValue049}, {"previewValue050", layout->previewValue050}, {"previewValue051", layout->previewValue051}, {"previewValue052", layout->previewValue052}, {"previewValue053", layout->previewValue053}, {"previewValue054", layout->previewValue054}, {"previewValue055", layout->previewValue055}, {"previewValue056", layout->previewValue056}, {"previewValue057", layout->previewValue057}, {"previewValue058", layout->previewValue058}, {"previewValue059", layout->previewValue059}, {"previewValue060", layout->previewValue060}, {"previewValue061", layout->previewValue061}, {"previewValue062", layout->previewValue062}, {"previewValue063", layout->previewValue063}, {"previewValue064", layout->previewValue064}, {"previewValue065", layout->previewValue065}, {"previewValue066", layout->previewValue066}, {"previewValue067", layout->previewValue067}, {"previewValue068", layout->previewValue068}, {"previewValue069", layout->previewValue069}, {"previewValue070", layout->previewValue070}, {"previewValue071", layout->previewValue071}, {"previewValue072", layout->previewValue072}, {"previewValue073", layout->previewValue073}, {"previewValue074", layout->previewValue074}, {"previewValue075", layout->previewValue075}, {"previewValue076", layout->previewValue076}, {"previewValue077", layout->previewValue077}, {"previewValue078", layout->previewValue078}, {"previewValue079", layout->previewValue079}, {"previewValue080", layout->previewValue080}, {"previewValue081", layout->previewValue081}, {"previewValue082", layout->previewValue082}, {"previewValue083", layout->previewValue083}, {"previewValue084", layout->previewValue084}, {"previewValue085", layout->previewValue085}, {"previewValue086", layout->previewValue086}, {"previewValue087", layout->previewValue087}, {"previewValue088", layout->previewValue088}, {"previewValue089", layout->previewValue089}, {"previewValue090", layout->previewValue090}, {"previewValue091", layout->previewValue091}, {"previewValue092", layout->previewValue092}, {"previewValue093", layout->previewValue093}, {"previewValue094", layout->previewValue094}, {"previewValue095", layout->previewValue095}, {"previewValue096", layout->previewValue096}, {"previewValue097", layout->previewValue097}, {"previewValue098", layout->previewValue098}, {"previewValue099", layout->previewValue099}, {"previewValue100", layout->previewValue100}, {"previewValue101", layout->previewValue101}, {"previewValue102", layout->previewValue102}, {"previewValue103", layout->previewValue103}, {"previewValue104", layout->previewValue104}, {"previewValue105", layout->previewValue105}, {"previewValue106", layout->previewValue106}, {"previewValue107", layout->previewValue107}, {"previewValue108", layout->previewValue108}, {"previewValue109", layout->previewValue109}, {"previewValue110", layout->previewValue110}, {"previewValue111", layout->previewValue111}, {"previewValue112", layout->previewValue112}, {"previewValue113", layout->previewValue113}, {"previewValue114", layout->previewValue114}, {"previewValue117", layout->previewValue117}, {"previewValue118", layout->previewValue118}, {"previewValue119", layout->previewValue119}, {"previewValue120", layout->previewValue120}, {"previewValue121", layout->previewValue121}, {"previewValue122", layout->previewValue122}, {"previewValue123", layout->previewValue123}, {"previewValue124", layout->previewValue124}, {"previewValue125", layout->previewValue125}, {"previewValue126", layout->previewValue126}, {"previewValue127", layout->previewValue127}, {"previewValue128", layout->previewValue128}, {"previewValue129", layout->previewValue129}, {"previewValue130", layout->previewValue130}, {"previewValue131", layout->previewValue131}, {"previewValue132", layout->previewValue132}, {"previewValue133", layout->previewValue133}, {"previewValue134", layout->previewValue134}, {"previewValue135", layout->previewValue135}, {"previewValue136", layout->previewValue136}, {"previewValue137", layout->previewValue137}, {"previewValue138", layout->previewValue138}, {"previewValue139", layout->previewValue139}, {"previewValue140", layout->previewValue140}, {"previewValue141", layout->previewValue141}, {"previewValue142", layout->previewValue142}, {"previewValue143", layout->previewValue143}, {"previewValue144", layout->previewValue144}, {"previewValue145", layout->previewValue145}, {"previewValue146", layout->previewValue146}, {"previewValue147", layout->previewValue147}, {"previewValue148", layout->previewValue148}, {"previewValue149", layout->previewValue149}, {"previewValue150", layout->previewValue150}, {"previewValue151", layout->previewValue151}, {"previewValue152", layout->previewValue152}, {"previewValue153", layout->previewValue153}, {"previewValue154", layout->previewValue154}, {"previewValue155", layout->previewValue155}, {"previewValue156", layout->previewValue156}, {"previewValue157", layout->previewValue157}, {"previewValue158", layout->previewValue158}, {"previewValue159", layout->previewValue159}, {"previewValue160", layout->previewValue160}, {"previewValue161", layout->previewValue161}, {"previewValue162", layout->previewValue162}, {"previewValue163", layout->previewValue163}, {"previewValue164", layout->previewValue164}, {"previewValue165", layout->previewValue165}, {"previewValue166", layout->previewValue166}, {"previewValue167", layout->previewValue167}, {"previewValue168", layout->previewValue168}, {"previewValue169", layout->previewValue169}, {"previewValue170", layout->previewValue170}, {"previewValue171", layout->previewValue171}, {"previewValue172", layout->previewValue172}, {"previewValue173", layout->previewValue173}, {"previewValue174", layout->previewValue174}, {"previewValue175", layout->previewValue175}, {"previewValue176", layout->previewValue176}, {"previewValue177", layout->previewValue177}, {"previewValue178", layout->previewValue178}, {"previewValue179", layout->previewValue179}, {"previewValue180", layout->previewValue180}, {"previewValue181", layout->previewValue181}, {"previewValue182", layout->previewValue182}, {"previewValue183", layout->previewValue183}, {"previewValue184", layout->previewValue184}, {"previewValue185", layout->previewValue185}, {"previewValue186", layout->previewValue186}, {"previewValue187", layout->previewValue187}, {"previewValue188", layout->previewValue188}, {"previewValue189", layout->previewValue189}, {"previewValue190", layout->previewValue190}, {"previewValue191", layout->previewValue191}, {"previewValue192", layout->previewValue192}, {"previewValue193", layout->previewValue193}, {"previewValue194", layout->previewValue194}, {"previewValue195", layout->previewValue195}, {"previewValue196", layout->previewValue196}, {"previewValue197", layout->previewValue197}, {"previewValue198", layout->previewValue198}, {"previewValue199", layout->previewValue199}, {"previewValue200", layout->previewValue200}, {"previewValue201", layout->previewValue201}, {"previewValue202", layout->previewValue202}, {"previewValue203", layout->previewValue203}, {"previewValue204", layout->previewValue204}, {"previewValue205", layout->previewValue205}, {"previewValue206", layout->previewValue206}, {"previewValue207", layout->previewValue207}, {"previewValue208", layout->previewValue208}, {"previewValue209", layout->previewValue209}, {"previewValue210", layout->previewValue210}, {"previewValue211", layout->previewValue211}, {"previewValue212", layout->previewValue212}, {"previewValue213", layout->previewValue213}, {"previewValue214", layout->previewValue214}, {"previewValue215", layout->previewValue215}, {"page:general", layout->generalScroll}, {"page:defaultStyles", layout->defaultStylesScroll}, {"page:discord", layout->discordScroll}, {"page:audio", layout->audioScroll}, {"page:video", layout->videoScroll}, {"page:visualTools", layout->visualToolsScroll}, {"page:interface", layout->interfaceScroll}, {"page:colors", layout->colorsScroll}, {"page:commandsBar", layout->commandsBarScroll}, {"page:hotkeys", layout->hotkeysScroll}, {"page:backup", layout->backupScroll}, {"page:automation", layout->automationScroll}, {"page:advanced", layout->advancedScroll}, {"page:advancedAudio", layout->advancedAudioScroll}, {"page:advancedVideo", layout->advancedVideoScroll}, {"recentGroup", layout->recentGroup}, {"fontNamesGroup", layout->fontNamesGroup}, {"editGroup", layout->editGroup}, {"counterGroup", layout->counterGroup}, {"localized", layout->localized}, {"contains", layout->contains}, {"expand", layout->expand}, {"compact", layout->compact}, {"ignoreWhitespace", layout->ignoreWhitespace}, {"ignorePunctuation", layout->ignorePunctuation}, {"fontFace", layout->fontFace}, {"fontSize", layout->fontSize->GetTextEditor()}, {"findHistory", layout->findHistory->GetTextEditor()}, {"historyUp", layout->findHistory->GetIncreaseButton()}, {"historyDown", layout->findHistory->GetDecreaseButton()}, {"fontUp", layout->fontSize->GetIncreaseButton()}, {"fontDown", layout->fontSize->GetDecreaseButton()}, {"chooseFont", layout->chooseFont}, {"gridFontFace", layout->gridFontFace}, {"gridFontSize", layout->gridFontSize->GetTextEditor()}, {"gridFontUp", layout->gridFontSize->GetIncreaseButton()}, {"gridFontDown", layout->gridFontSize->GetDecreaseButton()}, {"chooseGridFont", layout->chooseGridFont}, {"validation", layout->validation}, {"accept", layout->accept}, {"cancel", layout->cancel}, {"apply", layout->apply}, {"restore", layout->restore}, {"help", layout->help}};
 	return controls.at(name);
 }
 GuiTreeView *PreferencesDialog::GetPageTree() const {
@@ -438,8 +498,153 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.find_history = static_cast<int>(history.Value()),
 		.spectrum_cache_memory = layout->GetSpectrumCacheAvailable() ? static_cast<std::int64_t>(layout->previewValue193->GetParsedValue().Value()) : baseline.spectrum_cache_memory};
 }
+void PreferencesDialog::LoadHotkeys() {
+	hotkey_syncing = true;
+	hotkey_rows.clear();
+	hotkey_contexts = {"Visual Vector Clip"};
+	if (hotkeys)
+		for (auto const& [command, combo] : hotkeys->GetHotkeyMap()) {
+			hotkey_rows.emplace_back(combo.Context(), combo.CmdName(), combo.Str());
+			hotkey_contexts.insert(combo.Context());
+		}
+	hotkeys_changed = false;
+	editing_hotkey = -1;
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	layout->previewValue166->SetText(L"");
+	layout->hotkeyCommandItems->GetItems().Clear();
+	for (auto const& [name, description] : hotkey_commands)
+		layout->hotkeyCommandItems->GetItems().Add(Ptr(new list::TextItem(Wide(name))));
+	hotkey_syncing = false;
+	FilterHotkeys();
+}
+void PreferencesDialog::FilterHotkeys() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto filter = agi::util::strings::to_lower_copy(Narrow(layout->previewValue166->GetText()));
+	hotkey_syncing = true;
+	layout->hotkeyList->GetItems().Clear();
+	visible_hotkey_rows.clear();
+	visible_hotkey_contexts.clear();
+	vint selection = -1;
+	std::vector<std::string> contexts(hotkey_contexts.begin(), hotkey_contexts.end());
+	if (auto it = std::ranges::find(contexts, "Default"); it != contexts.end())
+		std::rotate(contexts.begin(), it, it + 1);
+	for (auto const& context : contexts) {
+		auto header = Ptr(new list::ListViewItem);
+		header->SetText(Wide(context));
+		layout->hotkeyList->GetItems().Add(header);
+		visible_hotkey_rows.push_back(-1);
+		visible_hotkey_contexts.push_back(context);
+		for (std::size_t i = 0; i < hotkey_rows.size(); ++i) {
+			auto const& row = hotkey_rows[i];
+			if (row.Context() != context || (std::cmp_not_equal(i, editing_hotkey) && !agi::util::strings::contains(agi::util::strings::to_lower_copy(row.CmdName()), filter) && !agi::util::strings::contains(agi::util::strings::to_lower_copy(row.Str()), filter)))
+				continue;
+			auto item = Ptr(new list::ListViewItem);
+			item->SetText(Wide(row.Str()));
+			item->GetSubItems().Add(Wide(row.CmdName()));
+			auto command = hotkey_commands.find(row.CmdName());
+			item->GetSubItems().Add(Wide(command == hotkey_commands.end() ? "No host label available" : command->second));
+			layout->hotkeyList->GetItems().Add(item);
+			visible_hotkey_rows.push_back(static_cast<int>(i));
+			visible_hotkey_contexts.push_back(context);
+			if (std::cmp_equal(i, editing_hotkey))
+				selection = static_cast<vint>(visible_hotkey_rows.size() - 1);
+		}
+	}
+	if (selection >= 0)
+		layout->hotkeyList->SetSelected(selection, true);
+	hotkey_syncing = false;
+	layout->hotkeyNew->SetEnabled(hotkeys && layout->hotkeyList->GetSelectedItems().Count() == 1);
+	layout->hotkeyEdit->SetEnabled(editing_hotkey >= 0);
+	layout->hotkeyDelete->SetEnabled(editing_hotkey >= 0);
+	if (editing_hotkey < 0)
+		SelectHotkey();
+}
+void PreferencesDialog::SelectHotkey() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	editing_hotkey = -1;
+	hotkey_syncing = true;
+	auto const& selected = layout->hotkeyList->GetSelectedItems();
+	int row = selected.Count() == 1 ? visible_hotkey_rows[static_cast<std::size_t>(selected[0])] : -1;
+	layout->hotkeyNew->SetEnabled(hotkeys && selected.Count() == 1);
+	layout->hotkeyEdit->SetEnabled(row >= 0);
+	layout->hotkeyDelete->SetEnabled(row >= 0);
+	layout->previewValue167->SetText(row >= 0 ? Wide(hotkey_rows[row].Str()) : L"");
+	layout->hotkeyCommand->SetText(row >= 0 ? Wide(hotkey_rows[row].CmdName()) : L"");
+	layout->previewValue167->SetEnabled(false);
+	layout->hotkeyCommand->SetEnabled(false);
+	layout->hotkeyCommandChoice->SetEnabled(false);
+	hotkey_syncing = false;
+}
+void PreferencesDialog::EditHotkey() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->hotkeyList->GetSelectedItems();
+	if (selected.Count() != 1)
+		return;
+	editing_hotkey = visible_hotkey_rows[static_cast<std::size_t>(selected[0])];
+	if (editing_hotkey < 0)
+		return;
+	layout->previewValue167->SetEnabled(true);
+	layout->hotkeyCommand->SetEnabled(true);
+	layout->hotkeyCommandChoice->SetEnabled(true);
+	layout->previewValue167->SetFocused();
+}
+void PreferencesDialog::NewHotkey() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->hotkeyList->GetSelectedItems();
+	if (!hotkeys || selected.Count() != 1)
+		return;
+	auto context = visible_hotkey_contexts[static_cast<std::size_t>(selected[0])];
+	hotkey_rows.emplace_back(context, "", "");
+	editing_hotkey = static_cast<int>(hotkey_rows.size() - 1);
+	FilterHotkeys();
+	hotkey_syncing = true;
+	layout->previewValue167->SetText(L"");
+	layout->hotkeyCommand->SetText(L"");
+	hotkey_syncing = false;
+	EditHotkey();
+}
+void PreferencesDialog::DeleteHotkey() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto const& selected = layout->hotkeyList->GetSelectedItems();
+	if (selected.Count() != 1)
+		return;
+	auto row = visible_hotkey_rows[static_cast<std::size_t>(selected[0])];
+	if (row < 0)
+		return;
+	hotkey_rows.erase(hotkey_rows.begin() + row);
+	editing_hotkey = -1;
+	hotkeys_changed = true;
+	FilterHotkeys();
+	Refresh();
+}
+void PreferencesDialog::ChangeHotkey() {
+	if (editing_hotkey < 0)
+		return;
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& row = hotkey_rows[static_cast<std::size_t>(editing_hotkey)];
+	row = HotkeyRow(row.Context(), Narrow(layout->hotkeyCommand->GetText()), Narrow(layout->previewValue167->GetText()));
+	hotkeys_changed = true;
+	FilterHotkeys();
+	Refresh();
+}
+void PreferencesDialog::ApplyHotkeys() {
+	if (!hotkeys || !hotkeys_changed)
+		return;
+	auto merged = hotkeys->GetHotkeyMap();
+	for (auto it = merged.begin(); it != merged.end();)
+		if (hotkey_contexts.contains(it->second.Context()))
+			it = merged.erase(it);
+		else
+			++it;
+	for (auto const& row : hotkey_rows)
+		if (!row.CmdName().empty() || !row.Str().empty())
+			merged.emplace(row.CmdName(), agi::hotkey::Combo(row.Context(), row.CmdName(), row.Str()));
+	hotkeys->SetHotkeyMap(std::move(merged));
+	hotkeys_changed = false;
+}
 void PreferencesDialog::Load() {
 	baseline = ReadPreferencesOptions();
+	LoadHotkeys();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto preview = vl::reflection::description::IValueList::Create();
 	for (auto const& field : ReadPreferencesPlaceholderSnapshot(*config::opt))
@@ -569,13 +774,14 @@ void PreferencesDialog::Refresh() {
 	layout->SetFontSizeValid(layout->fontSize->GetValid());
 	layout->SetGridFontSizeValid(layout->gridFontSize->GetValid());
 	layout->SetValid(options.has_value());
-	layout->SetChanged(options && *options != baseline);
+	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {
 	auto options = ReadForm();
 	if (!open || !options)
 		return;
 	try {
+		ApplyHotkeys();
 		WritePreferencesOptions(*options);
 		baseline = *options;
 		Refresh();
@@ -637,8 +843,13 @@ void PreferencesDialog::RestoreDefaults() {
 	if (!open)
 		return;
 	try {
-		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for all editable settings? Read-only settings and keyboard shortcuts will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for all editable settings? Read-only settings will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 			return;
+		if (hotkeys) {
+			auto defaults = EditorHotkeyDefaults();
+			agi::hotkey::Hotkey compiled({}, std::pair{defaults.data(), defaults.size()});
+			hotkeys->SetHotkeyMap(compiled.GetHotkeyMap());
+		}
 		ResetPreferencesOptions();
 		if (changed)
 			changed();

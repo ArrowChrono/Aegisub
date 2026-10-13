@@ -18,14 +18,15 @@ param(
     [switch] $ExternalChanges,
     [switch] $Srt,
     [switch] $DefaultStyles,
+    [switch] $Hotkeys,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -63,6 +64,7 @@ if (!$Worker) {
     if ($ExternalChanges) { $start.ArgumentList.Add('-ExternalChanges') }
     if ($Srt) { $start.ArgumentList.Add('-Srt') }
     if ($DefaultStyles) { $start.ArgumentList.Add('-DefaultStyles') }
+    if ($Hotkeys) { $start.ArgumentList.Add('-Hotkeys') }
     if ($Autosave) {
         $autosaveOsTemp=[IO.Path]::GetFullPath($env:TEMP)
         if ([IO.Path]::GetPathRoot($autosaveOsTemp) -ceq [IO.Path]::GetPathRoot($RunDirectory)) { throw 'Absolute-script semantics require a different volume from recovery artifacts.' }
@@ -73,7 +75,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -87,7 +89,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -106,7 +108,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -200,13 +202,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -219,9 +221,10 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
     if ($Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'srt-mode.txt'), 'real SRT open save workflow') }
     if ($DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'default-styles-mode.txt'), 'real catalogs and consumer workflow') }
+    if ($Hotkeys) { [IO.File]::WriteAllText((Join-Path $outputPath 'hotkeys-mode.txt'), 'real shortcuts preferences workflow') }
     if ($ExternalChanges) { [IO.File]::WriteAllText((Join-Path $outputPath 'external-changes-mode.txt'), 'real filewatch and native external-change decisions') }
     if ($AutosaveEveryChange) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-every-change-mode.txt'), 'real original-file autosave') }
 }
@@ -330,7 +333,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -546,7 +549,7 @@ function Without-LiveOptions([string] $Raw) {
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
-    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys) {'preferencesToolbar'} else {'open'})
     $state = Wait-State { param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled -and $null -ne $s.targets.general }
     if ($state.layout.selected_page -in @(0,6)) {
         Check-Layout $state $(if ($state.layout.selected_page -eq 6) {1} else {0})
@@ -639,7 +642,10 @@ function Check-Readonly($State) {
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
     if ($State.spectrum_cache_available) { $editable += 'previewValue193' }
-    $actualEditable=@($State.previews | Where-Object enabled).name
+    $editable += 'previewValue166'
+    if ($State.hotkey_ui.capture_enabled) { $editable += 'previewValue167' }
+    $editable=@($editable | Sort-Object)
+    $actualEditable=@(@($State.previews | Where-Object enabled).name | Sort-Object)
     if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 214 -or
         ($actualEditable -join ',') -cne ($editable -join ',') -or $State.fields.backup_browse_enabled -ne $State.fields.backupEnabled -or $State.fields.autosave_browse_enabled -ne $State.fields.autosaveEnabled) {
         [ordered]@{expected_pages=15;actual_pages=$State.layout.tree_inventory.Count;expected_fields=214;actual_fields=$State.previews.Count;
@@ -657,7 +663,7 @@ function Check-Readonly($State) {
         $field=@($State.previews | Where-Object key -ceq $key)
         if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
     }
-    if (@($State.previews | Where-Object value -ceq 'Unavailable — model not connected').Count -ne 4) { throw 'Unconnected Discord/Commands Bar/Hotkeys models must remain unavailable, not fake editable data.' }
+    if (@($State.previews | Where-Object value -ceq 'Unavailable — model not connected').Count -ne 2) { throw 'Unconnected Discord/Commands Bar models must remain unavailable, not fake editable data.' }
 }
 function Select-Preview([string] $Id, [int] $Tag, [string] $Label) {
     Click "page:$Id"
@@ -1936,7 +1942,7 @@ function Run-LinkedMedia {
     if ($s.options.linked_file_policy -ne 2 -or !$s.options.video_open_audio -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate Ask/true Restore.' }
     Linked-Stable $s $baseline $events; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     $s | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath 'linked-media-final-state.json') -Encoding utf8NoBOM
-    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
+    Click 'discardDraft'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
     if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'LinkedMedia fixture failed to exit normally.' }
     $actual=@(Get-Content (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($events -join "`n")) { throw 'LinkedMedia final ASS changed.' }
@@ -1991,7 +1997,7 @@ function Run-TimeInput {
     $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Time-Preference
     if (!$s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate true default.' }
     Time-Draft $s $baseline $events; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
-    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
+    Click 'discardDraft'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
     if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'TimeInput fixture did not exit normally passed.' }
     $actual=@(Get-Content (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($events -join "`n")) { throw 'Final TimeInput ASS differs from independent source literals.' }
@@ -2071,7 +2077,7 @@ function Run-SpectrumCache {
     }
     $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Spectrum-Unchanged $s $baseline $events
-    Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}
+    Click 'discardDraft'; $null=Wait-State {param($s) !$s.draft}
     Click 'finish'
     if ($session.WaitForExit(5000) -ne 0) { throw 'Spectrum cache fixture exited unsuccessfully.' }
     $fixtureResult=Read-SharedText (Join-Path $outputPath 'fixture-result.txt')
@@ -2341,7 +2347,7 @@ function Run-GridFont {
     if (@($s.grid.rows | Where-Object {$_.row -eq 3 -and $_.bold -and $_.selected}).Count -ne 1) { throw 'Re-realized non-first active selected row lost bold font.' }
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
     $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-font-final-state.json') -Encoding utf8NoBOM
-    Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
+    Click 'discardDraft'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0) { throw 'Grid font fixture exited unsuccessfully.' }
     if (!(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'Grid font fixture did not publish passed completion.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
@@ -2463,7 +2469,7 @@ function Run-GridDisplay {
         $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath "grid-display-native-mode-$mode.json") -Encoding utf8NoBOM
     }
     $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-display-final-state.json') -Encoding utf8NoBOM
-    Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
+    Click 'discardDraft'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridDisplay fixture did not complete with normal passed exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete GridDisplay ASS differs from independent source events.' }
@@ -2609,7 +2615,7 @@ function Run-GridFocus {
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline; $s=Grid-FocusDraftHeaders $true $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
     $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-focus-final-state.json') -Encoding utf8NoBOM
-    Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
+    Click 'discardDraft'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFocus fixture did not complete normally.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFocus final complete events differ from independent source.' }
@@ -2749,7 +2755,7 @@ function Run-GridFrame {
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
     $s=Frame-Capture $s 'Video Close clears actual tint; subtitle authority preserved with media-layout change explicitly allowed'
     @($baseline,$s) | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-video-close-transition.json') -Encoding utf8NoBOM
-    Key 'body' 'Ctrl+Shift+D'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
+    Click 'discardDraft'; $s=Wait-State {param($s) !$s.draft}; Same-Document $s $script:gridEvents
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
@@ -3244,6 +3250,8 @@ function Run-Srt {
     $result.status='passed'; $result.normal_exit=$true
 }
 
+. (Join-Path $repo 'tests/smoke/gacui_hotkeys_preferences_http_scenario.ps1')
+
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($GridFont) { Run-GridFont; return }
@@ -3254,6 +3262,7 @@ try {
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
     if ($FontCatalog) { Run-FontCatalog; return }
+    if ($Hotkeys) { Run-Hotkeys; return }
     if ($DefaultStyles) { Run-DefaultStyles; return }
     elseif ($Srt) { Run-Srt; return }
     if ($ExternalChanges) { Run-ExternalChanges; return }
@@ -3620,8 +3629,8 @@ try {
     $s = Wait-State { param($s) !$s.confirm -and $s.open -and $s.generation -eq ($beforeRestoreGeneration+1) -and !$s.fields.apply_enabled -and $s.counter -ceq '4' }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    if ($s.fields.fontSize -cne '10' -or $s.fields.fontFace -cne '' -or $s.fields.findHistory -cne '16' -or !$s.fields.localized -or $s.fields.contains -or $s.fields.expand -or $s.fields.compact -or !$s.fields.ignoreWhitespace -or !$s.fields.ignorePunctuation -or $s.hotkey -cne 'Ctrl-Shift-P') { throw 'Immediate nine-option Restore did not discard pending edits, close/reopen, refresh fields or preserve active Hotkeys.' }
-    if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Restore changed persisted Hotkeys bytes.' }
+    if ($s.fields.fontSize -cne '10' -or $s.fields.fontFace -cne '' -or $s.fields.findHistory -cne '16' -or !$s.fields.localized -or $s.fields.contains -or $s.fields.expand -or $s.fields.compact -or !$s.fields.ignoreWhitespace -or !$s.fields.ignorePunctuation -or $s.hotkey -cne 'Alt-O') { throw 'Immediate nine-option Restore did not discard pending edits, close/reopen, refresh fields or restore default Hotkeys.' }
+    Hotkeys-DefaultOracle $s
     Media-Defaults $s
     $immediate = Disk-Defaults
     if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the 53 (54 with spectrum cache support) approved editable keys.' }
@@ -3636,10 +3645,10 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 53 (54 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel and active/persisted Hotkeys unchanged'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only 53 (54 with spectrum cache support) default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel unchanged and complete active/persisted default Hotkeys restored'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
-    Key 'body' 'Ctrl+Shift+D'
+    Click 'discardDraft'
     $s = Wait-State { param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' }
     Same-Document $s $events
     $result.assertions += 'Restore is verified on disk before finish/runtime Shutdown: all 53 (54 with spectrum cache support) defaults and sentinel match literals; pending owner fields/caret survive No/Yes/reopen and are discarded only by the explicit native cleanup shortcut'
@@ -3654,7 +3663,7 @@ try {
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
         $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
-    if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Final persisted Hotkeys bytes changed.' }
+    Hotkeys-DefaultOracle $s
     $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }
     $result.status = 'passed'; $result.normal_exit = $true

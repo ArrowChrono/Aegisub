@@ -115,7 +115,7 @@ std::string KeyName(VKEY code) {
 }
 }
 
-std::unique_ptr<agi::hotkey::Hotkey> LoadEditorHotkeys(agi::fs::path const& config_file, agi::Options& options) {
+std::string EditorHotkeyDefaults() {
 	std::istringstream source(std::string(reinterpret_cast<char const *>(default_hotkey), default_hotkey_size));
 	json::UnknownElement defaults;
 	json::Reader::Read(defaults, source);
@@ -130,7 +130,11 @@ std::unique_ptr<agi::hotkey::Hotkey> LoadEditorHotkeys(agi::fs::path const& conf
 	root["GacUI"] = std::move(host);
 	std::ostringstream output;
 	agi::JsonWriter::Write(defaults, output);
-	return hotkey_config::Load(config_file, options, output.str());
+	return output.str();
+}
+
+std::unique_ptr<agi::hotkey::Hotkey> LoadEditorHotkeys(agi::fs::path const& config_file, agi::Options& options) {
+	return hotkey_config::Load(config_file, options, EditorHotkeyDefaults());
 }
 
 class KeyboardShortcuts::Manager final : public GuiShortcutKeyManager {

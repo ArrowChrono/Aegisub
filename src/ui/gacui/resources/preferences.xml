@@ -2860,44 +2860,17 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="hotkeysScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 9">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="hotkeysPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
-                            <ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <GroupBox Text="Hotkeys">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
-                                    <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel166" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Search; New; Edit; Delete (model not connected)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
-                                      </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue166" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 164 ? self.PreviewValues[164] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
-                                      </ez:Column>
-                                    </ez:Row>
-                                    <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel167" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Context / Hotkey | Command | Description (model not connected)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
-                                      </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue167" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 165 ? self.PreviewValues[165] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
-                                      </ez:Column>
-                                    </ez:Row>
-                                  </ez:Layout>
-                                </GroupBox>
-                              </ez:Column>
-                            </ez:Row>
+                          <ez:Layout Padding="6" Border="false" ref.Name="hotkeysPage" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="0" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="previewValue166"><att.BoundsComposition-set PreferredMinSize="x:180 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.TooltipControl><Label Text="Search command names and hotkeys"/></att.TooltipControl></SinglelineTextBox></ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:65"><Button ref.Name="hotkeyNew" Text="New"><att.BoundsComposition-set AlignmentToParent="left:4 top:0 right:0 bottom:0"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:65"><Button ref.Name="hotkeyEdit" Text="Edit"><att.BoundsComposition-set AlignmentToParent="left:4 top:0 right:0 bottom:0"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Absolute absolute:65"><Button ref.Name="hotkeyDelete" Text="Delete"><att.BoundsComposition-set AlignmentToParent="left:4 top:0 right:0 bottom:0"/></Button></ez:Column>
+                            </ez:Row></ez:Layout></ez:Column></ez:Row>
+                            <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1"><ListView ref.Name="hotkeyList" View="Detail" MultiSelect="false"><att.BoundsComposition-set PreferredMinSize="x:0 y:220" AlignmentToParent="left:0 top:4 right:0 bottom:4"/><att.Columns><ListViewColumn Text="Context / Hotkey" Size="150"/><ListViewColumn Text="Command" Size="220"/><ListViewColumn Text="Host label" Size="260"/></att.Columns></ListView></ez:Column></ez:Row>
+                            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="0" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:90"><Label Text="Hotkey"/></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="previewValue167" Enabled="false"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.TooltipControl><Label Text="Press the key combination or an auxiliary mouse button"/></att.TooltipControl></SinglelineTextBox></ez:Column></ez:Row></ez:Layout></ez:Column></ez:Row>
+                            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="0" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:90"><Label Text="Command"/></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="hotkeyCommand" Enabled="false"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></ez:Column></ez:Row></ez:Layout></ez:Column></ez:Row>
+                            <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="0" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:90"><Label Text="Commands"/></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><ComboBox ref.Name="hotkeyCommandChoice" Enabled="false"><att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.ListControl><TextList ref.Name="hotkeyCommandItems"/></att.ListControl></ComboBox></ez:Column></ez:Row></ez:Layout></ez:Column></ez:Row>
                           </ez:Layout>
                         </ScrollContainer>
                         <ScrollContainer ref.Name="backupScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 10">

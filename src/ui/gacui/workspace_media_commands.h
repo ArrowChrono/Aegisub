@@ -63,6 +63,7 @@ class WorkspaceMediaCommands final {
 	void SetAutomationRefresh(std::function<void()> refresh);
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
+	[[nodiscard]] std::map<std::string, std::string> GetHotkeyCommandLabels() const;
 	[[nodiscard]] AboutDialog *GetAboutDialog() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetHelpMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuButton(bool audio) const;
