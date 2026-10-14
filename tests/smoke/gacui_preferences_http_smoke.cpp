@@ -5,6 +5,10 @@
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/audio_window.h"
 #include "ui/gacui/audio_waveform.h"
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+#include "ui/gacui/audio_skia_view.h"
+#include "skia/audio/skia_audio_presenter.h"
+#endif
 #include "ui/gacui/video_jump_dialog.h"
 #include "app_runtime.h"
 #include "font_family_catalog_cache.h"
@@ -244,9 +248,12 @@ class Fixture final : public INativeControllerListener {
 	struct OwnerKeyObserver final : INativeWindowListener {
 		int sequence = 0;
 		std::string chord;
+		std::function<void(NativeWindowKeyInfo const&)> on_key_down;
 		void KeyDown(NativeWindowKeyInfo const& info) override {
 			chord = KeyChord(info);
 			++sequence;
+			if (on_key_down)
+				on_key_down(info);
 		}
 	} owner_keys;
 	struct NativeCaptureObserver final : INativeWindowListener {
@@ -259,10 +266,23 @@ class Fixture final : public INativeControllerListener {
 	INativeWindow *owner_capture_native = nullptr, *preferences_capture_native = nullptr;
 	int capture_native_key_ups = 0, capture_native_triggers = 0, capture_width = 0, capture_height = 0;
 	std::string capture_title;
+	int audio_viewport_key_sequence = 0;
+	std::string audio_viewport_key_chord;
+	std::int64_t audio_viewport_before_start = 0, audio_viewport_before_end = 0;
+	std::int64_t audio_viewport_after_start = 0, audio_viewport_after_end = 0, audio_viewport_key_current = 0;
+	std::uint64_t audio_viewport_key_playback_id = 0;
+
 	void CaptureRenderer(GuiWindow& host) {
 		auto const next = captures + 1;
 		auto const path = "preferences-" + std::to_string(next) + ".bmp";
 		CaptureWindow(host, path);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+		if (&host == &owner && std::filesystem::exists("audio-display-mode.txt") && workspace->Audio().SkiaView()) {
+			auto pixels = workspace->Audio().SkiaView()->CaptureRgba();
+			std::ofstream raw("audio-display-" + std::to_string(next) + ".rgba", std::ios::binary);
+			raw.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+		}
+#endif
 		auto const size = host.GetNativeWindow()->GetClientSize();
 		capture_width = static_cast<int>(size.x.value);
 		capture_height = static_cast<int>(size.y.value);
@@ -277,6 +297,18 @@ class Fixture final : public INativeControllerListener {
 		native = current;
 		observer.key_up = [this, &host](NativeWindowKeyInfo const& info) {
 			++capture_native_key_ups;
+			if (&host == &owner && std::filesystem::exists("audio-display-mode.txt") && info.ctrl && info.shift && !info.alt &&
+				(info.code == VKEY::KEY_F4 || info.code == VKEY::KEY_F5 || info.code == VKEY::KEY_F6 || info.code == VKEY::KEY_F7)) {
+				auto const& view = workspace->Audio().Waveform().Snapshot();
+				auto const& state = workspace->Audio().Snapshot();
+				audio_viewport_after_start = view.viewport_start_ms;
+				audio_viewport_after_end = view.viewport_end_ms;
+				audio_viewport_key_current = state.current_sample;
+				audio_viewport_key_playback_id = state.playback_id;
+				audio_viewport_key_chord = KeyChord(info);
+				++audio_viewport_key_sequence;
+			}
+
 			if (info.code == VKEY::KEY_F10 && !info.ctrl && !info.alt && !info.shift && !info.osSuper) {
 				++capture_native_triggers;
 				CaptureRenderer(host);
@@ -469,7 +501,7 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
-			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
+			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
 		bool comma = false;
@@ -794,13 +826,75 @@ class Fixture final : public INativeControllerListener {
 		}
 		auto const& audio = workspace->Audio().Snapshot();
 		auto const& wave = workspace->Audio().Waveform().Snapshot();
+
+		output << R"(],"audio_display":{"lock":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool()
+			   << R"(,"thickness":)" << OPT_GET("Audio/Line Boundaries Thickness")->GetInt()
+			   << R"(,"mode":)" << OPT_GET("Audio/Inactive Lines Display Mode")->GetInt()
+			   << R"(,"comments":)" << OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool()
+			   << R"(,"cursor_time":)" << OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool()
+			   << R"(,"start":)" << wave.viewport_start_ms << R"(,"end":)" << wave.viewport_end_ms
+			   << R"(,"zoom":)" << wave.zoom_level << R"(,"width":)" << wave.width << R"(,"height":)" << wave.height
+			   << R"(,"native_viewport":{"sequence":)" << audio_viewport_key_sequence << R"(,"chord":)" << Json(audio_viewport_key_chord)
+			   << R"(,"after_keydown_start":)" << audio_viewport_before_start << R"(,"after_keydown_end":)" << audio_viewport_before_end
+			   << R"(,"after_start":)" << audio_viewport_after_start << R"(,"after_end":)" << audio_viewport_after_end
+			   << R"(,"current":)" << audio_viewport_key_current << R"(,"id":)" << audio_viewport_key_playback_id
+			   << R"(},"contexts":[)";
+		for (std::size_t i = 0; i < wave.context_ranges.size(); ++i) {
+			if (i)
+				output << ',';
+			auto const& context = wave.context_ranges[i];
+			output << '[' << context.range.first << ',' << context.range.second << ',' << context.selected << ']';
+		}
+		output << R"(],"range":)";
+		if (wave.range)
+			output << '[' << wave.range->first << ',' << wave.range->second << ']';
+		else
+			output << "null";
+		output << R"(,"frame":)";
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+		auto *skia_view = workspace->Audio().SkiaView();
+		auto skia_snapshot = skia_view ? skia_view->DebugSnapshot() : AudioSkiaViewSnapshot{};
+		auto frame = skia_snapshot.frame;
+		if (frame) {
+			output << R"({"kind":)" << static_cast<int>(frame->kind) << R"(,"width":)" << frame->width
+				   << R"(,"height":)" << frame->height << R"(,"x":)" << frame->x << R"(,"y":)" << frame->y
+				   << R"(,"surface_width":)" << skia_snapshot.surface.width << R"(,"surface_height":)" << skia_snapshot.surface.height
+				   << R"(,"drawn":)" << skia_snapshot.surface.drawn_revision << R"(,"revision":)" << skia_snapshot.surface.content_revision
+				   << R"(,"pending":)" << skia_snapshot.pending << R"(,"tiles":)" << frame->tiles.size()
+				   << R"(,"scale":)" << frame->content_scale << R"(,"markers":[)";
+			for (std::size_t i = 0; i < frame->markers.size(); ++i) {
+				if (i)
+					output << ',';
+				auto const& marker = frame->markers[i];
+				output << R"({"x":)" << marker.x << R"(,"width":)" << marker.width << R"(,"color":)" << marker.color << '}';
+			}
+			output << R"(],"styles":[)";
+			for (std::size_t i = 0; i < frame->styles.size(); ++i) {
+				if (i)
+					output << ',';
+				auto const& style = frame->styles[i];
+				output << R"({"x":)" << style.x << R"(,"width":)" << style.width << R"(,"background":)" << style.background_color << '}';
+			}
+			output << R"(],"cursor":)";
+			if (frame->cursor)
+				output << R"({"x":)" << frame->cursor->x << R"(,"time":)" << frame->cursor->position_ms
+					   << R"(,"label":)" << Json(frame->cursor->label) << R"(,"playback":)" << frame->cursor->playback << '}';
+			else
+				output << "null";
+			output << '}';
+		}
+		else
+#endif
+			output << "null";
+		output << '}';
 		if (std::filesystem::exists("audio-playback-mode.txt")) {
 			std::ofstream log("audio-playback-observations.jsonl", std::ios::app);
 			log << std::boolalpha << R"({"sequence":)" << sequence << R"(,"id":)" << audio.playback_id
 				<< R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"completed":)" << audio.completed
+				<< R"(,"viewport_start":)" << wave.viewport_start_ms << R"(,"viewport_end":)" << wave.viewport_end_ms
 				<< R"(,"current":)" << audio.current_sample << R"(,"first":)" << audio.range_start_sample << R"(,"end":)" << audio.range_end_sample << "}\n";
 		}
-		output << R"(],"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
+		output << R"(,"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
 			   << R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"stopping":)" << audio.stopping
 			   << R"(,"completed":)" << audio.completed << R"(,"id":)" << audio.playback_id << R"(,"current":)" << audio.current_sample
 			   << R"(,"first":)" << audio.range_start_sample << R"(,"end":)" << audio.range_end_sample
@@ -1133,6 +1227,14 @@ class Fixture final : public INativeControllerListener {
 				Target(output, name, owner, workspace->Audio().GetButton(action));
 			}
 		}
+		if (std::filesystem::exists("audio-display-mode.txt")) {
+			for (auto const& [name, action] : std::array<std::pair<char const *, AudioAction>, 8>{{{"audioPlay", AudioAction::PlaySelection}, {"audioPanLeft", AudioAction::PanLeft}, {"audioPanRight", AudioAction::PanRight}, {"audioZoomIn", AudioAction::ZoomIn}, {"audioZoomOut", AudioAction::ZoomOut}, {"audioFit", AudioAction::FitLine}, {"audioSpectrum", AudioAction::ToggleSpectrum}, {"audioPrevious", AudioAction::Previous}}}) {
+				output << ',';
+				Target(output, name, owner, workspace->Audio().GetButton(action));
+			}
+			output << ',';
+			Target(output, "audioNext", owner, workspace->Audio().GetButton(AudioAction::Next));
+		}
 		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 7>{{{"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
 			auto *item = workspace->MediaCommands().GetMenuItem(command);
 			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
@@ -1345,6 +1447,14 @@ class Fixture final : public INativeControllerListener {
 		}
 	}
 	void Run() {
+		owner_keys.on_key_down = [this](NativeWindowKeyInfo const& info) {
+			if (std::filesystem::exists("audio-display-mode.txt") && info.ctrl && info.shift && !info.alt &&
+				(info.code == VKEY::KEY_F4 || info.code == VKEY::KEY_F5 || info.code == VKEY::KEY_F6 || info.code == VKEY::KEY_F7)) {
+				auto const& view = workspace->Audio().Waveform().Snapshot();
+				audio_viewport_before_start = view.viewport_start_ms;
+				audio_viewport_before_end = view.viewport_end_ms;
+			}
+		};
 		std::filesystem::create_directories("profile/local");
 		AppRuntimeInitOptions options;
 		options.shell_mode = RuntimeShellMode::Gui;
@@ -1366,7 +1476,6 @@ class Fixture final : public INativeControllerListener {
 			font_catalog_source = std::make_shared<GatedFontCatalogSource>();
 			font_family_catalog_cache::SetSource(font_catalog_source);
 		}
-		OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(true);
 		OPT_SET("Colour/Subtitle Grid/Active Border")->SetColor(agi::Color{17, 34, 51});
 		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
 		OPT_SET("Audio/Cache/HD/Location")->SetString("preview-cache");

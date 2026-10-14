@@ -13,11 +13,14 @@
 #include <CommCtrl.h>
 
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/ass/time.h>
+#include <libaegisub/signal.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <stdexcept>
 
 namespace aegisub::gacui {
@@ -54,6 +57,7 @@ class AudioWaveform::Impl {
 	AudioWaveformCallbacks callbacks;
 	std::function<void(std::exception_ptr)> report_error;
 	std::vector<std::function<void()>> disconnect;
+	std::vector<agi::signal::Connection> option_connections;
 	AudioWaveformSnapshot snapshot;
 	std::shared_ptr<std::vector<AudioWaveformSummary> const> columns;
 	double first_ms = 0.0;
@@ -555,14 +559,24 @@ class AudioWaveform::Impl {
 			args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.avg_max)),
 							  D2D1::Point2F(left + x + 0.5f, y(value.avg_min)), brush.Get());
 		}
+		auto const marker_width = static_cast<float>(std::clamp<std::int64_t>(OPT_GET("Audio/Line Boundaries Thickness")->GetInt(), 1, std::numeric_limits<int>::max()));
+		for (auto const& context : snapshot.context_ranges) {
+			auto const start = left + XAt(static_cast<long double>(context.range.first));
+			auto const end = left + XAt(static_cast<long double>(context.range.second));
+			Color(0.30f, 0.48f, 0.90f, context.selected ? 0.18f : 0.08f);
+			args.rt->FillRectangle(D2D1::RectF(start, body_top, end, bottom), brush.Get());
+			Color(0.55f, 0.57f, 0.60f);
+			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
+			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
+		}
 		if (snapshot.range) {
 			auto start = left + XAt(static_cast<long double>(snapshot.range->first));
 			auto end = left + XAt(static_cast<long double>(snapshot.range->second));
 			Color(0.30f, 0.48f, 0.90f, 0.23f);
 			args.rt->FillRectangle(D2D1::RectF(start, body_top, end, bottom), brush.Get());
 			Color(0.86f, 0.61f, 0.31f);
-			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), 2.0f);
-			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), 2.0f);
+			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
+			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
 		}
 		if (snapshot.video_position_ms && OPT_GET("Audio/Display/Draw/Video Position")->GetBool()) {
 			auto x = left + XAt(static_cast<long double>(*snapshot.video_position_ms));
@@ -594,6 +608,18 @@ class AudioWaveform::Impl {
 							  D2D1::RectF(x + 3.0f, top + 1.0f, x + 112.0f, body_top), brush.Get());
 			args.rt->DrawLine(D2D1::Point2F(x, body_top - 4.0f), D2D1::Point2F(x, body_top), brush.Get());
 		}
+		if (snapshot.cursor_ms && !snapshot.playback_cursor && OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool()) {
+			auto const time = agi::Time(static_cast<int>(std::clamp<std::int64_t>(*snapshot.cursor_ms, 0, std::numeric_limits<int>::max()))).GetAssFormatted();
+			std::wstring const label(time.begin(), time.end());
+			auto const label_width = static_cast<float>(label.size()) * 8.f;
+			auto const x = std::clamp(left + XAt(static_cast<long double>(*snapshot.cursor_ms)) - label_width * 0.5f,
+									  left + 2.f, std::max(left + 2.f, right - label_width - 2.f));
+			Color(0.10f, 0.12f, 0.15f);
+			args.rt->FillRectangle(D2D1::RectF(x, body_top + 2.f, x + label_width, body_top + 20.f), brush.Get());
+			Color(1.f, 1.f, 1.f);
+			args.rt->DrawText(label.c_str(), static_cast<UINT32>(label.size()), text_format.Get(),
+							  D2D1::RectF(x, body_top + 2.f, x + label_width, body_top + 20.f), brush.Get());
+		}
 		++snapshot.draw_count;
 	}
 
@@ -602,6 +628,8 @@ class AudioWaveform::Impl {
 		 std::function<void(std::exception_ptr)> report_error, bool external_rendering, std::shared_ptr<UiTimerHost> timers)
 		: control(new GuiCustomControl(theme::ThemeName::CustomControl)),
 		  composition(control->GetBoundsComposition()), callbacks(std::move(callbacks)), report_error(std::move(report_error)) {
+		for (auto const *name : {"Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time"})
+			option_connections.emplace_back(OPT_SUB(name, &Impl::RequestRender, this));
 		snapshot.zoom_level = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Horizontal")->GetInt(), -30, 50));
 		if (!timers)
 			timers = GetUiTimerHost();
@@ -705,6 +733,7 @@ class AudioWaveform::Impl {
 	}
 
 	~Impl() {
+		option_connections.clear();
 		lifetime.reset();
 		callbacks = {};
 		if (native_handle) {
@@ -860,10 +889,12 @@ class AudioWaveform::Impl {
 	}
 
 	void SetCursor(std::optional<std::int64_t> value, bool playback = false) {
-		snapshot.playback_cursor = playback;
-		if (value == snapshot.cursor_ms) {
+		if (playback && drag == Drag::Seek)
+			return;
+		if (value == snapshot.cursor_ms && playback == snapshot.playback_cursor) {
 			return;
 		}
+		snapshot.playback_cursor = playback;
 		snapshot.cursor_ms = value;
 		RequestRender();
 	}

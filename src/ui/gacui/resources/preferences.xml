@@ -52,6 +52,11 @@ prop WheelZoom : bool = false {}
 prop SnapMarkers : bool = false {}
 prop AudioFocus : bool = false {}
 prop AudioWhenVideoStepping : bool = true {}
+prop AudioLockScrollOnCursor : bool = false {}
+prop AudioLineBoundariesThickness : string = "" {}
+prop AudioInactiveLinesDisplayMode : int = 3 {}
+prop AudioInactiveComments : bool = false {}
+prop AudioCursorTime : bool = true {}
 prop AudioPlayBefore : string = "" {}
 prop AudioPlayAfter : string = "" {}
 prop AudioPlayBegin : string = "" {}
@@ -514,16 +519,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel019" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Lock scroll on cursor">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel019" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Lock scroll on cursor"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue019" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 19 ? self.PreviewValues[19] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue019" Selected-bind="self.AudioLockScrollOnCursor">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -670,16 +671,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel033" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary thickness (px)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel033" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary thickness (px)"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue033" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 33 ? self.PreviewValues[33] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue033" Text-bind="self.AudioLineBoundariesThickness" Minimum="1" Maximum="5" DefaultValue="2" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -694,30 +691,32 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel035" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show inactive lines">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel035" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show inactive lines"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue035" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 35 ? self.PreviewValues[35] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue035" SelectedIndex-bind="self.AudioInactiveLinesDisplayMode">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList>
+                                              <att.Items>
+                                                <TextItem Text="Don't show" />
+                                                <TextItem Text="Show previous" />
+                                                <TextItem Text="Show previous and next" />
+                                                <TextItem Text="Show all" />
+                                              </att.Items>
+                                            </TextList>
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel036" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Include commented inactive lines">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel036" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Include commented inactive lines"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue036" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 36 ? self.PreviewValues[36] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue036" Selected-bind="self.AudioInactiveComments">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -759,16 +758,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel039" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Cursor time">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel039" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Cursor time"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue039" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 39 ? self.PreviewValues[39] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue039" Selected-bind="self.AudioCursorTime">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

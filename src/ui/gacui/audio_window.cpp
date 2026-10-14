@@ -285,7 +285,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 				 ExtraButton{.action = AudioAction::Commit, .text = L"Commit", .help = L"Commit audio timing (G / Enter)"},
 				 ExtraButton{.action = AudioAction::ToggleAutoCommit, .text = L"Auto", .help = L"Automatically commit timing edits"},
 				 ExtraButton{.action = AudioAction::ToggleAutoNext, .text = L"Next", .help = L"Move to next line after Commit"},
-				 ExtraButton{.action = AudioAction::ToggleAutoScroll, .text = L"Scroll", .help = L"Automatically follow active line and playback"},
+				 ExtraButton{.action = AudioAction::ToggleAutoScroll, .text = L"Scroll", .help = L"Automatically follow active line"},
 				 ExtraButton{.action = AudioAction::ToggleLink, .text = L"Link", .help = L"Link vertical zoom and playback volume"},
 				 ExtraButton{.action = AudioAction::SpectrumOptions, .text = L"CH", .help = L"Spectrum channel and analysis options"},
 				 ExtraButton{.action = AudioAction::ToggleMedusa, .text = L"Keys", .help = L"Use audio timing hotkeys outside the Audio Box"}}) {
@@ -528,12 +528,19 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 	waveform->SetEnabled(state.loaded && !state.opening);
 	if (state.playing || state.starting || waveform->Snapshot().playback_cursor)
 		waveform->SetCursor(state.loaded && state.sample_rate > 0 && (state.playing || state.starting) ? std::optional(SampleTime(state.current_sample, state.sample_rate, false)) : std::nullopt, state.playing || state.starting);
-	if (state.playing && OPT_GET("Audio/Auto/Scroll")->GetBool() && !waveform->Snapshot().dragging) {
+	if (state.playing && OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() && !waveform->Snapshot().dragging) {
 		auto const& view = waveform->Snapshot();
-		if (view.cursor_ms && (*view.cursor_ms < view.viewport_start_ms || *view.cursor_ms >= view.viewport_end_ms)) {
-			auto span = view.viewport_end_ms - view.viewport_start_ms;
-			auto first = std::max<std::int64_t>(0, *view.cursor_ms - span / 5);
-			waveform->SetViewport(first, first + span);
+		if (view.cursor_ms) {
+			auto const span = view.viewport_end_ms - view.viewport_start_ms;
+			auto const edge = span / 20;
+			if (view.viewport_start_ms > 0 && *view.cursor_ms < view.viewport_start_ms + edge) {
+				auto const first = std::max<std::int64_t>(0, *view.cursor_ms - edge);
+				waveform->SetViewport(first, first + span);
+			}
+			else if (view.viewport_end_ms < std::min(view.duration_ms, *view.cursor_ms + edge)) {
+				auto const first = std::max<std::int64_t>(0, *view.cursor_ms - span + edge);
+				waveform->SetViewport(first, first + span);
+			}
 		}
 	}
 	if (!UsesSkiaAudio() && state.loaded && !state.opening && !state.starting && !state.stopping && waveform_view_error.empty() && session->WaveformSnapshot().request_id == 0) {

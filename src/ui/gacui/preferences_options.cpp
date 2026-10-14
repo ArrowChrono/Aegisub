@@ -30,6 +30,11 @@ PreferencesOptions ReadPreferencesOptions() {
 	for (std::size_t index = 0; index < audio_playback_options.size(); ++index)
 		result.audio_playback_lengths[index] = OPT_GET(audio_playback_options[index])->GetInt();
 	result.audio_when_video_stepping = OPT_GET(audio_playback_section::StepOption)->GetBool();
+	result.audio_lock_scroll_on_cursor = OPT_GET("Audio/Lock Scroll on Cursor")->GetBool();
+	result.audio_line_boundaries_thickness = OPT_GET("Audio/Line Boundaries Thickness")->GetInt();
+	result.audio_inactive_lines_display_mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
+	result.audio_inactive_comments = OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool();
+	result.audio_cursor_time = OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool();
 	for (std::size_t index = 0; index < default_style_catalog_options.size(); ++index)
 		result.default_style_catalogs[index] = OPT_GET(default_style_catalog_options[index])->GetString();
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
@@ -71,6 +76,11 @@ void ResetPreferencesOptions() {
 	for (auto const *option : audio_playback_options)
 		OPT_SET(option)->Reset();
 	OPT_SET(audio_playback_section::StepOption)->Reset();
+	OPT_SET("Audio/Lock Scroll on Cursor")->Reset();
+	OPT_SET("Audio/Line Boundaries Thickness")->Reset();
+	OPT_SET("Audio/Inactive Lines Display Mode")->Reset();
+	OPT_SET("Audio/Display/Draw/Inactive Comments")->Reset();
+	OPT_SET("Audio/Display/Draw/Cursor Time")->Reset();
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->Reset();
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->Reset();
 	for (auto const *option : default_style_catalog_options)
@@ -111,6 +121,16 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 			OPT_SET(audio_playback_options[index])->SetInt(options.audio_playback_lengths[index]);
 	if (OPT_GET(audio_playback_section::StepOption)->GetBool() != options.audio_when_video_stepping)
 		OPT_SET(audio_playback_section::StepOption)->SetBool(options.audio_when_video_stepping);
+	if (OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() != options.audio_lock_scroll_on_cursor)
+		OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(options.audio_lock_scroll_on_cursor);
+	if (OPT_GET("Audio/Line Boundaries Thickness")->GetInt() != options.audio_line_boundaries_thickness)
+		OPT_SET("Audio/Line Boundaries Thickness")->SetInt(options.audio_line_boundaries_thickness);
+	if (OPT_GET("Audio/Inactive Lines Display Mode")->GetInt() != options.audio_inactive_lines_display_mode)
+		OPT_SET("Audio/Inactive Lines Display Mode")->SetInt(options.audio_inactive_lines_display_mode);
+	if (OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool() != options.audio_inactive_comments)
+		OPT_SET("Audio/Display/Draw/Inactive Comments")->SetBool(options.audio_inactive_comments);
+	if (OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool() != options.audio_cursor_time)
+		OPT_SET("Audio/Display/Draw/Cursor Time")->SetBool(options.audio_cursor_time);
 	if (OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool() != options.command_buttons_enabled)
 		OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->SetBool(options.command_buttons_enabled);
 	if (toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands")) != options.command_buttons)

@@ -9,6 +9,7 @@
 #include "ui_dispatch.h"
 
 #include <GacUI.h>
+#include <libaegisub/ass/time.h>
 #include <libaegisub/color.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/signal.h>
@@ -359,11 +360,12 @@ class AudioSkiaView::Impl final {
 				boundaries.push_back({.x = last, .style = style, .delta = -1});
 			}
 		};
+		auto const width = static_cast<int>(std::clamp(std::round(marker_width * layout.scale_x), 1.0, static_cast<double>(std::numeric_limits<int>::max())));
 		for (auto const& context : view.context_ranges) {
 			add_range(context.range, context.selected ? AudioStyle_Selected : AudioStyle_Inactive);
 			auto const color = Argb(OPT_GET("Colour/Audio Display/Line Boundary Inactive Line")->GetColor());
-			frame.markers.push_back({.x = x(context.range.first), .color = color});
-			frame.markers.push_back({.x = x(context.range.second), .color = color});
+			frame.markers.push_back({.x = x(context.range.first), .color = color, .width = width});
+			frame.markers.push_back({.x = x(context.range.second), .color = color, .width = width});
 		}
 		if (view.range)
 			add_range(*view.range, AudioStyle_Primary);
@@ -380,7 +382,6 @@ class AudioSkiaView::Impl final {
 		}
 
 		if (view.range) {
-			auto const width = static_cast<int>(std::clamp(std::round(marker_width * layout.scale_x), 1.0, static_cast<double>(std::numeric_limits<int>::max())));
 			frame.markers.push_back({.x = x(view.range->first), .color = start_color, .width = width});
 			frame.markers.push_back({.x = x(view.range->second), .color = end_color, .width = width});
 		}
@@ -394,7 +395,7 @@ class AudioSkiaView::Impl final {
 
 		if (view.cursor_ms && source.loaded) {
 			frame.cursor = std::make_shared<audio::CursorFrame>(audio::CursorFrame{
-				.x = x(*view.cursor_ms), .color = cursor_color, .label = {}, .position_ms = Milliseconds(*view.cursor_ms), .playback = source.playing, .font_face = {}});
+				.x = x(*view.cursor_ms), .color = cursor_color, .label = !view.playback_cursor && OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool() ? agi::Time(Milliseconds(*view.cursor_ms)).GetAssFormatted() : std::string{}, .position_ms = Milliseconds(*view.cursor_ms), .playback = view.playback_cursor, .font_face = {}});
 		}
 		frame.timeline = std::make_shared<audio::TimelineFrame>(audio::TimelineFrame{
 			.y = 0, .height = viewport.timeline.height, .scroll_left = 0, .scroll_left_exact = viewport.first_column_exact, .duration_ms = Milliseconds(view.duration_ms), .milliseconds_per_pixel = viewport.milliseconds_per_column, .background_color = chrome_background[focused], .foreground_color = chrome_foreground[focused]});
@@ -416,7 +417,7 @@ class AudioSkiaView::Impl final {
 								 "Audio/Renderer/Spectrum/Mono Mix Mode", "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve",
 								 "Audio/Renderer/Spectrum/Memory Max", "Audio/Display/Waveform Style", "Colour/Audio Display/Spectrum",
 								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End",
-								 "Audio/Line Boundaries Thickness", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
+								 "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
 								 "Audio/Display/Draw/Video Position", "Audio/Display/Draw/Keyframes in Dialogue Mode", "Colour/Audio Display/Keyframe"})
 			connections.emplace_back(OPT_SUB(name, &Impl::RefreshSettings, this));
 	}
@@ -433,7 +434,7 @@ class AudioSkiaView::Impl final {
 											  next_view.enabled, next_view.dragging, next_view.width, next_view.height, next_view.context_ranges, next_view.video_position_ms, next_view.keyframes) &&
 								 std::tie(source.source_generation, source.loaded, source.opening, source.sample_rate) ==
 									 std::tie(next_source.source_generation, next_source.loaded, next_source.opening, next_source.sample_rate);
-		if (same_static && view.cursor_ms == next_view.cursor_ms && source.playing == next_source.playing)
+		if (same_static && view.cursor_ms == next_view.cursor_ms && view.playback_cursor == next_view.playback_cursor && source.playing == next_source.playing)
 			return;
 		static_dirty |= !same_static;
 		++view_revision;

@@ -113,3 +113,10 @@ that cancelled parameter execution does not publish subtitle edits or history.
 Normal Manager/parameter passes alone do not cover this boundary. Keep the
 original artifacts and report new runs separately; no deadline increase or
 assertion weakening should be needed to accept the SDK fix.
+
+## Retired composited probe generated overlay
+
+The old `AegisubGacCompositedGLProbe` has a separate generated-overlay problem.
+It remains outside the audio-display preferences scope. The current production
+`AegisubGac` target is the build and acceptance target; no SDK or old probe
+overlay repair is included in this round.
