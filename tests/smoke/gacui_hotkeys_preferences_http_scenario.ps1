@@ -104,10 +104,12 @@ function Run-Hotkeys {
     $s=Hotkeys-Page
     if($s.hotkey_ui.rows[0][0] -cne 'Default' -or $s.hotkey_ui.new_enabled -or $s.hotkey_ui.edit_enabled -or $s.hotkey_ui.delete_enabled) {throw 'Context ordering or initial selection button states differ.'}
     $audioLabels=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'gacui/audio/zoom-in' })
-    if($audioLabels.Count -ne 1 -or $audioLabels[0][2] -cne 'Zoom in') {throw 'A supported workspace audio command is missing its actual host label.'}
+    if($audioLabels.Count -ne 1 -or $audioLabels[0][2] -cne 'Zoom in on the audio display') {throw 'A supported workspace audio command is missing its exact behavior help.'}
+    $optionsHelp=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'app/options' })
+    if($optionsHelp.Count -ne 1 -or $optionsHelp[0][2] -cne 'Configure Aegisub') {throw 'The static app/options binding is missing shared command help.'}
     $unknownLabels=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'legacy/unknown' })
     if($unknownLabels.Count -ne 1 -or $unknownLabels[0][2] -cne 'No host label available') {throw 'An unknown binding was dropped or mislabelled.'}
-    Hotkeys-Evidence 'HotkeysWorkspaceLabelsAndUnknownFallbackRetainAllBindings' $s
+    Hotkeys-Evidence 'HotkeysSharedCommandHelpAndUnknownFallbackRetainAllBindings' $s
     Hotkeys-Evidence 'HotkeysOriginalToolbarEntryConstructsEditablePage' $s
     if($CaptureDialogs) { $s=Capture-Layout $s }
     Hotkeys-Search 'CTRL-SHIFT-P'

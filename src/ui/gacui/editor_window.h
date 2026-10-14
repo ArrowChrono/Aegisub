@@ -187,6 +187,7 @@ class EditorWindow {
 	std::function<std::string()> workspace_key_context;
 	std::function<bool(std::string const&, bool)> workspace_command;
 	std::function<std::map<std::string, std::string>()> workspace_command_labels;
+	std::function<std::map<std::string, std::string>()> workspace_command_descriptions;
 	std::function<EditorCommandState(std::string_view)> workspace_command_query;
 	struct CommandEntry {
 		vl::presentation::controls::GuiButton *button;
@@ -575,7 +576,8 @@ class EditorWindow {
 	void SetWorkspaceCommands(std::function<std::string()> key_context,
 							  std::function<bool(std::string const&, bool)> execute,
 							  std::function<std::map<std::string, std::string>()> labels = {},
-							  std::function<EditorCommandState(std::string_view)> query = {});
+							  std::function<EditorCommandState(std::string_view)> query = {},
+							  std::function<std::map<std::string, std::string>()> descriptions = {});
 	[[nodiscard]] bool CommandsBlocked() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
 	[[nodiscard]] bool HasExternalReloadEdits() const;

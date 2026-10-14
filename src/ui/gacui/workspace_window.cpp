@@ -283,6 +283,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 									 if (found != automation_menu_rows.end())
 										 return EditorCommandState{.exists = true, .enabled = found->enabled && !editor->CommandsBlocked(), .checked = false};
 									 return EditorCommandState{};
+								 },
+								 [this] {
+									 std::map<std::string, std::string> descriptions;
+									 for (auto const& row : automation_menu_rows)
+										 if (!row.id.empty())
+											 descriptions[row.id] = row.help;
+									 return descriptions;
 								 });
 	editor->SetTranslationPlayback({.ready = [this](bool wants_video) {
             if (wants_video) return video->Snapshot().loaded && !video->Snapshot().opening && !audio->Snapshot().opening;

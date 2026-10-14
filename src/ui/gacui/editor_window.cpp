@@ -30,6 +30,7 @@
 #include "font_check.h"
 #include "keyboard_shortcuts.h"
 #include "options.h"
+#include "command_help.generated.h"
 #include "include/aegisub/toolbar.h"
 #include "paste_over_dialog.h"
 #include "progress_dialog.h"
@@ -2574,6 +2575,32 @@ void EditorWindow::ShowPreferences() {
 	auto catalog = workspace_command_labels ? workspace_command_labels() : std::map<std::string, std::string>{};
 	for (auto const& [name, entry] : commands)
 		catalog[name] = ToUtf8(entry.display_name);
+	std::map<std::string, std::string> descriptions;
+	for (auto const& [name, label] : catalog) {
+		auto help_name = name.starts_with("video/ar/") ? "video/aspect/" + name.substr(9) : name;
+		if (auto help = agi::CommandHelp(help_name); !help.empty())
+			descriptions[name] = help;
+	}
+	if (hotkeys)
+		for (auto const& [name, combo] : hotkeys->GetHotkeyMap())
+			if (auto help = agi::CommandHelp(name); !help.empty())
+				descriptions[name] = help;
+	descriptions["gacui/edit/apply"] = "Apply pending edits to the current subtitle line";
+	descriptions["gacui/edit/discard"] = "Discard pending edits to the current subtitle line";
+	descriptions["gacui/subtitle/cancel-load"] = "Cancel loading the subtitle file";
+	descriptions["gacui/tool/check-fonts"] = "Check fonts used by the subtitle document";
+	descriptions["gacui/audio/cancel-open"] = "Cancel opening the audio file";
+	descriptions["gacui/audio/fit-selection"] = "Zoom the audio display to fit the current selection";
+	descriptions["gacui/audio/pan-left"] = "Scroll the audio display left";
+	descriptions["gacui/audio/pan-right"] = "Scroll the audio display right";
+	descriptions["gacui/audio/play-applied-line"] = "Play the audio for the subtitle line's applied timing";
+	descriptions["gacui/audio/zoom-in"] = "Zoom in on the audio display";
+	descriptions["gacui/audio/zoom-out"] = "Zoom out on the audio display";
+	descriptions["gacui/video/cancel-open"] = "Cancel opening the video file";
+	if (workspace_command_descriptions)
+		for (auto const& [name, help] : workspace_command_descriptions())
+			if (!help.empty())
+				descriptions[name] = help;
 	if (!preferences_dialog) {
 		preferences_dialog = std::make_unique<PreferencesDialog>([this] { NotifyCommandChanged(); }, hotkeys);
 		preferences_dialog->GetWindow()->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -2581,6 +2608,7 @@ void EditorWindow::ShowPreferences() {
 		});
 	}
 	preferences_dialog->SetCommandLabels(std::move(catalog));
+	preferences_dialog->SetCommandDescriptions(std::move(descriptions));
 	preferences_dialog->Show(window);
 }
 
@@ -2597,8 +2625,7 @@ void EditorWindow::ShowSpellChecker() {
 				return false;
 			if (HasDraft())
 				ApplyDraft(false);
-			return !HasDraft() && !HasUncommittableInput();
-		}, [this](bool reload_owner) {
+			return !HasDraft() && !HasUncommittableInput(); }, [this](bool reload_owner) {
 			if (reload_owner || (document.ActiveLine() && document.ActiveLine()->Id != initial_line_id)) {
 				RefreshRows(true);
 				return;
@@ -2608,8 +2635,7 @@ void EditorWindow::ShowSpellChecker() {
 			grid->RefreshRows(true);
 			before_selection = document.TextSelection();
 			RestoreTextSelection(before_selection);
-			RefreshState();
-		});
+			RefreshState(); });
 	spell_checker_dialog->Show(window);
 }
 
@@ -3333,9 +3359,11 @@ bool EditorWindow::CommandsBlocked() const {
 void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
 										std::function<bool(std::string const&, bool)> execute,
 										std::function<std::map<std::string, std::string>()> labels,
-										std::function<EditorCommandState(std::string_view)> query) {
+										std::function<EditorCommandState(std::string_view)> query,
+										std::function<std::map<std::string, std::string>()> descriptions) {
 	workspace_command_query = std::move(query);
 	workspace_command_labels = std::move(labels);
+	workspace_command_descriptions = std::move(descriptions);
 	workspace_key_context = std::move(key_context);
 	workspace_command = std::move(execute);
 	RefreshCommandButtons();

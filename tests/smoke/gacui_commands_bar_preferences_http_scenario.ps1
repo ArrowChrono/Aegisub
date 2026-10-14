@@ -17,6 +17,7 @@ if ($CommandsBar) {
         $config.Subtitle['Edit Box']['Command Buttons'].Commands=' edit/undo ; - ; legacy/unknown , edit/undo '
         $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     }
+    [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'), '{"Default":{"app/options":["Alt-O"],"legacy/unknown":["Ctrl-F11"]},"Subtitle Grid":{"edit/line/duplicate":["Ctrl-F8"]},"Audio":{"gacui/audio/zoom-in":["Ctrl-F9"]}}')
     $script:commandBarSeed=@('gacui/edit/discard|Discard staged body once','','edit/line/duplicate|Duplicate selected event once','gacui/audio/zoom-in|Zoom audio viewport once','video/frame/next|Advance video exactly one frame','am/manager|Open Automation manager once','legacy/unknown|Unavailable preserved command','edit/line/duplicate|Repeated command remains distinct')
 }
 function CommandsBar-Evidence([string] $Id,$State) {
@@ -154,7 +155,7 @@ function Run-CommandsBar {
     $s=CommandsBar-Page
     $s=CommandsBar-Capture 'CommandsBarNativeDetailsThreeColumns' 'commandButtonList'
     CommandsBar-Evidence 'CommandsBarNativeDetailsThreeColumns' $s
-    if($s.command_bar_ui.rows.Count -ne 8 -or $s.command_bar_ui.rows[1][1] -cne '-' -or $s.command_bar_ui.rows[1][2] -cne 'Separator' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command' -or !$s.command_bar_ui.rows[3][2]) {throw 'Native details list must expose independent display/command/description values.'}
+    if($s.command_bar_ui.rows.Count -ne 8 -or $s.command_bar_ui.rows[1][1] -cne '-' -or $s.command_bar_ui.rows[1][2] -cne 'Separator' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command' -or $s.command_bar_ui.rows[2][2] -cne 'Duplicate the selected lines' -or $s.command_bar_ui.rows[7][2] -cne 'Duplicate the selected lines' -or $s.command_bar_ui.rows[3][2] -cne 'Zoom in on the audio display') {throw 'Native details list must expose independent display/command/description values.'}
     $null=CommandsBar-Select 0
     $s=Wait-State {param($s) !$s.command_bar_ui.commandButtonUp.enabled -and $s.command_bar_ui.commandButtonDown.enabled}
     Click 'commandButtonUp'; $s=CommandsBar-Select 7
@@ -162,6 +163,20 @@ function Run-CommandsBar {
     Click 'commandButtonDown'
     $s=CommandsBar-Edit 6 'Changed unavailable label Ω' 'legacy/new-unknown'
     if($s.command_bar_ui.rows[6][0] -cne 'Changed unavailable label Ω' -or $s.command_bar_ui.rows[6][1] -cne 'legacy/new-unknown' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command') {throw 'Edit did not update all three details columns.'}
+    $commandHelp=@{'edit/line/duplicate'=$s.command_bar_ui.rows[2][2];'gacui/audio/zoom-in'=$s.command_bar_ui.rows[3][2]}
+    $hotkeyBytes=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
+    Click 'page:hotkeys'; $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 9 -and $s.targets.hotkeySearch}
+    foreach($command in @('edit/line/duplicate','gacui/audio/zoom-in')) {
+        $rows=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq $command })
+        if($rows.Count -ne 1 -or $rows[0][2] -cne $commandHelp[$command]) {throw ('Hotkeys and Commands Bar help differ for '+$command)}
+    }
+    $optionsRows=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'app/options' })
+    $unknownRows=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'legacy/unknown' })
+    if($optionsRows.Count -ne 1 -or $optionsRows[0][2] -cne 'Configure Aegisub' -or $unknownRows.Count -ne 1 -or $unknownRows[0][2] -cne 'No host label available') {throw 'Hotkeys static command help or unavailable-command fallback differs.'}
+    CommandsBar-Evidence 'CommandsBarAndHotkeysShareExactHelpWithPendingCommandEdit' $s
+    Click 'page:commandsBar'; $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 8 -and $s.targets.commandButtonList}
+    if($s.command_bar_ui.rows[6][0] -cne 'Changed unavailable label Ω' -or $s.command_bar_ui.rows[6][1] -cne 'legacy/new-unknown' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command' -or !$s.fields.apply_enabled -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyBytes) {throw 'Cross-page help inspection changed or committed the pending form or saved configuration.'}
+    CommandsBar-Evidence 'CommandsBarPendingEditSurvivesHotkeysHelpInspectionWithoutWrites' $s
     Click 'commandButtonNew'; $s=Wait-State {param($s) $s.command_bar_ui.rows.Count -eq 9 -and $s.command_bar_ui.commandButtonDisplayName.enabled}
     Text 'commandButtonDisplayName' 'New redo'; Text 'commandButtonCommand' 'edit/redo'
     Click 'commandButtonUp'; $s=Wait-State {param($s) $s.command_bar_ui.selected -eq 7 -and $s.command_bar_ui.rows[7][1] -ceq 'edit/redo'}

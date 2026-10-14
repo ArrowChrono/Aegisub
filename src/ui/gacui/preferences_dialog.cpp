@@ -686,7 +686,10 @@ void PreferencesDialog::FilterHotkeys() {
 			item->SetText(Wide(row.Str()));
 			item->GetSubItems().Add(Wide(row.CmdName()));
 			auto command = hotkey_commands.find(row.CmdName());
-			item->GetSubItems().Add(Wide(command == hotkey_commands.end() ? "No host label available" : command->second));
+			auto help = command_descriptions.find(row.CmdName());
+			item->GetSubItems().Add(Wide(help != command_descriptions.end() ? help->second
+										 : command == hotkey_commands.end() ? "No host label available"
+																			: command->second));
 			layout->hotkeyList->GetItems().Add(item);
 			visible_hotkey_rows.push_back(static_cast<int>(i));
 			visible_hotkey_contexts.push_back(context);
