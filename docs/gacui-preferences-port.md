@@ -1273,3 +1273,16 @@ clang-tidy with no owned modernize/performance warnings and no compiler errors;
 pre-existing included-header warnings remain. A Skia-audio-off syntax-only compile
 of the two preference source files also passed. No full off-feature build, native
 off-feature UI run or non-accelerated FFT run was performed.
+
+## AegisubGac entry configuration
+
+Ordinary AegisubGac launches now use the existing C++ platform path services;
+they no longer force a temporary profile. Pass `--profile-dir <directory>` to
+select a caller-owned isolated profile for real-main E2E runs. The opt-in
+HTTP-port argument requires that profile and exposes a process-scoped route.
+On Windows, the ordinary path may resolve to the staged portable data directory
+when it contains `config.json`; portable behavior is covered using a copied
+executable and staged files, while no E2E launch uses a real user's profile.
+The root cause and repository-relative reproduction command are in
+[`gacui-entry-persistence.md`](gacui-entry-persistence.md). This entry coverage
+does not establish true Discord integration or Visual Tools support.

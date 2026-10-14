@@ -1,5 +1,6 @@
 #include "workspace_window.h"
 #include "runtime_host.h"
+#include "native_entry.h"
 #include "subtitle_document.h"
 #include "subtitle_loader.h"
 #include "ui_services.h"
@@ -8,18 +9,136 @@
 #include "automation_runtime_profile.h"
 #include "ui_dispatch.h"
 #include "version.h"
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+#include "ui_timer.h"
+#include "gacui_window_capture.h"
+#include <charconv>
+#include <cstdint>
+#include <fstream>
+#endif
 
+#include <libaegisub/charset_conv_win.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
 
 #include <GacUI.h>
+#include <GacUI.Windows.h>
+#include <shellapi.h>
+#undef GetMessage
 
+#include <cstdio>
 #include <exception>
+#include <optional>
+#include <string_view>
 #include <memory>
 #include <string>
 
 namespace {
+
+struct StartupOptions {
+	std::optional<agi::fs::path> profile_directory;
+	std::optional<int> automation_port;
+	std::string error;
+};
+
+StartupOptions ReadStartupOptions() {
+	StartupOptions options;
+	int count = 0;
+	auto arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+	if (!arguments) {
+		options.error = "Could not read command line";
+		return options;
+	}
+	auto free_arguments = agi::make_scope_exit([&] { LocalFree(arguments); });
+	for (int i = 1; i < count; ++i) {
+		std::wstring_view argument(arguments[i]);
+		if (argument != L"--profile-dir" && argument != L"--automation-port") {
+			options.error = "Unknown command-line argument";
+			return options;
+		}
+		if (++i == count || !arguments[i][0] || std::wstring_view(arguments[i]).starts_with(L"--")) {
+			options.error = "Command-line argument requires a nonempty value";
+			return options;
+		}
+		if (argument == L"--profile-dir") {
+			if (options.profile_directory) {
+				options.error = "Duplicate --profile-dir";
+				return options;
+			}
+			options.profile_directory = agi::fs::PathFromString(agi::charset::ConvertW(std::wstring(arguments[i])));
+		}
+		else {
+#ifndef AEGISUB_GACUI_ENTRY_AUTOMATION
+			options.error = "--automation-port requires an automation-trial build";
+			return options;
+#else
+			if (options.automation_port) {
+				options.error = "Duplicate --automation-port";
+				return options;
+			}
+			int port = 0;
+			for (wchar_t digit : std::wstring_view(arguments[i])) {
+				if (digit < L'0' || digit > L'9' || port > (65535 - (digit - L'0')) / 10) {
+					options.error = "--automation-port must be an integer from 1 to 65535";
+					return options;
+				}
+				port = port * 10 + digit - L'0';
+			}
+			if (!port) {
+				options.error = "--automation-port must be an integer from 1 to 65535";
+				return options;
+			}
+			options.automation_port = port;
+#endif
+		}
+	}
+	if (options.automation_port && !options.profile_directory)
+		options.error = "--automation-port requires --profile-dir";
+	return options;
+}
+
+StartupOptions startup;
+
+using vl::WString;
+
+class StartupPlugin final : public vl::Object, public vl::presentation::IGuiPlugin {
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+	vl::presentation::FakeClipboardService clipboard;
+	vl::presentation::windows::WindowsAutomationService automation;
+#endif
+
+	public:
+	GUI_PLUGIN_NAME(Custom_AegisubStartupPlugin) {
+		GUI_PLUGIN_DEPEND(Custom_DefaultSkinPlugin);
+	}
+
+	void Load(bool, bool) override {
+		startup = ReadStartupOptions();
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (startup.error.empty() && startup.automation_port) {
+			vl::presentation::GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+			vl::presentation::GetNativeServiceSubstitution()->Substitute(&automation, false);
+		}
+#endif
+	}
+
+	void Unload(bool, bool) override {
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (startup.error.empty() && startup.automation_port) {
+			automation.Stop();
+			vl::presentation::GetNativeServiceSubstitution()->Unsubstitute(&automation);
+			vl::presentation::GetNativeServiceSubstitution()->Unsubstitute(&clipboard);
+		}
+#endif
+	}
+};
+GUI_REGISTER_PLUGIN(StartupPlugin)
+
+void ReportStartupFailure(std::string const& error) {
+	std::fprintf(stderr, "AegisubGac: %s\n", error.c_str());
+	aegisub::gacui::SetNativeEntryExitCode(2);
+}
 
 std::string DescribeException(std::exception_ptr const& error) {
 	try {
@@ -27,6 +146,10 @@ std::string DescribeException(std::exception_ptr const& error) {
 	}
 	catch (agi::Exception const& exception) {
 		return exception.GetMessage();
+	}
+	catch (vl::Error const& exception) {
+		auto message = vl::wtou8(vl::WString(exception.Description()));
+		return {reinterpret_cast<char const *>(message.Buffer()), static_cast<std::size_t>(message.Length())};
 	}
 	catch (std::exception const& exception) {
 		return exception.what();
@@ -39,12 +162,115 @@ std::string DescribeException(std::exception_ptr const& error) {
 	}
 }
 
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+void ProcessCaptureRequest(agi::fs::path const& directory) {
+	using namespace vl::presentation;
+	auto request_path = directory / agi::fs::PathFromString("capture.request");
+	if (!std::filesystem::exists(request_path))
+		return;
+	std::uint64_t sequence = 0;
+	std::uint64_t window_id = 0;
+	std::uintptr_t hwnd_value = 0;
+	int width = 0;
+	int height = 0;
+	bool success = false;
+	bool consumed = false;
+	std::string failure;
+	try {
+		bool const bounded = std::filesystem::file_size(request_path) <= 128;
+		std::string sequence_text;
+		std::string window_text;
+		std::string extra;
+		bool parsed = false;
+		if (bounded) {
+			std::ifstream request(request_path);
+			parsed = static_cast<bool>(request >> sequence_text >> window_text) && !(request >> extra);
+		}
+		if (!std::filesystem::remove(request_path))
+			throw std::runtime_error("Could not consume the window capture request");
+		consumed = true;
+		auto positive_integer = [](std::string const& text, std::uint64_t& value) {
+			auto const result = std::from_chars(text.data(), text.data() + text.size(), value);
+			return result.ec == std::errc{} && result.ptr == text.data() + text.size() && value > 0;
+		};
+		if (!parsed || !positive_integer(sequence_text, sequence) || !positive_integer(window_text, window_id))
+			throw std::runtime_error("Window capture requires a positive sequence and native window identifier");
+		controls::GuiWindow *target = nullptr;
+		for (auto *candidate : controls::GetApplication()->GetWindows()) {
+			auto *native = candidate->GetNativeWindow();
+			if (native && reinterpret_cast<std::uintptr_t>(native) == window_id) {
+				target = candidate;
+				break;
+			}
+		}
+		if (!target || !target->GetVisible())
+			throw std::runtime_error("The requested owned window is not currently visible");
+		auto *form = windows::GetWindowsForm(target->GetNativeWindow());
+		if (!form)
+			throw std::runtime_error("The requested window has no native Windows form");
+		auto hwnd = form->GetWindowHandle();
+		DWORD process_id = 0;
+		auto thread_id = GetWindowThreadProcessId(hwnd, &process_id);
+		if (process_id != GetCurrentProcessId() || thread_id != GetCurrentThreadId() || !IsWindowVisible(hwnd))
+			throw std::runtime_error("The requested window is not owned by the current visible UI thread");
+		RECT client{};
+		if (!GetClientRect(hwnd, &client) || client.right <= client.left || client.bottom <= client.top)
+			throw std::runtime_error("The requested window has no drawable client bounds");
+		hwnd_value = reinterpret_cast<std::uintptr_t>(hwnd);
+		width = client.right - client.left;
+		height = client.bottom - client.top;
+		aegisub::gacui::smoke::CaptureWindow(*target, directory / agi::fs::PathFromString("capture-" + std::to_string(sequence) + ".bmp"));
+		success = true;
+	}
+	catch (...) {
+		if (!consumed)
+			throw;
+		failure = DescribeException(std::current_exception());
+	}
+	if (!success) {
+		std::ofstream error_output(directory / agi::fs::PathFromString("capture.error.txt"), std::ios::binary | std::ios::trunc);
+		error_output << failure;
+		error_output.close();
+		if (!error_output)
+			throw std::runtime_error("Could not write the window capture failure");
+	}
+	auto temporary = directory / agi::fs::PathFromString("capture.result.tmp");
+	std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+	output << R"({"sequence":)" << sequence << R"(,"window_id":")" << window_id
+		   << R"(","process_id":)" << GetCurrentProcessId() << R"(,"hwnd":)" << hwnd_value
+		   << R"(,"client_width":)" << width << R"(,"client_height":)" << height
+		   << R"(,"success":)" << (success ? "true" : "false")
+		   << R"(,"filename":"capture-)" << sequence << R"(.bmp","error_file":")"
+		   << (success ? "" : "capture.error.txt") << R"("})" << '\n';
+	output.close();
+	if (!output)
+		throw std::runtime_error("Could not write the window capture result");
+	auto result_path = directory / agi::fs::PathFromString("capture.result");
+	if (!MoveFileExW(temporary.c_str(), result_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+		throw std::runtime_error("Could not publish the window capture result");
+}
+#endif
+
 }
 
 void GuiMain() {
 	using vl::presentation::Size;
 	using vl::presentation::controls::GuiWindow;
 	using vl::presentation::theme::ThemeName;
+
+	if (!startup.error.empty()) {
+		ReportStartupFailure(startup.error);
+		return;
+	}
+	std::string error;
+	std::optional<AutomationRuntimeProfile> profile;
+	if (startup.profile_directory) {
+		profile.emplace(AutomationRuntimeProfile::Create({.profile_directory = startup.profile_directory}, error));
+		if (!error.empty()) {
+			ReportStartupFailure(error);
+			return;
+		}
+	}
 
 	// The document outlives all native row compositions which reference it.
 	aegisub::gacui::SubtitleDocument document;
@@ -69,13 +295,6 @@ void GuiMain() {
 	};
 	aegisub::gacui::MainQueue main_queue(report_error);
 	auto timer_host = aegisub::gacui::CreateUiTimerHost(report_error);
-	std::string error;
-	auto profile = AutomationRuntimeProfile::Create({}, error);
-	if (!error.empty()) {
-		notifications->ShowError("Could not create temporary profile", error);
-		return;
-	}
-
 	AppRuntime runtime;
 	aegisub::gacui::SubtitleLoader loader;
 	std::unique_ptr<aegisub::gacui::WorkspaceWindow> workspace;
@@ -87,12 +306,14 @@ void GuiMain() {
 		main_queue.Flush();
 		runtime.Shutdown();
 		main_queue.Close();
-		profile.Complete(succeeded);
+		if (profile)
+			profile->Complete(succeeded);
 	});
 
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
-	options.path_overrides = profile.PathOverrides();
+	if (profile)
+		options.path_overrides = profile->PathOverrides();
 	options.main_queue_hooks = main_queue.Hooks();
 	options.ui_timer_host = timer_host;
 	options.bootstrap_ui_host = {.notification_sink = notifications.get(), .interaction_sink = interactions.get(), .single_choice_sink = {}};
@@ -103,17 +324,80 @@ void GuiMain() {
 	options.warm_subtitles_provider_font_cache = false;
 	options.install_png_handler = false;
 	if (!runtime.Initialize(std::move(options), error)) {
-		notifications->ShowError("Could not initialize runtime", error);
+		if (startup.automation_port)
+			ReportStartupFailure(error);
+		else
+			notifications->ShowError("Could not initialize runtime", error);
 		return;
 	}
 
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+	bool http_started = false;
+	bool http_failed = false;
+	bool capture_busy = false;
+	std::unique_ptr<UiTimer> capture_timer;
+	auto stop_http = agi::make_scope_exit([&] {
+		if (capture_timer)
+			capture_timer->Stop();
+		if (http_started)
+			vl::presentation::windows::StopWindowsHttpAutomationService();
+	});
+#endif
 	try {
 		auto files = aegisub::gacui::CreateFileDialogService(*window, activation.GetLifetime());
-		workspace = std::make_unique<aegisub::gacui::WorkspaceWindow>(*window, document, loader, files, interactions, report_error);
+		std::string discord_endpoint;
+		if (startup.automation_port)
+			discord_endpoint = R"(\\.\pipe\aegisub-gacui-trial-)" + std::to_string(GetCurrentProcessId());
+		workspace = std::make_unique<aegisub::gacui::WorkspaceWindow>(*window, document, loader, files, interactions, report_error,
+																	  aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{},
+																	  aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{},
+																	  std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{},
+																	  std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{},
+																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint);
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (startup.automation_port) {
+			window->WindowOpened.AttachLambda([&](auto *, auto&) {
+				if (http_started || http_failed)
+					return;
+				try {
+					vl::presentation::windows::StartWindowsHttpAutomationService(L"Automation/AegisubGac-" + vl::itow(GetCurrentProcessId()), *startup.automation_port);
+					http_started = true;
+					capture_timer = timer_host->CreateTimer([&, directory = profile->ArtifactsDirectory()] {
+						if (capture_busy)
+							return;
+						capture_busy = true;
+						auto release_capture = agi::make_scope_exit([&] { capture_busy = false; });
+						try {
+							ProcessCaptureRequest(directory);
+						}
+						catch (...) {
+							http_failed = true;
+							capture_timer->Stop();
+							ReportStartupFailure(DescribeException(std::current_exception()));
+							window->Close();
+						}
+					});
+					capture_timer->StartRepeating(100);
+				}
+				catch (...) {
+					http_failed = true;
+					ReportStartupFailure(DescribeException(std::current_exception()));
+					window->Close();
+				}
+			});
+		}
+#endif
 		vl::presentation::controls::GetApplication()->Run(window.get());
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		succeeded = !http_failed;
+#else
 		succeeded = true;
+#endif
 	}
 	catch (...) {
-		notifications->ShowError("AegisubGac", DescribeException(std::current_exception()));
+		if (startup.automation_port)
+			ReportStartupFailure(DescribeException(std::current_exception()));
+		else
+			notifications->ShowError("AegisubGac", DescribeException(std::current_exception()));
 	}
 }
