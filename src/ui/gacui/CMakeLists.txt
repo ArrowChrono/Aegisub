@@ -4,6 +4,7 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    discord_presence_session.cpp
     periodic_autosave.cpp
     save_every_change.cpp
     external_file_changes.cpp
@@ -116,6 +117,10 @@ target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_host PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_app_runtime aegisub_gacui_runtime)
 target_link_libraries(aegisub_gacui_host PRIVATE Boost::locale ICU::uc)
+if(WITH_DISCORD_PRESENCE)
+    target_link_libraries(aegisub_gacui_host PUBLIC aegisub_discord_presence)
+    target_compile_definitions(aegisub_gacui_host PUBLIC WITH_DISCORD_PRESENCE=1)
+endif()
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_content aegisub_bitmaps)
 if(TARGET aegisub_audio_xaudio2)
     target_link_libraries(aegisub_gacui_host PUBLIC aegisub_audio_xaudio2)

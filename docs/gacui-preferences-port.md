@@ -1107,3 +1107,33 @@ complete accepted, reset and default configuration trees. The integrated Lua gat
 passes 22 cases/167 checks, and the final shared C++ gate runs 2866 tests with
 2843 passes and 23 conditional skips. Every process test keeps finite deadlines
 and result/supervisor artifacts; no ASS disk persistence is added.
+
+## Discord runtime integration
+
+The Discord page now connects its four existing descriptor-backed fields to the
+shared options: `Discord/Enabled`, `Discord/Application ID`,
+`Discord/Application Name`, and `Discord/Large Image Key`. Capability is governed
+by `WITH_DISCORD_PRESENCE`; unsupported builds do not write or reset these keys.
+The fifth descriptor is a live status label and is not part of persistence or
+Restore Defaults. Status refresh does not overwrite uncommitted form drafts.
+
+The workspace adapter reuses the pure C++ Discord model/client and wires New,
+Open, Save As, edits, Undo/Redo, external reload, activation and shutdown to the
+real document lifecycle. New/Open replace the subtitle session; Save As and
+external reload preserve its timestamp. No wx controller, SDK, login or network
+service is added. See `discord-rich-presence.md` for field validation, privacy,
+capability and lifecycle behavior.
+
+The controlled Windows IPC E2E exercises the native Preferences and document
+commands against a unique private named pipe. Its fixture endpoint is always
+explicit, also for generic regression runs, so enabling a persisted setting
+cannot discover or publish to a real Discord client. Protocol traces, actual
+configuration snapshots and bounded supervisor results are retained under the
+selected build/artifacts directory. Acceptance counts are reported from the
+current run rather than inferred from compilation or historical artifacts.
+
+The final controlled acceptance runs pass 21 configuration checks and 15 document
+lifecycle checks. Six related E2E regressions pass 219 checks; the shared C++
+gate runs 2866 tests with 2843 passes and 23 skips. The OFF configuration has
+syntax coverage only, not a complete application build or UI acceptance. All
+Discord checks use a controlled local peer; no real account or activity is used.

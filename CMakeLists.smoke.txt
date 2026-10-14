@@ -1825,12 +1825,20 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
 endif()
 
 if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    if(WIN32 AND WITH_DISCORD_PRESENCE)
+        add_executable(gacui-discord-ipc-peer EXCLUDE_FROM_ALL tests/smoke/gacui_discord_ipc_peer.cpp)
+        target_compile_features(gacui-discord-ipc-peer PRIVATE cxx_std_20)
+        target_compile_options(gacui-discord-ipc-peer PRIVATE /W4 /utf-8)
+    endif()
     add_executable(gacui-preferences-http-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_preferences_http_smoke.cpp)
     target_compile_features(gacui-preferences-http-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-preferences-http-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-preferences-http-smoke PRIVATE aegisub_gacui_host aegisub_gacui_video_surface aegisub_core_features)
     target_link_libraries(gacui-preferences-http-smoke PRIVATE aegisub_gacui_grid_row_layout)
+    if(TARGET gacui-discord-ipc-peer)
+        add_dependencies(gacui-preferences-http-smoke gacui-discord-ipc-peer)
+    endif()
     aegisub_stage_libass_runtime(gacui-preferences-http-smoke)
     aegisub_stage_xaudio2_runtime(gacui-preferences-http-smoke)
     if(BUILD_TESTING)
@@ -1842,6 +1850,26 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         set_tests_properties(gacui_preferences_http_smoke PROPERTIES
             TIMEOUT 130 RUN_SERIAL TRUE LABELS "smoke;gacui;preferences;automation;process;windows"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        if(TARGET gacui-discord-ipc-peer)
+            foreach(discord_suite IN ITEMS preferences document)
+                set(discord_arguments -Discord)
+                set(discord_port 8926)
+                if(discord_suite STREQUAL "document")
+                    list(APPEND discord_arguments -DiscordLifecycle)
+                    set(discord_port 8927)
+                endif()
+                add_test(NAME gacui_discord_${discord_suite}_http_smoke
+                    COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                        -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                        -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                        -DiscordPeer $<TARGET_FILE:gacui-discord-ipc-peer>
+                        -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/discord-preferences/${discord_suite}"
+                        -Port ${discord_port} ${discord_arguments})
+                set_tests_properties(gacui_discord_${discord_suite}_http_smoke PROPERTIES
+                    TIMEOUT 215 RUN_SERIAL TRUE LABELS "smoke;gacui;discord;ipc;process;windows"
+                    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+            endforeach()
+        endif()
     endif()
 endif()
 

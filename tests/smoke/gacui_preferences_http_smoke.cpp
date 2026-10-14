@@ -535,7 +535,13 @@ class Fixture final : public INativeControllerListener {
 		auto file_folder = file_open ? observed.file_model->GetSelectedFolder() : Ptr<IFileDialogFolder>{};
 		std::ostringstream output;
 		output << std::setprecision(std::numeric_limits<double>::max_digits10) << std::boolalpha << R"({"open":)" << open << R"(,"applied":)" << applied << R"(,"generation":)" << (preferences ? preferences->ShowGeneration() : 0) << R"(,"captureDone":)" << captures
-			   << R"(,"preference_chars":)" << preference_chars << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
+			   << R"(,"preference_chars":)" << preference_chars << R"(,"discord_available":)" <<
+#ifdef WITH_DISCORD_PRESENCE
+			true
+#else
+			false
+#endif
+			   << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
 			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading() << R"(,"cancel_load_enabled":)" << editor->GetButton(EditorAction::CancelLoad)->GetEnabled() << R"(,"srt_expected_errors":)" << srt_expected_errors
 			   << R"(,"modified":)" << document.IsModified() << R"(,"can_undo":)" << document.CanUndo() << R"(,"can_redo":)" << document.CanRedo()
@@ -572,6 +578,9 @@ class Fixture final : public INativeControllerListener {
 			output << options.audio_playback_lengths[i];
 		}
 		output << R"(],"audio_when_video_stepping":)" << options.audio_when_video_stepping;
+		output << R"(,"discord":{"enabled":)" << options.discord_enabled << R"(,"application_id":)" << Json(options.discord_application_id)
+			   << R"(,"application_name":)" << Json(options.discord_application_name) << R"(,"large_image_key":)" << Json(options.discord_large_image_key)
+			   << R"(,"status":)" << Json(workspace->GetDiscordStatus()) << '}';
 		output << R"(,"advanced_media":{"audio_provider":)" << Json(options.audio_provider)
 			   << R"(,"audio_player":)" << Json(options.audio_player) << R"(,"video_provider":)" << Json(options.video_provider)
 			   << R"(,"latency":)" << options.audio_buffer_latency << R"(,"length":)" << options.audio_buffer_length
@@ -1174,6 +1183,15 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"autosaveValid":)" << autosave->GetValid() << R"(,"autosave_browse_enabled":)" << preferences->GetControl("chooseAutosavePath")->GetEnabled() << ',';
 			output << R"("backup_browse_before":)" << backup_browse_before << R"(,"backup_browse_returned":)" << backup_browse_returned
 				   << R"(,"backup_browse_enabled":)" << preferences->GetControl("chooseBackupPath")->GetEnabled() << ',';
+			Require(dynamic_cast<GuiSelectableButton *>(preferences->GetControl("discordEnabled")) &&
+						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("discordApplicationId")) &&
+						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("discordApplicationName")) &&
+						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("discordLargeImageKey")),
+					"Discord must expose real checkbox and textbox controls");
+			output << R"("discordEnabled":)" << static_cast<GuiSelectableButton *>(preferences->GetControl("discordEnabled"))->GetSelected() << ',';
+			output << R"("validation_visible":)" << preferences->GetControl("validation")->GetVisible() << ',';
+			for (auto name : {"discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "validation"})
+				output << Json(name) << ':' << Json(Narrow(preferences->GetControl(name)->GetText())) << ',';
 			output << R"("apply_enabled":)" << preferences->GetControl("apply")->GetEnabled() << R"(,"accept_enabled":)" << preferences->GetControl("accept")->GetEnabled() << R"(,"choose_enabled":)" << preferences->GetControl("chooseFont")->GetEnabled();
 			output << R"(,"history_key_ups":)" << history_key_ups << R"(,"font_key_ups":)" << font_key_ups << R"(,"grid_font_key_ups":)" << grid_font_key_ups << R"(,"choose_grid_enabled":)" << preferences->GetControl("chooseGridFont")->GetEnabled();
 			for (auto name : {"historyUp", "historyDown", "fontUp", "fontDown", "gridFontUp", "gridFontDown"})
@@ -1245,7 +1263,18 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 				auto const& field = PreferencesPlaceholderFields()[index];
 				auto *control = preferences->GetControl(PreviewName(index));
-				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"group":)" << Json(field.group) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control)) << '}';
+				auto const *label = dynamic_cast<GuiLabel *>(control);
+				auto const *textbox = dynamic_cast<GuiSinglelineTextBox *>(control);
+				auto const *kind = label ? "label" : textbox                                          ? "textbox"
+												 : dynamic_cast<GuiSelectableButton *>(control)       ? "checkbox"
+												 : dynamic_cast<GuiComboBoxListControl *>(control)    ? "combobox"
+												 : dynamic_cast<generated::NumericSpinner *>(control) ? "spinner"
+																									  : "control";
+				bool const input_capable = !label;
+				if (PreviewName(index) == "previewValue016")
+					Require(label && !textbox, "Discord status must remain a noneditable actual GuiLabel");
+				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"group":)" << Json(field.group) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control))
+					   << R"(,"kind":)" << Json(kind) << R"(,"input_capable":)" << input_capable << R"(,"role":)" << Json(PreviewName(index) == "previewValue016" ? "status" : "option") << '}';
 			}
 		}
 		output << R"(],"command_bar":{"enabled":)" << options.command_buttons_enabled << R"(,"entries":[)";
@@ -1320,6 +1349,8 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "cancelLoad", owner, editor->GetButton(EditorAction::CancelLoad));
+		output << ',';
+		Target(output, "discordSaveAs", owner, editor->GetButton(EditorAction::SaveAs));
 		output << ',';
 		Target(output, "srtComment", owner, editor->GetCommentCheck());
 
@@ -1485,7 +1516,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges"}) {
+			for (auto name : {"discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -1727,6 +1758,15 @@ class Fixture final : public INativeControllerListener {
 				return source;
 			};
 		}
+		std::string discord_endpoint = R"(\\.\pipe\aegisub-discord-e2e-fallback-)" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
+		if (std::filesystem::exists("discord-endpoint.txt")) {
+			std::ifstream endpoint_file("discord-endpoint.txt");
+			std::getline(endpoint_file, discord_endpoint);
+			std::string const prefix = R"(\\.\pipe\aegisub-discord-e2e-)";
+			Require(discord_endpoint.starts_with(prefix) && discord_endpoint.size() == prefix.size() + 32 &&
+						std::all_of(discord_endpoint.begin() + prefix.size(), discord_endpoint.end(), [](char value) { return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'); }),
+					"Discord fixture endpoint must be a private GUID pipe");
+		}
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
 			if (std::filesystem::exists("srt-mode.txt")) {
 				auto const text = BackupFailureText(failure);
@@ -1745,7 +1785,7 @@ class Fixture final : public INativeControllerListener {
 				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
 			}
 			else
-				error = FixtureFailureText(failure); }, std::move(observed_source), AudioSessionPlayerFactory{}, std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
+				error = FixtureFailureText(failure); }, std::move(observed_source), AudioSessionPlayerFactory{}, std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Configured, discord_endpoint);
 		editor = &workspace->Editor();
 		for (auto const& [command, button] : editor->GetMainToolbarButtons())
 			if (command == "app/options") {
@@ -2007,9 +2047,13 @@ class Fixture final : public INativeControllerListener {
 			}
 		});
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (owner_capture_native) { Require(owner_capture_native->UninstallListener(&owner_capture), "Could not detach owner renderer capture observer"); owner_capture_native = nullptr; owner_capture.key_up = {}; } if (owner_keys_installed) { owner.GetNativeWindow()->UninstallListener(&owner_keys); owner_keys_installed = false; } if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		owner.WindowClosed.AttachLambda([](auto *, auto&) {
+			std::ofstream("discord-owner-window-closed.jsonl", std::ios::app) << R"({"event":"WindowClosed","fixture_pid":)" << GetCurrentProcessId() << "}\n";
+		});
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto cleanup = agi::make_scope_exit([this] { running=false; GetCurrentController()->CallbackService()->UninstallListener(this); });
 		running = true;
+		config::opt->Flush();
 		GetApplication()->Run(&owner);
 		queue.Flush();
 		Require(error.empty(), error.c_str());

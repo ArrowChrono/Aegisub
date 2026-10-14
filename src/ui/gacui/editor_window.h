@@ -357,6 +357,7 @@ class EditorWindow {
 	vl::WString activity;
 	EditorStatusView status_panel;
 	std::unique_ptr<UiTimer> activity_timer;
+	std::function<std::string()> discord_status_provider;
 
 	template <typename Event, typename Callback>
 	void Listen(Event& event, Callback callback) {
@@ -474,6 +475,7 @@ class EditorWindow {
 
 	void Open();
 	void ShowAutosaveStatus(std::string const& message);
+	void SetDiscordStatusProvider(std::function<std::string()> provider);
 	bool New();
 	// Body edits are already live; structural edits reset uncommitted audio timing.
 	bool InsertLine(bool before);

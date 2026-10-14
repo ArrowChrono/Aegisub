@@ -97,9 +97,23 @@ PreferencesOptions ReadPreferencesOptions() {
 #ifdef WITH_SCENECHANGE
 	result.scenechange_backend = OPT_GET("Provider/SceneChange/Backend")->GetString();
 #endif
+
+#ifdef WITH_DISCORD_PRESENCE
+	result.discord_enabled = OPT_GET("Discord/Enabled")->GetBool();
+	result.discord_application_id = OPT_GET("Discord/Application ID")->GetString();
+	result.discord_application_name = OPT_GET("Discord/Application Name")->GetString();
+	result.discord_large_image_key = OPT_GET("Discord/Large Image Key")->GetString();
+#endif
 	return result;
 }
 void ResetPreferencesOptions() {
+#ifdef WITH_DISCORD_PRESENCE
+	OPT_SET("Discord/Application ID")->Reset();
+	OPT_SET("Discord/Application Name")->Reset();
+	OPT_SET("Discord/Large Image Key")->Reset();
+	OPT_SET("Discord/Enabled")->Reset();
+#endif
+
 	OPT_SET("Audio/Cache/Type")->Reset();
 	OPT_SET("Audio/Cache/HD/Location")->Reset();
 #ifdef WITH_FFMS2
@@ -173,6 +187,17 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+#ifdef WITH_DISCORD_PRESENCE
+	if (OPT_GET("Discord/Application ID")->GetString() != options.discord_application_id)
+		OPT_SET("Discord/Application ID")->SetString(options.discord_application_id);
+	if (OPT_GET("Discord/Application Name")->GetString() != options.discord_application_name)
+		OPT_SET("Discord/Application Name")->SetString(options.discord_application_name);
+	if (OPT_GET("Discord/Large Image Key")->GetString() != options.discord_large_image_key)
+		OPT_SET("Discord/Large Image Key")->SetString(options.discord_large_image_key);
+	if (OPT_GET("Discord/Enabled")->GetBool() != options.discord_enabled)
+		OPT_SET("Discord/Enabled")->SetBool(options.discord_enabled);
+#endif
+
 	if (OPT_GET("Audio/Cache/Type")->GetInt() != options.audio_cache_type)
 		OPT_SET("Audio/Cache/Type")->SetInt(options.audio_cache_type);
 	if (OPT_GET("Audio/Cache/HD/Location")->GetString() != options.audio_cache_path)

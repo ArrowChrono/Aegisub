@@ -2569,6 +2569,12 @@ void EditorWindow::SearchLast(bool all) {
 		ShowSearchReplace(false);
 }
 
+void EditorWindow::SetDiscordStatusProvider(std::function<std::string()> provider) {
+	discord_status_provider = std::move(provider);
+	if (preferences_dialog)
+		preferences_dialog->SetDiscordStatusProvider(discord_status_provider);
+}
+
 void EditorWindow::ShowPreferences() {
 	if (CommandsBlocked())
 		return;
@@ -2607,6 +2613,7 @@ void EditorWindow::ShowPreferences() {
 			agi::ui::MainAsyncIfAlive(weak, [this] { NotifyCommandChanged(); });
 		});
 	}
+	preferences_dialog->SetDiscordStatusProvider(discord_status_provider);
 	preferences_dialog->SetCommandLabels(std::move(catalog));
 	preferences_dialog->SetCommandDescriptions(std::move(descriptions));
 	preferences_dialog->Show(window);

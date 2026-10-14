@@ -1,4 +1,5 @@
 #include "workspace_window.h"
+#include "discord_presence_session.h"
 #include "periodic_autosave.h"
 #include "external_file_changes.h"
 #include "styling_assistant_dialog.h"
@@ -115,7 +116,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 AudioSessionSourceFactory audio_source, AudioSessionPlayerFactory audio_player,
 								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
-								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend)
+								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend, std::string discord_endpoint)
 	: window(window), layout(new WorkspaceLayout), document(document), timeline_interactions(interactions), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	video_content = layout->GetVideoPanelView().content;
@@ -129,6 +130,14 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		background_runners = CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime());
 	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts());
 	autosave = std::make_unique<PeriodicAutosave>(document, timers, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
+	discord_presence = std::make_unique<DiscordPresenceSession>(document, timers, std::move(discord_endpoint));
+	editor->SetDiscordStatusProvider([this] { return GetDiscordStatus(); });
+	auto activated = window.WindowActivated.AttachLambda([this](auto *, auto&) { discord_presence->Activate(); });
+	auto discord_closed = window.WindowClosed.AttachLambda([this](auto *, auto&) { discord_presence->Shutdown(); });
+	window_disconnect.emplace_back([this, activated, discord_closed] {
+		this->window.WindowActivated.Detach(activated);
+		this->window.WindowClosed.Detach(discord_closed);
+	});
 	// A double-clicked colour button samples the frame this pane is showing.
 	editor->SetVideoColorPick([this](VideoColorPickCallback done) { return video->BeginColorPick(std::move(done)); },
 							  [this] { video->CancelColorPick(); });
@@ -452,7 +461,11 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	QueueAutomationRefresh();
 	editor->SetExternalReloadAdoptCallback([this](SubtitleDocument&& loaded) {
 		preserving_media_reload = true;
-		auto restore = agi::make_scope_exit([this] { preserving_media_reload = false; });
+		discord_presence->SetPreserveDocumentReplacement(true);
+		auto restore = agi::make_scope_exit([this] {
+			preserving_media_reload = false;
+			discord_presence->SetPreserveDocumentReplacement(false);
+		});
 		this->document.Adopt(std::move(loaded), true);
 	});
 	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files; }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
@@ -704,7 +717,13 @@ void WorkspaceWindow::ShowAlignToVideo() {
 	editor->RefreshVideoCommandState();
 }
 
+std::string WorkspaceWindow::GetDiscordStatus() const {
+	return discord_presence->GetStatus();
+}
+
 WorkspaceWindow::~WorkspaceWindow() {
+	editor->SetDiscordStatusProvider({});
+	discord_presence->Shutdown();
 	external_file_changes.reset();
 	editor->SetExternalReloadAdoptCallback({});
 	document.SetSaveEveryChangeCallbacks({}, {});

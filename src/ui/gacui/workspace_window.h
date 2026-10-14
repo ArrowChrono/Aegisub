@@ -17,6 +17,7 @@ namespace aegisub::gacui {
 
 class WorkspaceMediaCommands;
 class PeriodicAutosave;
+class DiscordPresenceSession;
 class ExternalFileChanges;
 class WorkspaceLayout;
 class KeyboardShortcuts;
@@ -88,6 +89,7 @@ class WorkspaceWindow {
 	std::unique_ptr<AudioWindow> audio;
 	std::unique_ptr<EditorWindow> editor;
 	std::unique_ptr<PeriodicAutosave> autosave;
+	std::unique_ptr<DiscordPresenceSession> discord_presence;
 	std::unique_ptr<ExternalFileChanges> external_file_changes;
 	bool preserving_media_reload = false;
 	bool document_media_preserved = false;
@@ -158,10 +160,11 @@ class WorkspaceWindow {
 					VideoSessionSourceFactory video_source = {}, PlaybackClock now = {}, std::shared_ptr<UiTimerHost> timers = {},
 					std::shared_ptr<RowClipboard> clipboard = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
 					std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
-					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured);
+					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured, std::string discord_endpoint = {});
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
+	[[nodiscard]] std::string GetDiscordStatus() const;
 	void SetAutomaticSceneChangeEnabled(bool enabled);
 	[[nodiscard]] bool IsAssociatedMediaComplete() const { return !timeline_pending && !timeline_loading && !associated_files && !post_open_audio; }
 	[[nodiscard]] std::uint64_t GetAutomaticSceneChangeGeneration() const { return automatic_scenechange_generation; }

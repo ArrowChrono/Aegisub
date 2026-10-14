@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+class UiTimer;
 namespace agi {
 class NotificationSink;
 class InteractionSink;
@@ -68,6 +69,11 @@ class PreferencesDialog {
 	void DeleteHotkey();
 	void ChangeHotkey();
 	void ApplyHotkeys();
+	std::function<std::string()> discord_status_provider;
+	std::unique_ptr<UiTimer> discord_status_timer;
+	void RefreshDiscordStatus();
+	void StartDiscordStatusTimer();
+	void StopDiscordStatusTimer();
 	std::function<void()> changed;
 	EventConnections connections;
 	bool open = false, syncing = false, reopen = false;
@@ -84,6 +90,7 @@ class PreferencesDialog {
 	explicit PreferencesDialog(std::function<void()> changed = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {}, std::map<std::string, std::string> commands = {});
 	~PreferencesDialog();
 	void Show(vl::presentation::controls::GuiWindow& owner);
+	void SetDiscordStatusProvider(std::function<std::string()> provider);
 	void SetCommandLabels(std::map<std::string, std::string> labels) { hotkey_commands = std::move(labels); }
 	void SetCommandDescriptions(std::map<std::string, std::string> descriptions) { command_descriptions = std::move(descriptions); }
 	[[nodiscard]] bool IsOpen() const { return open; }

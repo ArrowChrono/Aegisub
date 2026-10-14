@@ -108,6 +108,13 @@ prop AudioBufferLength : string = "" {}
 prop SpectrumCacheMemory : string = "" {}
 prop SpectrumCacheAvailable : bool = false {}
 
+prop DiscordAvailable : bool = false {}
+prop DiscordEnabled : bool = false {}
+prop DiscordApplicationId : string = "" {}
+prop DiscordApplicationName : string = "" {}
+prop DiscordLargeImageKey : string = "" {}
+prop DiscordStatus : string = "Unavailable" {}
+
 prop PreviewValues : string[] = {} {}
 ]]></ref.Members>
         <ref.Ctor><![CDATA[pages.SetSelected(0, true);]]></ref.Ctor>
@@ -423,44 +430,32 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel012" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Connect to Discord">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_DISCORD_PRESENCE))" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel012" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Connect to Discord"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue012" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 12 ? self.PreviewValues[12] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue012" Enabled-bind="self.DiscordAvailable" Selected-bind="self.DiscordEnabled">
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        </CheckBox>
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <Label ref.Name="previewLabel013" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Application ID"></Label>
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:Absolute absolute:150">
+                                        <SinglelineTextBox ref.Name="previewValue013" Enabled-bind="self.DiscordAvailable" Text-bind="self.DiscordApplicationId">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel013" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Application ID">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_DISCORD_PRESENCE))" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel016" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Connection status"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue013" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 13 ? self.PreviewValues[13] : 'Unavailable'">
+                                        <Label ref.Name="previewValue016" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind="self.DiscordStatus">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
-                                      </ez:Column>
-                                    </ez:Row>
-                                    <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel016" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Connection status (runtime model not connected)">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: defined(WITH_DISCORD_PRESENCE)" />
-                                          </att.TooltipControl>
                                         </Label>
-                                      </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue016" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 16 ? self.PreviewValues[16] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -474,28 +469,20 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel014" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Application display name">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_DISCORD_PRESENCE))" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel014" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Application display name"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue014" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 14 ? self.PreviewValues[14] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue014" Enabled-bind="self.DiscordAvailable" Text-bind="self.DiscordApplicationName">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel015" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Large image asset key">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_DISCORD_PRESENCE))" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel015" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Large image asset key"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue015" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 15 ? self.PreviewValues[15] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue015" Enabled-bind="self.DiscordAvailable" Text-bind="self.DiscordLargeImageKey">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>

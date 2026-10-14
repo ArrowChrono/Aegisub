@@ -58,6 +58,10 @@ struct PreferencesOptions {
 	bool ffms_unsafe_seeking = false;
 	std::int64_t lsmas_threads = 0;
 	std::string scenechange_backend = "wwxd";
+	bool discord_enabled = false;
+	std::string discord_application_id = "1546931732245123245";
+	std::string discord_application_name = "Aegisub";
+	std::string discord_large_image_key = "aegisub";
 	bool command_buttons_enabled = false;
 	std::vector<std::string> command_buttons;
 	bool operator==(PreferencesOptions const&) const = default;

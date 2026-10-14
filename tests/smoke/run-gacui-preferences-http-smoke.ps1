@@ -25,16 +25,20 @@ param(
     [switch] $AudioDisplay,
     [switch] $AdvancedMedia,
     [switch] $AdvancedProvider,
+    [switch] $Discord,
+    [switch] $DiscordLifecycle,
+    [string] $DiscordPeer,
     [ValidateRange(1024, 65535)] [int] $Port = 8903,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 if ($CommandsBarLegacy -and !$CommandsBar) { throw 'CommandsBarLegacy requires CommandsBar.' }
+if ($DiscordLifecycle -and !$Discord) { throw 'DiscordLifecycle requires Discord.' }
 $Transport = 'http'
 
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -79,6 +83,8 @@ if (!$Worker) {
     if ($AudioPlayback) { $start.ArgumentList.Add('-AudioPlayback') }
     if ($AdvancedMedia) { $start.ArgumentList.Add('-AdvancedMedia') }
     if ($AdvancedProvider) { $start.ArgumentList.Add('-AdvancedProvider') }
+    if ($Discord) { $start.ArgumentList.Add('-Discord'); $start.ArgumentList.Add('-DiscordPeer'); $start.ArgumentList.Add((Resolve-Path -LiteralPath $DiscordPeer).Path) }
+    if ($DiscordLifecycle) { $start.ArgumentList.Add('-DiscordLifecycle') }
     if ($Autosave) {
         $autosaveOsTemp=[IO.Path]::GetFullPath($env:TEMP)
         if ([IO.Path]::GetPathRoot($autosaveOsTemp) -ceq [IO.Path]::GetPathRoot($RunDirectory)) { throw 'Absolute-script semantics require a different volume from recovery artifacts.' }
@@ -89,7 +95,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -103,7 +109,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -122,7 +128,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -251,6 +257,54 @@ $commandsBarDesktop = @'
         if (matches != 1 || !sameIdentity)
             throw new InvalidOperationException("Commands Bar owner HWND/title/PID/thread identity or owned desktop membership changed");
     }
+    public long CloseDiscordOwner(string expectedTitle) {
+        IntPtr found = IntPtr.Zero;
+        uint foundThread = 0;
+        int matches = 0;
+        string expectedDesktop = DesktopName(desktop.DangerousGetHandle(), "Discord close owned desktop");
+        EnumWindowProc callback = (window, argument) => {
+            uint processId;
+            uint threadId = GetWindowThreadProcessId(window, out processId);
+            var text = new char[256];
+            if (processId == Process.Id && IsWindowVisible(window) != 0 && new string(text, 0, GetWindowTextW(window, text, text.Length)) == expectedTitle) {
+                found = window; foundThread = threadId; matches++;
+            }
+            return 1;
+        };
+        if (EnumDesktopWindows(desktop, callback, IntPtr.Zero) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Discord close owner enumeration failed");
+        GC.KeepAlive(callback);
+        if (matches != 1 || foundThread == 0) throw new InvalidOperationException("Discord close owner HWND/PID/title/thread is not unique");
+
+        if (commandsBarOwnerWindow != IntPtr.Zero && (commandsBarOwnerWindow != found || commandsBarOwnerThread != foundThread))
+            throw new InvalidOperationException("Discord close owner identity changed");
+        commandsBarOwnerWindow = found;
+        commandsBarOwnerThread = foundThread;
+        commandsBarOwnerDesktopName = expectedDesktop;
+        ValidateCommandsBarOwner(expectedTitle);
+        if (DesktopName(desktop.DangerousGetHandle(), "Discord close owned desktop final identity") != expectedDesktop)
+            throw new InvalidOperationException("Discord close owned desktop identity changed");
+        int finalMatches = 0;
+        bool sameIdentity = false;
+        EnumWindowProc finalCallback = (window, argument) => {
+            uint processId;
+            uint threadId = GetWindowThreadProcessId(window, out processId);
+            var text = new char[256];
+            if (processId == Process.Id && IsWindowVisible(window) != 0 && new string(text, 0, GetWindowTextW(window, text, text.Length)) == expectedTitle) {
+                finalMatches++;
+                if (window == found && threadId == foundThread) sameIdentity = true;
+            }
+            return 1;
+        };
+        if (EnumDesktopWindows(desktop, finalCallback, IntPtr.Zero) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Discord close final owned desktop membership enumeration failed");
+        GC.KeepAlive(finalCallback);
+        if (finalMatches != 1 || !sameIdentity)
+            throw new InvalidOperationException("Discord close final HWND/PID/thread/title membership changed");
+        if (PostMessageW(found, 0x0112, new UIntPtr(0xF060u), IntPtr.Zero) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Discord owned SC_CLOSE failed");
+        return found.ToInt64();
+    }
     public void ResizeCommandsBarOwner(int width, int height, string expectedTitle) {
         if (commandsBarOwnerWindow == IntPtr.Zero) {
             IntPtr found = IntPtr.Zero;
@@ -299,13 +353,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -318,7 +372,7 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
     if ($Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'srt-mode.txt'), 'real SRT open save workflow') }
     if ($DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'default-styles-mode.txt'), 'real catalogs and consumer workflow') }
     if ($Hotkeys) { [IO.File]::WriteAllText((Join-Path $outputPath 'hotkeys-mode.txt'), 'real shortcuts preferences workflow') }
@@ -438,7 +492,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -547,7 +601,7 @@ function Text([string] $Name, [string] $Value) {
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {
-    return $Name -like 'previewValue*' -or $Name -in @('chooseAudioCachePath','spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath','autosaveOnEveryChange','reloadExternalChanges')
+    return $Name -like 'previewValue*' -or $Name -in @('discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey','chooseAudioCachePath','spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath','autosaveOnEveryChange','reloadExternalChanges')
 }
 function Ensure-Target([string] $Name) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -636,10 +690,12 @@ function Disk-Defaults {
     if($script:advancedFfmsAvailable -and ($config.Provider.Audio.FFmpegSource.'Decode Error Handling' -cne 'ignore' -or $config.Provider.Audio.FFmpegSource.Downmix -ne $false -or $config.Provider.FFmpegSource.'Index All Tracks' -ne $true -or $config.Provider.FFmpegSource.'Log Level' -cne 'quiet' -or $config.Provider.Video.FFmpegSource.'Decoding Threads' -ne -1 -or $config.Provider.Video.FFmpegSource.'Unsafe Seeking' -ne $false)) {throw 'Restore must persist six independent FFMS defaults.'}
     if($script:advancedLsmasAvailable -and ($config.Provider.Audio.LsmasNative.Downmix -ne $false -or $config.Provider.Video.LsmasNative.'Decoding Threads' -ne 0)) {throw 'Restore must persist both independent LsmasNative defaults.'}
     if($script:advancedSceneAvailable -and $config.Provider.SceneChange.Backend -cne 'wwxd') {throw 'Restore must persist independent SceneChange backend default wwxd.'}
+    if ($script:discordAvailable -and ($config.Discord.Enabled -ne $false -or $config.Discord.'Application ID' -cne '1546931732245123245' -or $config.Discord.'Application Name' -cne 'Aegisub' -or $config.Discord.'Large Image Key' -cne 'aegisub')) { throw 'Restore must persist all four literal Discord defaults.' }
     return $raw
 }
 function Without-LiveOptions([string] $Raw) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
+    if ($script:discordAvailable) { foreach ($key in @('Enabled','Application ID','Application Name','Large Image Key')) { $null=$config.Discord.Remove($key) } }
     foreach ($key in @('Prefer Localized Family Names','Use Contains Matching','Auto Expand List On Input','Compact Vertical Font List')) { $null=$config.Subtitle.Font.Remove($key) }
     foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
     foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
@@ -690,7 +746,7 @@ function Open-Preferences {
         $entryBefore = $before.preferences_entry.toolbar_before
         $entryClicked = $before.preferences_entry.toolbar_clicked
     }
-    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {'preferencesToolbar'} else {'open'})
     if ($CommandsBar) {
         Key 'body' 'SHIFT'
         $completed = Wait-State {param($s) $s.owner_key_sequence -gt $keySequence -and $s.owner_last_chord -ceq ''}
@@ -786,6 +842,7 @@ function Select-Page([int] $Page) {
     return $state
 }
 function Check-Readonly($State) {
+    $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
     if ($State.spectrum_cache_available) { $editable += 'previewValue193' }
@@ -795,10 +852,13 @@ function Check-Readonly($State) {
     if ($State.options.advanced_provider.lsmas_available) { $editable += 'previewValue199','previewValue214' }
     if ($State.options.advanced_provider.scene_available) { $editable += 'previewValue215' }
     $editable += 'previewValue191','previewValue192','previewValue207'
+    if ($State.discord_available) { $editable += 'previewValue012','previewValue013','previewValue014','previewValue015' }
     $editable += 'previewValue164','previewValue166'
     if ($State.hotkey_ui.capture_enabled) { $editable += 'previewValue167' }
     $editable=@($editable | Sort-Object)
-    $actualEditable=@(@($State.previews | Where-Object enabled).name | Sort-Object)
+    $status=@($State.previews | Where-Object role -ceq 'status')
+    if($status.Count -ne 1 -or $status[0].name -cne 'previewValue016' -or $status[0].kind -cne 'label' -or $status[0].input_capable -or $status[0].value -cne $State.options.discord.status) {throw 'Discord status role must be exactly one actual noneditable GuiLabel projecting runtime status.'}
+    $actualEditable=@(@($State.previews | Where-Object {$_.enabled -and $_.input_capable}).name | Sort-Object)
     if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 213 -or
         ($actualEditable -join ',') -cne ($editable -join ',') -or $State.fields.backup_browse_enabled -ne $State.fields.backupEnabled -or $State.fields.autosave_browse_enabled -ne $State.fields.autosaveEnabled) {
         [ordered]@{expected_pages=15;actual_pages=$State.layout.tree_inventory.Count;expected_fields=213;actual_fields=$State.previews.Count;
@@ -816,7 +876,7 @@ function Check-Readonly($State) {
         $field=@($State.previews | Where-Object key -ceq $key)
         if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
     }
-    if (@($State.previews | Where-Object value -ceq 'Unavailable — model not connected').Count -ne 1) { throw 'Unconnected Discord model must remain unavailable, not fake editable data.' }
+    if (@($State.previews | Where-Object value -ceq 'Unavailable — model not connected').Count -ne 0) { throw 'Discord status must come from the connected runtime model.' }
 }
 function Select-Preview([string] $Id, [int] $Tag, [string] $Label) {
     Click "page:$Id"
@@ -3410,8 +3470,11 @@ function Run-Srt {
 . (Join-Path $repo 'tests/smoke/gacui_advanced_media_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_advanced_provider_preferences_http_scenario.ps1')
 
+. (Join-Path $repo 'tests/smoke/gacui_discord_preferences_http_scenario.ps1')
+Initialize-DiscordFixture
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    if ($Discord) { Run-Discord; return }
     if ($GridFont) { Run-GridFont; return }
     if ($GridDisplay) { Run-GridDisplay; return }
     if ($GridFocus) { Run-GridFocus; return }
@@ -3836,6 +3899,7 @@ finally {
     $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
     $parsedResult = [IO.File]::ReadAllText((Join-Path $outputPath 'result.json')) | ConvertFrom-Json
     if ($parsedResult.status -ceq 'passed' -and (!$parsedResult.normal_exit -or $parsedResult.assertions.Count -eq 0)) { throw 'Passed report requires normal fixture exit and concrete assertions.' }
+    Stop-DiscordPeer
     $client.Dispose()
     if ($session) { $session.Dispose() }
 }
