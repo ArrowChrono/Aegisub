@@ -70,9 +70,21 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.automation_autoreload_mode = OPT_GET("Automation/Autoreload Mode")->GetInt();
 	result.command_buttons_enabled = OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool();
 	result.command_buttons = toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands"));
+	result.audio_provider = OPT_GET("Audio/Provider")->GetString();
+	result.audio_player = OPT_GET("Audio/Player")->GetString();
+	result.video_provider = OPT_GET("Video/Provider")->GetString();
+	result.audio_buffer_latency = OPT_GET("Player/Audio/DirectSound/Buffer Latency")->GetInt();
+	result.audio_buffer_length = OPT_GET("Player/Audio/DirectSound/Buffer Length")->GetInt();
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Audio/Provider")->Reset();
+	OPT_SET("Audio/Player")->Reset();
+	OPT_SET("Video/Provider")->Reset();
+#if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
+	OPT_SET("Player/Audio/DirectSound/Buffer Latency")->Reset();
+	OPT_SET("Player/Audio/DirectSound/Buffer Length")->Reset();
+#endif
 	for (auto const *option : audio_playback_options)
 		OPT_SET(option)->Reset();
 	OPT_SET(audio_playback_section::StepOption)->Reset();
@@ -116,6 +128,18 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Audio/Provider")->GetString() != options.audio_provider)
+		OPT_SET("Audio/Provider")->SetString(options.audio_provider);
+	if (OPT_GET("Audio/Player")->GetString() != options.audio_player)
+		OPT_SET("Audio/Player")->SetString(options.audio_player);
+	if (OPT_GET("Video/Provider")->GetString() != options.video_provider)
+		OPT_SET("Video/Provider")->SetString(options.video_provider);
+#if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
+	if (OPT_GET("Player/Audio/DirectSound/Buffer Latency")->GetInt() != options.audio_buffer_latency)
+		OPT_SET("Player/Audio/DirectSound/Buffer Latency")->SetInt(options.audio_buffer_latency);
+	if (OPT_GET("Player/Audio/DirectSound/Buffer Length")->GetInt() != options.audio_buffer_length)
+		OPT_SET("Player/Audio/DirectSound/Buffer Length")->SetInt(options.audio_buffer_length);
+#endif
 	for (std::size_t index = 0; index < audio_playback_options.size(); ++index)
 		if (OPT_GET(audio_playback_options[index])->GetInt() != options.audio_playback_lengths[index])
 			OPT_SET(audio_playback_options[index])->SetInt(options.audio_playback_lengths[index]);

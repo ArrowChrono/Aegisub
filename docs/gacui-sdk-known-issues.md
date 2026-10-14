@@ -120,3 +120,38 @@ The old `AegisubGacCompositedGLProbe` has a separate generated-overlay problem.
 It remains outside the audio-display preferences scope. The current production
 `AegisubGac` target is the build and acceptance target; no SDK or old probe
 overlay repair is included in this round.
+
+## Stock file picker absolute input in a remembered directory
+
+Recorded during advanced media acceptance, with the SDK unchanged. At the
+pinned SDK commit `1351fc7fba67c467a058023a58abff1d1f4f6a83`,
+`Import/GacUI.cpp:55386` parses display strings without resolving paths, and
+`FileDialogViewModel::TryConfirm` at line 55412 resolves every selected name
+with `wd / path`. The unconditional join is present since
+`f1a46d0fe15a0f33f715ebea18f3fb8393cf59ae` (`Update release`). Windows
+`ConcatPath`, `Import/VlppOS.Windows.cpp:53`, appends the raw name unless the
+current folder is the SDK root.
+
+After the first audio open remembers its directory, entering another absolute
+filename appends it to that directory. The captured 143-character directory
+and 153-character absolute filename form a path beyond the Windows SDK
+`MAX_PATH` check; `FilePath::Initialize` throws `The path is illegal.` The
+workspace error handler then tries to show a notification while the original
+file dialog still disables its owner, producing the secondary
+`GuiWindow::ShowModal ... The owner should not have been disabled.` assertion.
+CDB confirmed the nested file-dialog and notification call stacks. The fixture
+now retains the original SDK exception before notification dispatch.
+
+Reproduction evidence is retained under
+`build-gacui/artifacts/advanced-media-preferences/`
+`gacui-preferences-http-09a4efe3e4a04a46ae8122a7022044db`:
+`AdvancedMediaNativePickerReady3.json`, `workspace-native-errors.jsonl`, and
+`fixture-result.txt`. CDB logs and diagnostic-only runner copies remain under
+`build-gacui/artifacts/advanced-media-debug`.
+
+The provider acceptance scene supplies `media.mkv` when that directory is
+already selected. It independently verifies the folder/name resolution reaches
+the exact generated media before one native Open click. The original reopen,
+provider generation, buffer telemetry, and editor draft checks remain intact.
+This validates the normal filename workflow; absolute filename input with a
+remembered directory remains an unresolved SDK issue.

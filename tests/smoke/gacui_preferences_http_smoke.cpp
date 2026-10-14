@@ -17,6 +17,10 @@
 #include "ass_style.h"
 #include "ass_attachment.h"
 #include "options.h"
+#include "audio_provider_factory.h"
+#include "video_provider_manager.h"
+#include "include/aegisub/audio_player.h"
+#include "perf_trace.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_window.h"
@@ -78,6 +82,11 @@ std::string Json(std::string const& text) {
 	}
 	return result + '"';
 }
+#if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
+constexpr bool audio_buffer_available = true;
+#else
+constexpr bool audio_buffer_available = false;
+#endif
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 constexpr bool spectrum_cache_available = true;
 #else
@@ -89,6 +98,9 @@ std::string FixtureFailureText(std::exception_ptr const& failure) {
 	}
 	catch (vl::Error const& exception) {
 		return Narrow(WString(exception.Description()));
+	}
+	catch (vl::Exception const& exception) {
+		return Narrow(exception.Message());
 	}
 	catch (...) {
 		return FailureText(failure);
@@ -496,6 +508,10 @@ class Fixture final : public INativeControllerListener {
 			output << options.audio_playback_lengths[i];
 		}
 		output << R"(],"audio_when_video_stepping":)" << options.audio_when_video_stepping;
+		output << R"(,"advanced_media":{"audio_provider":)" << Json(options.audio_provider)
+			   << R"(,"audio_player":)" << Json(options.audio_player) << R"(,"video_provider":)" << Json(options.video_provider)
+			   << R"(,"latency":)" << options.audio_buffer_latency << R"(,"length":)" << options.audio_buffer_length
+			   << R"(,"buffer_available":)" << audio_buffer_available << '}';
 		output << R"(,"screenshot_path":)" << Json(options.screenshot_path)
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
@@ -894,6 +910,13 @@ class Fixture final : public INativeControllerListener {
 				<< R"(,"viewport_start":)" << wave.viewport_start_ms << R"(,"viewport_end":)" << wave.viewport_end_ms
 				<< R"(,"current":)" << audio.current_sample << R"(,"first":)" << audio.range_start_sample << R"(,"end":)" << audio.range_end_sample << "}\n";
 		}
+		output << R"(,"advanced_media_runtime":{"audio_preferred":)" << Json(audio.last_open.provider_report.preferred_provider)
+			   << R"(,"audio_selected":)" << Json(audio.last_open.provider_report.selected_provider)
+			   << R"(,"audio_decoder":)" << Json(audio.last_open.decoder_name)
+			   << R"(,"video_preferred":)" << Json(video_state.last_open.provider_report.preferred_provider)
+			   << R"(,"video_selected":)" << Json(video_state.last_open.provider_report.selected_provider)
+			   << R"(,"video_decoder":)" << Json(video_state.decoder_name)
+			   << R"(,"audio_generation":)" << audio.source_generation << R"(,"video_generation":)" << video_state.source_generation << '}';
 		output << R"(,"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
 			   << R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"stopping":)" << audio.stopping
 			   << R"(,"completed":)" << audio.completed << R"(,"id":)" << audio.playback_id << R"(,"current":)" << audio.current_sample
@@ -925,6 +948,29 @@ class Fixture final : public INativeControllerListener {
 		output << R"(},"fields":{)";
 		if (open) {
 
+			output << R"("advanced_media_choices":{)";
+			bool first_provider = true;
+			for (auto const& [name, choices] : std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>>{
+					 {"previewValue189", GetAudioProviderChoices()},
+					 {"previewValue190", [] { std::vector<std::pair<std::string, std::string>> result; for (auto const& name : AudioPlayerFactory::GetClasses()) result.emplace_back(name, name); return result; }()},
+					 {"previewValue204", VideoProviderFactory::GetChoices()}}) {
+				if (!first_provider)
+					output << ',';
+				first_provider = false;
+				auto *choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl(name));
+				Require(choice, "Actual provider ComboBox unavailable");
+				auto *items = dynamic_cast<GuiTextList *>(choice->GetContainedListControl());
+				Require(items && static_cast<std::size_t>(items->GetItems().Count()) == choices.size(), "Provider control must expose exactly the real factory choices");
+				output << Json(name) << R"(:{"index":)" << choice->GetSelectedIndex() << R"(,"text":)" << Json(Narrow(choice->GetText())) << R"(,"items":[)";
+				for (std::size_t i = 0; i < choices.size(); ++i) {
+					if (i)
+						output << ',';
+					output << R"({"id":)" << Json(choices[i].second) << R"(,"display":)" << Json(Narrow(items->GetItems()[static_cast<vint>(i)]->GetText())) << '}';
+					Require(Narrow(items->GetItems()[static_cast<vint>(i)]->GetText()) == choices[i].first, "Provider choice caption differs from real factory");
+				}
+				output << "]}";
+			}
+			output << "},";
 			output << R"("default_catalog_choices":[)";
 			for (int i = 7; i < 12; ++i) {
 				if (i != 7)
@@ -1471,6 +1517,8 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		if (std::filesystem::exists("advanced-media-mode.txt"))
+			perf_trace::InitializeAt("advanced-media-perf", "preferences-native", "audio");
 		auto release_font_gate = agi::make_scope_exit([this] { if (font_catalog_source) font_catalog_source->Release(); });
 		if (std::filesystem::exists("font-catalog-mode.txt")) {
 			font_catalog_source = std::make_shared<GatedFontCatalogSource>();
@@ -1496,8 +1544,13 @@ class Fixture final : public INativeControllerListener {
 					CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
 				}
 			}
-			else if (std::filesystem::exists("backup-mode.txt"))
-				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", BackupFailureText(failure));
+			else if (std::filesystem::exists("backup-mode.txt")) {
+				auto const text = BackupFailureText(failure);
+				std::ofstream("workspace-native-errors.jsonl", std::ios::app)
+					<< std::boolalpha << R"({"phase":"workspace-error","owner_enabled":)" << owner.GetEnabled()
+					<< R"(,"message":)" << Json(text) << "}\n";
+				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
+			}
 			else
 				error = FixtureFailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
 		editor = &workspace->Editor();
@@ -1770,6 +1823,8 @@ class Fixture final : public INativeControllerListener {
 		std::ofstream("state.json") << last_observation;
 		if (font_catalog_source)
 			font_catalog_source->Release();
+		if (std::filesystem::exists("advanced-media-mode.txt"))
+			perf_trace::Shutdown();
 		runtime.Shutdown();
 		std::ofstream("fixture-result.txt") << "STATUS passed\nnormal_exit=true\n";
 	}

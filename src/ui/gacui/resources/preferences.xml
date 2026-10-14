@@ -84,6 +84,12 @@ prop AutomationIncludePath : string = "" {}
 prop AutomationAutoloadPath : string = "" {}
 prop AutomationTraceLevel : int = 3 {}
 prop AutomationAutoreloadMode : int = 1 {}
+prop AudioProviderIndex : int = -1 {}
+prop AudioPlayerIndex : int = -1 {}
+prop VideoProviderIndex : int = -1 {}
+prop AudioBufferAvailable : bool = false {}
+prop AudioBufferLatency : string = "" {}
+prop AudioBufferLength : string = "" {}
 prop SpectrumCacheMemory : string = "" {}
 prop SpectrumCacheAvailable : bool = false {}
 
@@ -3168,28 +3174,34 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel189" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Audio provider">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Used when opening media; currently loaded media keeps its settings." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue189" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 187 ? self.PreviewValues[186] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ComboBox ref.Name="previewValue189" SelectedIndex-bind="self.AudioProviderIndex">
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"  />
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel190" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Audio player">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Used when opening media; currently loaded media keeps its settings." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue190" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 188 ? self.PreviewValues[187] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ComboBox ref.Name="previewValue190" SelectedIndex-bind="self.AudioPlayerIndex">
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"  />
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -3420,30 +3432,30 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel202" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Buffer latency">
+                                        <Label Enabled-bind="self.AudioBufferAvailable" ref.Name="previewLabel202" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Buffer latency">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2))" />
+                                            <Label Text="Used when opening media; currently loaded media keeps its settings." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue202" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 200 ? self.PreviewValues[199] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <common:NumericSpinner ref.Name="previewValue202" Enabled-bind="self.AudioBufferAvailable" Text-bind="self.AudioBufferLatency" Minimum="1" Maximum="1000" DefaultValue="100" StepValue="1" DecimalPlaces="0">
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"  />
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel203" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Buffer length">
+                                        <Label Enabled-bind="self.AudioBufferAvailable" ref.Name="previewLabel203" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Buffer length">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2))" />
+                                            <Label Text="Used when opening media; currently loaded media keeps its settings." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue203" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 201 ? self.PreviewValues[200] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <common:NumericSpinner ref.Name="previewValue203" Enabled-bind="self.AudioBufferAvailable" Text-bind="self.AudioBufferLength" Minimum="1" Maximum="100" DefaultValue="5" StepValue="1" DecimalPlaces="0">
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"  />
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -3464,14 +3476,17 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel204" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Video provider">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Used when opening media; currently loaded media keeps its settings." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue204" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 202 ? self.PreviewValues[201] : 'Unavailable'">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ComboBox ref.Name="previewValue204" SelectedIndex-bind="self.VideoProviderIndex">
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"  />
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

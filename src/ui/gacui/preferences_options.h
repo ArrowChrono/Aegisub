@@ -41,6 +41,11 @@ struct PreferencesOptions {
 	bool video_open_audio = true;
 	std::int64_t find_history = 16;
 	std::int64_t spectrum_cache_memory = 128;
+	std::string audio_provider;
+	std::string audio_player;
+	std::string video_provider;
+	std::int64_t audio_buffer_latency = 100;
+	std::int64_t audio_buffer_length = 5;
 	bool command_buttons_enabled = false;
 	std::vector<std::string> command_buttons;
 	bool operator==(PreferencesOptions const&) const = default;

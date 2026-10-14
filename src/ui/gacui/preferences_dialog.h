@@ -32,6 +32,7 @@ class PreferencesDialog {
 	int show_generation = 0;
 	agi::ui::UiActivationScope activation;
 	PreferencesOptions baseline;
+	std::vector<std::pair<std::string, std::string>> audio_provider_choices, audio_player_choices, video_provider_choices;
 	std::shared_ptr<agi::hotkey::Hotkey> hotkeys;
 	struct HotkeyRow {
 		std::string context, command, keys;
