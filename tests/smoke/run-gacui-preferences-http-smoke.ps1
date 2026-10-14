@@ -23,6 +23,7 @@ param(
     [switch] $CommandsBarLegacy,
     [switch] $AudioPlayback,
     [switch] $AudioDisplay,
+    [switch] $AudioParameters,
     [switch] $AdvancedMedia,
     [switch] $AdvancedProvider,
     [switch] $Discord,
@@ -37,8 +38,8 @@ if ($CommandsBarLegacy -and !$CommandsBar) { throw 'CommandsBarLegacy requires C
 if ($DiscordLifecycle -and !$Discord) { throw 'DiscordLifecycle requires Discord.' }
 $Transport = 'http'
 
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AudioParameters.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -80,6 +81,7 @@ if (!$Worker) {
     if ($CommandsBar) { $start.ArgumentList.Add('-CommandsBar') }
     if ($CommandsBarLegacy) { $start.ArgumentList.Add('-CommandsBarLegacy') }
     if ($AudioDisplay) { $start.ArgumentList.Add('-AudioDisplay') }
+    if ($AudioParameters) { $start.ArgumentList.Add('-AudioParameters') }
     if ($AudioPlayback) { $start.ArgumentList.Add('-AudioPlayback') }
     if ($AdvancedMedia) { $start.ArgumentList.Add('-AdvancedMedia') }
     if ($AdvancedProvider) { $start.ArgumentList.Add('-AdvancedProvider') }
@@ -95,7 +97,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -109,7 +111,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -128,10 +130,15 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
+    }
+    if ($AudioParameters -and !$timedOut -and $exitCode -eq 0) {
+        $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
+        $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
+        if($parsed.status -cne 'passed' -or !$parsed.normal_exit -or $parsed.case_count -ne 66 -or $parsed.expected_case_count -ne 66 -or $parsed.case_ids.Count -ne 66 -or $parsed.assertions.Count -ne 66 -or @($parsed.case_ids | Sort-Object -Unique).Count -ne 66 -or @($parsed.case_ids | Where-Object {$_ -cnotmatch '^AudioParameters[A-Za-z0-9]+$'}).Count -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 200) { throw 'AudioParameters supervisor requires exact parsed planned counts, safe IDs, normal fixture exit and bounded zero worker exit.' }
     }
     Write-Output ('Automation artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
     if ($timedOut -or $exitCode -ne 0) { throw 'Automation trial failed; inspect fixture-result.txt, result.json and stderr.log.' }
@@ -353,13 +360,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -372,10 +379,11 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
     if ($Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'srt-mode.txt'), 'real SRT open save workflow') }
     if ($DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'default-styles-mode.txt'), 'real catalogs and consumer workflow') }
     if ($Hotkeys) { [IO.File]::WriteAllText((Join-Path $outputPath 'hotkeys-mode.txt'), 'real shortcuts preferences workflow') }
+    if ($AudioParameters) { [IO.File]::WriteAllText((Join-Path $outputPath 'audio-parameters-mode.txt'), 'real audio parameters preferences'); [IO.File]::WriteAllText((Join-Path $outputPath 'audio-playback-mode.txt'), 'real player observations'); [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-mode.txt'), 'native capture and uncluttered owner') }
     if ($AudioDisplay) { [IO.File]::WriteAllText((Join-Path $outputPath 'audio-display-mode.txt'), 'real audio display preferences'); [IO.File]::WriteAllText((Join-Path $outputPath 'audio-playback-mode.txt'), 'real player observations'); [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-mode.txt'), 'native capture and uncluttered owner') }
     if ($AudioPlayback) { [IO.File]::WriteAllText((Join-Path $outputPath 'audio-playback-mode.txt'), 'real audio playback preferences'); [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-mode.txt'), 'native capture and uncluttered owner') }
     if ($AdvancedMedia) { [IO.File]::WriteAllText((Join-Path $outputPath 'advanced-media-mode.txt'), 'real advanced media preferences'); [IO.File]::WriteAllText((Join-Path $outputPath 'audio-playback-mode.txt'), 'real player observations'); [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-mode.txt'), 'native capture and uncluttered owner') }
@@ -492,7 +500,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     if ($session.Process.HasExited) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'actual-exit.json'), ([ordered]@{exit_code=$session.WaitForExit(5000); observed_process_id=$session.Process.Id} | ConvertTo-Json))
         $failure = Join-Path $outputPath 'fixture-result.txt'
@@ -618,6 +626,7 @@ function Ensure-Target([string] $Name) {
     }
     return $state
 }
+$script:expectedLeadIn=137
 $script:mediaNames=@('previewValue019','previewValue033','previewValue035','previewValue036','previewValue039','previewValue004','previewValue007','previewValue008','previewValue009','previewValue010','previewValue011','previewValue018','previewValue020','previewValue021','previewValue022','previewValue023','previewValue027','previewValue028','previewValue029','previewValue030','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173','previewValue174','previewValue175','previewValue176','previewValue177','previewValue178','previewValue179')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
@@ -635,10 +644,10 @@ function Media-Choice([string] $Name, [int] $Index) {
 function Media-Defaults($State) { Same-Media $State @($false,$true,$false,$true,$true,$true) @(8,5,8,0,2,4,7) '?video' }
 function Same-Options($State, [bool[]] $Flags, [string] $Face, [int] $Size, [int] $History) {
     if (($State.options.flags -join ',') -cne ($Flags -join ',') -or $State.options.font_face -cne $Face -or
-        $State.options.font_size -ne $Size -or $State.options.find_history -ne $History -or $State.sentinel -ne 137) {
+        $State.options.font_size -ne $Size -or $State.options.find_history -ne $History -or $State.sentinel -ne $script:expectedLeadIn) {
         throw 'Complete nine-option literal oracle or unrelated sentinel differs.'
     }
-    if ($State.unported.bool -ne $true -or $State.unported.int -ne 137 -or $State.unported.double -ne 0.375 -or
+    if ($State.unported.bool -ne $true -or $State.unported.int -ne $script:expectedLeadIn -or $State.unported.double -ne 0.375 -or
         $State.unported.string -cne 'preview-cache' -or ($State.unported.color -join ',') -cne '17,34,51,0') { throw 'Independent unported bool/int/double/string/color sentinels changed.' }
 }
 function Same-Document($State, $Events) {
@@ -661,7 +670,7 @@ function Disk-Defaults {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
         $config.Player.Audio.OSS.Device -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
         $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
@@ -669,6 +678,8 @@ function Disk-Defaults {
         $config.Audio.'Start Drag Sensitivity' -ne 8 -or $config.Audio.'Drag Dead Zone' -ne 5 -or $config.Audio.Snap.Distance -ne 8 -or
         $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
         $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
+    if ($config.Timing.'Default Duration' -ne 3000 -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.Lead.OUT -ne 350 -or $config.Audio.Display.Draw.'Keyframes in Dialogue Mode' -ne $true) { throw 'Restore must persist all four literal timing and keyframe defaults.' }
+    if ($script:spectrumCacheAvailable -and ($config.Audio.Display.'Waveform Style' -ne 0 -or $config.Audio.Renderer.Spectrum.Quality -ne 1 -or $config.Audio.Renderer.Spectrum.'Input Format' -ne 0 -or $config.Audio.Renderer.Spectrum.'Computation Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.'Mono Mix Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.FreqCurve -ne 2)) { throw 'Restore must persist all six capability gated renderer defaults.' }
     if($config.Audio.'Plays When Stepping Video' -ne $false -or @($config.Audio.Play.Section.Before,$config.Audio.Play.Section.After,$config.Audio.Play.Section.Begin,$config.Audio.Play.Section.End) -join ',' -cne '500,500,500,500') {throw 'Restore must persist all five literal audio playback defaults.'}
     if ($config.App.Auto.Backup -ne $true -or $config.Path.Auto.Backup -cne '?user/autoback') { throw 'Restore must persist original backup true and ?user/autoback defaults.' }
     if ($config.App.Auto.'Reload External Changes' -ne $true) { throw 'Restore must persist the independent external-change default true.' }
@@ -691,6 +702,7 @@ function Disk-Defaults {
     if($script:advancedLsmasAvailable -and ($config.Provider.Audio.LsmasNative.Downmix -ne $false -or $config.Provider.Video.LsmasNative.'Decoding Threads' -ne 0)) {throw 'Restore must persist both independent LsmasNative defaults.'}
     if($script:advancedSceneAvailable -and $config.Provider.SceneChange.Backend -cne 'wwxd') {throw 'Restore must persist independent SceneChange backend default wwxd.'}
     if ($script:discordAvailable -and ($config.Discord.Enabled -ne $false -or $config.Discord.'Application ID' -cne '1546931732245123245' -or $config.Discord.'Application Name' -cne 'Aegisub' -or $config.Discord.'Large Image Key' -cne 'aegisub')) { throw 'Restore must persist all four literal Discord defaults.' }
+    $script:expectedLeadIn=100
     return $raw
 }
 function Without-LiveOptions([string] $Raw) {
@@ -709,6 +721,8 @@ function Without-LiveOptions([string] $Raw) {
     $null=$config.Limits.Remove('Find Replace')
     $null=$config.Subtitle.'Edit Box'.Remove('Command Buttons')
     foreach ($key in @('Lock Scroll on Cursor','Line Boundaries Thickness','Inactive Lines Display Mode','Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
+    $null=$config.Timing.Remove('Default Duration'); $null=$config.Audio.Lead.Remove('IN'); $null=$config.Audio.Lead.Remove('OUT'); $null=$config.Audio.Display.Draw.Remove('Keyframes in Dialogue Mode')
+    if ($script:spectrumCacheAvailable) { $null=$config.Audio.Display.Remove('Waveform Style'); foreach($key in @('Quality','Input Format','Computation Mode','Mono Mix Mode','FreqCurve')) { $null=$config.Audio.Renderer.Spectrum.Remove($key) } }
     $null=$config.Audio.Remove('Plays When Stepping Video')
     foreach($key in @('Before','After','Begin','End')) {$null=$config.Audio.Play.Section.Remove($key)}
     $null=$config.Audio.Snap.Remove('Enable'); $null=$config.Audio.Snap.Remove('Distance')
@@ -746,7 +760,7 @@ function Open-Preferences {
         $entryBefore = $before.preferences_entry.toolbar_before
         $entryClicked = $before.preferences_entry.toolbar_clicked
     }
-    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {'preferencesToolbar'} else {'open'})
+    Click $(if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $AudioPlayback -or $AudioDisplay -or $AudioParameters -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {'preferencesToolbar'} else {'open'})
     if ($CommandsBar) {
         Key 'body' 'SHIFT'
         $completed = Wait-State {param($s) $s.owner_key_sequence -gt $keySequence -and $s.owner_last_chord -ceq ''}
@@ -845,7 +859,8 @@ function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
-    if ($State.spectrum_cache_available) { $editable += 'previewValue193' }
+    $editable += 'previewValue024','previewValue025','previewValue026','previewValue037'
+    if ($State.spectrum_cache_available) { $editable += 'previewValue193','previewValue042','previewValue043','previewValue044','previewValue045'; if ($State.fields.audio_parameters.previewValue046.enabled) { $editable += 'previewValue046' }; if ($State.fields.audio_parameters.previewValue047.enabled) { $editable += 'previewValue047' } }
     foreach ($name in @('previewValue189','previewValue190','previewValue204')) { if ($State.fields.advanced_media_choices.$name.items.Count -gt 0) { $editable += $name } }
     if ($State.options.advanced_media.buffer_available) { $editable += 'previewValue202','previewValue203' }
     if ($State.options.advanced_provider.ffms_available) { $editable += 'previewValue196','previewValue197','previewValue198','previewValue211','previewValue212','previewValue213' }
@@ -871,7 +886,7 @@ function Check-Readonly($State) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
     }
-    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Audio/Lead/IN'='137'; 'Colour/Subtitle Grid/Active Border'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Player/Audio/OSS/Device'='preview-cache'}
+    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle Grid/Active Border'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Player/Audio/OSS/Device'='preview-cache'}
     foreach ($key in $expected.Keys) {
         $field=@($State.previews | Where-Object key -ceq $key)
         if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
@@ -3467,6 +3482,7 @@ function Run-Srt {
 . (Join-Path $repo 'tests/smoke/gacui_commands_bar_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_audio_playback_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_audio_display_preferences_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_audio_parameters_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_advanced_media_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_advanced_provider_preferences_http_scenario.ps1')
 
@@ -3486,6 +3502,7 @@ try {
     if ($Hotkeys) { Run-Hotkeys; return }
     if ($AdvancedProvider) { Run-AdvancedProvider; return }
     if ($AdvancedMedia) { Run-AdvancedMedia; return }
+    if ($AudioParameters) { Run-AudioParameters; return }
     if ($AudioDisplay) { Run-AudioDisplay; return }
     if ($AudioPlayback) { Run-AudioPlayback; return }
     if ($CommandsBar) { Run-CommandsBar; return }
@@ -3684,7 +3701,7 @@ try {
     if ($s.applied -ne 2) { throw 'Media preference phase did not perform exactly its two acknowledged Apply actions.' }
     $script:fontApplyBaseline = $s.applied
     $readonlyConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
-    $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Lead/IN'
+    $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Display/Draw/Keyframes in Karaoke Mode'
     $s=Capture-Layout $s
     $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Subtitle Grid/Active Border'
     $s=Capture-Layout $s
@@ -3852,6 +3869,7 @@ try {
     Click 'restore'
     $null = Wait-State { param($s) $s.confirm -and $null -ne $s.targets.confirmYes }
     Click 'confirmYes'
+    $script:expectedLeadIn=100
     $s = Wait-State { param($s) !$s.confirm -and $s.open -and $s.generation -eq ($beforeRestoreGeneration+1) -and !$s.fields.apply_enabled -and $s.counter -ceq '4' }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
@@ -3888,7 +3906,7 @@ try {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 137) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 100) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
     Hotkeys-DefaultOracle $s
     $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }
@@ -3897,6 +3915,7 @@ try {
 finally {
     $result.elapsed_ms = $watch.Elapsed.TotalMilliseconds
     $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
+    if ($AudioParameters -and $result.status -ceq 'passed' -and ($result.case_count -ne $result.expected_case_count -or $result.assertions.Count -ne $result.expected_case_count -or @($result.case_ids | Sort-Object -Unique).Count -ne $result.expected_case_count)) { throw 'AudioParameters report omitted, duplicated or malformed planned cases.' }
     $parsedResult = [IO.File]::ReadAllText((Join-Path $outputPath 'result.json')) | ConvertFrom-Json
     if ($parsedResult.status -ceq 'passed' -and (!$parsedResult.normal_exit -or $parsedResult.assertions.Count -eq 0)) { throw 'Passed report requires normal fixture exit and concrete assertions.' }
     Stop-DiscordPeer

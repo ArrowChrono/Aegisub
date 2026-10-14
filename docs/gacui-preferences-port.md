@@ -2,14 +2,19 @@
 
 ## Current UI and scope
 
-The production `app/options` command and View → Options entry open Preferences
-without requiring a subtitle document. The ordinary dialog now presents the
-complete wx category tree, with fifteen pages and 181 readonly descriptor fields (182 without Gac Skia audio).
-Forty-four existing options are editable with Gac Skia audio, or forty-three without it. The original, media and Grid options below are joined
-by current-frame highlighting, the capability-gated spectrum cache budget and
-the time-input overwrite and linked-media policies described in the continuation sections.
-The additional pages are an inspection surface, not an expansion of the Apply or
-Restore Defaults contract.
+The native `app/options` command and View → Options entry open Preferences
+without requiring a subtitle document. All fifteen source pages are present,
+with 213 stable preview descriptors plus dedicated font, history, command-list
+and hotkey editors. Editable coverage is an explicit subset, not the entire
+source inventory: current option read/write/reset gates are authoritative.
+
+Completed areas include Default styles, Discord, Commands Bar, Hotkeys, Backup,
+Automation general settings, and the supported media/Grid/provider controls.
+Audio timing and waveform/spectrum parameters extend that subset below. Remaining
+General, Video, Interface, Colors, Automation workspace/debug and Visual Tools
+fields remain inspection-only unless a later section identifies their consumer.
+Enabled-field counts depend on build capability and pending checkbox/choice
+state; disabled autosave or dependent spectrum fields are not unimplemented.
 
 XML owns navigation, scrolling, grouped forms, and control enablement. Generated
 observable properties carry the displayed state; C++ loads the existing Options
@@ -63,10 +68,13 @@ The left tree and right page tracks are isolated from the footer in nested XML
 layouts. Restore Defaults is on the left; OK, Cancel, Apply, and Help are on the
 right. The dialog is resizable. Help retains the wx Options-page mapping.
 
-## Exact editable option scope and activation
+## Foundational editable option scope and activation
 
 No option key or configuration default is added or changed. Existing values,
 including invalid legacy seeds, are displayed without silently clamping them.
+
+The table records the foundational controls; later feature sections describe
+the additional supported scopes.
 
 | Page | Existing key | Consumer and activation |
 | --- | --- | --- |
@@ -88,7 +96,7 @@ chains.
 ## Readonly inventory and source conditions
 
 `src/ui/gacui/preferences_placeholders.cpp` is the authoritative inventory:
-fifteen page descriptors and 216 field descriptors, with original source labels,
+fifteen page descriptors and 213 field descriptors, with original source labels,
 option keys, kinds, and wx source guards. Generated extraction files in a build
 directory are handoff evidence, not runtime configuration.
 
@@ -100,9 +108,10 @@ option, fabricated capability mask, or backend/device enumeration is introduced.
 
 One observable `PreviewValues` array carries the stable field-index mapping.
 At Show, `ReadPreferencesPlaceholderSnapshot()` reads existing values and C++
-loads that array. Each preview value control is disabled; its independent label
-remains active and has the tooltip "Editing UI not ported; cannot change here".
-Conditional labels add their original source condition.
+loads that array for unported fields. Only remaining inspection controls use
+that readonly binding and migration tooltip. Migrated controls instead bind to
+observable form properties, real capability gates and pending-input dependencies.
+Conditional labels preserve their original source conditions where applicable.
 
 Readonly scalar fields show their exact snapshot strings. Booleans can display
 `true`, `false`, or an explicit unavailable value; a missing Boolean is not
@@ -111,8 +120,10 @@ Choice fields show stored values rather than fabricating enumerated display
 choices. Colors retain raw ASS alpha semantics. Missing options are explicitly
 Unavailable; other read/type errors propagate rather than being silently hidden.
 
-Hotkeys, Commands Bar, Discord status, and other non-option models show only the
-source-derived structural description and an explicit model-unavailable state.
+Structural descriptors are not scalar option capabilities. Hotkeys and Commands
+Bar use their dedicated editors; Discord status observes its live client. An old
+structural snapshot must not be interpreted as evidence that these models are
+unconnected.
 They do not invent shortcut bindings, command rows, online state, or extra
 backend implementations. The Advanced notice is source warning text, not a
 fabricated model value.
@@ -1036,8 +1047,8 @@ in 83.784 seconds with normal exit:
 `build-gacui/artifacts/gac-periodic-autosave-preferences-regression/gacui-preferences-http-25f78e07bb80426385a64d1b786644d1/result.json`.
 The autosave-apply/reset/verify fresh-process persistence phases pass in
 `build-gacui/artifacts/gac-periodic-autosave-options/preferences-options-17917889624208059-51700`.
-Existing gacui_grid_smoke, gacui_editor_smoke and
-{{CRG_GENERIC_API_KEY_fngsgbeq}} all pass. A fresh complete C++
+Existing gacui_grid_smoke and gacui_editor_smoke passed in that earlier snapshot.
+A third smoke target is not named in this historical record. A fresh complete C++
 run records 2866 cases, 2843 passes, 23 conditional skips, zero failures/errors
 and normal exit in 33.983 seconds:
 `build-dir/gac-periodic-autosave-global-base-full-desktop.json` and its result XML.
@@ -1137,3 +1148,128 @@ lifecycle checks. Six related E2E regressions pass 219 checks; the shared C++
 gate runs 2866 tests with 2843 passes and 23 skips. The OFF configuration has
 syntax coverage only, not a complete application build or UI acceptance. All
 Discord checks use a controlled local peer; no real account or activity is used.
+
+## Audio timing and analysis parameters
+
+The Audio page edits ten additional existing keys without replacing their
+runtime implementations. Default timing duration and lead-in/out use integer
+spinners with the existing 0–36000 ms contract. Dialogue keyframes use the existing
+checkbox policy. Waveform style and spectrum quality, input format, computation
+mode, mono mix and frequency mapping use the existing integer choice meanings.
+
+The quality menu follows the four wx choices (0–3); legacy stored values outside
+the menu remain visible as raw integers and survive unrelated Apply. Other
+unknown integer choices receive the same treatment. Selecting a supported choice
+is explicit; opening the dialog does not clamp or normalize persisted data.
+Mono mix editing requires the float input choice. Frequency mapping editing is
+unavailable in legacy-linear mode. Disabling these controls preserves both stored
+and pending choices rather than resetting them to an effective rendering default.
+
+The six waveform/spectrum controls are capability-gated by
+`AEGISUB_WITH_GACUI_SKIA_AUDIO`. Without that implementation, their keys are not
+written or reset. The three timing values and dialogue-keyframe setting remain
+available. The old Skia Audio switch, karaoke settings and seconds markers are
+not added to this editable scope.
+
+The existing C++ timing commands read the duration/lead values. Default duration
+is exercised when timing navigation prepares a default interval and when Insert
+After creates a line after the active row, subject to the existing next-row clamp.
+Existing audio option subscriptions update analysis and rendering, preserving
+the open source/player
+rather than reopening media on Preferences Apply. No DSP or provider algorithm
+is duplicated in the dialog or its E2E fixture.
+
+For a dedicated Windows trial build with Gac Skia audio, run from the repository
+root:
+
+```powershell
+cmake --build build-gacui-audio --config RelWithDebInfo --target gacui-preferences-http-smoke --parallel
+ctest --test-dir build-gacui-audio -C RelWithDebInfo -R '^gacui_audio_parameters_preferences_http_smoke$' --output-on-failure
+```
+
+Configure the dedicated directory with `WITH_SMOKE=ON`,
+`AEGISUB_GACUI_AUTOMATION_TRIAL=ON` and `WITH_GACUI_SKIA_AUDIO=ON`; do not change an
+existing user build's trial setting. The process workflow has finite worker,
+supervisor and outer CTest limits, private profiles and an inactive owned desktop.
+Discord endpoints remain private even when a saved profile enables that feature.
+
+The native `-AudioParameters` workflow completed 66 uniquely named cases with
+normal process exit in 122.9 seconds on the accelerated-FFT, Skia-audio build.
+Its generated resources include sixty-second asymmetric stereo PCM, real video
+and keyframes, several subtitle rows and multilingual metadata.
+The report retains native upper/lower Audio-page captures, actual composed
+waveform/spectrum images, current request/source/analysis generations, factory
+creation counts, cropped RGBA measurements, configuration diffs and complete
+applied/restored timing states. It does not substitute an option echo or fake
+player for the existing provider, content worker, renderer or playback runtime.
+
+Representative independently checked outcomes are:
+
+- 21 timing-input partitions and all 18 supported enum choices; invalid input
+  cannot Apply/OK or write configuration.
+- Cancel preserves exact configuration bytes; Apply changes exactly ten keys;
+  Apply/OK and confirmed Restore survive fresh processes. Restore No preserves
+  the pending value, and Restore Yes respects the full supported editable scope.
+- Waveform average shading changes 8,487 RGB pixels in the stable audio-content
+  rectangle; disabling/enabling dialogue keyframes removes/restores the actual
+  three markers at 1000, 3000 and 5000 ms.
+- The four accelerated quality choices produce 512, 512, 1024 and 2048 bins,
+  distinct actual payloads and advancing analysis generations. Int16/float and
+  the three stereo mix policies also change real worker payloads. Linear and
+  frequency-curve choices change the actual band mapping, with current-generation
+  tiles and cache usage within the presenter's reported budget.
+- Apply during real playback preserves the source generation and the one actual
+  provider/player creation, keeps the playback ID and advances sample position,
+  while retaining the complete invalid timing/metadata draft.
+- Lead commands produce 789..55433 ms, reset-next timing produces
+  55000..59123 ms, and native Insert After produces 57000..61123 ms. Each Undo
+  restores every original event, with actual committed/restored states retained.
+- Six unknown stored enum values remain raw `9`, displayed as `9` with native
+  selection index `-1`. An unrelated duration Apply changes only
+  `Timing/Default Duration` and preserves all six on disk.
+
+All process/request deadlines remain finite and unchanged. Native input waits
+for an actual startup Automation progress dialog to close before the single
+Preferences toolbar click; it does not retry clicks or bypass modal input.
+Earlier failed and diagnostic runs are retained and are not passing evidence.
+The run demonstrates parameter wiring and real runtime effects, not a new
+numerical DSP validation; existing C++ DSP/content tests cover the unchanged
+algorithms. A buildable counterfactual was not executed for this round.
+
+The process fixture follows the production host's shutdown ownership: the
+WindowReadyToClose callback stops observations and removes native listeners, but
+workspace destruction happens only after the native application loop returns,
+activation is deactivated and media loading is cancelled and joined. Destroying
+that workspace during the closing callback detached an earlier handler while
+GacUI was still traversing the event list, invalidating its next-handler pointer.
+That fixture operation originated in commit `293d3617e655059fd21c3b8983a25b05eb0d441e`.
+The retained bounded exit diagnostic captured the resulting access violation in
+GuiGraphicsEvent::ExecuteWithNewSender from GuiControlHost::AfterClosing; it is
+not reported as a successful test or a GPU shutdown diagnosis.
+
+The timing-navigation E2E enters the actual cascading Timing group with one
+native mouse move at uniquely resolved caption bounds, then clicks its uniquely
+resolved action leaf once. GacUI opens cascading groups on mouse-enter; clicking
+an already-open group closes the menu instead. Main menus and action leaves
+still use native clicks. This input correction does not extend a deadline,
+retry an action, replace the existing timing command or relax its oracle.
+Final related process regression results on the same lifecycle-corrected fixture
+were: generic preferences 13 named assertions, AudioPlayback 50, AudioDisplay 46,
+AdvancedProvider 49, Discord configuration 21 and Discord document lifecycle 15.
+All six reported normal exit, worker exit zero and no supervisor timeout. Discord
+used only the local controlled IPC peer; no real account or external activity was
+used. The final result and supervisor records, screenshots and per-case states
+remain under the explicit build artifacts directories. An independent root review
+is bound to the final scenario, native fixture and executable SHA-256 hashes.
+
+The existing RelWithDebInfo AegisubGac target built successfully without changing
+its trial-off setting. The physical trial fixture was rebuilt against those same
+libraries through its existing generated project with project-reference builds
+disabled. Registration was checked separately in an isolated trial-on CMake
+directory; this is not represented as a fresh ordinary CMake trial target build.
+The final full test-aegisub gate ran 2866 tests in 287 suites: 2843 passed, 23 were
+skipped and none failed. The changed preference and fixture C++ files passed
+clang-tidy with no owned modernize/performance warnings and no compiler errors;
+pre-existing included-header warnings remain. A Skia-audio-off syntax-only compile
+of the two preference source files also passed. No full off-feature build, native
+off-feature UI run or non-accelerated FFT run was performed.

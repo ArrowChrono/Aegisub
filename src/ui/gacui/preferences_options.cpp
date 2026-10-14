@@ -35,6 +35,18 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.audio_inactive_lines_display_mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
 	result.audio_inactive_comments = OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool();
 	result.audio_cursor_time = OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool();
+	result.audio_default_duration = OPT_GET("Timing/Default Duration")->GetInt();
+	result.audio_lead_in = OPT_GET("Audio/Lead/IN")->GetInt();
+	result.audio_lead_out = OPT_GET("Audio/Lead/OUT")->GetInt();
+	result.audio_dialogue_keyframes = OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	result.audio_waveform_style = OPT_GET("Audio/Display/Waveform Style")->GetInt();
+	result.spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
+	result.spectrum_input_format = OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt();
+	result.spectrum_computation_mode = OPT_GET("Audio/Renderer/Spectrum/Computation Mode")->GetInt();
+	result.spectrum_mono_mix_mode = OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt();
+	result.spectrum_freq_curve = OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt();
+#endif
 	for (std::size_t index = 0; index < default_style_catalog_options.size(); ++index)
 		result.default_style_catalogs[index] = OPT_GET(default_style_catalog_options[index])->GetString();
 	for (std::size_t index = 0; index < flag_options.size(); ++index)
@@ -152,6 +164,18 @@ void ResetPreferencesOptions() {
 	OPT_SET("Audio/Inactive Lines Display Mode")->Reset();
 	OPT_SET("Audio/Display/Draw/Inactive Comments")->Reset();
 	OPT_SET("Audio/Display/Draw/Cursor Time")->Reset();
+	OPT_SET("Timing/Default Duration")->Reset();
+	OPT_SET("Audio/Lead/IN")->Reset();
+	OPT_SET("Audio/Lead/OUT")->Reset();
+	OPT_SET("Audio/Display/Draw/Keyframes in Dialogue Mode")->Reset();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	OPT_SET("Audio/Display/Waveform Style")->Reset();
+	OPT_SET("Audio/Renderer/Spectrum/Quality")->Reset();
+	OPT_SET("Audio/Renderer/Spectrum/Input Format")->Reset();
+	OPT_SET("Audio/Renderer/Spectrum/Computation Mode")->Reset();
+	OPT_SET("Audio/Renderer/Spectrum/Mono Mix Mode")->Reset();
+	OPT_SET("Audio/Renderer/Spectrum/FreqCurve")->Reset();
+#endif
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->Reset();
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->Reset();
 	for (auto const *option : default_style_catalog_options)
@@ -260,6 +284,28 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Audio/Display/Draw/Inactive Comments")->SetBool(options.audio_inactive_comments);
 	if (OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool() != options.audio_cursor_time)
 		OPT_SET("Audio/Display/Draw/Cursor Time")->SetBool(options.audio_cursor_time);
+	if (OPT_GET("Timing/Default Duration")->GetInt() != options.audio_default_duration)
+		OPT_SET("Timing/Default Duration")->SetInt(options.audio_default_duration);
+	if (OPT_GET("Audio/Lead/IN")->GetInt() != options.audio_lead_in)
+		OPT_SET("Audio/Lead/IN")->SetInt(options.audio_lead_in);
+	if (OPT_GET("Audio/Lead/OUT")->GetInt() != options.audio_lead_out)
+		OPT_SET("Audio/Lead/OUT")->SetInt(options.audio_lead_out);
+	if (OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool() != options.audio_dialogue_keyframes)
+		OPT_SET("Audio/Display/Draw/Keyframes in Dialogue Mode")->SetBool(options.audio_dialogue_keyframes);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (OPT_GET("Audio/Display/Waveform Style")->GetInt() != options.audio_waveform_style)
+		OPT_SET("Audio/Display/Waveform Style")->SetInt(options.audio_waveform_style);
+	if (OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt() != options.spectrum_quality)
+		OPT_SET("Audio/Renderer/Spectrum/Quality")->SetInt(options.spectrum_quality);
+	if (OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt() != options.spectrum_input_format)
+		OPT_SET("Audio/Renderer/Spectrum/Input Format")->SetInt(options.spectrum_input_format);
+	if (OPT_GET("Audio/Renderer/Spectrum/Computation Mode")->GetInt() != options.spectrum_computation_mode)
+		OPT_SET("Audio/Renderer/Spectrum/Computation Mode")->SetInt(options.spectrum_computation_mode);
+	if (OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt() != options.spectrum_mono_mix_mode)
+		OPT_SET("Audio/Renderer/Spectrum/Mono Mix Mode")->SetInt(options.spectrum_mono_mix_mode);
+	if (OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt() != options.spectrum_freq_curve)
+		OPT_SET("Audio/Renderer/Spectrum/FreqCurve")->SetInt(options.spectrum_freq_curve);
+#endif
 	if (OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool() != options.command_buttons_enabled)
 		OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->SetBool(options.command_buttons_enabled);
 	if (toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands")) != options.command_buttons)

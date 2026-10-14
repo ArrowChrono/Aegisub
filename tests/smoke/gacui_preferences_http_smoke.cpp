@@ -5,6 +5,7 @@
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/audio_window.h"
 #include "ui/gacui/audio_waveform.h"
+#include "include/aegisub/audio_player.h"
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 #include "ui/gacui/audio_skia_view.h"
 #include "skia/audio/skia_audio_presenter.h"
@@ -337,6 +338,7 @@ class Fixture final : public INativeControllerListener {
 	INativeWindow *owner_capture_native = nullptr, *preferences_capture_native = nullptr;
 	int capture_native_key_ups = 0, capture_native_triggers = 0, capture_width = 0, capture_height = 0;
 	std::string capture_title;
+	std::atomic<std::uint64_t> audio_source_creations{0}, audio_player_creations{0};
 	int audio_viewport_key_sequence = 0;
 	std::string audio_viewport_key_chord;
 	std::int64_t audio_viewport_before_start = 0, audio_viewport_before_end = 0;
@@ -348,7 +350,7 @@ class Fixture final : public INativeControllerListener {
 		auto const path = "preferences-" + std::to_string(next) + ".bmp";
 		CaptureWindow(host, path);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
-		if (&host == &owner && std::filesystem::exists("audio-display-mode.txt") && workspace->Audio().SkiaView()) {
+		if (&host == &owner && (std::filesystem::exists("audio-display-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt")) && workspace->Audio().SkiaView()) {
 			auto pixels = workspace->Audio().SkiaView()->CaptureRgba();
 			std::ofstream raw("audio-display-" + std::to_string(next) + ".rgba", std::ios::binary);
 			raw.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
@@ -541,6 +543,12 @@ class Fixture final : public INativeControllerListener {
 #else
 			false
 #endif
+			   << R"(,"accelerated_fft":)" <<
+#if defined(WITH_PFFFT) || defined(WITH_FFTW3)
+			true
+#else
+			false
+#endif
 			   << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
 			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading() << R"(,"cancel_load_enabled":)" << editor->GetButton(EditorAction::CancelLoad)->GetEnabled() << R"(,"srt_expected_errors":)" << srt_expected_errors
@@ -578,6 +586,7 @@ class Fixture final : public INativeControllerListener {
 			output << options.audio_playback_lengths[i];
 		}
 		output << R"(],"audio_when_video_stepping":)" << options.audio_when_video_stepping;
+		output << R"(,"audio_parameters_values":[)" << options.audio_default_duration << ',' << options.audio_lead_in << ',' << options.audio_lead_out << ',' << options.audio_dialogue_keyframes << ',' << options.audio_waveform_style << ',' << options.spectrum_quality << ',' << options.spectrum_input_format << ',' << options.spectrum_computation_mode << ',' << options.spectrum_mono_mix_mode << ',' << options.spectrum_freq_curve << ']';
 		output << R"(,"discord":{"enabled":)" << options.discord_enabled << R"(,"application_id":)" << Json(options.discord_application_id)
 			   << R"(,"application_name":)" << Json(options.discord_application_name) << R"(,"large_image_key":)" << Json(options.discord_large_image_key)
 			   << R"(,"status":)" << Json(workspace->GetDiscordStatus()) << '}';
@@ -976,7 +985,43 @@ class Fixture final : public INativeControllerListener {
 		auto skia_snapshot = skia_view ? skia_view->DebugSnapshot() : AudioSkiaViewSnapshot{};
 		auto frame = skia_snapshot.frame;
 		if (frame) {
-			output << R"({"kind":)" << static_cast<int>(frame->kind) << R"(,"width":)" << frame->width
+			if (std::filesystem::exists("audio-parameters-mode.txt")) {
+				auto const& content = workspace->Audio().ContentData();
+				std::uint64_t digest = 1469598103934665603ULL;
+				std::size_t bytes = 0;
+				bool current = true;
+				for (auto const& tile : content.tiles) {
+					current = current && tile->key.tile.generation == content.viewport.generation;
+					for (auto byte : tile->primary) {
+						digest = (digest ^ byte) * 1099511628211ULL;
+						++bytes;
+					}
+				}
+				output << R"({"request":)" << skia_snapshot.request_id << R"(,"source":)" << skia_snapshot.source_generation
+					   << R"(,"renderer":)" << skia_snapshot.renderer_generation << R"(,"static_revision":)" << frame->static_revision << R"(,"frame_analysis":)" << frame->generation.analysis << R"(,"frame_provider":)" << frame->generation.provider << R"(,"content_request":)" << content.request_id
+					   << R"(,"content_source":)" << content.source_generation << R"(,"analysis":)" << content.viewport.generation.analysis
+					   << R"(,"provider":)" << content.viewport.generation.provider << R"(,"bins":)" << content.viewport.spectrum_bin_count
+					   << R"(,"payload_bytes":)" << bytes << R"(,"payload_digest":)" << Json(std::to_string(digest))
+					   << R"(,"payload_current":)" << current << R"(,"draw_average":)" << frame->draw_waveform_average << R"(,"keyframes":[)";
+				for (std::size_t i = 0; i < wave.keyframes.size(); ++i) {
+					if (i)
+						output << ',';
+					output << wave.keyframes[i];
+				}
+				std::uint64_t bands_digest = 1469598103934665603ULL;
+				if (frame->spectrum_band_plan)
+					for (auto const& band : frame->spectrum_band_plan->bands) {
+						bands_digest = (bands_digest ^ band.first) * 1099511628211ULL;
+						bands_digest = (bands_digest ^ band.last) * 1099511628211ULL;
+						bands_digest = (bands_digest ^ static_cast<std::uint64_t>(band.fraction * 1000000.f)) * 1099511628211ULL;
+					}
+				auto const keyframe_color = OPT_GET("Colour/Audio Display/Keyframe")->GetColor();
+				auto const keyframe_argb = (static_cast<std::uint32_t>(255 - keyframe_color.a) << 24) | (static_cast<std::uint32_t>(keyframe_color.r) << 16) | (static_cast<std::uint32_t>(keyframe_color.g) << 8) | keyframe_color.b;
+				auto const rendered_keyframes = std::count_if(frame->markers.begin(), frame->markers.end(), [keyframe_argb](auto const& marker) { return marker.color == keyframe_argb; });
+				output << R"(],"rendered_keyframes":)" << rendered_keyframes << R"(,"bands_digest":)" << Json(std::to_string(bands_digest)) << R"(,"cache_bytes":)" << (skia_snapshot.presenter ? skia_snapshot.presenter->content_cache_bytes : 0)
+					   << R"(,"cache_budget":)" << (skia_snapshot.presenter ? skia_snapshot.presenter->content_cache_budget_bytes : 0) << ',';
+			}
+			output << (std::filesystem::exists("audio-parameters-mode.txt") ? R"("kind":)" : R"({"kind":)") << static_cast<int>(frame->kind) << R"(,"width":)" << frame->width
 				   << R"(,"height":)" << frame->height << R"(,"x":)" << frame->x << R"(,"y":)" << frame->y
 				   << R"(,"surface_width":)" << skia_snapshot.surface.width << R"(,"surface_height":)" << skia_snapshot.surface.height
 				   << R"(,"drawn":)" << skia_snapshot.surface.drawn_revision << R"(,"revision":)" << skia_snapshot.surface.content_revision
@@ -1054,6 +1099,7 @@ class Fixture final : public INativeControllerListener {
 			output << ']';
 		}
 		output << '}';
+		output << R"(,"audio_factory":{"source_creations":)" << audio_source_creations.load() << R"(,"player_creations":)" << audio_player_creations.load() << '}';
 		output << R"(,"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
 			   << R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"stopping":)" << audio.stopping
 			   << R"(,"completed":)" << audio.completed << R"(,"id":)" << audio.playback_id << R"(,"current":)" << audio.current_sample
@@ -1157,6 +1203,36 @@ class Fixture final : public INativeControllerListener {
 			output << "],";
 			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue193"));
 			Require(cache, "Actual spectrum cache NumericSpinner unavailable");
+			output << R"("audio_parameters":{)";
+			for (int index = 24; index <= 47; ++index) {
+				if (index > 26 && index != 37 && index < 42)
+					continue;
+				auto name = PreviewName(index);
+				auto *control = preferences->GetControl(name);
+				if (index != 24)
+					output << ',';
+				output << Json(name) << R"(:{"enabled":)" << control->GetEnabled() << R"(,"text":)" << Json(Narrow(control->GetText()));
+				if (index <= 26) {
+					generated::NumericSpinner *numeric = nullptr;
+					for (auto *parent = control; parent && !numeric; parent = parent->GetParent())
+						numeric = dynamic_cast<generated::NumericSpinner *>(parent);
+					Require(numeric && numeric->GetTextEditor() == control, "Audio parameter descriptor must resolve its native spinner editor");
+					output << R"(,"valid":)" << numeric->GetValid() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum() << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled();
+				}
+				if (auto *choice = dynamic_cast<GuiComboBoxListControl *>(control)) {
+					output << R"(,"selected":)" << choice->GetSelectedIndex() << R"(,"items":[)";
+					auto *items = dynamic_cast<GuiTextList *>(choice->GetContainedListControl());
+					Require(items, "Audio parameter enum must use native text list");
+					for (vint i = 0; i < items->GetItems().Count(); ++i) {
+						if (i)
+							output << ',';
+						output << Json(Narrow(items->GetItems()[i]->GetText()));
+					}
+					output << ']';
+				}
+				output << '}';
+			}
+			output << "},";
 			output << R"("spectrumCacheMemory":)" << Json(Narrow(cache->GetText()))
 				   << R"(,"spectrumCacheValid":)" << cache->GetValid() << R"(,"spectrumCacheMinimum":)" << cache->GetMinimum()
 				   << R"(,"spectrumCacheMaximum":)" << cache->GetMaximum() << R"(,"spectrumCacheStep":)" << cache->GetStepValue()
@@ -1356,7 +1432,7 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt"))) {
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
 				if (command == "subtitle/save") {
 					output << ',';
@@ -1451,7 +1527,7 @@ class Fixture final : public INativeControllerListener {
 				Target(output, name, owner, workspace->Audio().GetButton(action));
 			}
 		}
-		if (std::filesystem::exists("audio-display-mode.txt")) {
+		if (std::filesystem::exists("audio-display-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt")) {
 			for (auto const& [name, action] : std::array<std::pair<char const *, AudioAction>, 8>{{{"audioPlay", AudioAction::PlaySelection}, {"audioPanLeft", AudioAction::PanLeft}, {"audioPanRight", AudioAction::PanRight}, {"audioZoomIn", AudioAction::ZoomIn}, {"audioZoomOut", AudioAction::ZoomOut}, {"audioFit", AudioAction::FitLine}, {"audioSpectrum", AudioAction::ToggleSpectrum}, {"audioPrevious", AudioAction::Previous}}}) {
 				output << ',';
 				Target(output, name, owner, workspace->Audio().GetButton(action));
@@ -1459,7 +1535,13 @@ class Fixture final : public INativeControllerListener {
 			output << ',';
 			Target(output, "audioNext", owner, workspace->Audio().GetButton(AudioAction::Next));
 		}
-		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 8>{{{"sceneGenerate", "video/keyframes/generate"}, {"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
+		if (std::filesystem::exists("audio-parameters-mode.txt")) {
+			for (auto const& [name, action] : std::array<std::pair<char const *, AudioAction>, 3>{{{"audioLeadInCommand", AudioAction::LeadIn}, {"audioLeadOutCommand", AudioAction::LeadOut}, {"audioCommit", AudioAction::Commit}}}) {
+				output << ',';
+				Target(output, name, owner, workspace->Audio().GetButton(action));
+			}
+		}
+		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 9>{{{"keyframesOpen", "keyframe/open"}, {"sceneGenerate", "video/keyframes/generate"}, {"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
 			auto *item = workspace->MediaCommands().GetMenuItem(command);
 			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
 				auto *host = dynamic_cast<GuiWindow *>(item->GetRelatedControlHost());
@@ -1516,7 +1598,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges"}) {
+			for (auto name : {"discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -1739,13 +1821,14 @@ class Fixture final : public INativeControllerListener {
 			};
 		}
 		AudioSessionSourceFactory observed_source;
-		if (std::filesystem::exists("advanced-provider-mode.txt")) {
+		if (std::filesystem::exists("advanced-provider-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt")) {
 			observed_source = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									 agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) {
 				if (!config::path)
 					throw std::logic_error("Audio opening requires an initialized runtime path service");
 				if (!agi::IsNonFilesystemMediaPath(request.path))
 					agi::acs::CheckFileRead(request.path);
+				++audio_source_creations;
 				auto source = GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choice));
 				{
 					std::scoped_lock lock(provider_observation_mutex);
@@ -1758,6 +1841,12 @@ class Fixture final : public INativeControllerListener {
 				return source;
 			};
 		}
+		AudioSessionPlayerFactory observed_player;
+		if (std::filesystem::exists("audio-parameters-mode.txt"))
+			observed_player = [this](agi::AudioProvider *provider) {
+				++audio_player_creations;
+				return AudioPlayerFactory::GetAudioPlayer(provider);
+			};
 		std::string discord_endpoint = R"(\\.\pipe\aegisub-discord-e2e-fallback-)" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
 		if (std::filesystem::exists("discord-endpoint.txt")) {
 			std::ifstream endpoint_file("discord-endpoint.txt");
@@ -1785,7 +1874,7 @@ class Fixture final : public INativeControllerListener {
 				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
 			}
 			else
-				error = FixtureFailureText(failure); }, std::move(observed_source), AudioSessionPlayerFactory{}, std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Configured, discord_endpoint);
+				error = FixtureFailureText(failure); }, std::move(observed_source), std::move(observed_player), std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Configured, discord_endpoint);
 		editor = &workspace->Editor();
 		for (auto const& [command, button] : editor->GetMainToolbarButtons())
 			if (command == "app/options") {
@@ -1903,7 +1992,7 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt"))) {
 			int history_x = 940;
 			for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 2>{{{"undo", "edit/undo"}, {"redo", "edit/redo"}}}) {
 				auto *button = new GuiButton(theme::ThemeName::Button);
@@ -2046,7 +2135,7 @@ class Fixture final : public INativeControllerListener {
 				owner_keys_installed = true;
 			}
 		});
-		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (owner_capture_native) { Require(owner_capture_native->UninstallListener(&owner_capture), "Could not detach owner renderer capture observer"); owner_capture_native = nullptr; owner_capture.key_up = {}; } if (owner_keys_installed) { owner.GetNativeWindow()->UninstallListener(&owner_keys); owner_keys_installed = false; } if (font_catalog_source) font_catalog_source->Release(); running=false; preferences=nullptr; workspace.reset(); editor=nullptr; activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
+		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { if (owner_capture_native) { Require(owner_capture_native->UninstallListener(&owner_capture), "Could not detach owner renderer capture observer"); owner_capture_native = nullptr; owner_capture.key_up = {}; } if (owner_keys_installed) { owner.GetNativeWindow()->UninstallListener(&owner_keys); owner_keys_installed = false; } running=false; preferences=nullptr; });
 		owner.WindowClosed.AttachLambda([](auto *, auto&) {
 			std::ofstream("discord-owner-window-closed.jsonl", std::ios::app) << R"({"event":"WindowClosed","fixture_pid":)" << GetCurrentProcessId() << "}\n";
 		});
@@ -2055,6 +2144,10 @@ class Fixture final : public INativeControllerListener {
 		running = true;
 		config::opt->Flush();
 		GetApplication()->Run(&owner);
+		activation.Deactivate();
+		loader.CancelAndWait();
+		workspace.reset();
+		editor = nullptr;
 		queue.Flush();
 		Require(error.empty(), error.c_str());
 		std::ofstream("state.json") << last_observation;

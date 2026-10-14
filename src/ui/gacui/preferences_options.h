@@ -16,6 +16,16 @@ struct PreferencesOptions {
 	std::int64_t audio_inactive_lines_display_mode = 3;
 	bool audio_inactive_comments = false;
 	bool audio_cursor_time = true;
+	std::int64_t audio_default_duration = 3000;
+	std::int64_t audio_lead_in = 100;
+	std::int64_t audio_lead_out = 350;
+	bool audio_dialogue_keyframes = true;
+	std::int64_t audio_waveform_style = 1;
+	std::int64_t spectrum_quality = 0;
+	std::int64_t spectrum_input_format = 0;
+	std::int64_t spectrum_computation_mode = 0;
+	std::int64_t spectrum_mono_mix_mode = 0;
+	std::int64_t spectrum_freq_curve = 0;
 	bool autosave_enabled = true;
 	bool autosave_on_every_change = false;
 	bool reload_external_changes = true;
