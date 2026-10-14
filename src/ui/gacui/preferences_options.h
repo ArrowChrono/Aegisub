@@ -46,6 +46,18 @@ struct PreferencesOptions {
 	std::string video_provider;
 	std::int64_t audio_buffer_latency = 100;
 	std::int64_t audio_buffer_length = 5;
+	std::int64_t audio_cache_type = 1;
+	std::string audio_cache_path = "default";
+	std::string ffms_audio_error_handling = "ignore";
+	bool ffms_audio_index_all_tracks = true;
+	bool ffms_audio_downmix = true;
+	bool lsmas_audio_downmix = false;
+	std::int64_t video_cache_memory = 128;
+	std::string ffms_log_level = "quiet";
+	std::int64_t ffms_video_threads = -1;
+	bool ffms_unsafe_seeking = false;
+	std::int64_t lsmas_threads = 0;
+	std::string scenechange_backend = "wwxd";
 	bool command_buttons_enabled = false;
 	std::vector<std::string> command_buttons;
 	bool operator==(PreferencesOptions const&) const = default;

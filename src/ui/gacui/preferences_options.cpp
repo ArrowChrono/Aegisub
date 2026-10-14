@@ -75,9 +75,54 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.video_provider = OPT_GET("Video/Provider")->GetString();
 	result.audio_buffer_latency = OPT_GET("Player/Audio/DirectSound/Buffer Latency")->GetInt();
 	result.audio_buffer_length = OPT_GET("Player/Audio/DirectSound/Buffer Length")->GetInt();
+	result.audio_cache_type = OPT_GET("Audio/Cache/Type")->GetInt();
+	result.audio_cache_path = OPT_GET("Audio/Cache/HD/Location")->GetString();
+#ifdef WITH_FFMS2
+	result.ffms_audio_error_handling = OPT_GET("Provider/Audio/FFmpegSource/Decode Error Handling")->GetString();
+	result.ffms_audio_index_all_tracks = OPT_GET("Provider/FFmpegSource/Index All Tracks")->GetBool();
+	result.ffms_audio_downmix = OPT_GET("Provider/Audio/FFmpegSource/Downmix")->GetBool();
+#endif
+#ifdef WITH_LSMASNATIVE
+	result.lsmas_audio_downmix = OPT_GET("Provider/Audio/LsmasNative/Downmix")->GetBool();
+#endif
+	result.video_cache_memory = OPT_GET("Provider/Video/Cache/Size")->GetInt();
+#ifdef WITH_FFMS2
+	result.ffms_log_level = OPT_GET("Provider/FFmpegSource/Log Level")->GetString();
+	result.ffms_video_threads = OPT_GET("Provider/Video/FFmpegSource/Decoding Threads")->GetInt();
+	result.ffms_unsafe_seeking = OPT_GET("Provider/Video/FFmpegSource/Unsafe Seeking")->GetBool();
+#endif
+#ifdef WITH_LSMASNATIVE
+	result.lsmas_threads = OPT_GET("Provider/Video/LsmasNative/Decoding Threads")->GetInt();
+#endif
+#ifdef WITH_SCENECHANGE
+	result.scenechange_backend = OPT_GET("Provider/SceneChange/Backend")->GetString();
+#endif
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Audio/Cache/Type")->Reset();
+	OPT_SET("Audio/Cache/HD/Location")->Reset();
+#ifdef WITH_FFMS2
+	OPT_SET("Provider/Audio/FFmpegSource/Decode Error Handling")->Reset();
+	OPT_SET("Provider/FFmpegSource/Index All Tracks")->Reset();
+	OPT_SET("Provider/Audio/FFmpegSource/Downmix")->Reset();
+#endif
+#ifdef WITH_LSMASNATIVE
+	OPT_SET("Provider/Audio/LsmasNative/Downmix")->Reset();
+#endif
+	OPT_SET("Provider/Video/Cache/Size")->Reset();
+#ifdef WITH_FFMS2
+	OPT_SET("Provider/FFmpegSource/Log Level")->Reset();
+	OPT_SET("Provider/Video/FFmpegSource/Decoding Threads")->Reset();
+	OPT_SET("Provider/Video/FFmpegSource/Unsafe Seeking")->Reset();
+#endif
+#ifdef WITH_LSMASNATIVE
+	OPT_SET("Provider/Video/LsmasNative/Decoding Threads")->Reset();
+#endif
+#ifdef WITH_SCENECHANGE
+	OPT_SET("Provider/SceneChange/Backend")->Reset();
+#endif
+
 	OPT_SET("Audio/Provider")->Reset();
 	OPT_SET("Audio/Player")->Reset();
 	OPT_SET("Video/Provider")->Reset();
@@ -128,6 +173,41 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Audio/Cache/Type")->GetInt() != options.audio_cache_type)
+		OPT_SET("Audio/Cache/Type")->SetInt(options.audio_cache_type);
+	if (OPT_GET("Audio/Cache/HD/Location")->GetString() != options.audio_cache_path)
+		OPT_SET("Audio/Cache/HD/Location")->SetString(options.audio_cache_path);
+#ifdef WITH_FFMS2
+	if (OPT_GET("Provider/Audio/FFmpegSource/Decode Error Handling")->GetString() != options.ffms_audio_error_handling)
+		OPT_SET("Provider/Audio/FFmpegSource/Decode Error Handling")->SetString(options.ffms_audio_error_handling);
+	if (OPT_GET("Provider/FFmpegSource/Index All Tracks")->GetBool() != options.ffms_audio_index_all_tracks)
+		OPT_SET("Provider/FFmpegSource/Index All Tracks")->SetBool(options.ffms_audio_index_all_tracks);
+	if (OPT_GET("Provider/Audio/FFmpegSource/Downmix")->GetBool() != options.ffms_audio_downmix)
+		OPT_SET("Provider/Audio/FFmpegSource/Downmix")->SetBool(options.ffms_audio_downmix);
+#endif
+#ifdef WITH_LSMASNATIVE
+	if (OPT_GET("Provider/Audio/LsmasNative/Downmix")->GetBool() != options.lsmas_audio_downmix)
+		OPT_SET("Provider/Audio/LsmasNative/Downmix")->SetBool(options.lsmas_audio_downmix);
+#endif
+	if (OPT_GET("Provider/Video/Cache/Size")->GetInt() != options.video_cache_memory)
+		OPT_SET("Provider/Video/Cache/Size")->SetInt(options.video_cache_memory);
+#ifdef WITH_FFMS2
+	if (OPT_GET("Provider/FFmpegSource/Log Level")->GetString() != options.ffms_log_level)
+		OPT_SET("Provider/FFmpegSource/Log Level")->SetString(options.ffms_log_level);
+	if (OPT_GET("Provider/Video/FFmpegSource/Decoding Threads")->GetInt() != options.ffms_video_threads)
+		OPT_SET("Provider/Video/FFmpegSource/Decoding Threads")->SetInt(options.ffms_video_threads);
+	if (OPT_GET("Provider/Video/FFmpegSource/Unsafe Seeking")->GetBool() != options.ffms_unsafe_seeking)
+		OPT_SET("Provider/Video/FFmpegSource/Unsafe Seeking")->SetBool(options.ffms_unsafe_seeking);
+#endif
+#ifdef WITH_LSMASNATIVE
+	if (OPT_GET("Provider/Video/LsmasNative/Decoding Threads")->GetInt() != options.lsmas_threads)
+		OPT_SET("Provider/Video/LsmasNative/Decoding Threads")->SetInt(options.lsmas_threads);
+#endif
+#ifdef WITH_SCENECHANGE
+	if (OPT_GET("Provider/SceneChange/Backend")->GetString() != options.scenechange_backend)
+		OPT_SET("Provider/SceneChange/Backend")->SetString(options.scenechange_backend);
+#endif
+
 	if (OPT_GET("Audio/Provider")->GetString() != options.audio_provider)
 		OPT_SET("Audio/Provider")->SetString(options.audio_provider);
 	if (OPT_GET("Audio/Player")->GetString() != options.audio_player)

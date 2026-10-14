@@ -19,8 +19,13 @@
 #include "options.h"
 #include "audio_provider_factory.h"
 #include "video_provider_manager.h"
+#include "include/aegisub/video_provider.h"
+#include "video_frame.h"
 #include "include/aegisub/audio_player.h"
 #include "perf_trace.h"
+#include "provider_index_cache.h"
+#include "ffmpegsource_common.h"
+#include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/workspace_window.h"
@@ -38,6 +43,9 @@
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/ui_services.h"
 #include <libaegisub/fs.h>
+#include <libaegisub/audio/provider.h>
+#include <libaegisub/access.h>
+#include <libaegisub/path.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/color.h>
 #include <libaegisub/option_value.h>
@@ -92,6 +100,21 @@ constexpr bool spectrum_cache_available = true;
 #else
 constexpr bool spectrum_cache_available = false;
 #endif
+#ifdef WITH_FFMS2
+constexpr bool ffms_available = true;
+#else
+constexpr bool ffms_available = false;
+#endif
+#ifdef WITH_LSMASNATIVE
+constexpr bool lsmas_available = true;
+#else
+constexpr bool lsmas_available = false;
+#endif
+#ifdef WITH_SCENECHANGE
+constexpr bool scene_available = true;
+#else
+constexpr bool scene_available = false;
+#endif
 std::string FixtureFailureText(std::exception_ptr const& failure) {
 	try {
 		std::rethrow_exception(failure);
@@ -117,6 +140,42 @@ std::string BackupFailureText(std::exception_ptr const& failure) {
 		return FixtureFailureText(failure);
 	}
 }
+#ifdef WITH_FFMS2
+std::string ObserveFFMSIndex(agi::fs::path const& path) {
+	auto const cache = aegisub::provider_index_cache::BuildFilename(path, "?local/ffms2cache/", ".ffindex");
+	std::array<char, 4096> error_buffer{};
+	FFMS_ErrorInfo error_info{};
+	error_info.Buffer = error_buffer.data();
+	error_info.BufferSize = static_cast<int>(error_buffer.size());
+	auto const cache_utf8 = agi::fs::PathToString(cache);
+	auto const path_utf8 = agi::fs::PathToString(path);
+	std::unique_ptr<FFMS_Index, decltype(ffms::DestroyIndex)> index(ffms::ReadIndex(cache_utf8.c_str(), &error_info), ffms::DestroyIndex);
+	Require(index != nullptr, "Real FFMS audio open must produce a readable index");
+	Require(ffms::IndexBelongsToFile(index.get(), path_utf8.c_str(), &error_info) == 0, "Observed FFMS index must belong to the opened media");
+	std::unique_ptr<FFMS_Indexer, decltype(ffms::CancelIndexing)> indexer(ffms::CreateIndexer(path_utf8.c_str(), &error_info), ffms::CancelIndexing);
+	Require(indexer != nullptr, "Real FFMS media track inventory unavailable");
+	auto const library_path = std::filesystem::path(ffms::GetLoadedLibrary());
+	auto module = GetModuleHandleW(library_path.c_str());
+	Require(module != nullptr, "Already loaded FFMS module unavailable for read-only diagnostics");
+	auto get_log_level = reinterpret_cast<decltype(&FFMS_GetLogLevel)>(GetProcAddress(module, "FFMS_GetLogLevel"));
+	Require(get_log_level != nullptr, "Already loaded FFMS module must expose its real log level getter");
+	std::ostringstream result;
+	result << R"({"cache_file":)" << Json(cache_utf8) << R"(,"error_handling":)" << static_cast<int>(ffms::GetErrorHandling(index.get()))
+		   << R"(,"log_level":)" << get_log_level() << R"(,"tracks":[)";
+	auto const count = ffms::GetNumTracksI(indexer.get());
+	Require(count > 0 && count <= 64, "Representative FFMS track inventory must be bounded and nonempty");
+	for (int track = 0; track < count; ++track) {
+		if (track)
+			result << ',';
+		auto *indexed = ffms::GetTrackFromIndex(index.get(), track);
+		Require(indexed != nullptr, "Real FFMS index track unavailable");
+		result << R"({"index":)" << track << R"(,"type":)" << ffms::GetTrackTypeI(indexer.get(), track)
+			   << R"(,"frames":)" << ffms::GetNumFrames(indexed) << '}';
+	}
+	result << "]}";
+	return result.str();
+}
+#endif
 std::string ControlValue(GuiControl *control) {
 	if (auto *choice = dynamic_cast<GuiComboBoxListControl *>(control))
 		return std::to_string(choice->GetSelectedIndex());
@@ -363,6 +422,11 @@ class Fixture final : public INativeControllerListener {
 	VideoJumpDialog *observed_jump = nullptr;
 	std::vector<agi::signal::Connection> document_connections;
 	int preference_chars = 0, backup_browse_before = 0, backup_browse_returned = 0;
+	std::mutex provider_observation_mutex;
+	agi::AudioProviderMemoryStats provider_observation;
+	VideoProviderMemoryStats video_observation;
+	std::int64_t provider_observation_samples = 0;
+	std::string ffms_observation = "null";
 	void Target(std::ostream& output, char const *name, GuiWindow& host, GuiGraphicsComposition *composition) {
 		auto bounds = composition->GetGlobalBounds();
 		output << Json(name) << R"(:{"window_title":)" << Json(Narrow(host.GetText())) << R"(,"center":[)" << (bounds.x1 + bounds.x2) / 2 << ',' << (bounds.y1 + bounds.y2) / 2
@@ -512,13 +576,28 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"audio_player":)" << Json(options.audio_player) << R"(,"video_provider":)" << Json(options.video_provider)
 			   << R"(,"latency":)" << options.audio_buffer_latency << R"(,"length":)" << options.audio_buffer_length
 			   << R"(,"buffer_available":)" << audio_buffer_available << '}';
+		output << R"(,"advanced_provider":{)"
+			   << R"("audio_cache_type":)" << options.audio_cache_type
+			   << R"(,"audio_cache_path":)" << Json(options.audio_cache_path)
+			   << R"(,"ffms_audio_error_handling":)" << Json(options.ffms_audio_error_handling)
+			   << R"(,"ffms_audio_index_all_tracks":)" << options.ffms_audio_index_all_tracks
+			   << R"(,"ffms_audio_downmix":)" << options.ffms_audio_downmix
+			   << R"(,"lsmas_audio_downmix":)" << options.lsmas_audio_downmix
+			   << R"(,"video_cache_memory":)" << options.video_cache_memory
+			   << R"(,"ffms_log_level":)" << Json(options.ffms_log_level)
+			   << R"(,"ffms_video_threads":)" << options.ffms_video_threads
+			   << R"(,"ffms_unsafe_seeking":)" << options.ffms_unsafe_seeking
+			   << R"(,"lsmas_threads":)" << options.lsmas_threads
+			   << R"(,"scenechange_backend":)" << Json(options.scenechange_backend)
+			   << R"(,"ffms_available":)" << ffms_available << R"(,"lsmas_available":)" << lsmas_available << R"(,"scene_available":)" << scene_available << '}';
+
 		output << R"(,"screenshot_path":)" << Json(options.screenshot_path)
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
-			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Audio/Cache/HD/Location")->GetString())
+			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
 		bool comma = false;
 		if (document.HasDocument())
@@ -778,7 +857,23 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"requested":)" << video_state.requested_frame << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
 			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
 			   << R"(,"vfr":)" << video_state.summary.timecodes.IsVFR() << R"(,"phase":)" << static_cast<int>(workspace->Playback().Snapshot().phase)
-			   << R"(,"dummy_open":)" << dummy_open << R"(,"jump_open":)" << jump_open << '}';
+			   << R"(,"dummy_open":)" << dummy_open << R"(,"jump_open":)" << jump_open
+			   << R"(,"scene_available":)" << video_state.scenechange_available << R"(,"scene_pending":)" << video_state.scenechange_pending
+			   << R"(,"scene_outcome":)" << static_cast<int>(video_state.scenechange_outcome) << R"(,"scene_error":)" << Json(video_state.scenechange_error)
+			   << R"(,"keyframe_revision":)" << video_state.keyframe_revision << R"(,"keyframes_path":)" << Json(agi::fs::PathToString(video_state.keyframes_file));
+		if (std::filesystem::exists("advanced-provider-mode.txt")) {
+			Require(video_state.summary.keyframes.size() <= 256, "Representative generated keyframe inventory must remain bounded");
+			output << R"(,"keyframes":[)";
+			bool first_keyframe = true;
+			for (auto frame : video_state.summary.keyframes) {
+				if (!first_keyframe)
+					output << ',';
+				first_keyframe = false;
+				output << frame;
+			}
+			output << ']';
+		}
+		output << '}';
 
 		if (std::filesystem::exists("external-changes-mode.txt")) {
 			auto const& audio_state = workspace->Audio().Snapshot();
@@ -917,11 +1012,44 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"video_selected":)" << Json(video_state.last_open.provider_report.selected_provider)
 			   << R"(,"video_decoder":)" << Json(video_state.decoder_name)
 			   << R"(,"audio_generation":)" << audio.source_generation << R"(,"video_generation":)" << video_state.source_generation << '}';
+		if (std::filesystem::exists("advanced-provider-mode.txt")) {
+			std::scoped_lock lock(provider_observation_mutex);
+			output << R"(,"provider_observation":{"provider":)" << Json(provider_observation.provider_name)
+				   << R"(,"storage_kind":)" << Json(provider_observation.storage_kind)
+				   << R"(,"storage_bytes":)" << provider_observation.storage_bytes
+				   << R"(,"logical_bytes":)" << provider_observation.logical_bytes
+				   << R"(,"decoded_bytes":)" << provider_observation.decoded_bytes
+				   << R"(,"rate":)" << provider_observation.sample_rate
+				   << R"(,"channels":)" << provider_observation.channels
+				   << R"(,"bytes_per_sample":)" << provider_observation.bytes_per_sample
+				   << R"(,"float_samples":)" << provider_observation.float_samples
+				   << R"(,"samples":)" << provider_observation_samples
+				   << R"(,"video_cache_bytes":)" << video_observation.cache_total_bytes << R"(,"video_cache_native_bytes":)" << video_observation.cache_native_bytes
+				   << R"(,"video_cache_bgra_frames":)" << video_observation.cache_bgra_frames << R"(,"video_cache_native_frames":)" << video_observation.cache_native_frames
+				   << R"(,"ffms_index":)" << ffms_observation << '}';
+		}
+
+		auto *audio_choice = workspace->Audio().GetChoiceDialog();
+		bool const audio_choice_open = audio_choice && audio_choice->IsOpen();
+		output << R"(,"audio_choice":{"open":)" << audio_choice_open;
+		if (audio_choice_open) {
+			auto *list = audio_choice->GetChoices();
+			output << R"(,"title":)" << Json(Narrow(audio_choice->GetWindow()->GetText()))
+				   << R"(,"selected":)" << list->GetSelectedItemIndex() << R"(,"accept_enabled":)" << audio_choice->GetAcceptButton()->GetEnabled()
+				   << R"(,"items":[)";
+			for (vint index = 0; index < list->GetItems().Count(); ++index) {
+				if (index)
+					output << ',';
+				output << Json(Narrow(list->GetItems()[index]->GetText()));
+			}
+			output << ']';
+		}
+		output << '}';
 		output << R"(,"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
 			   << R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"stopping":)" << audio.stopping
 			   << R"(,"completed":)" << audio.completed << R"(,"id":)" << audio.playback_id << R"(,"current":)" << audio.current_sample
 			   << R"(,"first":)" << audio.range_start_sample << R"(,"end":)" << audio.range_end_sample
-			   << R"(,"rate":)" << audio.sample_rate << R"(,"samples":)" << audio.total_samples
+			   << R"(,"rate":)" << audio.sample_rate << R"(,"samples":)" << audio.total_samples << R"(,"decoded_samples":)" << audio.decoded_samples << R"(,"storage_kind":)" << Json(audio.storage_kind)
 			   << R"(,"provider":)" << Json(audio.selected_provider) << R"(,"error":)" << Json(audio.error)
 			   << R"(},"audio_opening_guard":)" << audio_opening_guard << R"(,"video_opening_guard":)" << video_opening_guard << R"(,"audio_unloaded_guard":)" << audio_unloaded_guard
 			   << R"(,"hotkey_audio":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening << R"(,"start":)" << wave.viewport_start_ms << R"(,"end":)" << wave.viewport_end_ms << R"(,"zoom":)" << wave.zoom_level << R"(},"hotkey_ui":{)";
@@ -948,6 +1076,25 @@ class Fixture final : public INativeControllerListener {
 		output << R"(},"fields":{)";
 		if (open) {
 
+			output << R"("advanced_provider_choices":{)";
+			bool first_choice = true;
+			for (auto name : {"previewValue191", "previewValue196", "previewValue211", "previewValue215"}) {
+				if (!first_choice)
+					output << ',';
+				first_choice = false;
+				auto *choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl(name));
+				Require(choice, "Actual provider parameter ComboBox unavailable");
+				auto *items = dynamic_cast<GuiTextList *>(choice->GetContainedListControl());
+				Require(items, "Actual provider parameter choice list unavailable");
+				output << Json(name) << R"(:{"index":)" << choice->GetSelectedIndex() << R"(,"text":)" << Json(Narrow(choice->GetText())) << R"(,"items":[)";
+				for (vint i = 0; i < items->GetItems().Count(); ++i) {
+					if (i)
+						output << ',';
+					output << Json(Narrow(items->GetItems()[i]->GetText()));
+				}
+				output << "]}";
+			}
+			output << "},";
 			output << R"("advanced_media_choices":{)";
 			bool first_provider = true;
 			for (auto const& [name, choices] : std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>>{
@@ -1281,7 +1428,7 @@ class Fixture final : public INativeControllerListener {
 			output << ',';
 			Target(output, "audioNext", owner, workspace->Audio().GetButton(AudioAction::Next));
 		}
-		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 7>{{{"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
+		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 8>{{{"sceneGenerate", "video/keyframes/generate"}, {"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
 			auto *item = workspace->MediaCommands().GetMenuItem(command);
 			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
 				auto *host = dynamic_cast<GuiWindow *>(item->GetRelatedControlHost());
@@ -1338,7 +1485,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges"}) {
+			for (auto name : {"chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -1380,6 +1527,14 @@ class Fixture final : public INativeControllerListener {
 						Target(output, name, *preferences->GetWindow(), control);
 					}
 				}
+		}
+
+		if (audio_choice_open) {
+			for (auto const& [name, control] : std::map<std::string, GuiControl *>{
+					 {"audioChoiceList", audio_choice->GetChoices()}, {"audioChoiceAccept", audio_choice->GetAcceptButton()}, {"audioChoiceCancel", audio_choice->GetCancelButton()}}) {
+				output << ',';
+				Target(output, name.c_str(), *audio_choice->GetWindow(), control);
+			}
 		}
 		for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"duration", editor->GetDurationEditor()}, {"modeAss", editor->GetTimeModeButton(SubtitleTimeDisplayMode::Ass)}, {"modeExact", editor->GetTimeModeButton(SubtitleTimeDisplayMode::Exact)}, {"modeFrame", editor->GetTimeModeButton(SubtitleTimeDisplayMode::Frame)}, {"body", editor->GetTextEditor()}, {"start", editor->GetStartEditor()}, {"end", editor->GetEndEditor()}, {"actor", editor->GetActorEditor()}, {"effect", editor->GetEffectEditor()}, {"layer", editor->GetLayerEditor()}, {"margin", editor->GetMarginEditor(0)}}) {
 			output << ',';
@@ -1517,7 +1672,7 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
-		if (std::filesystem::exists("advanced-media-mode.txt"))
+		if (std::filesystem::exists("advanced-media-mode.txt") || std::filesystem::exists("advanced-provider-mode.txt"))
 			perf_trace::InitializeAt("advanced-media-perf", "preferences-native", "audio");
 		auto release_font_gate = agi::make_scope_exit([this] { if (font_catalog_source) font_catalog_source->Release(); });
 		if (std::filesystem::exists("font-catalog-mode.txt")) {
@@ -1526,7 +1681,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		OPT_SET("Colour/Subtitle Grid/Active Border")->SetColor(agi::Color{17, 34, 51});
 		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
-		OPT_SET("Audio/Cache/HD/Location")->SetString("preview-cache");
+		OPT_SET("Player/Audio/OSS/Device")->SetString("preview-cache");
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
 		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
@@ -1534,6 +1689,44 @@ class Fixture final : public INativeControllerListener {
 			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
 		else
 			hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
+		VideoSessionSourceFactory observed_video;
+		if (std::filesystem::exists("advanced-provider-mode.txt")) {
+			observed_video = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+				if (!agi::IsNonFilesystemMediaPath(request.path))
+					agi::acs::CheckFileRead(request.path);
+				auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
+				VideoFrame frame;
+				for (int index : {0, 37, 101, source->GetFrameCount() - 1}) {
+					Require(index >= 0 && index < source->GetFrameCount(), "Representative provider media must contain every diagnostic frame");
+					source->GetFrame(index, frame);
+				}
+				{
+					std::scoped_lock lock(provider_observation_mutex);
+					video_observation = source->GetMemoryStats();
+				}
+				return source;
+			};
+		}
+		AudioSessionSourceFactory observed_source;
+		if (std::filesystem::exists("advanced-provider-mode.txt")) {
+			observed_source = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
+									 agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) {
+				if (!config::path)
+					throw std::logic_error("Audio opening requires an initialized runtime path service");
+				if (!agi::IsNonFilesystemMediaPath(request.path))
+					agi::acs::CheckFileRead(request.path);
+				auto source = GetAudioProvider(request.path, request.preferred_provider.value_or(""), *config::path, runner, notifications, std::move(choice));
+				{
+					std::scoped_lock lock(provider_observation_mutex);
+					provider_observation = source->GetMemoryStats();
+					provider_observation_samples = source->GetNumSamples();
+#ifdef WITH_FFMS2
+					ffms_observation = provider_observation.provider_name.find("FFmpegSource") != std::string::npos ? ObserveFFMSIndex(request.path) : "null";
+#endif
+				}
+				return source;
+			};
+		}
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
 			if (std::filesystem::exists("srt-mode.txt")) {
 				auto const text = BackupFailureText(failure);
@@ -1552,7 +1745,7 @@ class Fixture final : public INativeControllerListener {
 				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
 			}
 			else
-				error = FixtureFailureText(failure); }, AudioSessionSourceFactory{}, AudioSessionPlayerFactory{}, VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
+				error = FixtureFailureText(failure); }, std::move(observed_source), AudioSessionPlayerFactory{}, std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys);
 		editor = &workspace->Editor();
 		for (auto const& [command, button] : editor->GetMainToolbarButtons())
 			if (command == "app/options") {
@@ -1823,7 +2016,7 @@ class Fixture final : public INativeControllerListener {
 		std::ofstream("state.json") << last_observation;
 		if (font_catalog_source)
 			font_catalog_source->Release();
-		if (std::filesystem::exists("advanced-media-mode.txt"))
+		if (std::filesystem::exists("advanced-media-mode.txt") || std::filesystem::exists("advanced-provider-mode.txt"))
 			perf_trace::Shutdown();
 		runtime.Shutdown();
 		std::ofstream("fixture-result.txt") << "STATUS passed\nnormal_exit=true\n";
