@@ -1,5 +1,6 @@
 #include "workspace_window.h"
 #include "subtitle_grid.h"
+#include "single_choice_dialog.h"
 #include "discord_presence_session.h"
 #include "periodic_autosave.h"
 #include "external_file_changes.h"
@@ -162,7 +163,14 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		return std::nullopt;
 	});
 	video->SetSeekCallback([this](int frame) { playback->Seek(frame); });
-	video->SetBeforeSourceChangeCallback([this] { playback->Stop(); });
+	video->SetBeforeSourceChangeCallback([this] {
+		playback->Stop();
+		video_property_choice.reset();
+		video_properties.reset();
+		video_open_document = this->document.ReadOnlyFile();
+		video_open_document_revision = this->document.Revision();
+		video_properties_open_revision = video->Snapshot().open_revision + 1;
+	});
 	audio->SetBeforeCommandCallback([this] { playback->Stop(); });
 	audio->SetSeekCallback([this](std::int64_t milliseconds) {
 		auto const& state = video->Snapshot();
@@ -247,6 +255,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		RefreshMediaVisibility();
 		if (video_size_pending)
 			RefreshVideoSize();
+		QueueVideoProperties();
 		QueueAutomaticSceneChange();
 		QueueAssociatedTimelineFiles();
 	});
@@ -259,6 +268,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] {
+		ScheduleVideoProperties();
 		ScheduleAutomaticSceneChange();
 		RefreshAudioMarkers();
 		SeekActiveLine();
@@ -320,6 +330,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	window_disconnect.emplace_back([this, closed] { this->window.WindowReadyToClose.Detach(closed); });
 	auto enabled = window.EnabledChanged.AttachLambda([this](auto *, auto&) {
 		agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
+			QueueVideoProperties();
 			QueueAutomaticSceneChange();
 			QueueAssociatedTimelineFiles();
 		});
@@ -731,6 +742,8 @@ WorkspaceWindow::~WorkspaceWindow() {
 	document.SetSaveEveryChangeCallbacks({}, {});
 	autosave.reset();
 	timeline_activation.Deactivate();
+	video_property_choice.reset();
+	video_properties.reset();
 	editor->SetExternalCommandsBlocked({});
 	editor->SetSaveAsCallback({});
 	editor->SetAutomationExport({});
@@ -847,7 +860,7 @@ void WorkspaceWindow::RefreshAutomaticSceneChange() {
 
 void WorkspaceWindow::QueueAutomaticSceneChange() {
 	RefreshAutomaticSceneChange();
-	if (!automatic_scenechange_pending || automatic_scenechange_queued || automatic_scenechange_starting ||
+	if (video_properties || !automatic_scenechange_pending || automatic_scenechange_queued || automatic_scenechange_starting ||
 		timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() || editor->CommandsBlocked() ||
 		video->Snapshot().opening || video->IsDialogOpen())
 		return;
@@ -855,7 +868,7 @@ void WorkspaceWindow::QueueAutomaticSceneChange() {
 	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
 		automatic_scenechange_queued = false;
 		RefreshAutomaticSceneChange();
-		if (!automatic_scenechange_pending || timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() ||
+		if (video_properties || !automatic_scenechange_pending || timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() ||
 			editor->CommandsBlocked() || video->Snapshot().opening || video->IsDialogOpen()) {
 			QueueAssociatedTimelineFiles();
 			return;
@@ -879,7 +892,7 @@ void WorkspaceWindow::QueueAutomaticSceneChange() {
 }
 
 bool WorkspaceWindow::CanLoadAssociatedTimelineFiles() const {
-	if (timeline_loading || !window.GetEnabled() || editor->CommandsBlocked() || video->IsDialogOpen())
+	if (video_properties || timeline_loading || !window.GetEnabled() || editor->CommandsBlocked() || video->IsDialogOpen())
 		return false;
 	if (post_open_audio)
 		return !video->Snapshot().opening && !audio->Snapshot().opening && IsAutomaticSceneChangeComplete() && !video->Snapshot().scenechange_pending;

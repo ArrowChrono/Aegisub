@@ -116,6 +116,10 @@ function AdvancedProvider-OpenMedia([string] $Menu,[string] $Item,[string] $Medi
         Key 'audioChoiceList' 'Home';Click 'audioChoiceAccept'
     }
     $s=Wait-State {param($s) $s.file_accept_before -eq ($acceptBefore+1) -and $s.file_accept_after -eq ($acceptAfter+1) -and !$s.file_open -and !$s.audio_playback.opening -and !$s.video.opening -and $(if($Menu -ceq 'audioMenu') {$s.audio_playback.loaded -and $s.advanced_media_runtime.audio_generation -gt $oldGeneration} else {$s.video.loaded -and $s.video.drawn -and $s.advanced_media_runtime.video_generation -gt $oldGeneration})}
+    if($Menu -ceq 'videoMenu' -and $s.video.scene_available) {
+        $s=Wait-State {param($s) $s.confirm -or (!$s.video.scene_pending -and $s.video.scene_outcome -ne 0)}
+        if($s.video.scene_outcome -eq 2) {throw ('Automatic SceneChange failed while opening advanced media: '+$s.video.scene_error)}
+    }
     if($s.confirm) {
         if(!$s.notification_text.StartsWith("Generate keyframes?`n",[StringComparison]::Ordinal) -or !$s.notification_text.Contains('No cached SceneChange keyframe file was found for this video.') -or !$s.targets.confirmNo) {throw 'Unexpected media-open modal interaction blocks the advanced media workflow.'}
         $script:advancedSceneChangePromptCount++
@@ -123,7 +127,7 @@ function AdvancedProvider-OpenMedia([string] $Menu,[string] $Item,[string] $Medi
         $s | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath ($case+'Before.json')) -Encoding utf8NoBOM
         Click 'confirmNo'
     }
-    $s=Wait-State {param($s) !$s.confirm -and $s.commands_ready -and $s.owner_enabled -and !$s.audio_playback.opening -and !$s.video.opening}
+    $s=Wait-State {param($s) !$s.confirm -and $s.commands_ready -and $s.owner_enabled -and !$s.audio_playback.opening -and !$s.video.opening -and !$s.video.scene_pending}
     if($case) {Preferences-Evidence $case $s}
     return $s
 }

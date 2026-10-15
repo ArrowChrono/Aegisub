@@ -47,6 +47,10 @@ struct PreferencesOptions {
 	std::int64_t font_size = 10;
 	std::int64_t margin_spin_step = 1;
 	std::int64_t fast_jump_step = 10;
+	bool script_resolution_auto = true;
+	std::int64_t script_resolution_width = 1280;
+	std::int64_t script_resolution_height = 720;
+	std::int64_t script_resolution_mismatch = 1;
 	std::string grid_font_face;
 	std::int64_t grid_font_size = 8;
 	std::string grid_override_replacement;

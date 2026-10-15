@@ -1,0 +1,22 @@
+[Script Info]
+Title: Script Resolution HTTP fixture
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 240
+LayoutResX: 320
+LayoutResY: 240
+YCbCr Matrix: TV.601
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+Original Script: Owner sentinel Ω😀
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,20,40,80,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 2,0:00:01.00,0:00:03.00,Default,Actor A,20,40,80,fx,{\pos(100,80)\i1}Alpha Ω😀 café العربية\N第二行{note}   {\i0}Beta{\p1}m 0 0 l 10 10{\p0}Gamma
+Comment: 3,0:00:03.00,0:00:04.00,Default,Actor B,40,60,100,hidden,{\b1}{note}{\p1}m 2 2 l 4 4{\p0}
+Dialogue: 4,0:00:04.00,0:00:06.00,Default,Actor C,60,80,120,end,{\b1}Final
+Dialogue: 5,0:00:06.00,0:00:07.00,Default,Actor D,80,100,140,space,{\i1}  {\i0}

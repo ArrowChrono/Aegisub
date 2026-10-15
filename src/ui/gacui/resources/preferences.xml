@@ -52,6 +52,10 @@ prop MruLimit : string = "" {}
 prop UndoLevels : string = "" {}
 prop MarginSpinStep : string = "" {}
 prop FastJumpStep : string = "" {}
+prop ScriptResolutionAuto : bool = true {}
+prop ScriptResolutionWidth : string = "" {}
+prop ScriptResolutionHeight : string = "" {}
+prop ScriptResolutionMismatchIndex : int = -1 {}
 prop SaveUiState : bool = true {}
 
 prop WheelZoom : bool = false {}
@@ -1096,56 +1100,59 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel059" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use resolution of first video opened">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="New scripts use the first video opened. Changing this preference does not modify the current script." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue059" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 59 ? self.PreviewValues[59] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue059" Selected-bind="self.ScriptResolutionAuto">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel060" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Default width">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Used for new scripts when automatic resolution is off. Apply does not modify the current script." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue060" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 60 ? self.PreviewValues[60] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue060" Enabled-bind="not self.ScriptResolutionAuto" Text-bind="self.ScriptResolutionWidth" Minimum="0" Maximum="2147483647" DefaultValue="1280" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel061" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Default height">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Used for new scripts when automatic resolution is off. Apply does not modify the current script." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue061" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 61 ? self.PreviewValues[61] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue061" Enabled-bind="not self.ScriptResolutionAuto" Text-bind="self.ScriptResolutionHeight" Minimum="0" Maximum="2147483647" DefaultValue="720" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel062" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Match video resolution on open">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Used the next time a video opens. Apply does not modify the current script." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue062" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 62 ? self.PreviewValues[62] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue062" SelectedIndex-bind="self.ScriptResolutionMismatchIndex">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -3669,7 +3676,7 @@ prop PreviewValues : string[] = {} {}
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <Label ref.Name="validation" Text="Enter valid integers for font size, history, audio playback lengths, markers and cache memory; select a video action and zoom." Visible-bind="not self.Valid" />
+                <Label ref.Name="validation" Text="Enter valid integers for font size, history, audio timing and playback lengths, markers, script resolution and cache memory; select a video action and zoom." Visible-bind="not self.Valid" />
               </ez:Column>
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">

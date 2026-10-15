@@ -395,6 +395,7 @@ class EditorWindow {
 	void UpdateDraft(bool clear_audio_ranges = true);
 	void UpdateBody();
 	bool HasUncommittableInput() const;
+	bool HasPendingEdits() const;
 	void SelectionChanged();
 	void RefreshRows(bool ensure_active_visible);
 	SubtitleTextSelection CaptureTextSelection() const;
@@ -582,6 +583,7 @@ class EditorWindow {
 							  std::function<std::map<std::string, std::string>()> descriptions = {});
 	[[nodiscard]] bool CommandsBlocked() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
+	void ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision);
 	[[nodiscard]] bool HasExternalReloadEdits() const;
 	void ReloadExternalFile();
 	void SetExternalReloadAdoptCallback(std::function<void(SubtitleDocument&&)> callback) { external_reload_adopt = std::move(callback); }

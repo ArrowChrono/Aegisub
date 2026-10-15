@@ -15,6 +15,7 @@
 #include "font_family_catalog_cache.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_info.h"
 #include "ass_style.h"
 #include "ass_attachment.h"
 #include "options.h"
@@ -355,6 +356,13 @@ class Fixture final : public INativeControllerListener {
 	MainQueue queue{[this](auto const& failure) { error = FixtureFailureText(failure); }};
 	AppRuntime runtime;
 	std::shared_ptr<GatedFontCatalogSource> font_catalog_source;
+	std::mutex resolution_gate_mutex;
+	std::condition_variable resolution_gate_changed;
+	std::atomic<bool> resolution_gate_entered{false};
+	std::atomic<bool> resolution_gate_released{false};
+	std::atomic<int> resolution_factory_calls{0};
+	std::atomic<bool> resolution_factory_exists{false};
+	std::atomic<bool> resolution_factory_ready{false};
 	agi::ui::UiActivationScope activation;
 	SubtitleDocument document;
 	SubtitleLoader loader;
@@ -527,7 +535,7 @@ class Fixture final : public INativeControllerListener {
 				args.handled = true;
 				OPT_SET("App/Auto/Reload External Changes")->SetBool(true);
 			}
-			if (!std::filesystem::exists("commands-bar-mode.txt") && !(&host == &owner && std::filesystem::exists("fast-jump-mode.txt")) && args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
+			if (!std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("script-resolution-mode.txt") && !(&host == &owner && std::filesystem::exists("fast-jump-mode.txt")) && args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
 				auto const next = captures + 1;
 				CaptureWindow(host, "preferences-" + std::to_string(next) + ".bmp");
@@ -566,7 +574,7 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 		bool open = preferences && preferences->GetWindow()->GetOpening();
-		if (open && std::filesystem::exists("commands-bar-mode.txt"))
+		if (open && (std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")))
 			AttachNativeCapture(*preferences->GetWindow(), preferences_capture, preferences_capture_native);
 		auto *translation = editor->GetTranslationAssistant();
 		bool const translation_open = translation && translation->GetWindow()->GetOpening();
@@ -672,7 +680,9 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_inframe_background.r) << ',' << static_cast<int>(options.grid_inframe_background.g) << ',' << static_cast<int>(options.grid_inframe_background.b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
+			   << R"(,"script_resolution_auto":)" << options.script_resolution_auto << R"(,"script_resolution_width":)" << options.script_resolution_width
+			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_inframe_background.r) << ',' << static_cast<int>(options.grid_inframe_background.g) << ',' << static_cast<int>(options.grid_inframe_background.b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -861,6 +871,17 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << "]}";
 		output << R"(,"script_info":{"play_res_x":)" << (document.ReadOnlyFile() ? document.ReadOnlyFile()->GetScriptInfoAsInt("PlayResX") : 0) << R"(,"play_res_y":)" << (document.ReadOnlyFile() ? document.ReadOnlyFile()->GetScriptInfoAsInt("PlayResY") : 0) << '}';
+		output << R"(,"script_info_entries":[)";
+		comma = false;
+		if (auto const *file = document.ReadOnlyFile()) {
+			for (auto const& info : file->Info) {
+				if (comma)
+					output << ',';
+				comma = true;
+				output << Json(info.GetEntryData());
+			}
+		}
+		output << ']';
 		output << R"(,"project_references":{)";
 		if (auto const *file = document.ReadOnlyFile()) {
 			auto const& properties = file->Properties;
@@ -944,6 +965,10 @@ class Fixture final : public INativeControllerListener {
 		output << R"(,"logical_client_size":[)" << logical_client.x << ',' << logical_client.y << ']';
 		output << R"(,"capture_size":[)" << owner_bounds.Width() << ',' << owner_bounds.Height() << R"(],"video":{"loaded":)" << video_state.loaded << R"(,"opening":)" << video_state.opening
 			   << R"(,"requested":)" << video_state.requested_frame << R"(,"frame":)" << video_state.displayed_frame << R"(,"pending":)" << video_state.frame_pending << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn()
+			   << R"(,"width":)" << video_state.width << R"(,"height":)" << video_state.height
+			   << R"(,"source_generation":)" << video_state.source_generation << R"(,"frame_revision":)" << video_state.frame_revision
+			   << R"(,"subtitles_ready":)" << video_state.subtitles_ready << R"(,"subtitles_pending":)" << video_state.subtitles_pending
+			   << R"(,"last_open_status":)" << static_cast<int>(video_state.last_open.status) << R"(,"last_open_error":)" << Json(video_state.last_open.error) << R"(,"last_open_warning":)" << Json(video_state.last_open.warning)
 			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
 			   << R"(,"vfr":)" << video_state.summary.timecodes.IsVFR() << R"(,"phase":)" << static_cast<int>(workspace->Playback().Snapshot().phase)
 			   << R"(,"dummy_open":)" << dummy_open << R"(,"jump_open":)" << jump_open
@@ -1154,6 +1179,21 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"ffms_index":)" << ffms_observation << '}';
 		}
 
+		auto *resolution_choice = workspace->GetVideoPropertyChoiceDialog();
+		bool const resolution_choice_open = resolution_choice && resolution_choice->IsOpen();
+		output << R"(,"resolution_choice":{"open":)" << resolution_choice_open;
+		if (resolution_choice_open) {
+			auto *list = resolution_choice->GetChoices();
+			output << R"(,"title":)" << Json(Narrow(resolution_choice->GetWindow()->GetText()))
+				   << R"(,"selected":)" << list->GetSelectedItemIndex() << R"(,"accept_enabled":)" << resolution_choice->GetAcceptButton()->GetEnabled() << R"(,"items":[)";
+			for (vint index = 0; index < list->GetItems().Count(); ++index) {
+				if (index)
+					output << ',';
+				output << Json(Narrow(list->GetItems()[index]->GetText()));
+			}
+			output << ']';
+		}
+		output << '}';
 		auto *audio_choice = workspace->Audio().GetChoiceDialog();
 		bool const audio_choice_open = audio_choice && audio_choice->IsOpen();
 		output << R"(,"audio_choice":{"open":)" << audio_choice_open;
@@ -1170,6 +1210,8 @@ class Fixture final : public INativeControllerListener {
 			output << ']';
 		}
 		output << '}';
+		output << R"(,"resolution_gate":{"entered":)" << resolution_gate_entered.load() << R"(,"released":)" << resolution_gate_released.load()
+			   << R"(,"factory_calls":)" << resolution_factory_calls.load() << R"(,"factory_exists":)" << resolution_factory_exists.load() << R"(,"factory_ready":)" << resolution_factory_ready.load() << '}';
 		output << R"(,"audio_factory":{"source_creations":)" << audio_source_creations.load() << R"(,"player_creations":)" << audio_player_creations.load() << '}';
 		output << R"(,"audio_playback":{"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening
 			   << R"(,"starting":)" << audio.starting << R"(,"playing":)" << audio.playing << R"(,"stopping":)" << audio.stopping
@@ -1293,6 +1335,13 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"default":)" << numeric->GetDefaultValue()
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
+			}
+			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 2>{{{"script_resolution_width", "previewValue060"}, {"script_resolution_height", "previewValue061"}}}) {
+				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(id));
+				Require(numeric, "Script resolution must use native NumericSpinner controls");
+				output << Json(name) << R"(:{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"enabled":)" << numeric->GetEnabled() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
+					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
 			output << R"("audio_parameters":{)";
 			for (int index = 24; index <= 47; ++index) {
@@ -1529,14 +1578,14 @@ class Fixture final : public INativeControllerListener {
 
 		output << ',';
 		Target(output, "tagMode", owner, editor->GetMainToolbarButtons().at(28).second);
-		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt"))) {
+		if ((std::filesystem::exists("autosave-every-change-mode.txt") || std::filesystem::exists("external-changes-mode.txt") || std::filesystem::exists("srt-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt") || std::filesystem::exists("script-resolution-mode.txt"))) {
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
 				if (command == "subtitle/save") {
 					output << ',';
 					Target(output, "manualSave", owner, button);
 				}
 		}
-		if (std::filesystem::exists("autosave-mode.txt")) {
+		if (std::filesystem::exists("autosave-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			output << ',';
 			Target(output, "editorFont", owner, editor->GetButton(EditorAction::Font));
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
@@ -1709,7 +1758,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
+			for (auto name : {"scriptResolutionAuto", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "scriptResolutionMismatch", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -1753,6 +1802,12 @@ class Fixture final : public INativeControllerListener {
 				}
 		}
 
+		if (resolution_choice_open) {
+			for (auto const& [name, control] : std::map<std::string, GuiControl *>{{"resolutionChoiceList", resolution_choice->GetChoices()}, {"resolutionChoiceAccept", resolution_choice->GetAcceptButton()}, {"resolutionChoiceCancel", resolution_choice->GetCancelButton()}}) {
+				output << ',';
+				Target(output, name.c_str(), *resolution_choice->GetWindow(), control);
+			}
+		}
 		if (audio_choice_open) {
 			for (auto const& [name, control] : std::map<std::string, GuiControl *>{
 					 {"audioChoiceList", audio_choice->GetChoices()}, {"audioChoiceAccept", audio_choice->GetAcceptButton()}, {"audioChoiceCancel", audio_choice->GetCancelButton()}}) {
@@ -1924,11 +1979,31 @@ class Fixture final : public INativeControllerListener {
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
 		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
-		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("translation-preferences-mode.txt") || std::filesystem::exists("fast-jump-mode.txt")))
+		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("translation-preferences-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")))
 			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
 		else
 			hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");
 		VideoSessionSourceFactory observed_video;
+		if (std::filesystem::exists("script-resolution-mode.txt")) {
+			observed_video = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+				++resolution_factory_calls;
+				std::error_code path_error;
+				resolution_factory_exists.store(std::filesystem::exists(request.path, path_error));
+				resolution_factory_ready.store(false);
+				auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
+				resolution_factory_ready.store(true);
+				if (request.path.filename() == "resolution-race.mkv") {
+					std::unique_lock lock(resolution_gate_mutex);
+					resolution_gate_entered.store(true);
+					Require(resolution_gate_changed.wait_for(lock, std::chrono::seconds(5), [this] { return resolution_gate_released.load(); }), "Resolution source gate exceeded its bounded five-second native workflow");
+				}
+				return source;
+			};
+		}
+		auto release_resolution_gate = agi::make_scope_exit([this] {
+			resolution_gate_released.store(true);
+			resolution_gate_changed.notify_all();
+		});
 		if (std::filesystem::exists("advanced-provider-mode.txt")) {
 			observed_video = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
 				if (!agi::IsNonFilesystemMediaPath(request.path))
@@ -2148,13 +2223,24 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
 			}
 		}
-		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt")) {
+		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
 			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810), Size(150, 32)));
 			owner.GetContainerComposition()->AddChild(flush->GetBoundsComposition());
 			commands["defaultConfigFence"] = flush;
 			flush->Clicked.AttachLambda([this](auto *, auto&) { config::opt->Flush(); ++default_config_fences; });
+		}
+		if (std::filesystem::exists("script-resolution-mode.txt")) {
+			auto *release = new GuiButton(theme::ThemeName::Button);
+			release->SetText(L"Release video source");
+			release->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 850), Size(170, 32)));
+			owner.GetContainerComposition()->AddChild(release->GetBoundsComposition());
+			commands["resolutionGateRelease"] = release;
+			release->Clicked.AttachLambda([this](auto *, auto&) {
+				resolution_gate_released.store(true);
+				resolution_gate_changed.notify_all();
+			});
 		}
 		if (std::filesystem::exists("srt-mode.txt")) {
 			int index = 0;
@@ -2196,7 +2282,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
-		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("grid-color-mode.txt") && !std::filesystem::exists("fast-jump-mode.txt")) {
+		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("grid-color-mode.txt") && !std::filesystem::exists("fast-jump-mode.txt") && !std::filesystem::exists("script-resolution-mode.txt")) {
 			struct NumericSample {
 				char const *name;
 				double minimum, maximum, default_value, step;
@@ -2289,7 +2375,7 @@ class Fixture final : public INativeControllerListener {
 		auto restore_shortcuts = agi::make_scope_exit([&] { if (shortcuts_observed) shortcut_host->SetShortcutKeyManager(original_shortcuts); });
 		CaptureKey(owner);
 		owner.WindowOpened.AttachLambda([this](auto *, auto&) {
-			if (std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("fast-jump-mode.txt"))
+			if (std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt"))
 				AttachNativeCapture(owner, owner_capture, owner_capture_native);
 			if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("margin-spin-mode.txt")) && !owner_keys_installed) {
 				owner.GetNativeWindow()->InstallListener(&owner_keys);

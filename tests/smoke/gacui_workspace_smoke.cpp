@@ -327,6 +327,9 @@ void WriteFixtures() {
 ScriptType: v4.00+
 PlayResX: 320
 PlayResY: 180
+LayoutResX: 320
+LayoutResY: 180
+YCbCr Matrix: TV.601
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
@@ -3541,6 +3544,7 @@ class WorkspaceSmoke {
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the workspace runtime: " + error);
 		OPT_SET("Path/Automation/Autoload")->SetString("");
+		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		// Use a deterministic test viewport for raster and splitter assertions,
 		// independently of the main application's startup size.

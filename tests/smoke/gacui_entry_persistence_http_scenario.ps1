@@ -110,11 +110,22 @@ function Entry-Page([string]$Page) {
         param($tree)
         $w=Entry-Window $tree 'Preferences'
         $nodes=@(Entry-Nodes $w)
-        foreach($caption in @('General','Advanced',$Page) | Select-Object -Unique) {
+        $anchors=@{}
+        foreach($caption in @('General','Advanced')) {
             $items=@($nodes | Where-Object {(Entry-NodeText $_.node) -ceq $caption -and @($_.ancestors | Where-Object {$_.control -ceq 'TreeView'}).Count})
             if(!$items.Count) {return $false}
-            if($caption -ne 'Audio' -and $items.Count -ne 1) {throw 'Unexpected duplicate semantic TreeView page while awaiting realization.'}
+            if($items.Count -ne 1) {throw 'Unexpected duplicate semantic TreeView root anchor while awaiting realization.'}
+            $anchors[$caption]=$items[0]
         }
+        $view=@($anchors.General.ancestors | Where-Object {$_.control -ceq 'TreeView'})
+        if($view.Count -ne 1) {throw 'The General root anchor must belong to one actual TreeView.'}
+        $items=@($nodes | Where-Object {
+            (Entry-NodeText $_.node) -ceq $Page -and
+            @($_.ancestors | Where-Object {[object]::ReferenceEquals($_,$view[0])}).Count -and
+            ($Page -eq 'Hotkeys' -or $_.node.bounds.x1 -eq $anchors.General.node.bounds.x1)
+        })
+        if(!$items.Count) {return $false}
+        if($items.Count -ne 1) {throw 'Unexpected duplicate semantic TreeView page at its actual hierarchy level while awaiting realization.'}
         return $true
     }
     $window=Entry-Window $ready 'Preferences'
@@ -148,7 +159,7 @@ function Entry-WithinScrollViews($Target) {
     }
     return $true
 }
-function Entry-Field([string]$Caption,[string]$Title='Preferences') {
+function Entry-Field([string]$Caption,[string]$Title='Preferences',[string]$Kind='TextBox') {
     $deadline=[Diagnostics.Stopwatch]::StartNew()
     do {
         $window=Entry-Window (Entry-Tree) $Title
@@ -156,7 +167,7 @@ function Entry-Field([string]$Caption,[string]$Title='Preferences') {
         if($labels.Count -eq 1) {
             $b=$labels[0].node.bounds
             $fields=@(Entry-Nodes $window | Where-Object {
-                $_.node.control -match 'TextBox' -and (Entry-Visible $_.node $window) -and (Entry-WithinScrollViews $_) -and
+                $_.node.control -match $Kind -and (Entry-Visible $_.node $window) -and (Entry-WithinScrollViews $_) -and
                 $_.node.bounds.x1 -ge $b.x2 -and $_.node.bounds.y1 -le ($b.y1+$b.y2)/2 -and $_.node.bounds.y2 -ge ($b.y1+$b.y2)/2
             } | Sort-Object {$_.node.bounds.x1})
             if($fields.Count) {return $fields[0]}
@@ -165,7 +176,7 @@ function Entry-Field([string]$Caption,[string]$Title='Preferences') {
         $null=Entry-Request 'IO' $window.windowId "!MouseMove:$x,$y"
         $null=Entry-Request 'IO' $window.windowId '!MouseWheelDown:3'
     } while($deadline.Elapsed.TotalSeconds -lt 5)
-    throw "The real form did not expose a text field beside '$Caption' within five seconds."
+    throw "The real form did not expose a $Kind control beside '$Caption' within five seconds."
 }
 function Entry-TypeTarget($Target,[string]$Value) {
     Entry-ClickTarget $Target
@@ -174,6 +185,21 @@ function Entry-TypeTarget($Target,[string]$Value) {
     else {$null=Entry-Request 'IO' $Target.window.windowId '!KeyPress:Backspace'}
 }
 function Entry-Form([string]$Caption,[string]$Value) {Entry-TypeTarget (Entry-Field $Caption) $Value}
+function Entry-FormReadback([string]$Caption,[string]$Expected,[string]$Kind='TextBox') {
+    $field=Entry-Field $Caption -Kind $Kind
+    $readback=@(Entry-Nodes $field.window | Where-Object {
+        ($_.node.elementDocument -or $null -ne $_.node.elementText) -and
+        $_.node.bounds.x1 -ge $field.node.bounds.x1 -and $_.node.bounds.x2 -le $field.node.bounds.x2 -and
+        $_.node.bounds.y1 -ge $field.node.bounds.y1 -and $_.node.bounds.y2 -le $field.node.bounds.y2 -and
+        (Entry-NodeText $_.node) -ceq $Expected
+    })
+    if($readback.Count -ne 1) {throw "Real '$Caption' $Kind did not expose exactly the expected '$Expected' value."}
+    return $field
+}
+function Entry-ResolutionConfiguration($Stored) {
+    $resolution=$Stored.Subtitle.'Default Resolution'
+    if($resolution.Auto -isnot [bool] -or $resolution.Auto -ne $false -or $resolution.Width -isnot [long] -or $resolution.Width -ne 1920 -or $resolution.Height -isnot [long] -or $resolution.Height -ne 1080 -or $Stored.Video.'Script Resolution Mismatch' -isnot [long] -or $Stored.Video.'Script Resolution Mismatch' -ne 0) {throw 'Script Resolution did not persist exact manual 1920x1080 and Never settings.'}
+}
 function Entry-CaptureImage([string]$Id,$Tree,[string]$Title='') {
     if($Id -cnotmatch '^[A-Za-z][A-Za-z0-9-]+$') {throw 'Capture artifact identifier is not safe.'}
     $window=Entry-Window $Tree $Title
@@ -314,8 +340,13 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
     } while($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Real file picker did not close within five seconds.'
 }
-function Entry-Body([string]$Body) {
-    return Entry-Wait {param($tree) $main=Entry-Window $tree;@(Entry-Nodes $main | Where-Object {(Entry-NodeText $_.node) -ceq $Body}).Count -gt 0}
+function Entry-Body([string]$Body,[string]$FileName='') {
+    return Entry-Wait {
+        param($tree)
+        $main=Entry-Window $tree
+        if($FileName -and $main.title -cne ('AegisubGac | '+$FileName)) {return $false}
+        return @(Entry-Nodes $main | Where-Object {(Entry-NodeText $_.node) -ceq $Body}).Count -gt 0
+    }
 }
 function Entry-Menu([string]$Menu,[string]$Item) {
     Entry-Click $Menu
@@ -575,7 +606,7 @@ function Entry-RestoreDefaults([ValidateSet('Yes','No')][string]$Answer) {
     $null=Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1 -and @($t.SubWindows).Count -eq 1}
 }
 function Entry-Scenario {
-    $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false}};Discord=@{Enabled=$false};Limits=@{MRU=2};Path=@{Last=@{Subtitles=$outputPath;Timecodes=$outputPath}};Timing=@{'Default Duration'=3000};Subtitle=@{Grid=@{'Font Size'=8}};Video=@{Dummy=@{Last=@{Width=640;Height=480;Length=300};FPS=25.0}}}
+    $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false}};Discord=@{Enabled=$false};Limits=@{MRU=2};Path=@{Last=@{Subtitles=$outputPath;Timecodes=$outputPath}};Timing=@{'Default Duration'=3000};Subtitle=@{Grid=@{'Font Size'=8};'Default Resolution'=@{Auto=$true;Width=1280;Height=720}};Video=@{'Script Resolution Mismatch'=1;Dummy=@{Last=@{Width=640;Height=480;Length=300};FPS=25.0}}}
     $config | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'),'{"Default":{"app/options":["Alt-O"],"subtitle/open":["Ctrl-O"],"subtitle/save":["Ctrl-S"],"edit/undo":["Ctrl-Z"],"video/jump":["Ctrl-G"]}}')
     $template=[IO.File]::ReadAllText((Join-Path $repo 'tests/smoke/fixtures/gacui/preferences.ass.in'))
@@ -587,21 +618,48 @@ function Entry-Scenario {
         $mapping | Set-Content (Join-Path $outputPath ($source[0]+'.txt')) -Encoding utf8NoBOM
     }
     $tree=Entry-Start 'first'
+    Entry-Picker (Join-Path $outputPath 'document.ass')
+    $null=Entry-Body 'Entry document first Ω' -FileName 'document.ass'
+    $resolutionBefore=Join-Path $outputPath 'resolution-before.ass'
+    Entry-Picker $resolutionBefore -SaveAs
+    $null=Entry-Wait {param($tree) Test-Path -LiteralPath $resolutionBefore -PathType Leaf}
+    $resolutionDocumentBefore=[IO.File]::ReadAllBytes($resolutionBefore)
+    $beforeText=[Text.Encoding]::UTF8.GetString($resolutionDocumentBefore)
+    if($beforeText -cnotmatch '(?m)^PlayResX: 1280\r?$' -or $beforeText -cnotmatch '(?m)^PlayResY: 720\r?$' -or @($beforeText -split '\r?\n' | Where-Object {$_ -match '^Dialogue:'}).Count -ne 3) {throw 'The complete document baseline does not contain the original script resolution and three events.'}
     Entry-Key 'Alt+O'
     $null=Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
     Entry-Page 'Interface';Entry-Form 'Font Size (pt)' '19'
     Entry-CaptureImage 'interface-pending' (Entry-Tree) 'Preferences'
     Entry-Page 'Audio';Entry-Form 'Default timing length (ms)' '1230'
     Entry-CaptureImage 'audio-pending' (Entry-Tree) 'Preferences'
+    Entry-Page 'Video'
+    Entry-ClickTarget (Entry-Field 'Use resolution of first video opened' -Kind 'CheckBox')
+    Entry-Form 'Default width' '1920'
+    Entry-Form 'Default height' '1080'
+    $null=Entry-FormReadback 'Default width' '1920'
+    $null=Entry-FormReadback 'Default height' '1080'
+    Entry-ClickTarget (Entry-Field 'Match video resolution on open' -Kind 'ComboBox')
+    $tree=Entry-Wait {param($t) @(foreach($popup in $t.Popups) {Entry-Nodes $popup | Where-Object {(Entry-NodeText $_.node) -ceq 'Never'}}).Count -eq 1}
+    $choice=@(foreach($popup in $tree.Popups) {Entry-Nodes $popup | Where-Object {(Entry-NodeText $_.node) -ceq 'Never'}})
+    Entry-ClickTarget $choice[0]
+    $null=Entry-FormReadback 'Match video resolution on open' 'Never' 'ComboBox'
+    Entry-CaptureImage 'script-resolution-pending' (Entry-Tree) 'Preferences'
     Entry-SetOptionsHotkey 'Ctrl+Shift+P'
     Entry-CaptureImage 'hotkeys-pending' (Entry-Tree) 'Preferences'
     Entry-Click 'Apply' 'Preferences'
-    $null=Entry-Wait {param($tree) $committed=Entry-Config; return $committed.Subtitle.Grid.'Font Size' -eq 19 -and $committed.Timing.'Default Duration' -eq 1230}
+    $null=Entry-Wait {param($tree) $committed=Entry-Config; return $committed.Subtitle.Grid.'Font Size' -eq 19 -and $committed.Timing.'Default Duration' -eq 1230 -and $committed.Subtitle.'Default Resolution'.Auto -eq $false -and $committed.Subtitle.'Default Resolution'.Width -eq 1920 -and $committed.Subtitle.'Default Resolution'.Height -eq 1080 -and $committed.Video.'Script Resolution Mismatch' -eq 0}
     $stored=Entry-Config
     if($stored.Subtitle.Grid.'Font Size' -ne 19 -or $stored.Timing.'Default Duration' -ne 1230) {throw 'Apply did not persist exact cross-page option values.'}
     Entry-Hotkey 'Ctrl-Shift-P'
     $tree=Entry-ClosePreferences
     Entry-Evidence 'EntryCrossPageApplyPersistsOptionsAndHotkey' $tree -Image
+    Entry-ResolutionConfiguration (Entry-Config)
+    $resolutionAfter=Join-Path $outputPath 'resolution-after.ass'
+    Entry-Picker $resolutionAfter -SaveAs
+    $tree=Entry-Wait {param($tree) Test-Path -LiteralPath $resolutionAfter -PathType Leaf}
+    $resolutionDocumentAfter=[IO.File]::ReadAllBytes($resolutionAfter)
+    if([Convert]::ToBase64String($resolutionDocumentAfter) -cne [Convert]::ToBase64String($resolutionDocumentBefore)) {throw 'Preferences Apply modified the complete current script, including its resolution, styles or events.'}
+    Entry-Evidence 'EntryScriptResolutionApplyPersistsWithoutChangingCompleteDocument' $tree
     $appliedBytes=@{}
     foreach($name in @('config.json','hotkey.json')) {
         $appliedBytes[$name]=[IO.File]::ReadAllBytes((Join-Path $outputPath ('profile/user/'+$name)))
@@ -626,7 +684,7 @@ function Entry-Scenario {
     $null=Entry-Preferences;$tree=Entry-ClosePreferences
     Entry-Evidence 'EntryCancelPreservesCommittedOptionsAndShortcutConsumer' $tree
     Entry-Picker (Join-Path $outputPath 'document.ass')
-    $tree=Entry-Body 'Entry document first Ω';Entry-Fonts $tree 25 'Entry document first Ω'
+    $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass';Entry-Fonts $tree 25 'Entry document first Ω'
     Entry-Evidence 'EntryRealDocumentGridConsumesCommittedFont' $tree -Image
     Entry-DurationConsumer
     Entry-Evidence 'EntryCommittedAudioDurationConsumedByLineInsertionAndNativeSave' (Entry-Tree)
@@ -666,11 +724,29 @@ function Entry-Scenario {
     $field=Entry-Field 'Default timing length (ms)'
     $readback=@(Entry-Nodes $field.window | Where-Object {$_.node.elementDocument -and $_.node.bounds.x1 -ge $field.node.bounds.x1 -and $_.node.bounds.x2 -le $field.node.bounds.x2 -and $_.node.bounds.y1 -ge $field.node.bounds.y1 -and $_.node.bounds.y2 -le $field.node.bounds.y2 -and (Entry-NodeText $_.node) -ceq '1230'})
     if(!$readback.Count) {throw 'Fresh Preferences did not read committed duration 1230.'}
+    Entry-ResolutionConfiguration (Entry-Config)
+    Entry-Page 'Video'
+    $null=Entry-Field 'Use resolution of first video opened' -Kind 'CheckBox'
+    $null=Entry-FormReadback 'Default width' '1920'
+    $null=Entry-FormReadback 'Default height' '1080'
+    $null=Entry-FormReadback 'Match video resolution on open' 'Never' 'ComboBox'
+    Entry-Form 'Default width' '1921'
+    $null=Entry-FormReadback 'Default width' '1921'
+    Entry-Form 'Default height' '1081'
+    $null=Entry-FormReadback 'Default height' '1081'
+    Entry-ClickTarget (Entry-Field 'Use resolution of first video opened' -Kind 'CheckBox')
+    Entry-Form 'Default width' '1922'
+    $null=Entry-FormReadback 'Default width' '1921'
+    Entry-Form 'Default height' '1082'
+    $null=Entry-FormReadback 'Default height' '1081'
+    Entry-CaptureImage 'script-resolution-fresh-auto-dependency' (Entry-Tree) 'Preferences'
     $tree=Entry-ClosePreferences
+    Entry-ResolutionConfiguration (Entry-Config)
+    Entry-Evidence 'EntryFreshProcessRestoresScriptResolutionControlsAndAutoDependency' $tree
     Entry-Hotkey 'Ctrl-Shift-P';Entry-Mru @('beta.txt','gamma.txt')
     Entry-Evidence 'EntryFreshProcessReadsOptionsAndUsesReplacedShortcut' $tree
     Entry-Picker (Join-Path $outputPath 'document.ass')
-    $tree=Entry-Body 'Entry document first Ω';Entry-Fonts $tree 25 'Entry document first Ω'
+    $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass';Entry-Fonts $tree 25 'Entry document first Ω'
     Entry-Evidence 'EntryFreshProcessGridConsumesPersistedFont' $tree -Image
     Entry-DurationConsumer
     Entry-Evidence 'EntryFreshProcessLineInsertionConsumesPersistedDurationAndUndoRestoresEvents' (Entry-Tree)
@@ -690,7 +766,8 @@ function Entry-Scenario {
     $resolvedProfile=[IO.Path]::GetFullPath((Join-Path $outputPath 'profile'))
     $stored=Entry-Config
     if(!(Test-Path -LiteralPath $resolvedProfile -PathType Container) -or $stored.Subtitle.Grid.'Font Size' -ne 19 -or $stored.Timing.'Default Duration' -ne 1230) {throw 'Quoted Unicode caller profile was not retained with the real committed configuration.'}
-    $profileEvidence=[ordered]@{profile_directory=[IO.Path]::GetRelativePath($repo,$resolvedProfile);caller_directory_retained=$true;configuration_file='user/config.json';grid_font_points=$stored.Subtitle.Grid.'Font Size';timing_duration_ms=$stored.Timing.'Default Duration';normal_entry_launches=$result.launches}
+    Entry-ResolutionConfiguration $stored
+    $profileEvidence=[ordered]@{script_resolution_auto=$stored.Subtitle.'Default Resolution'.Auto;script_resolution_width=$stored.Subtitle.'Default Resolution'.Width;script_resolution_height=$stored.Subtitle.'Default Resolution'.Height;script_resolution_mismatch=$stored.Video.'Script Resolution Mismatch';profile_directory=[IO.Path]::GetRelativePath($repo,$resolvedProfile);caller_directory_retained=$true;configuration_file='user/config.json';grid_font_points=$stored.Subtitle.Grid.'Font Size';timing_duration_ms=$stored.Timing.'Default Duration';normal_entry_launches=$result.launches}
     $profileEvidence | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath 'EntryQuotedUnicodeProfileDirectoryPersistsRealConfiguration.json') -Encoding utf8NoBOM
     $result.assertions+= 'EntryQuotedUnicodeProfileDirectoryPersistsRealConfiguration'
     $invalid=Join-Path $outputPath 'invalid-profile-file'

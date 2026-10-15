@@ -1336,3 +1336,40 @@ scenarios with normal fixture exits: `-CommandsBar`, `-MarginSpin`,
 added. The validation build retains per-scenario results and request/capture
 artifacts under `artifacts/component-reuse`; its `validate.ps1 -Phase preferences`
 replays this bounded serial batch from the repository root.
+
+## Script Resolution integration
+
+The component reuse work is integrated with the Script Resolution changes from
+`d7775465`. The new scenario calls `Preferences-Evidence` and
+`Preferences-ConfigDiff`; its dedicated 32-case contract and independent
+missing-LayoutRes fixtures remain unchanged.
+
+The ordinary Preferences and workspace fixtures now state their authored
+LayoutRes. The workspace fixture also states its YUV4MPEG provider's TV.601
+matrix and selects Never for unrelated mismatch interactions. This preserves
+its existing unmodified-document and command-routing assertions instead of
+letting the newly active metadata workflow change their preconditions.
+
+The two advanced-media open helpers wait for the automatic SceneChange prompt
+or completion before continuing. Video loaded/drawn alone is no longer a
+sufficient readiness condition after video properties were queued ahead of
+SceneChange. A failed SceneChange operation remains a failure, cancellation
+must finish, and the later manual generation and real-cache checks are intact.
+No process/request deadline or existing assertion was relaxed.
+
+The integrated RelWithDebInfo build passed the Script Resolution runner's 32
+unique cases, the generic Preferences scenario's 13 assertions, all eleven
+shared-helper consumer scenarios, and the 18-assertion save-on-every-change
+scenario. AdvancedMedia and AdvancedProvider completed 35 and 49 assertions,
+including normal exit. The workspace smoke passed all 28 reported cases;
+editor smoke and the six-assertion manual Resample scenario also passed. The
+full C++ suite reported 2728 cases: 2695 passed, 33 skipped and zero failures.
+The seven refactored implementation files and the changed workspace smoke
+completed clang-tidy with no modernize/performance warning on changed lines;
+other diagnostics remain recorded rather than suppressed.
+
+Initial failures, final results, request traces, captures, GTest XML and
+changed-line diagnostics are retained under the validation build's
+`artifacts/component-reuse-integration`. The short `artifacts/reuse-advanced`
+root retains the final advanced-media runs. The previously documented native
+SRT input/save limitation remains outside this integration.

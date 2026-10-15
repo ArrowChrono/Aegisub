@@ -1177,6 +1177,13 @@ std::optional<VideoSessionDetails> VideoSession::Details() const {
 							   .warning = provider.GetWarning()};
 }
 
+std::optional<VideoPropertyUpdateInput> VideoSession::PropertyUpdateInput(AssFile const *file, VideoResolutionMismatchMode mode) const {
+	agi::ui::VerifyAccess();
+	if (!file || !impl->provider || impl->shut_down || impl->snapshot.opening)
+		return std::nullopt;
+	return BuildVideoPropertyUpdateInput(file, impl->provider.get(), mode);
+}
+
 std::optional<SourceFrameGeometry> VideoSession::FrameGeometry() const {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
