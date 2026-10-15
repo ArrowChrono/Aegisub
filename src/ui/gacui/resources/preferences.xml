@@ -51,6 +51,7 @@ prop FindHistory : string = "" {}
 prop MruLimit : string = "" {}
 prop UndoLevels : string = "" {}
 prop MarginSpinStep : string = "" {}
+prop FastJumpStep : string = "" {}
 prop SaveUiState : bool = true {}
 
 prop WheelZoom : bool = false {}
@@ -1064,16 +1065,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel057" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Fast jump step in frames">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel057" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Fast jump step in frames"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue057" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 57 ? self.PreviewValues[57] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue057" Text-bind="self.FastJumpStep" Minimum="0" Maximum="2147483647" DefaultValue="10" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

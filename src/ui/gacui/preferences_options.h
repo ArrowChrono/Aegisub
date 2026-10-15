@@ -46,6 +46,7 @@ struct PreferencesOptions {
 	std::string font_face;
 	std::int64_t font_size = 10;
 	std::int64_t margin_spin_step = 1;
+	std::int64_t fast_jump_step = 10;
 	std::string grid_font_face;
 	std::int64_t grid_font_size = 8;
 	std::string grid_override_replacement;

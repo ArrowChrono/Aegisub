@@ -1627,8 +1627,8 @@ void MediaSmoke::XmlMediaMenus() {
 	Require(video_order == std::vector<vl::WString>{L"Open Video...", L"Close Video", L"Recent", L"Use Dummy Video...", L"Show Video Details", L"|",
 													L"Open Timecodes File...", L"Save Timecodes File...", L"Close Timecodes File", L"Recent", L"|", L"Generate Scene Change Keyframes...",
 													L"Open Keyframes...", L"Save Keyframes...", L"Close Keyframes", L"Recent", L"|", L"Detach Video", L"Set Zoom", L"Scale video with monitor DPI",
-													L"Override AR", L"Show Overscan Mask", L"Reset Video Pan", L"|", L"Jump to...", L"Jump Video to Start", L"Jump Video to End"},
-			"Actual Video menu differs from wx ordering, grouping or operation inventory");
+													L"Override AR", L"Show Overscan Mask", L"Reset Video Pan", L"|", L"Jump to...", L"Fast jump backwards", L"Fast jump forward", L"Jump Video to Start", L"Jump Video to End"},
+			"Actual Video menu differs from the complete shared ordering and GacUI fast-jump inventory");
 	for (auto *control : Commands().GetViewMenuButton()->GetToolstripSubMenu()->GetToolstripItems())
 		Require(control != Commands().GetMenuItem("video/detach"), "View menu duplicates Video Detach");
 

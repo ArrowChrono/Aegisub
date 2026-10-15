@@ -8,7 +8,7 @@ reachable from GacUI and an observable Apply-to-runtime operation. A shared wx
 consumer alone is not evidence that the GacUI operation exists. Controls remain
 readonly when enabling them would promise an incomplete behavior.
 
-The descriptor inventory contains 213 entries. A static scan of the baseline XML
+The descriptor inventory contains 213 entries. A descriptor-mapped preview-control scan of the baseline XML
 finds 120 controls with literal `Enabled="false"`: General 3, Audio 5, Video 6,
 Visual Tools 15, Interface 33, Colors 39, Hotkeys 1, Automation 8, Advanced 1,
 Advanced Audio 4 and Advanced Video 5. These are **static control counts**, not
@@ -31,12 +31,12 @@ that consumer without a second navigation implementation. See
 [the focused closure](gacui-translation-preferences.md) for executable runtime
 oracles, complete-owner preservation and bounded isolated-profile evidence.
 
-## Deferred groups and missing links
+## Reviewed groups and remaining gaps
 
 | Group | Existing evidence | Why it is not enabled by this closure |
 | --- | --- | --- |
 | Video script resolution: Auto, width, height, mismatch policy | `SubtitleDocument::New` calls `LoadDefaultAssFileWithAppOptions`; `ass_file_app.cpp` reads the default dimensions. wx `dialog_video_properties.cpp` handles mismatch decisions. | GacUI `VideoSession::AcceptOpen` and `WorkspaceWindow` open callbacks do not implement first-video resolution adoption/mismatch handling. New-document defaults alone do not satisfy the group’s opening-video promise. |
-| Video fast-jump step | Shared `command/video.cpp` large next/previous commands read the step. | GacUI `WorkspaceMediaCommands` registers ordinary per-frame navigation, not those large-jump actions. `EditorWindow::ExecuteCommand` does not bridge arbitrary wx commands. A reachable GacUI large-jump operation must be supplied and verified first. |
+| Video fast-jump step — now closed | Shared relative-frame helper plus the existing GacUI Seek/playback chain. | Native GacUI large-jump menu/dispatcher entries and the Preferences spinner now complete this chain. See [Fast jump closure](gacui-fast-jump-preferences.md); the missing-entry finding above describes the original inventory baseline, not the current implementation. |
 | Remaining Grid palette | wx `BaseGrid` reads and subscribes to the palette. GacUI `SubtitleGrid` consumes the already-ported in-frame highlight. | Other background/text/border/line keys have no corresponding GacUI grid drawing consumer in the inspected chain. Merely saving a color would not prove visible application. |
 | Interface STC markers, call tips, styling and related edit controls | wx `subs_edit_ctrl_stc.cpp` consumes marker/error-highlighting settings; descriptors identify wx/STC capability conditions. | GacUI’s editor is not the wx STC control. A matching GacUI behavior/rendering consumer is absent from the inspected chain. Margin spin, Grid font and already-projected options are not remaining candidates. |
 | Visual Tools | The descriptor inventory contains a dedicated group including Skia tool settings. | Explicitly excluded by the requested scope and the current project policy. No new Visual Tools work or consumer audit is claimed. |
@@ -46,3 +46,13 @@ control or all possible keyboard mappings have been exhaustively exercised.
 Remaining work should first add a coherent GacUI operation or consumer where one
 is missing, then expose its Preferences control and validate the actual runtime
 transition. Do not substitute config persistence for that acceptance criterion.
+
+The subsequent [Fast jump closure](gacui-fast-jump-preferences.md) adds the formerly
+missing GacUI operation before exposing its control. The baseline counts above
+remain historical; Translation and Fast jump each remove one literal-disabled
+Preferences control. Resolution, remaining palette/STC settings and Visual Tools
+retain their documented boundaries.
+
+After both closures, the same descriptor-mapped preview-control scan finds 118 literal-disabled
+controls in the current Preferences XML. This remains a control count, not an option
+completion percentage.

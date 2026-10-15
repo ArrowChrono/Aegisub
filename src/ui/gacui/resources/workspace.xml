@@ -365,6 +365,8 @@
                       <MenuItemButton ref.Name="mediaVideoPanReset" Text="Reset Video Pan" Alt="P" AutoSelection="false" Enabled="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="mediaVideoJump" Text="Jump to..." Alt="J" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoFastJumpBackward" Text="Fast jump backwards" Alt="B" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoFastJumpForward" Text="Fast jump forward" Alt="F" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="mediaVideoJumpStart" Text="Jump Video to Start" Alt="S" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="mediaVideoJumpEnd" Text="Jump Video to End" Alt="E" AutoSelection="false" Enabled="false"/>
                     </att.SubMenu-set>

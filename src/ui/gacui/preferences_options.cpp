@@ -75,6 +75,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
 	result.margin_spin_step = OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt();
+	result.fast_jump_step = OPT_GET("Video/Slider/Fast Jump Step")->GetInt();
 	result.grid_font_face = OPT_GET("Subtitle/Grid/Font Face")->GetString();
 	result.grid_font_size = OPT_GET("Subtitle/Grid/Font Size")->GetInt();
 	result.grid_override_replacement = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
@@ -134,6 +135,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Video/Slider/Fast Jump Step")->Reset();
 #ifdef WITH_DISCORD_PRESENCE
 	OPT_SET("Discord/Application ID")->Reset();
 	OPT_SET("Discord/Application Name")->Reset();
@@ -380,6 +382,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString(options.font_face);
 	if (OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt() != options.margin_spin_step)
 		OPT_SET("Subtitle/Edit Box/Margin Spin Step")->SetInt(options.margin_spin_step);
+	if (OPT_GET("Video/Slider/Fast Jump Step")->GetInt() != options.fast_jump_step)
+		OPT_SET("Video/Slider/Fast Jump Step")->SetInt(options.fast_jump_step);
 	if (OPT_GET("Subtitle/Edit Box/Font Size")->GetInt() != options.font_size)
 		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(options.font_size);
 	if (OPT_GET("Subtitle/Grid/Font Face")->GetString() != options.grid_font_face)

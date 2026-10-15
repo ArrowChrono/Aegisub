@@ -9,6 +9,7 @@
 #include "options.h"
 #include "single_choice_dialog.h"
 #include "video_window.h"
+#include "video_navigation_ops.h"
 #include "video_zoom.h"
 
 #include <GacUI.h>
@@ -98,6 +99,15 @@ class WorkspaceMediaCommands::Impl final {
 		video.Seek(target);
 		if (AudioReady() && OPT_GET(aegisub::audio_playback_section::StepOption)->GetBool())
 			audio.PlayRangeForVideo(range.begin, range.end);
+	}
+
+	void FastJumpVideo(int direction) {
+		auto const& state = video.Snapshot();
+		int const distance = direction > 0 ? state.frame_count - 1 - state.requested_frame : state.requested_frame;
+		auto const step = std::clamp(OPT_GET("Video/Slider/Fast Jump Step")->GetInt(), std::int64_t{0}, static_cast<std::int64_t>(distance));
+		int const target = aegisub::video_navigation_ops::ComputeRelativeFrameJump(state.requested_frame, direction * static_cast<int>(step));
+		if (target != state.requested_frame)
+			video.Seek(target);
 	}
 
 	void AdjustTiming(std::int64_t start_delta, std::int64_t end_delta) {
@@ -334,6 +344,8 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, L"Stop");
 		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, L"Previous Frame");
 		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, L"Next Frame");
+		for (auto const& [name, direction] : {std::pair{"video/frame/prev/large", -1}, {"video/frame/next/large", 1}})
+			BindItem(menu_view.media_items.at(name), name, [this, direction] { FastJumpVideo(direction); }, [this] { return VideoReady(); }, true);
 		for (auto const& [name, direction] : {std::pair{"video/zoom/in", 1}, {"video/zoom/out", -1}})
 			BindItem(nullptr, name, [this, direction] { this->video.SetZoom(std::max(kVideoZoomStep, this->video.GetZoom() + direction * kVideoZoomStep)); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, {}, direction > 0 ? L"Zoom In" : L"Zoom Out");
 		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {

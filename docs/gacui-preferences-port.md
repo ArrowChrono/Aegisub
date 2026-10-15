@@ -1411,3 +1411,28 @@ the retained diagnostic attempts; no Visual Tools work is included.
 The final complete C++ target also passed: 2866 tests from 287 suites,
 2843 passed / 23 skipped / 0 failed. All three changed C++ sources completed
 independent-database clang-tidy with no owned modernize/performance findings.
+
+
+## Video fast-jump navigation
+
+The native Video menu now exposes Fast jump backwards/forward, and the bundled
+Subtitle Grid/Video Alt+Left / Alt+Right shortcuts reach those commands. Video →
+Fast jump step in frames is a native 0..INT_MAX spinner (default 10), whose
+Apply/OK/Restore values are consumed by the existing relative-frame and
+Seek/playback chain on the already-loaded video. Zero/endpoint actions are no-ops;
+large jumps do not trigger ordinary one-frame audio audition.
+
+See [Fast jump navigation and Preferences](gacui-fast-jump-preferences.md) for the
+exact config scope, draft/history preservation, overflow-safe endpoint behavior,
+playing-navigation observations and reproduction. The
+[remaining inventory](gacui-preferences-remaining.md) now marks this formerly
+missing GacUI entry as closed; Visual Tools remain excluded.
+
+
+Final Fast jump acceptance passed all 23 specialized cases, 13 generic Preferences
+groups, 27 real-entry assertions and all 15 existing native media-command PASS
+records. The complete C++ target ran 2866 tests from 287 suites: 2843 passed,
+23 skipped and none failed. Production/trial targets built in their retained
+RelWithDebInfo configurations; six changed C++ sources completed independent
+clang-tidy without owned modernize/performance findings. Original deadlines,
+complete config/document assertions and isolated-profile boundaries remain intact.
