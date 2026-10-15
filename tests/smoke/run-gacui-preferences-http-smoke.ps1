@@ -149,6 +149,11 @@ if (!$Worker) {
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
+    if ($GridColor -and !$timedOut -and $exitCode -eq 0) {
+        $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
+        $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
+        if($parsed.status -cne 'passed' -or !$parsed.normal_exit -or $parsed.case_count -ne 18 -or $parsed.expected_case_count -ne 18 -or $parsed.case_ids.Count -ne 18 -or $parsed.assertions.Count -ne 18 -or @($parsed.case_ids | Sort-Object -Unique).Count -ne 18 -or @($parsed.case_ids | Where-Object {$_ -cnotmatch '^GridColor[A-Za-z0-9]+$'}).Count -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120 -or $supervisor.request_timeout_seconds -ne 5) { throw 'GridColor supervisor requires all 18 unique report-safe cases, normal fixture exit and unchanged 120-second process/5-second request deadlines.' }
+    }
     if ($MarginSpin -and !$timedOut -and $exitCode -eq 0) {
         $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
         $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
@@ -514,6 +519,7 @@ if ($GridFont -or $GridDisplay -or $GridFocus -or $GridFrame -or $GridColor) {
         $timecodes=@('# timecode format v2') + @(for ($frame=0; $frame -lt 80; $frame++) { $frame*40 + $(if ($frame -ge 10) {40} else {0}) + $(if ($frame -ge 20) {20} else {0}) })
         $timecodes | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-vfr.txt') -Encoding utf8NoBOM
     }
+    if ($GridColor) { $script:gridEvents[12]='Dialogue: 0,0:00:00.41,0:03:20.41,Default,Actor,0,0,0,,'+('x'*5000) }
     @($header) + $script:gridEvents | Set-Content -LiteralPath (Join-Path $outputPath 'input.ass') -Encoding utf8NoBOM
     $script:gridEvents | Set-Content -LiteralPath (Join-Path $outputPath 'source-events.txt') -Encoding utf8NoBOM
 }
@@ -706,7 +712,7 @@ function Disk-Defaults {
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
         $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Limits.MRU -ne 16 -or $config.Limits.'Undo Levels' -ne 50 -or $config.App.'Save UI State' -ne $true -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
         $config.Player.Audio.OSS.Device -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
-        $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
+        $config.Colour.Subtitle.Syntax.Normal -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
         $config.Audio.'Drag Timing' -ne $true -or $config.Audio.Display.Draw.'Video Position' -ne $true -or $config.Video.'Subtitle Sync' -ne $true -or
         $config.Audio.'Start Drag Sensitivity' -ne 8 -or $config.Audio.'Drag Dead Zone' -ne 5 -or $config.Audio.Snap.Distance -ne 8 -or
@@ -739,6 +745,11 @@ function Disk-Defaults {
     if ($config.Tool.'Translation Assistant'.'Skip Whitespace' -ne $true) { throw 'Restore must persist the independent translation skip-whitespace default true.' }
     if ($config.Video.Slider.'Fast Jump Step' -ne 10) { throw 'Restore must persist the independent fast-jump default 10.' }
     if ($config.Subtitle.'Default Resolution'.Auto -ne $true -or $config.Subtitle.'Default Resolution'.Width -ne 1280 -or $config.Subtitle.'Default Resolution'.Height -ne 720 -or $config.Video.'Script Resolution Mismatch' -ne 1) { throw 'Restore must persist independent Script Resolution defaults true/1280/720/Ask.' }
+    $palette=$config.Colour.'Subtitle Grid'
+    $expectedPalette=@{'Standard'='rgb(0, 0, 0)'; 'Selection'='rgb(0, 0, 0)'; 'Collision'='rgb(255, 0, 0)'; 'Header'='rgb(165, 207, 231)'; 'Left Column'='rgb(196, 236, 201)'; 'Active Border'='rgb(255, 91, 239)'; 'Lines'='rgb(190, 190, 190)'; 'CPS Error'='rgb(255, 0, 0)'}
+    $expectedBackground=@{'Background'='rgb(255, 255, 255)'; 'Selection'='rgb(206, 255, 231)'; 'Inframe'='rgb(255, 253, 234)'; 'Comment'='rgb(216, 222, 245)'; 'Selected Comment'='rgb(211, 238, 238)'}
+    foreach ($key in $expectedPalette.Keys) { if ($palette.$key -cne $expectedPalette[$key]) { throw "Restore must persist independent Grid palette default: $key." } }
+    foreach ($key in $expectedBackground.Keys) { if ($palette.Background.$key -cne $expectedBackground[$key]) { throw "Restore must persist independent Grid background default: $key." } }
     $script:expectedLeadIn=100
     return $raw
 }
@@ -746,7 +757,8 @@ function Without-LiveOptions([string] $Raw) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
     if ($script:discordAvailable) { foreach ($key in @('Enabled','Application ID','Application Name','Large Image Key')) { $null=$config.Discord.Remove($key) } }
     foreach ($key in @('Prefer Localized Family Names','Use Contains Matching','Auto Expand List On Input','Compact Vertical Font List')) { $null=$config.Subtitle.Font.Remove($key) }
-    $null=$config.Colour.'Subtitle Grid'.Background.Remove('Inframe')
+    foreach ($key in @('Standard','Selection','Collision','Header','Left Column','Active Border','Lines','CPS Error')) { $null=$config.Colour.'Subtitle Grid'.Remove($key) }
+    foreach ($key in @('Background','Selection','Inframe','Comment','Selected Comment')) { $null=$config.Colour.'Subtitle Grid'.Background.Remove($key) }
     foreach ($key in @('Font Face','Font Size','Margin Spin Step')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
     foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
     foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.Grid.Remove($key) }
@@ -910,7 +922,8 @@ function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
-    $editable += 'previewValue002','previewValue005','previewValue006','previewValue086','previewValue149','previewValue117','previewValue057','previewValue059','previewValue062'
+    $editable += 'previewValue002','previewValue005','previewValue006','previewValue086','previewValue117','previewValue057','previewValue059','previewValue062'
+    $editable += 144..156 | ForEach-Object {"previewValue$_"}
     if (@($State.previews | Where-Object name -ceq 'previewValue059')[0].value -ceq 'false') { $editable += 'previewValue060','previewValue061' }
     if ($State.spectrum_cache_available) { $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','previewValue142','previewValue143' }
     $editable += 'previewValue024','previewValue025','previewValue026','previewValue037'
@@ -940,7 +953,7 @@ function Check-Readonly($State) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
     }
-    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle Grid/Active Border'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Player/Audio/OSS/Device'='preview-cache'}
+    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle/Syntax/Normal'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Player/Audio/OSS/Device'='preview-cache'}
     foreach ($key in $expected.Keys) {
         $field=@($State.previews | Where-Object key -ceq $key)
         if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
@@ -1002,6 +1015,7 @@ function Parameter-Key([string] $Field, [string] $Direction, [string] $Expected)
 }
 
 function Grid-Font($State, [string] $Face, [int] $Pixels) {
+    if ($State.grid.columns.Count -ne 8 -or ($State.grid.columns[1..7] -join ',') -cne '60,110,110,130,120,65,600') { throw 'Grid must retain all eight native columns with the existing widths and a 65-pixel CPS column before Text.' }
     if ($State.grid.face -cne $Face -or $State.grid.size -ne $Pixels -or !$State.grid.rows.Count) { throw 'Actual grid display font differs from point-to-logical-pixel oracle.' }
     foreach ($row in $State.grid.rows) {
         if ($row.face -cne $Face -or $row.size -ne $Pixels -or $row.height -le 0 -or $row.bold -ne ($row.row -eq $State.active) -or $row.selected -ne ($row.row -in $State.grid.selected)) { throw 'Actual realized row font, active bold, selection or height differs.' }
@@ -2569,7 +2583,7 @@ function Run-GridFont {
         if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
-    if ($splitters.Count -ne 7) { throw 'Actual grid HTTP tree must expose seven native SizeWE header splitters.' }
+    if ($splitters.Count -ne 8) { throw 'Actual grid HTTP tree must expose eight native SizeWE header splitters.' }
     $splitter=$splitters[0].bounds
     $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
     $splitter | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-column-splitter.json') -Encoding utf8NoBOM
@@ -2635,7 +2649,7 @@ function Run-GridFont {
     if (!(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'Grid font fixture did not publish passed completion.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'Final complete grid-font ASS events differ from independent source oracle.' }
-    $result.assertions += 'Isolated startup seed; actual View/Options, grid font spinner bounds and key-up, native font picker Accept/Cancel, Apply/Cancel/reopen and immediate 28-key Restore No/Yes; actual realized row fonts/active bold/selection, 20pt=27px to 8pt=11px row/scroll shrink, middle-row anchor/custom column widths, new realized rows, independent ASS/history/source/revision/selection events and pending metadata/timing/UTF-16 selection; F10 frames and complete state retained'
+    $result.assertions += 'Isolated startup seed; actual View/Options, grid font spinner bounds and key-up, native font picker Accept/Cancel, Apply/Cancel/reopen and immediate capability-gated Restore No/Yes including all 13 Grid colors; actual realized row fonts/active bold/selection, 20pt=27px to 8pt=11px row/scroll shrink, middle-row anchor/custom column widths, new realized rows, independent ASS/history/source/revision/selection events and pending metadata/timing/UTF-16 selection; F10 frames and complete state retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -2698,7 +2712,7 @@ function Run-GridDisplay {
         if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
-    if ($splitters.Count -ne 7) { throw 'Actual grid HTTP tree must expose seven native SizeWE header splitters.' }
+    if ($splitters.Count -ne 8) { throw 'Actual grid HTTP tree must expose eight native SizeWE header splitters.' }
     $splitter=$splitters[0].bounds
     $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
     $splitter | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-column-splitter.json') -Encoding utf8NoBOM
@@ -2804,7 +2818,7 @@ function Grid-FocusSplitter([bool] $Expected, $Baseline) {
         if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
-    if ($splitters.Count -ne 7) { throw 'Actual grid must expose seven native header splitters.' }
+    if ($splitters.Count -ne 8) { throw 'Actual grid must expose eight native header splitters.' }
     $b=$splitters[0].bounds; $x=[int](($b.x1+$b.x2)/2); $y=[int](($b.y1+$b.y2)/2); $width=$Baseline.grid.columns[0]
     $null=Request 'IO' $target.id "!LeftDown:$x,$y"
     $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
@@ -2812,7 +2826,7 @@ function Grid-FocusSplitter([bool] $Expected, $Baseline) {
     $s=Wait-State {param($s) $s.grid.columns[0] -gt $width -and $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.body)}
     Same-Draft $s $Baseline $script:gridEvents
     if (($s.source_events -join ',') -cne ($Baseline.source_events -join ',') -or ($s.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or
-        ($s.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($s.grid.columns[1..6] -join ',') -cne ($Baseline.grid.columns[1..6] -join ',') -or $s.grid.first -ne $Baseline.grid.first) { throw 'Native splitter focus changed draft/document/selection/anchor or unrelated columns.' }
+        ($s.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($s.grid.columns[1..7] -join ',') -cne ($Baseline.grid.columns[1..7] -join ',') -or $s.grid.first -ne $Baseline.grid.first) { throw 'Native splitter focus changed draft/document/selection/anchor or unrelated columns.' }
     return $s
 }
 function Grid-FocusDraftHeaders([bool] $Expected, $Baseline) {
@@ -2902,7 +2916,7 @@ function Run-GridFocus {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFocus fixture did not complete normally.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFocus final complete events differ from independent source.' }
-    $result.assertions += 'Actual Focus Allow checkbox seed false, Apply/Cancel/OK/reopen/Restore NoYes with exact28key scope; native scrollbar track and left/right/middle empty/header clicks respect true/false actual control and owner-host focus; false row clicks still select including ctrl/shift/ctrlshift while body receives UpDown, explicit Tab still focuses grid and Down navigates; true runtime Apply focuses grid; complex invalid metadata/timing/UTF16 draft/selection/IDs/history/source/events/rowfont/viewport survive nonselecting headers/splitter drags and preference operations; fresh frames and full states/final ASS retained'
+    $result.assertions += 'Actual Focus Allow checkbox seed false, Apply/Cancel/OK/reopen/Restore NoYes with exact capability-gated scope including all 13 Grid colors; native scrollbar track and left/right/middle empty/header clicks respect true/false actual control and owner-host focus; false row clicks still select including ctrl/shift/ctrlshift while body receives UpDown, explicit Tab still focuses grid and Down navigates; true runtime Apply focuses grid; complex invalid metadata/timing/UTF16 draft/selection/IDs/history/source/events/rowfont/viewport survive nonselecting headers/splitter drags and preference operations; fresh frames and full states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 
@@ -2928,10 +2942,12 @@ function Frame-OverlaysReady($State) {
 }
 function Frame-Rows($State) {
     if (!(Frame-OverlaysReady $State)) { throw 'Actual frame-overlay visibility differs from independent literal CFR/VFR frame intervals.' }
+    if ($State.active -ne 7 -or ($State.grid.selected -join ',') -cne '5,7') { throw 'Frame scenario must retain the independent active row 7 and selected rows 5,7.' }
     foreach ($row in $State.grid.rows) {
-        $key="$($row.selected),$($row.comment)"
+        $collision=$row.row -ne 7 -and $row.row % 8 -notin @(1,6)
+        $foreground=$(if ($collision) {'255,0,0,255'} else {'0,0,0,255'})
         if (($row.tint -join ',') -cne '255,253,234,64' -or $row.comment -ne ($row.row % 8 -eq 3) -or $row.theme_selected -ne $row.selected -or
-            $row.theme_focused -ne $row.background_focused -or $row.theme_state -ne $row.background_state -or ($row.foreground -join ',') -cne $script:frameForeground[$key]) { throw 'Actual tint RGB/alpha, comment suppression, native selected/focus theme or unchanged foreground differs.' }
+            $row.theme_focused -ne $row.background_focused -or $row.theme_state -ne $row.background_state -or ($row.foreground -join ',') -cne $foreground) { throw 'Actual tint RGB/alpha, comment suppression, native selected/focus theme or literal selected/collision foreground differs.' }
     }
     Grid-Font $State 'Tahoma' 11
 }
@@ -2974,8 +2990,6 @@ function Run-GridFrame {
     Same-Document $s $script:gridEvents
     Native-Click 'gridRow5'; $null=Wait-State {param($s) $s.active -eq 5}
     Native-Click 'gridRow7' 'Left' 'ctrl'; $s=Wait-State {param($s) $s.active -eq 7 -and ($s.grid.selected -join ',') -ceq '5,7'}
-    $script:frameForeground=@{}
-    foreach ($row in $s.grid.rows) { $script:frameForeground["$($row.selected),$($row.comment)"]=$row.foreground -join ',' }
     Frame-Rows $s
     Frame-Menu 'dummyOpen'; $null=Wait-State {param($s) $s.video.dummy_open -and $s.targets.dummywidth -and $s.targets.dummywidth.bounds.x2 -gt $s.targets.dummywidth.bounds.x1}
     foreach ($entry in @(@('dummywidth','640'),@('dummyheight','360'),@('dummyfps','25'),@('dummyframes','80'))) { Text $entry[0] $entry[1] }
@@ -2993,7 +3007,7 @@ function Run-GridFrame {
         $s=Frame-Jump $frame; Frame-Stable $s $baseline
         $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath "grid-frame-cfr-$frame.json") -Encoding utf8NoBOM
     }
-    $s=Frame-Jump 10; $tinted=Frame-Capture $s 'CFR frame10 enabled comment/selected suppression and native dark theme'
+    $s=Frame-Jump 10; $tinted=Frame-Capture $s 'CFR frame10 enabled comment/selected suppression over default white palette'
     $sample=@($tinted.grid.rows | Where-Object overlay | Select-Object -First 1)
     if ($sample.Count -ne 1) { throw 'At-start frame must contain an actual unselected highlighted row.' }
     $sampleRow=$sample[0].row; $tintPixel=Frame-Pixel $tinted $sampleRow
@@ -3003,8 +3017,10 @@ function Run-GridFrame {
     $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; $plain=Frame-Capture $s 'CFR frame10 runtime Apply false retained after Cancel'
     Frame-Stable $plain $baseline; $plainPixel=Frame-Pixel $plain $sampleRow
-    if ($tintPixel[0]-le ($plainPixel[0]+20) -or $tintPixel[1]-le ($plainPixel[1]+20) -or $tintPixel[2]-le ($plainPixel[2]+20)) { throw 'Fresh final-composition pixels do not show the actual translucent light tint over preserved dark row theme.' }
-    [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;overlay_rgba=@(255,253,234,64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
+    $expectedPlain=@(255,255,255); $expectedTint=@(255,254,250)
+    $pixelDelta=@(for ($channel=0; $channel -lt 3; $channel++) { $plainPixel[$channel]-$tintPixel[$channel] })
+    if (($plainPixel -join ',') -cne ($expectedPlain -join ',') -or ($tintPixel -join ',') -cne ($expectedTint -join ',') -or ($pixelDelta -join ',') -cne '0,1,5') { throw 'Fresh composition pixels differ from default white RGB255255255 and alpha64 RGB255253234 blended to RGB255254250 with delta0,1,5.' }
+    [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;expected_enabled_rgb=$expectedTint;expected_disabled_rgb=$expectedPlain;disabled_minus_enabled_rgb=$pixelDelta;overlay_rgba=@(255,253,234,64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
     $s=Frame-Preferences; Click 'previewValue113'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     if ($s.options.grid_frame_highlight) { throw 'Cancel applied pending frame-highlight checkbox.' }
     $s=Frame-Preferences
@@ -3024,7 +3040,7 @@ function Run-GridFrame {
     Click 'videoDisplay'; Key 'videoDisplay' 'Right'; $s=Wait-State {param($s) $s.video.frame -eq 11 -and !$s.video.pending -and $s.video.drawn -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Click 'videoDisplay'; Key 'videoDisplay' 'Left'; $s=Wait-State {param($s) $s.video.frame -eq 10 -and !$s.video.pending -and $s.video.drawn -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Grid-Scroll 8; $s=Wait-State {param($s) $s.grid.first -ge 10 -and (Frame-OverlaysReady $s)}; Grid-Unchanged $s $baseline; Frame-Rows $s
-    $baseline=$s; $s=Frame-Capture $s 'New realized rows inherit actual frame tint and unchanged native theme'
+    $baseline=$s; $s=Frame-Capture $s 'New realized rows inherit actual frame tint, palette and literal collision foreground'
     $s=Frame-Preferences; Click 'previewValue113'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$s.generation
     Click 'previewValue113'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
@@ -3042,7 +3058,7 @@ function Run-GridFrame {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
-    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory theme/focus/foreground and RGB255253234alpha64 with fresh composition pixel contrast; Apply/Cancel/OK/reopen/Restore NoYes exact48/49scope; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
+    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory selection/focus, literal committed-row collision foreground and RGB255253234alpha64 over white with exact fresh-composition RGB255254250 versus RGB255255255; Apply/Cancel/OK/reopen/Restore NoYes exact capability-gated scope including all 13 Grid colors; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 function Srt-Picker([string] $Action, [string] $Name, [bool] $AllowEmpty = $false) {
@@ -3794,7 +3810,7 @@ try {
     $readonlyConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Display/Draw/Keyframes in Karaoke Mode'
     $s=Capture-Layout $s
-    $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Subtitle Grid/Active Border'
+    $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Subtitle/Syntax/Normal'
     $s=Capture-Layout $s
     $s=Select-Preview 'advanced' 12 'Advanced'
     $s=Attempt-Readonly 'advancedAudio' 13 'Audio' 'Player/Audio/OSS/Device'

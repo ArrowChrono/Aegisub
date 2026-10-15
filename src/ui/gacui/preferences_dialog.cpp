@@ -425,7 +425,9 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *choice : {layout->previewValue042, layout->previewValue043, layout->previewValue044, layout->previewValue045, layout->previewValue046, layout->previewValue047, layout->previewValue191, layout->previewValue196, layout->previewValue211, layout->previewValue215, layout->previewValue189, layout->previewValue190, layout->previewValue204, layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
 		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue149->GetButton()->Clicked, [this](auto *, auto&) { PickGridColor(); });
+	std::array grid_swatches{layout->previewValue144, layout->previewValue145, layout->previewValue146, layout->previewValue147, layout->previewValue148, layout->previewValue149, layout->previewValue150, layout->previewValue151, layout->previewValue152, layout->previewValue153, layout->previewValue154, layout->previewValue155, layout->previewValue156};
+	for (std::size_t slot = 0; slot < grid_swatches.size(); ++slot)
+		connections.Listen(grid_swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickGridColor(slot); });
 	std::array swatches{layout->previewValue118, layout->previewValue119, layout->previewValue120, layout->previewValue121};
 	for (std::size_t slot = 0; slot < swatches.size(); ++slot)
 		connections.Listen(swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickAudioColor(slot); });
@@ -812,19 +814,19 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"audioSpectrumScheme", layout->previewValue142},
 		{"previewValue143", layout->previewValue143},
 		{"audioWaveformScheme", layout->previewValue143},
-		{"previewValue144", layout->previewValue144},
-		{"previewValue145", layout->previewValue145},
-		{"previewValue146", layout->previewValue146},
-		{"previewValue147", layout->previewValue147},
-		{"previewValue148", layout->previewValue148},
+		{"previewValue144", layout->previewValue144->GetButton()},
+		{"previewValue145", layout->previewValue145->GetButton()},
+		{"previewValue146", layout->previewValue146->GetButton()},
+		{"previewValue147", layout->previewValue147->GetButton()},
+		{"previewValue148", layout->previewValue148->GetButton()},
 		{"previewValue149", layout->previewValue149->GetButton()},
-		{"previewValue150", layout->previewValue150},
-		{"previewValue151", layout->previewValue151},
-		{"previewValue152", layout->previewValue152},
-		{"previewValue153", layout->previewValue153},
-		{"previewValue154", layout->previewValue154},
-		{"previewValue155", layout->previewValue155},
-		{"previewValue156", layout->previewValue156},
+		{"previewValue150", layout->previewValue150->GetButton()},
+		{"previewValue151", layout->previewValue151->GetButton()},
+		{"previewValue152", layout->previewValue152->GetButton()},
+		{"previewValue153", layout->previewValue153->GetButton()},
+		{"previewValue154", layout->previewValue154->GetButton()},
+		{"previewValue155", layout->previewValue155->GetButton()},
+		{"previewValue156", layout->previewValue156->GetButton()},
 		{"previewValue157", layout->previewValue157},
 		{"previewValue158", layout->previewValue158},
 		{"previewValue159", layout->previewValue159},
@@ -1045,7 +1047,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.grid_override_replacement = Narrow(layout->previewValue114->GetText()),
 		.grid_focus_on_click = layout->previewValue112->GetSelected(),
 		.grid_frame_highlight = layout->previewValue113->GetSelected(),
-		.grid_inframe_background = grid_inframe_background,
+		.grid_colors = grid_colors,
 		.translation_skip_whitespace = layout->previewValue117->GetSelected(),
 		.time_edit_overwrite = layout->previewValue080->GetSelected(),
 		.linked_file_policy = layout->previewValue004->GetSelectedIndex(),
@@ -1445,8 +1447,8 @@ void PreferencesDialog::Load() {
 	layout->SetGridOverrideReplacement(Wide(baseline.grid_override_replacement));
 	layout->SetGridFocusOnClick(baseline.grid_focus_on_click);
 	layout->SetGridFrameHighlight(baseline.grid_frame_highlight);
-	grid_inframe_background = baseline.grid_inframe_background;
-	layout->previewValue149->SetSwatchColor(Color(grid_inframe_background.r, grid_inframe_background.g, grid_inframe_background.b));
+	grid_colors = baseline.grid_colors;
+	RefreshGridColorSwatches();
 	layout->SetTranslationSkipWhitespace(baseline.translation_skip_whitespace);
 	layout->SetTimeEditOverwrite(baseline.time_edit_overwrite);
 	layout->SetLinkedFilePolicy(baseline.linked_file_policy);
@@ -1703,17 +1705,24 @@ void PreferencesDialog::PickAudioColor(std::size_t slot) {
 	color_picker->SetAlphaEnabled(false);
 	color_picker->Show(*window);
 }
-void PreferencesDialog::PickGridColor() {
+void PreferencesDialog::RefreshGridColorSwatches() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	std::array swatches{layout->previewValue144, layout->previewValue145, layout->previewValue146, layout->previewValue147, layout->previewValue148, layout->previewValue149, layout->previewValue150, layout->previewValue151, layout->previewValue152, layout->previewValue153, layout->previewValue154, layout->previewValue155, layout->previewValue156};
+	for (std::size_t slot = 0; slot < swatches.size(); ++slot) {
+		auto const& color = grid_colors[slot];
+		swatches[slot]->SetSwatchColor(Color(color.r, color.g, color.b));
+	}
+}
+void PreferencesDialog::PickGridColor(std::size_t slot) {
 	if (!open || (color_picker && color_picker->IsOpen()))
 		return;
 	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(L"Select Color", grid_inframe_background, [this, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+	color_picker = std::make_unique<ColorPickerDialog>(L"Select Color", grid_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
 		if (weak.expired())
 			return;
 		if (open && show_generation == generation && color) {
-			grid_inframe_background = *color;
-			auto *layout = static_cast<PreferencesWindow *>(window.get());
-			layout->previewValue149->SetSwatchColor(Color(color->r, color->g, color->b));
+			grid_colors[slot] = *color;
+			RefreshGridColorSwatches();
 			Refresh();
 		}
 	});

@@ -31,13 +31,13 @@ that consumer without a second navigation implementation. See
 [the focused closure](gacui-translation-preferences.md) for executable runtime
 oracles, complete-owner preservation and bounded isolated-profile evidence.
 
-## Reviewed groups and remaining gaps
+## Reviewed groups and current implementation status
 
-| Group | Existing evidence | Why it is not enabled by this closure |
+| Group | Existing evidence | Current boundary |
 | --- | --- | --- |
 | Video script resolution — now closed | Existing default-ASS creation plus shared video-property policy, request builders and resampler. | The real accepted-video workflow now binds to the initiating document and commits through the existing Gac document/history chain before enabling Auto, width/height and mismatch Preferences. Apply only changes options; see [Script Resolution closure](gacui-script-resolution-preferences.md). The missing-entry description was the inventory baseline, not the current state. |
 | Video fast-jump step — now closed | Shared relative-frame helper plus the existing GacUI Seek/playback chain. | Native GacUI large-jump menu/dispatcher entries and the Preferences spinner now complete this chain. See [Fast jump closure](gacui-fast-jump-preferences.md); the missing-entry finding above describes the original inventory baseline, not the current implementation. |
-| Remaining Grid palette | wx `BaseGrid` reads and subscribes to the palette. GacUI `SubtitleGrid` consumes the already-ported in-frame highlight. | Other background/text/border/line keys have no corresponding GacUI grid drawing consumer in the inspected chain. Merely saving a color would not prove visible application. |
+| Grid palette and CPS — now closed | The original baseline had only Inframe. Native Gac row/header templates now consume all 13 shared palette keys; the new 65-pixel CPS column reuses shared C++ counting, formatting and warning/error colors. | The existing RGB swatches and Apply/OK/Cancel/Restore transaction now reach these consumers. Inframe remains alpha 64 with selected/comment suppression; palette changes refresh styles without changing the owner document/selection/draft. All seven accepted final3 E2E groups passed: 18 palette cases, complete GridFont/Frame/Display/Focus scenes, 13 generic groups and 31 real-entry assertions. Standalone Grid passed 20 groups, and the final C++ rerun passed 2843 tests with 23 skips and zero failures out of 2866; see [current Grid palette status](gacui-grid-color-preferences.md). |
 | Interface STC markers, call tips, styling and related edit controls | wx `subs_edit_ctrl_stc.cpp` consumes marker/error-highlighting settings; descriptors identify wx/STC capability conditions. | GacUI’s editor is not the wx STC control. A matching GacUI behavior/rendering consumer is absent from the inspected chain. Margin spin, Grid font and already-projected options are not remaining candidates. |
 | Visual Tools | The descriptor inventory contains a dedicated group including Skia tool settings. | Explicitly excluded by the requested scope and the current project policy. No new Visual Tools work or consumer audit is claimed. |
 
@@ -50,11 +50,18 @@ transition. Do not substitute config persistence for that acceptance criterion.
 The subsequent [Fast jump closure](gacui-fast-jump-preferences.md) adds the formerly
 missing GacUI operation before exposing its control. The baseline counts above
 remain historical; Translation and Fast jump each remove one literal-disabled
-Preferences control. Remaining palette/STC settings and Visual Tools retain their documented boundaries.
+Preferences control. The former missing Grid palette consumer is now implemented
+with all seven accepted final3 E2E groups plus standalone native Grid and full
+C++ reruns passed. The focused topic retains the failed first final3 entry
+attempt and its bounded scroll-synchronization fix separately from acceptance.
+STC settings and Visual Tools retain their documented boundaries.
 The subsequent [Script Resolution closure](gacui-script-resolution-preferences.md)
 adds the real video-open workflow and enables its four controls.
 
-After Translation and Fast jump the count was 118. After Script Resolution, the
-same descriptor-mapped preview-control scan finds 114 literal-disabled controls
-in the current Preferences XML. This remains a control count, not an option
-completion percentage.
+After Translation and Fast jump the count was 118. After Script Resolution it
+was 114. The current Grid palette continuation converts the remaining 12 Grid
+readonly fields (Inframe was already editable): the same preview-control scan
+now finds **102 literal-disabled controls among 213 preview controls**, with none
+of `previewValue144..156` literally disabled. These are static implementation
+counts, not runtime acceptance or an option-completion percentage. No historical
+acceptance record is promoted to a pass for this new continuation.

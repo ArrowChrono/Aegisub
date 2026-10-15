@@ -20,6 +20,7 @@
 #include "styling_assistant_dialog.h"
 #include "spell_checker_dialog.h"
 #include "preferences_dialog.h"
+#include "preferences_options.h"
 #include "search_replace_dialog.h"
 #include "native_bitmaps.h"
 
@@ -642,7 +643,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 		for (auto const *option : {"Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyGridFont, this));
-		for (auto const *option : {"Subtitle/Grid/Highlight Subtitles in Frame", "Colour/Subtitle Grid/Background/Inframe"})
+		option_connections.emplace_back(OPT_SUB("Subtitle/Grid/Highlight Subtitles in Frame", &EditorWindow::RefreshGridFrameHighlight, this));
+		for (auto const *option : GridColorKeys())
+			option_connections.emplace_back(OPT_SUB(option, [this] { grid->RefreshPalette(); }));
+		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation", "Subtitle/Character Counter/Show Decimal CPS"})
+			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
+		for (auto const *option : {"Subtitle/Character Counter/CPS Warning Threshold", "Subtitle/Character Counter/CPS Error Threshold"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshGridFrameHighlight, this));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
@@ -1744,6 +1750,9 @@ void EditorWindow::RefreshTimeModeControls(bool timecodes_changed) {
 	auto const override_mode = config::opt ? OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() : 0;
 	grid->SetDisplayOptions({.time_display_mode = time_display_mode,
 							 .timecodes = fps,
+							 .ignore_whitespace = config::opt && OPT_GET("Subtitle/Character Counter/Ignore Whitespace")->GetBool(),
+							 .ignore_punctuation = config::opt && OPT_GET("Subtitle/Character Counter/Ignore Punctuation")->GetBool(),
+							 .show_decimal_cps = config::opt && OPT_GET("Subtitle/Character Counter/Show Decimal CPS")->GetBool(),
 							 .override_mode = static_cast<presentation::SubtitleGridOverrideMode>(override_mode),
 							 .override_replacement = config::opt ? OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() : ""},
 							timecodes_changed);

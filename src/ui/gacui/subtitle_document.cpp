@@ -1659,6 +1659,11 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	file_saved();
 }
 
+double SubtitleDocument::CalculateGridCps(int row, presentation::SubtitleGridDisplayOptions const& options) const {
+	auto projected = presentation::ProjectSubtitleGridRow(*rows.at(static_cast<std::size_t>(row)), row, {}, {presentation::SubtitleGridColumnIdCps});
+	return presentation::CalculateSubtitleGridCps(projected, options);
+}
+
 presentation::SubtitleGridWindow SubtitleDocument::QueryRows(int first_row, int row_count) const {
 	presentation::VisibleSubtitleRowsRequest request;
 	request.first_row = std::clamp(first_row, 0, RowCount());

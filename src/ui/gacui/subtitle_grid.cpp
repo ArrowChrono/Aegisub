@@ -3,6 +3,7 @@
 
 #include "subtitle_document.h"
 #include "options.h"
+#include "preferences_options.h"
 #include "grid_core/grid_layout.h"
 
 #include <algorithm>
@@ -27,7 +28,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	SubtitleDocument& document;
 	presentation::SubtitleGridWindow cache;
 	presentation::SubtitleGridDisplayOptions display_options;
-	std::array<vint, 7> column_widths{65, 60, 110, 110, 130, 120, 600};
+	std::array<vint, 8> column_widths{65, 60, 110, 110, 130, 120, 65, 600};
 	vl::collections::List<list::IColumnItemViewCallback *> column_callbacks;
 	int notified_rows;
 	int window_size = 32;
@@ -39,6 +40,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	}
 
 	public:
+	std::function<void()> columns_changed;
 	using list::ItemProviderBase::AttachCallback;
 	using list::ItemProviderBase::DetachCallback;
 
@@ -48,12 +50,14 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	// True when the cells have to be re-read for a different time display.
 	bool SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& value) {
 		if (display_options.time_display_mode == value.time_display_mode && display_options.timecodes == value.timecodes &&
-			display_options.override_mode == value.override_mode && display_options.override_replacement == value.override_replacement)
+			display_options.ignore_whitespace == value.ignore_whitespace && display_options.ignore_punctuation == value.ignore_punctuation &&
+			display_options.show_decimal_cps == value.show_decimal_cps && display_options.override_mode == value.override_mode && display_options.override_replacement == value.override_replacement)
 			return false;
 		display_options = value;
 		return true;
 	}
 	presentation::SubtitleGridRow const& GetRow(int index) { return Row(index); }
+	double Cps(int index) { return document.CalculateGridCps(index, display_options); }
 	int CachedRows() const { return static_cast<int>(cache.rows.size()); }
 	bool RowCountChanged() const { return notified_rows != document.RowCount(); }
 	void RefreshDocument() {
@@ -84,15 +88,16 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 			case 2: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdEnd, display_options));
 			case 3: return ToGac(row.style);
 			case 4: return ToGac(row.actor);
-			case 5: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdText, display_options));
+			case 5: return ToGac(presentation::FormatSubtitleGridCps(Cps(index), display_options.show_decimal_cps));
+			case 6: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdText, display_options));
 			default: return {};
 		}
 	}
-	vint GetDataColumnCount() override { return 6; }
+	vint GetDataColumnCount() override { return 7; }
 	vint GetDataColumn(vint index) override { return index + 1; }
 	vint GetColumnCount() override { return static_cast<vint>(column_widths.size()); }
 	vl::WString GetColumnText(vint index) override {
-		static constexpr std::array<wchar_t const *, 7> titles{L"Line", L"Layer", L"Start", L"End", L"Style", L"Actor", L"Text"};
+		static constexpr std::array<wchar_t const *, 8> titles{L"Line", L"Layer", L"Start", L"End", L"Style", L"Actor", L"CPS", L"Text"};
 		return titles.at(static_cast<std::size_t>(index));
 	}
 	bool AttachCallback(list::IColumnItemViewCallback *value) override {
@@ -107,9 +112,49 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 		column_widths.at(static_cast<std::size_t>(index)) = std::max<vint>(32, value);
 		for (auto column_callback : column_callbacks)
 			column_callback->OnColumnChanged(false);
+		if (columns_changed)
+			columns_changed();
 	}
 	GuiMenu *GetDropdownPopup(vint) override { return nullptr; }
 	ColumnSortingState GetSortingState(vint) override { return ColumnSortingState::NotSorted; }
+};
+
+class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
+	std::vector<vl::Ptr<elements::GuiSolidBackgroundElement>> separators;
+	vl::Ptr<elements::GuiSolidBackgroundElement> cps_background;
+
+	protected:
+	void OnRefresh() override {
+		list::DetailListViewItemTemplate::OnRefresh();
+		if (separators.empty()) {
+			for (auto *cell : textTable->Children()) {
+				auto *line = new GuiBoundsComposition;
+				line->SetAlignmentToParent(Margin(-1, 0, 0, 0));
+				line->SetPreferredMinSize(Size(1, 0));
+				line->SetTransparentToMouse(true);
+				auto element = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
+				element->SetColor(static_cast<GuiVirtualListView *>(listControl)->TypedControlTemplateObject(true)->GetItemSeparatorColor());
+				line->SetOwnedElement(element);
+				cell->AddChild(line);
+				separators.push_back(element);
+			}
+			cps_background = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
+			cps_background->SetColor(Color(0, 0, 0, 0));
+			subItemCells[5]->SetOwnedElement(cps_background);
+			subItemTexts[5]->SetHorizontalAlignment(Alignment::Center);
+		}
+	}
+
+	public:
+	void ApplyColors(Color foreground, Color lines, presentation::SubtitleGridCpsColors const& cps) {
+		text->SetColor(foreground);
+		for (auto *label : subItemTexts)
+			label->SetColor(foreground);
+		for (auto const& line : separators)
+			line->SetColor(lines);
+		cps_background->SetColor(cps.highlighted ? Color(cps.background.r, cps.background.g, cps.background.b) : Color(0, 0, 0, 0));
+		subItemTexts[5]->SetColor(Color(cps.text.r, cps.text.g, cps.text.b));
+	}
 };
 
 SubtitleGrid::SubtitleGrid(SubtitleDocument& document, std::function<void()> selection_changed)
@@ -132,7 +177,9 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 		background->InstallTheme(theme_background);
 		return background;
 	});
-	ReloadVisibleStyles();
+	if (config::opt)
+		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([](auto const&) { return new generated::SubtitleGridHeader; });
+	SetStyleAndArranger([](auto const&) { return new Style; }, vl::Ptr(new list::ListViewColumnItemArranger));
 	// Release 1.4.1.2 installs its nonvirtual selection handlers in these three
 	// public events and no other handlers there. Replace them before clients can
 	// subscribe, preserving their compositions. Native scroll, focus, headers and
@@ -161,7 +208,12 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 		for (auto *child : node->Children())
 			pending.push_back(child);
 	}
-	RefreshSelection();
+	provider->columns_changed = [this] {
+		for (auto *style : visibleStyles.Keys())
+			OnStyleInstalled(style->GetIndex(), style, true);
+		GetContainerComposition()->ForceCalculateSizeImmediately();
+	};
+	RefreshPalette();
 }
 
 SubtitleGrid::~SubtitleGrid() = default;
@@ -176,11 +228,29 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 	if (!background)
 		throw vl::Error(L"SubtitleGrid row background template is not installed.");
 	background->SetComment(item.comment);
+	background->SetPaletteEnabled(config::opt != nullptr);
 	bool const enabled = !config::opt || OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
 	background->SetVisibleAtCurrentFrame(enabled && frame_visible && frame_visible(item.start_ms, item.end_ms));
 	if (config::opt) {
-		auto const color = OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor();
-		background->SetHighlightColor(Color(color.r, color.g, color.b));
+		auto color = [](int index) { return OPT_GET(GridColorKeys()[index])->GetColor(); };
+		auto native = [](agi::Color value) { return Color(value.r, value.g, value.b); };
+		bool const selected_row = style->GetSelected();
+		auto row_color = color(selected_row ? (item.comment ? 7 : 3) : (item.comment ? 6 : 1));
+		auto foreground = color(item.state.collides_with_active ? 4 : (selected_row ? 2 : 0));
+		background->SetRowColor(native(row_color));
+		background->SetLeftColumnColor(native(color(9)));
+		background->SetLeftColumnWidth(provider->GetColumnSize(0));
+		background->SetBorderColor(native(color(row == document.ActiveRow() ? 10 : 11)));
+		auto highlight = color(5);
+		background->SetHighlightColor(native(highlight));
+		if (background->GetVisibleAtCurrentFrame() && !selected_row && !item.comment) {
+			auto blend = [](unsigned char bg, unsigned char fg) { return static_cast<unsigned char>((bg * 191 + fg * 64) / 255); };
+			row_color = agi::Color(blend(row_color.r, highlight.r), blend(row_color.g, highlight.g), blend(row_color.b, highlight.b));
+		}
+		auto cps = presentation::ResolveSubtitleGridCpsColors(provider->Cps(row),
+															  static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt()),
+															  static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt()), color(12), row_color, foreground);
+		static_cast<Style *>(style)->ApplyColors(native(foreground), native(color(11)), cps);
 	}
 	display_font.bold = row == document.ActiveRow();
 	style->SetFont(display_font);
@@ -188,6 +258,26 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 
 void SubtitleGrid::SetFrameVisibilityQuery(std::function<bool(int, int)> query) {
 	frame_visible = std::move(query);
+	RefreshFrameHighlight();
+}
+
+void SubtitleGrid::RefreshPalette() {
+	if (config::opt) {
+		auto native = [](int index) {
+			auto value = OPT_GET(GridColorKeys()[index])->GetColor();
+			return Color(value.r, value.g, value.b);
+		};
+		auto background = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
+		background->SetColor(native(1));
+		GetContainerComposition()->SetOwnedElement(background);
+		auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(GetArranger());
+		for (auto *button : arranger->GetColumnButtons()) {
+			auto *header = static_cast<generated::SubtitleGridHeader *>(button->GetControlTemplateObject());
+			header->SetBackgroundColor(native(8));
+			header->SetForegroundColor(native(0));
+			header->SetLineColor(native(11));
+		}
+	}
 	RefreshFrameHighlight();
 }
 

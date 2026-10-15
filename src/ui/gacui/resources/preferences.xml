@@ -2461,71 +2461,56 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel144" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Standard foreground">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue144" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 142 ? self.PreviewValues[142] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue144">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel145" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Standard background">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue145" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 143 ? self.PreviewValues[143] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue145">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel146" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Selection foreground">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue146" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 144 ? self.PreviewValues[144] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue146">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel147" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Selection background">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue147" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 145 ? self.PreviewValues[145] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue147">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel148" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Collision foreground">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue148" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 146 ? self.PreviewValues[146] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue148">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -2542,99 +2527,78 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel150" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Comment background">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue150" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 148 ? self.PreviewValues[148] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue150">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel151" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Selected comment background">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue151" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 149 ? self.PreviewValues[149] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue151">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel152" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Header background">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue152" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 150 ? self.PreviewValues[150] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue152">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel153" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Left Column">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue153" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 151 ? self.PreviewValues[151] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue153">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel154" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Active Line Border">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue154" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 152 ? self.PreviewValues[152] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue154">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel155" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Lines">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue155" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 153 ? self.PreviewValues[153] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue155">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel156" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="CPS Error">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue156" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 154 ? self.PreviewValues[154] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue156">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

@@ -679,10 +679,18 @@ class Fixture final : public INativeControllerListener {
 		output << R"(,"screenshot_path":)" << Json(options.screenshot_path)
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
-		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
+		output << R"(,"grid_colors":[)";
+		for (std::size_t index = 0; index < options.grid_colors.size(); ++index) {
+			if (index)
+				output << ',';
+			auto color = options.grid_colors[index];
+			output << '[' << static_cast<int>(color.r) << ',' << static_cast<int>(color.g) << ',' << static_cast<int>(color.b) << ']';
+		}
+		output << ']';
+		auto sentinel_color = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
 			   << R"(,"script_resolution_auto":)" << options.script_resolution_auto << R"(,"script_resolution_width":)" << options.script_resolution_width
-			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_inframe_background.r) << ',' << static_cast<int>(options.grid_inframe_background.g) << ',' << static_cast<int>(options.grid_inframe_background.b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
+			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_colors[5].r) << ',' << static_cast<int>(options.grid_colors[5].g) << ',' << static_cast<int>(options.grid_colors[5].b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -804,7 +812,7 @@ class Fixture final : public INativeControllerListener {
 		output << R"(,"source":)" << Json(document.Path().filename().string()) << R"(,"source_events":[)" << content_events << ',' << active_events << ',' << selected_events << ',' << text_selection_events
 			   << R"(],"grid":{"face":)" << Json(Narrow(grid->GetDisplayFont().fontFamily)) << R"(,"size":)" << grid->GetDisplayFont().size
 			   << R"(,"first":)" << snapshot.first_visible_row << R"(,"total":)" << scroll->GetTotalSize() << R"(,"override_mode":)" << OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition() << R"(,"columns":[)";
-		for (int index = 0; index < 7; ++index) {
+		for (int index = 0; index < 8; ++index) {
 			if (index)
 				output << ',';
 			output << columns->GetColumnSize(index);
@@ -821,7 +829,13 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			output << snapshot.visible_line_ids[index];
 		}
-		output << R"(],"rows":[)";
+		output << ']';
+		auto *column_arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
+		auto header_bounds = column_arranger->GetColumnButtons()[0]->GetBoundsComposition()->GetGlobalBounds();
+		auto viewport_bounds = grid->GetContainerComposition()->GetGlobalBounds();
+		output << R"(,"viewport_bounds":[)" << viewport_bounds.x1 << ',' << viewport_bounds.y1 << ',' << viewport_bounds.x2 << ',' << viewport_bounds.y2 << ']';
+		output << R"(,"header_bounds":[)" << header_bounds.x1 << ',' << header_bounds.y1 << ',' << header_bounds.x2 << ',' << header_bounds.y2
+			   << R"(],"header_sample":[)" << header_bounds.x2 - 5 << ',' << header_bounds.y1 + 5 << R"(],"rows":[)";
 		bool row_comma = false;
 		for (int row : snapshot.visible_row_indices) {
 			if (auto *style = grid->GetArranger()->GetVisibleStyle(row)) {
@@ -831,11 +845,23 @@ class Fixture final : public INativeControllerListener {
 
 				std::vector<GuiGraphicsComposition *> pending{style};
 				std::string realized_text;
+				struct LabelGeometry {
+					Rect text;
+					Rect cell;
+					elements::GuiSolidLabelElement *label;
+				};
+				std::vector<LabelGeometry> labels;
+				std::vector<Rect> vertical_lines;
 				Color foreground;
 				vint rightmost_label = -1;
 				while (!pending.empty()) {
 					auto *node = pending.back();
 					pending.pop_back();
+					if (dynamic_cast<GuiCellComposition *>(node->GetParent()) && node->GetOwnedElement().Cast<elements::GuiSolidBackgroundElement>() && node->GetGlobalBounds().Width() == 1)
+						vertical_lines.push_back(node->GetGlobalBounds());
+					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>()) {
+						labels.push_back({.text = node->GetGlobalBounds(), .cell = node->GetParent()->GetGlobalBounds(), .label = label.Obj()});
+					}
 					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && node->GetGlobalBounds().x1 > rightmost_label) {
 						rightmost_label = node->GetGlobalBounds().x1;
 						realized_text = Narrow(label->GetText());
@@ -847,20 +873,40 @@ class Fixture final : public INativeControllerListener {
 
 				auto *button = dynamic_cast<GuiSelectableButton *>(style->GetRelatedControl());
 				auto *background = dynamic_cast<generated::SubtitleGridRowBackground *>(button->GetControlTemplateObject());
-				Require(background && background->Children().Count() == 3, "Actual frame-highlight row template unavailable");
-				auto *overlay = background->Children()[1];
+				Require(background && background->Children().Count() == 5, "Actual frame-highlight row template unavailable");
+				auto *overlay = background->Children()[2];
 				auto tint = overlay->GetOwnedElement().Cast<elements::GuiSolidBackgroundElement>();
 				auto *native_theme = dynamic_cast<templates::GuiSelectableButtonTemplate *>(background->Children()[0]->Children()[0]);
 				Require(tint && native_theme, "Actual tint layer or original native theme missing");
 				auto tint_color = tint->GetColor();
 				auto row_bounds = style->GetGlobalBounds();
 				auto const& font = style->GetFont();
+				std::ranges::sort(labels, {}, [](auto const& entry) { return entry.text.x1; });
+				Require(labels.size() == 8, "Actual grid must realize all eight native column labels");
+				auto rect_json = [&](char const *name, Rect bounds) {
+					output << ",\"" << name << "\":[" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << ']';
+				};
 				output << R"({"row":)" << row << R"(,"height":)" << style->GetCachedBounds().Height() << R"(,"face":)" << Json(Narrow(font.fontFamily))
 					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"native_id":)" << reinterpret_cast<std::uintptr_t>(style) << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << R"(,"comment":)" << background->GetComment() << R"(,"overlay":)" << overlay->GetVisible()
 					   << R"(,"theme_selected":)" << native_theme->GetSelected() << R"(,"theme_focused":)" << native_theme->GetFocused() << R"(,"background_focused":)" << background->GetFocused() << R"(,"theme_state":)" << static_cast<int>(native_theme->GetState()) << R"(,"background_state":)" << static_cast<int>(background->GetState())
 					   << R"(,"tint":[)" << static_cast<int>(tint_color.r) << ',' << static_cast<int>(tint_color.g) << ',' << static_cast<int>(tint_color.b) << ',' << static_cast<int>(tint_color.a)
 					   << R"(],"foreground":[)" << static_cast<int>(foreground.r) << ',' << static_cast<int>(foreground.g) << ',' << static_cast<int>(foreground.b) << ',' << static_cast<int>(foreground.a)
-					   << R"(],"sample":[)" << row_bounds.x2 - 16 << ',' << (row_bounds.y1 + row_bounds.y2) / 2 << "]}";
+					   << R"(],"sample":[)" << labels[1].cell.x1 + 3 << ',' << (row_bounds.y1 + row_bounds.y2) / 2 << ']';
+				rect_json("bounds", row_bounds);
+				rect_json("text_bounds", labels[7].text);
+				rect_json("left_bounds", background->Children()[1]->Children()[0]->GetGlobalBounds());
+				rect_json("cps_bounds", labels[6].cell);
+				output << R"(,"vertical_lines":[)";
+				for (std::size_t i = 0; i < vertical_lines.size(); ++i) {
+					if (i)
+						output << ',';
+					auto bounds = vertical_lines[i];
+					output << '[' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << ']';
+				}
+				output << ']';
+				output << R"(,"cps_text":)" << Json(Narrow(labels[6].label->GetText()))
+					   << R"(,"line_sample":[)" << row_bounds.x2 - 16 << ',' << row_bounds.y2 - 1
+					   << R"(],"active_border_sample":[)" << row_bounds.x2 - 16 << ',' << row_bounds.y2 - 1 << "]}";
 			}
 		}
 		output << R"(],"document_ids":[)";
@@ -1973,12 +2019,14 @@ class Fixture final : public INativeControllerListener {
 			font_catalog_source = std::make_shared<GatedFontCatalogSource>();
 			font_family_catalog_cache::SetSource(font_catalog_source);
 		}
-		OPT_SET("Colour/Subtitle Grid/Active Border")->SetColor(agi::Color{17, 34, 51});
+		OPT_SET("Colour/Subtitle/Syntax/Normal")->SetColor(agi::Color{17, 34, 51});
 		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
 		OPT_SET("Player/Audio/OSS/Device")->SetString("preview-cache");
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
-		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
+		const bool grid_color_mode = std::filesystem::exists("grid-color-mode.txt");
+		const int fixture_offset = grid_color_mode ? 140 : 0;
+		owner.SetClientSize(Size(1360, grid_color_mode ? 1040 : std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
 		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("translation-preferences-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")))
 			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
 		else
@@ -2113,7 +2161,7 @@ class Fixture final : public INativeControllerListener {
 		for (auto name : {"open", "load", "finish"}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
 			button->SetText(Wide(name));
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 850), Size(100, 32)));
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 850 + fixture_offset), Size(100, 32)));
 			x += 105;
 			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 			commands[name] = button;
@@ -2135,8 +2183,8 @@ class Fixture final : public INativeControllerListener {
 				 {"hotkeyAudioBlank", [this] { workspace->MediaCommands().Execute("audio/open/blank"); }}}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
 			button->SetText(Wide(name));
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(std::filesystem::exists("commands-bar-mode.txt") ? 350 : 1100, name == std::string_view{"discardDraft"} ? 850 : name == std::string_view{"hotkeyForeignContext"} ? 810
-																																																										  : 770),
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(std::filesystem::exists("commands-bar-mode.txt") ? 350 : 1100, fixture_offset + (name == std::string_view{"discardDraft"} ? 850 : name == std::string_view{"hotkeyForeignContext"} ? 810
+																																																															: 770)),
 																   Size(170, 32)));
 			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 			commands[name] = button;
@@ -2226,7 +2274,7 @@ class Fixture final : public INativeControllerListener {
 		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
-			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810), Size(150, 32)));
+			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810 + fixture_offset), Size(150, 32)));
 			owner.GetContainerComposition()->AddChild(flush->GetBoundsComposition());
 			commands["defaultConfigFence"] = flush;
 			flush->Clicked.AttachLambda([this](auto *, auto&) { config::opt->Flush(); ++default_config_fences; });

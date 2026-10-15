@@ -30,6 +30,7 @@ struct SubtitleGridSnapshot {
 // GacUI owns only visible row compositions; SubtitleDocument owns selection.
 class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView {
 	class Provider;
+	class Style;
 
 	SubtitleDocument& document;
 	Provider *provider;
@@ -75,6 +76,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void ApplyDisplayFont(vl::presentation::FontProperties const& font);
 	void SetFrameVisibilityQuery(std::function<bool(int, int)> query);
 	void RefreshFrameHighlight();
+	void RefreshPalette();
 	// Notify structural row-count changes before refreshing native properties.
 	// Same-count edits preserve native rows; neither path resets the viewport.
 	void RefreshRows(bool ensure_active_visible = false);

@@ -9,6 +9,20 @@ constexpr std::array<char const *, 4> audio_color_options{
 	"Colour/Audio Display/Line boundary Start",
 	"Colour/Audio Display/Line boundary End",
 	"Colour/Audio Display/Line Boundary Inactive Line"};
+constexpr std::array<char const *, 13> grid_color_options{
+	"Colour/Subtitle Grid/Standard",
+	"Colour/Subtitle Grid/Background/Background",
+	"Colour/Subtitle Grid/Selection",
+	"Colour/Subtitle Grid/Background/Selection",
+	"Colour/Subtitle Grid/Collision",
+	"Colour/Subtitle Grid/Background/Inframe",
+	"Colour/Subtitle Grid/Background/Comment",
+	"Colour/Subtitle Grid/Background/Selected Comment",
+	"Colour/Subtitle Grid/Header",
+	"Colour/Subtitle Grid/Left Column",
+	"Colour/Subtitle Grid/Active Border",
+	"Colour/Subtitle Grid/Lines",
+	"Colour/Subtitle Grid/CPS Error"};
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
@@ -29,6 +43,9 @@ constexpr std::array<char const *, 6> media_flag_options{
 constexpr std::array<char const *, 7> media_value_options{
 	"Audio/Start Drag Sensitivity", "Audio/Drag Dead Zone", "Audio/Snap/Distance",
 	"Video/Scroll Action", "Video/Ctrl Scroll Action", "Video/Shift Scroll Action", "Video/Default Zoom"};
+}
+std::array<char const *, 13> const& GridColorKeys() {
+	return grid_color_options;
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
@@ -85,7 +102,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_override_replacement = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
 	result.grid_focus_on_click = OPT_GET("Subtitle/Grid/Focus Allow")->GetBool();
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
-	result.grid_inframe_background = OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor();
+	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
+		result.grid_colors[index] = OPT_GET(grid_color_options[index])->GetColor();
 	result.translation_skip_whitespace = OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool();
 	result.time_edit_overwrite = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
 	result.linked_file_policy = OPT_GET("App/Auto/Load Linked Files")->GetInt();
@@ -229,7 +247,9 @@ void ResetPreferencesOptions() {
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State", "Colour/Subtitle Grid/Background/Inframe"})
+	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
+		OPT_SET(option)->Reset();
+	for (auto const *option : grid_color_options)
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const *option : audio_color_options)
@@ -410,8 +430,9 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Subtitle/Grid/Hide Overrides Char")->SetString(options.grid_override_replacement);
 	if (OPT_GET("Subtitle/Grid/Focus Allow")->GetBool() != options.grid_focus_on_click)
 		OPT_SET("Subtitle/Grid/Focus Allow")->SetBool(options.grid_focus_on_click);
-	if (OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor() != options.grid_inframe_background)
-		OPT_SET("Colour/Subtitle Grid/Background/Inframe")->SetColor(options.grid_inframe_background);
+	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
+		if (OPT_GET(grid_color_options[index])->GetColor() != options.grid_colors[index])
+			OPT_SET(grid_color_options[index])->SetColor(options.grid_colors[index]);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
 	if (OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool() != options.translation_skip_whitespace)

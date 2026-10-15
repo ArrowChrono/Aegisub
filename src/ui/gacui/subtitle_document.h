@@ -5,6 +5,7 @@
 #include "font_portability_audit.h"
 #include "font_family_selection_model.h"
 #include "presentation/presentation_contract.h"
+#include "presentation/subtitle_grid_display.h"
 #include "subtitle_clipboard.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
@@ -370,6 +371,7 @@ class SubtitleDocument {
 	// Returns at most MaxWindowRows and MaxFieldBytes UTF-8 bytes per string.
 	// Truncation adds an ellipsis; the underlying ASS text is never changed.
 	[[nodiscard]] presentation::SubtitleGridWindow QueryRows(int first_row, int row_count) const;
+	[[nodiscard]] double CalculateGridCps(int row, presentation::SubtitleGridDisplayOptions const& options) const;
 
 	subtitle_grid_selection_policy::SelectionPlan SelectMouse(
 		int target_row,

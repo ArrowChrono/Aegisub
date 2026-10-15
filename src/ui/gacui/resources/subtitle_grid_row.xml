@@ -14,6 +14,11 @@
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridRowBackground">
         <ref.Members><![CDATA[
           prop Comment : bool = false {}
+          prop PaletteEnabled : bool = false {}
+          prop RowColor : Color = cast Color "#FFFFFF" {}
+          prop LeftColumnColor : Color = cast Color "#C4ECC9" {}
+          prop LeftColumnWidth : int = 65 {}
+          prop BorderColor : Color = cast Color "#A0A0A0" {}
           prop VisibleAtCurrentFrame : bool = false {}
           prop HighlightColor : Color = cast Color "#FFFDEA40" {}
 
@@ -52,10 +57,19 @@
         ]]></ref.Members>
         <SelectableButtonTemplate ref.Name="self" ContainerComposition-ref="content" MinSizeLimitation="LimitToElementAndChildren">
           <Bounds ref.Name="themeSite" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true" />
-          <Bounds ref.Name="highlight" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true" Visible-bind="not self.Selected and not self.Comment and self.VisibleAtCurrentFrame">
+          <Bounds ref.Name="palette" Visible-bind="self.PaletteEnabled" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true">
+            <SolidBackground Color-bind="self.RowColor" />
+            <Bounds AlignmentToParent="left:0 top:0 right:-1 bottom:0" PreferredMinSize-bind="{x:self.LeftColumnWidth y:0}" TransparentToMouse="true">
+              <SolidBackground Color-bind="self.LeftColumnColor" />
+            </Bounds>
+          </Bounds>
+          <Bounds ref.Name="highlight" AlignmentToParent-bind="{left:self.LeftColumnWidth top:0 right:0 bottom:0}" TransparentToMouse="true" Visible-bind="not self.Selected and not self.Comment and self.VisibleAtCurrentFrame">
             <SolidBackground Color-bind="self.TintColor" />
           </Bounds>
           <Bounds ref.Name="content" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+          <Bounds ref.Name="border" Visible-bind="self.PaletteEnabled" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true">
+            <SolidBorder Color-bind="self.BorderColor" />
+          </Bounds>
           <ev.SelectedChanged-eval>self.SyncTheme();</ev.SelectedChanged-eval>
           <ev.StateChanged-eval>self.SyncTheme();</ev.StateChanged-eval>
           <ev.VisuallyEnabledChanged-eval>self.SyncTheme();</ev.VisuallyEnabledChanged-eval>
@@ -64,6 +78,26 @@
           <ev.TextChanged-eval>self.SyncTheme();</ev.TextChanged-eval>
           <ev.ContextChanged-eval>self.SyncTheme();</ev.ContextChanged-eval>
         </SelectableButtonTemplate>
+      </Instance>
+    </Instance>
+    <Instance name="SubtitleGridHeaderResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridHeader">
+        <ref.Members><![CDATA[
+          prop BackgroundColor : Color = cast Color "#A5CFE7" {}
+          prop ForegroundColor : Color = cast Color "#000000" {}
+          prop LineColor : Color = cast Color "#A0A0A0" {}
+        ]]></ref.Members>
+        <ListViewColumnHeaderTemplate ref.Name="self" ContainerComposition-ref="content" MinSizeLimitation="LimitToElementAndChildren">
+          <SolidBackground Color-bind="self.BackgroundColor" />
+          <Bounds ref.Name="content" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+            <Bounds AlignmentToParent="left:8 top:4 right:8 bottom:4" MinSizeLimitation="LimitToElement">
+              <SolidLabel Text-bind="self.Text" Font-bind="self.Font" Color-bind="self.ForegroundColor" Ellipse="true" />
+            </Bounds>
+          </Bounds>
+          <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true">
+            <SolidBorder Color-bind="self.LineColor" />
+          </Bounds>
+        </ListViewColumnHeaderTemplate>
       </Instance>
     </Instance>
   </Folder>

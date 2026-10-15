@@ -10,7 +10,10 @@ source inventory: current option read/write/reset gates are authoritative.
 
 Completed areas include Default styles, Discord, Commands Bar, Hotkeys, Backup,
 Automation general settings, and the supported media/Grid/provider controls.
-Audio timing and waveform/spectrum parameters extend that subset below. Remaining
+Audio timing and waveform/spectrum parameters extend that subset below. The current
+Grid palette continuation implements all 13 color controls and a real CPS column;
+all seven final-version E2E groups, standalone native Grid and full C++ reruns
+passed as recorded in the focused topic. Remaining
 General, Video, Interface, Colors, Automation workspace/debug and Visual Tools
 fields remain inspection-only unless a later section identifies their consumer.
 Enabled-field counts depend on build capability and pending checkbox/choice
@@ -532,7 +535,12 @@ preparation waits for real body key delivery and selection-event progress, withi
 the same bounds; preservation assertions remain strict. The failure remains a
 failed artifact, not a production fix or an accepted run.
 
-### Visible-frame background
+### Visible-frame background (historical dark-theme stage)
+
+The behavior and acceptance numbers in this subsection describe the original
+Inframe-only stage. The [current Grid palette continuation](gacui-grid-color-preferences.md)
+replaces the implicit dark fill with explicit shared palette colors; its own
+verification status must be read separately.
 
 The current-frame checkbox is now connected to the existing
 `Subtitle/Grid/Highlight Subtitles in Frame` option. Its default is true; Apply
@@ -572,7 +580,7 @@ pending metadata) and `ac06ee6e1` (re-read actual realized native Frame labels o
 same-address timeline replacement). Their native acceptance is documented in
 `gacui-associated-media.md`; this feature does not reinterpret pending exact
 millisecond ranges during a display-only switch.
-### Visible-frame acceptance
+### Historical visible-frame acceptance
 
 The fresh independent `-GridFrame` HTTP scenario passes in 40.016 seconds:
 `build-gacui/artifacts/gacui-preferences-http-2ba88849075548339870d2d142a6df40`.
@@ -1353,8 +1361,9 @@ Interface → Colors now edits the four existing audio marker colors and the
 spectrum/waveform schemes, with the existing color picker and Skia consumers.
 See [Audio Colors preferences](gacui-audio-colors-preferences.md) for the exact
 six-option boundary, pending transaction, alpha behavior and capability guard.
-Other Colors categories remain unported except for the Grid in-frame background
-covered below. Visual Tools remain outside this scope.
+The current Grid continuation also exposes all 13 Grid palette options and a
+real CPS cell, with final integration status recorded in its topic. Other unlisted
+Colors categories remain unported. Visual Tools remain outside this scope.
 
 ## Interface margin spin step
 
@@ -1364,16 +1373,48 @@ See [Margin spin step preferences](gacui-margin-spin-preferences.md) for the
 exact Apply/Cancel/Restore, runtime, preservation and isolated E2E boundaries.
 Visual Tools remain outside this scope.
 
-## Grid in-frame background
+## Grid palette and CPS column
 
-The native RGB picker now writes the existing Grid in-frame background option.
-Apply uses the existing C++ row-refresh subscription without replacing realized
-rows or changing selected/comment suppression and alpha-64 composition. See
-[Grid color preferences](gacui-grid-color-preferences.md) for the precise scope,
-complete preservation and final-composition pixel oracles. Other Grid colors
-and Visual Tools are not included.
+The current implementation exposes all 13 `Colour/Subtitle Grid` options through
+the existing RGB swatches and Preferences transaction, after adding their native
+row/header drawing consumers. The column order is Line, Layer, Start, End, Style,
+Actor, CPS, Text; CPS is 65 logical pixels wide and existing widths are retained.
+CPS counting, formatting, shared warning/error thresholds, error-color gradient
+and blackened text reuse the shared C++ Grid presentation chain. Ellipsized
+header labels preserve configured widths at larger fonts. Standalone probes
+without an Options model retain the original native theme.
 
-The final Margin/Grid closure retains the original isolation and timeouts. Both
+Row backgrounds resolve selection/comment combinations; collision foreground
+wins over selection and Standard. Header, left strip, active border and separator
+colors have explicit consumers. Inframe retains alpha 64 and selected/comment
+suppression, but now blends over the configurable ordinary background instead of
+the earlier implicit dark fill. Apply refreshes native realized styles without
+changing the current script, selected/active rows, history or uncommitted input.
+
+See [Grid palette behavior and verification](gacui-grid-color-preferences.md) for
+the complete key map, pending-edit and owner-preservation boundaries,
+18-case specialty and final-composition oracles. The rebuilt final3
+specialty passed 18/18 in 76.8649695 seconds; GridFont, GridFrame, GridDisplay and
+GridFocus passed their complete scenes. All 13 generic Preferences groups passed
+in 91.8636885 seconds, and the real main-entry suite passed 31 assertions in
+56.375 seconds with two normal native exits; its 13 CLI-negative cases each
+returned the expected exit 2. The 5000-character / 200-second long-row case
+verifies CPS 25 before the 4096-byte display clip, alongside native
+horizontal/vertical-line and CPS pixel checks. Nine changed C++ files completed
+clang-tidy with exit zero and no new owned modernize/performance findings after
+a complete changed-hunk audit and fixture-only designated-initializer correction. The final3 entry
+rerun also retains the strict RGB assertion after fixing stale asynchronous
+scroll coordinates within the original bound. Final standalone Grid passed all
+20 native groups in
+3.2753 seconds; the complete C++ rerun passed 2843 tests with 23 skips and zero
+failures out of 2866 tests / 287 suites in 40.139 seconds. The original final3
+captures were visually reviewed for the Standard-background swatch, fresh RGB
+31/67/109, CPS 25, row boundaries and retained draft/selection; paired states
+remain available. Visual Tools remain excluded.
+
+### Historical Inframe-only acceptance
+
+The earlier final Margin/Grid closure retained the original isolation and timeouts. Both
 new specialties, complete existing GridFrame, all 13 generic Preferences groups
 and all 27 real-entry assertions passed on the final version. Full C++ tests
 passed 2843 cases with 23 explicitly skipped and no failures. The topic pages
@@ -1393,10 +1434,12 @@ drafts/history, and checks exact config scope plus final ASS events.
 See [Translation Assistant preference closure](gacui-translation-preferences.md)
 for reproduction, the 15 named cases and native renderer evidence. The
 [runtime-first remaining inventory](gacui-preferences-remaining.md) records the
-213-descriptor baseline, caveated literal-disabled counts and why resolution,
-large-jump navigation, remaining Grid palette and wx/STC-only Interface settings
-are not enabled just because a shared wx consumer exists. Visual Tools remain
-out of scope.
+213-descriptor baseline and caveated literal-disabled counts. Resolution and
+large-jump have their later closures; the Grid palette now has its own native
+consumer implementation with its final E2E results recorded in the focused topic.
+wx/STC-only settings still
+cannot be enabled merely because a shared wx consumer exists. Visual Tools
+remain out of scope.
 
 
 Final-version acceptance passed the new 15-case Translation Preferences workflow,

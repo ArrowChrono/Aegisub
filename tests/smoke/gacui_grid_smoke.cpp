@@ -631,7 +631,7 @@ class GridSmoke {
 					Require(cells != nullptr, "The real detail control did not expose its cell provider");
 					Require(cells->GetText(0) == L"1" && cells->GetSubItem(0, 0) == L"2" && cells->GetSubItem(0, 1) == L"0:00:01.23" && cells->GetSubItem(0, 2) == L"0:00:04.56",
 							"The real detail control displayed incorrect row/layer/timing cells");
-					Require(cells->GetSubItem(0, 3) == L"注釈" && cells->GetSubItem(0, 4) == L"語り手" && cells->GetSubItem(0, 5) == LR"({\u1}你好 🌏\N日本語, café)",
+					Require(cells->GetSubItem(0, 3) == L"注釈" && cells->GetSubItem(0, 4) == L"語り手" && cells->GetSubItem(0, 6) == LR"({\u1}你好 🌏\N日本語, café)",
 							"The real detail control lost Unicode or literal ASS text");
 					Pass("VirtualGridReplacementClearsStaleRows");
 					RapidScrollCoverage();

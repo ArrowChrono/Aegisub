@@ -122,7 +122,7 @@ function Entry-Page([string]$Page) {
         $items=@($nodes | Where-Object {
             (Entry-NodeText $_.node) -ceq $Page -and
             @($_.ancestors | Where-Object {[object]::ReferenceEquals($_,$view[0])}).Count -and
-            ($Page -eq 'Hotkeys' -or $_.node.bounds.x1 -eq $anchors.General.node.bounds.x1)
+            ($Page -in @('Colors','Hotkeys') -or $_.node.bounds.x1 -eq $anchors.General.node.bounds.x1)
         })
         if(!$items.Count) {return $false}
         if($items.Count -ne 1) {throw 'Unexpected duplicate semantic TreeView page at its actual hierarchy level while awaiting realization.'}
@@ -138,12 +138,12 @@ function Entry-Page([string]$Page) {
         (Entry-NodeText $_.node) -ceq $Page -and (Entry-Visible $_.node $window) -and
         @($_.ancestors | Where-Object {[object]::ReferenceEquals($_,$views[0])}).Count
     })
-    if($Page -ne 'Hotkeys') {$matches=@($matches | Where-Object {$_.node.bounds.x1 -eq $general.node.bounds.x1})}
+    if($Page -notin @('Colors','Hotkeys')) {$matches=@($matches | Where-Object {$_.node.bounds.x1 -eq $general.node.bounds.x1})}
     if($matches.Count -ne 1) {throw 'Requested semantic page is not unique at its actual tree hierarchy level.'}
-    if($Page -eq 'Hotkeys') {
+    if($Page -in @('Colors','Hotkeys')) {
         $interface=Entry-Caption $window 'Interface' 'TreeView'
         $backup=Entry-Caption $window 'Backup' 'TreeView'
-        if($matches[0].node.bounds.x1 -le $interface.node.bounds.x1 -or $matches[0].node.bounds.y1 -le $interface.node.bounds.y2 -or $matches[0].node.bounds.y2 -ge $backup.node.bounds.y1) {throw 'Hotkeys must be the indented Interface child before the Backup root sibling.'}
+        if($matches[0].node.bounds.x1 -le $interface.node.bounds.x1 -or $matches[0].node.bounds.y1 -le $interface.node.bounds.y2 -or $matches[0].node.bounds.y2 -ge $backup.node.bounds.y1) {throw 'The requested page must be an indented Interface child before the Backup root sibling.'}
     }
     $b=$matches[0].node.bounds;$v=$views[0].bounds
     $clipped=@{x1=[Math]::Max($b.x1,$v.x1);y1=[Math]::Max($b.y1,$v.y1);x2=[Math]::Min($b.x2,$v.x2);y2=[Math]::Min($b.y2,$v.y2)}
@@ -161,22 +161,36 @@ function Entry-WithinScrollViews($Target) {
 }
 function Entry-Field([string]$Caption,[string]$Title='Preferences',[string]$Kind='TextBox') {
     $deadline=[Diagnostics.Stopwatch]::StartNew()
+    $pendingScrollBounds=$null;$previousGeometry=$null
     do {
         $window=Entry-Window (Entry-Tree) $Title
-        $labels=@(Entry-Nodes $window | Where-Object {(Entry-NodeText $_.node) -ceq $Caption -and (Entry-Visible $_.node $window) -and (Entry-WithinScrollViews $_)})
+        $nodes=@(Entry-Nodes $window)
+        $labels=@($nodes | Where-Object {(Entry-NodeText $_.node) -ceq $Caption})
+        if($labels.Count -gt 1) {throw "The real form has multiple labels for '$Caption'."}
         if($labels.Count -eq 1) {
-            $b=$labels[0].node.bounds
-            $fields=@(Entry-Nodes $window | Where-Object {
-                $_.node.control -match $Kind -and (Entry-Visible $_.node $window) -and (Entry-WithinScrollViews $_) -and
-                $_.node.bounds.x1 -ge $b.x2 -and $_.node.bounds.y1 -le ($b.y1+$b.y2)/2 -and $_.node.bounds.y2 -ge ($b.y1+$b.y2)/2
-            } | Sort-Object {$_.node.bounds.x1})
+            $label=$labels[0];$b=$label.node.bounds
+            $labelBounds=$b | ConvertTo-Json -Compress
+            if($null -ne $pendingScrollBounds) {
+                if($labelBounds -ceq $pendingScrollBounds) {continue}
+                $pendingScrollBounds=$null
+            }
+            $fields=@()
+            if((Entry-Visible $label.node $window) -and (Entry-WithinScrollViews $label)) {
+                $fields=@($nodes | Where-Object {
+                    $_.node.control -match $Kind -and (Entry-Visible $_.node $window) -and (Entry-WithinScrollViews $_) -and
+                    $_.node.bounds.x1 -ge $b.x2 -and $_.node.bounds.y1 -le ($b.y1+$b.y2)/2 -and $_.node.bounds.y2 -ge ($b.y1+$b.y2)/2
+                } | Sort-Object {$_.node.bounds.x1})
+            }
+            $geometry=[ordered]@{window=$window.bounds;label=$b;field=$(if($fields.Count){$fields[0].node.bounds}else{$null});viewports=@($label.ancestors | Where-Object {$_.control -ceq 'ScrollView'} | ForEach-Object {$_.bounds})} | ConvertTo-Json -Depth 4 -Compress
+            if($geometry -cne $previousGeometry) {$previousGeometry=$geometry;continue}
             if($fields.Count) {return $fields[0]}
-        }
-        $x=[int]($window.bounds.x2-35);$y=[int]($window.bounds.y2-120)
-        $null=Entry-Request 'IO' $window.windowId "!MouseMove:$x,$y"
-        $null=Entry-Request 'IO' $window.windowId '!MouseWheelDown:3'
+            $pendingScrollBounds=$labelBounds;$previousGeometry=$null
+            $x=[int]($window.bounds.x2-35);$y=[int]($window.bounds.y2-120)
+            $null=Entry-Request 'IO' $window.windowId "!MouseMove:$x,$y"
+            $null=Entry-Request 'IO' $window.windowId '!MouseWheelDown:3'
+        } else {$previousGeometry=$null}
     } while($deadline.Elapsed.TotalSeconds -lt 5)
-    throw "The real form did not expose a $Kind control beside '$Caption' within five seconds."
+    throw "The real form did not expose a stable $Kind control beside '$Caption' within five seconds."
 }
 function Entry-TypeTarget($Target,[string]$Value) {
     Entry-ClickTarget $Target
@@ -185,8 +199,8 @@ function Entry-TypeTarget($Target,[string]$Value) {
     else {$null=Entry-Request 'IO' $Target.window.windowId '!KeyPress:Backspace'}
 }
 function Entry-Form([string]$Caption,[string]$Value) {Entry-TypeTarget (Entry-Field $Caption) $Value}
-function Entry-FormReadback([string]$Caption,[string]$Expected,[string]$Kind='TextBox') {
-    $field=Entry-Field $Caption -Kind $Kind
+function Entry-FormReadback([string]$Caption,[string]$Expected,[string]$Kind='TextBox',[string]$Title='Preferences') {
+    $field=Entry-Field $Caption $Title -Kind $Kind
     $readback=@(Entry-Nodes $field.window | Where-Object {
         ($_.node.elementDocument -or $null -ne $_.node.elementText) -and
         $_.node.bounds.x1 -ge $field.node.bounds.x1 -and $_.node.bounds.x2 -le $field.node.bounds.x2 -and
@@ -195,6 +209,26 @@ function Entry-FormReadback([string]$Caption,[string]$Expected,[string]$Kind='Te
     })
     if($readback.Count -ne 1) {throw "Real '$Caption' $Kind did not expose exactly the expected '$Expected' value."}
     return $field
+}
+function Entry-GridBackground([int[]]$Rgb,[switch]$Readback) {
+    Entry-Page 'Colors'
+    Entry-ClickTarget (Entry-Field 'Standard background' -Kind 'Button')
+    $null=Entry-Wait {
+        param($tree)
+        $windows=@($tree.SubWindows | Where-Object {$_.title -ceq 'Select Color'})
+        if($windows.Count -gt 1) {throw 'Grid background opened more than one real color picker.'}
+        return $windows.Count -eq 1 -and @(Entry-Nodes $windows[0] | Where-Object {(Entry-NodeText $_.node) -ceq 'OK' -and (Entry-Visible $_.node $windows[0])}).Count -eq 1
+    }
+    foreach($channel in @(@('Red:',$Rgb[0]),@('Green:',$Rgb[1]),@('Blue:',$Rgb[2]))) {
+        if(!$Readback) {Entry-TypeTarget (Entry-Field $channel[0] 'Select Color') ([string]$channel[1])}
+        $null=Entry-FormReadback $channel[0] ([string]$channel[1]) -Title 'Select Color'
+    }
+    if($Readback) {Entry-CaptureImage 'grid-background-fresh-picker' (Entry-Tree) 'Select Color'}
+    Entry-Click $(if($Readback){'Cancel'}else{'OK'}) 'Select Color'
+    return Entry-Wait {param($tree) !@($tree.SubWindows | Where-Object {$_.title -ceq 'Select Color'}).Count -and @($tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
+}
+function Entry-GridBackgroundConfiguration($Stored) {
+    if($Stored.Colour.'Subtitle Grid'.Background.Background -isnot [string] -or $Stored.Colour.'Subtitle Grid'.Background.Background -cne 'rgb(31, 67, 109)') {throw 'Grid standard background did not persist the exact independent RGB literal.'}
 }
 function Entry-ResolutionConfiguration($Stored) {
     $resolution=$Stored.Subtitle.'Default Resolution'
@@ -648,10 +682,15 @@ function Entry-Scenario {
     Entry-ClickTarget $choice[0]
     $null=Entry-FormReadback 'Match video resolution on open' 'Never' 'ComboBox'
     Entry-CaptureImage 'script-resolution-pending' (Entry-Tree) 'Preferences'
+    $paletteBefore=[IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))
+    $null=Entry-GridBackground @(31,67,109)
+    $palettePending=[IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))
+    if([Convert]::ToBase64String($palettePending) -cne [Convert]::ToBase64String($paletteBefore)) {throw 'Accepting a Grid color picker wrote pending Preferences into the current configuration.'}
+    Entry-CaptureImage 'grid-background-pending' (Entry-Tree) 'Preferences'
     Entry-SetOptionsHotkey 'Ctrl+Shift+P'
     Entry-CaptureImage 'hotkeys-pending' (Entry-Tree) 'Preferences'
     Entry-Click 'Apply' 'Preferences'
-    $null=Entry-Wait {param($tree) $committed=Entry-Config; return $committed.Subtitle.Grid.'Font Size' -eq 19 -and $committed.Timing.'Default Duration' -eq 1230 -and $committed.Subtitle.'Default Resolution'.Auto -eq $false -and $committed.Subtitle.'Default Resolution'.Width -eq 1920 -and $committed.Subtitle.'Default Resolution'.Height -eq 1080 -and $committed.Video.'Script Resolution Mismatch' -eq 0}
+    $null=Entry-Wait {param($tree) $committed=Entry-Config; return $committed.Subtitle.Grid.'Font Size' -eq 19 -and $committed.Timing.'Default Duration' -eq 1230 -and $committed.Subtitle.'Default Resolution'.Auto -eq $false -and $committed.Subtitle.'Default Resolution'.Width -eq 1920 -and $committed.Subtitle.'Default Resolution'.Height -eq 1080 -and $committed.Video.'Script Resolution Mismatch' -eq 0 -and $committed.Colour.'Subtitle Grid'.Background.Background -ceq 'rgb(31, 67, 109)'}
     $stored=Entry-Config
     if($stored.Subtitle.Grid.'Font Size' -ne 19 -or $stored.Timing.'Default Duration' -ne 1230) {throw 'Apply did not persist exact cross-page option values.'}
     Entry-Hotkey 'Ctrl-Shift-P'
@@ -664,6 +703,8 @@ function Entry-Scenario {
     $resolutionDocumentAfter=[IO.File]::ReadAllBytes($resolutionAfter)
     if([Convert]::ToBase64String($resolutionDocumentAfter) -cne [Convert]::ToBase64String($resolutionDocumentBefore)) {throw 'Preferences Apply modified the complete current script, including its resolution, styles or events.'}
     Entry-Evidence 'EntryScriptResolutionApplyPersistsWithoutChangingCompleteDocument' $tree
+    Entry-GridBackgroundConfiguration (Entry-Config)
+    Entry-Evidence 'EntryGridBackgroundApplyPersistsWithoutChangingCompleteDocument' $tree
     $appliedBytes=@{}
     foreach($name in @('config.json','hotkey.json')) {
         $appliedBytes[$name]=[IO.File]::ReadAllBytes((Join-Path $outputPath ('profile/user/'+$name)))
@@ -672,6 +713,7 @@ function Entry-Scenario {
     $null=Entry-Preferences
     Entry-Page 'Interface';Entry-Form 'Font Size (pt)' '27'
     Entry-Page 'Audio';Entry-Form 'Default timing length (ms)' '2220'
+    $null=Entry-GridBackground @(211,73,19)
     Entry-SetOptionsHotkey 'Ctrl+Shift+Q'
     $tree=Entry-ClosePreferences
     foreach($name in @('config.json','hotkey.json')) {
@@ -686,6 +728,7 @@ function Entry-Scenario {
     $tree=Entry-Tree
     if(@($tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count) {throw 'Cancelled pending shortcut became active.'}
     $null=Entry-Preferences;$tree=Entry-ClosePreferences
+    Entry-GridBackgroundConfiguration (Entry-Config)
     Entry-Evidence 'EntryCancelPreservesCommittedOptionsAndShortcutConsumer' $tree
     Entry-Picker (Join-Path $outputPath 'document.ass')
     $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass';Entry-Fonts $tree 25 'Entry document first Ω'
@@ -728,6 +771,9 @@ function Entry-Scenario {
     $field=Entry-Field 'Default timing length (ms)'
     $readback=@(Entry-Nodes $field.window | Where-Object {$_.node.elementDocument -and $_.node.bounds.x1 -ge $field.node.bounds.x1 -and $_.node.bounds.x2 -le $field.node.bounds.x2 -and $_.node.bounds.y1 -ge $field.node.bounds.y1 -and $_.node.bounds.y2 -le $field.node.bounds.y2 -and (Entry-NodeText $_.node) -ceq '1230'})
     if(!$readback.Count) {throw 'Fresh Preferences did not read committed duration 1230.'}
+    Entry-GridBackgroundConfiguration (Entry-Config)
+    $tree=Entry-GridBackground @(31,67,109) -Readback
+    Entry-Evidence 'EntryFreshProcessRestoresGridBackgroundPickerRgb' $tree
     Entry-ResolutionConfiguration (Entry-Config)
     Entry-Page 'Video'
     $null=Entry-Field 'Use resolution of first video opened' -Kind 'CheckBox'
@@ -771,7 +817,8 @@ function Entry-Scenario {
     $stored=Entry-Config
     if(!(Test-Path -LiteralPath $resolvedProfile -PathType Container) -or $stored.Subtitle.Grid.'Font Size' -ne 19 -or $stored.Timing.'Default Duration' -ne 1230) {throw 'Quoted Unicode caller profile was not retained with the real committed configuration.'}
     Entry-ResolutionConfiguration $stored
-    $profileEvidence=[ordered]@{script_resolution_auto=$stored.Subtitle.'Default Resolution'.Auto;script_resolution_width=$stored.Subtitle.'Default Resolution'.Width;script_resolution_height=$stored.Subtitle.'Default Resolution'.Height;script_resolution_mismatch=$stored.Video.'Script Resolution Mismatch';profile_directory=[IO.Path]::GetRelativePath($repo,$resolvedProfile);caller_directory_retained=$true;configuration_file='user/config.json';grid_font_points=$stored.Subtitle.Grid.'Font Size';timing_duration_ms=$stored.Timing.'Default Duration';normal_entry_launches=$result.launches}
+    Entry-GridBackgroundConfiguration $stored
+    $profileEvidence=[ordered]@{script_resolution_auto=$stored.Subtitle.'Default Resolution'.Auto;script_resolution_width=$stored.Subtitle.'Default Resolution'.Width;script_resolution_height=$stored.Subtitle.'Default Resolution'.Height;script_resolution_mismatch=$stored.Video.'Script Resolution Mismatch';profile_directory=[IO.Path]::GetRelativePath($repo,$resolvedProfile);caller_directory_retained=$true;configuration_file='user/config.json';grid_font_points=$stored.Subtitle.Grid.'Font Size';grid_background_rgb=$stored.Colour.'Subtitle Grid'.Background.Background;timing_duration_ms=$stored.Timing.'Default Duration';normal_entry_launches=$result.launches}
     $profileEvidence | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath 'EntryQuotedUnicodeProfileDirectoryPersistsRealConfiguration.json') -Encoding utf8NoBOM
     $result.assertions+= 'EntryQuotedUnicodeProfileDirectoryPersistsRealConfiguration'
     $invalid=Join-Path $outputPath 'invalid-profile-file'

@@ -56,7 +56,7 @@ struct PreferencesOptions {
 	std::string grid_override_replacement;
 	bool grid_focus_on_click = true;
 	bool grid_frame_highlight = true;
-	agi::Color grid_inframe_background{255, 253, 234};
+	std::array<agi::Color, 13> grid_colors{agi::Color(0, 0, 0), agi::Color(255, 255, 255), agi::Color(0, 0, 0), agi::Color(206, 255, 231), agi::Color(255, 0, 0), agi::Color(255, 253, 234), agi::Color(216, 222, 245), agi::Color(211, 238, 238), agi::Color(165, 207, 231), agi::Color(196, 236, 201), agi::Color(255, 91, 239), agi::Color(190, 190, 190), agi::Color(255, 0, 0)};
 	bool translation_skip_whitespace = true;
 	bool time_edit_overwrite = true;
 	std::int64_t linked_file_policy = 2;
@@ -91,6 +91,7 @@ struct PreferencesOptions {
 	std::vector<std::string> command_buttons;
 	bool operator==(PreferencesOptions const&) const = default;
 };
+std::array<char const *, 13> const& GridColorKeys();
 PreferencesOptions ReadPreferencesOptions();
 void ResetPreferencesOptions();
 void WritePreferencesOptions(PreferencesOptions const& options);
