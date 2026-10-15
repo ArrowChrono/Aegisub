@@ -1379,3 +1379,35 @@ and all 27 real-entry assertions passed on the final version. Full C++ tests
 passed 2843 cases with 23 explicitly skipped and no failures. The topic pages
 record exact scope, failures, runtime oracles and reproducible commands; no
 Visual Tools acceptance is implied.
+
+
+## Translation Assistant whitespace navigation
+
+Interface → Translation Assistant now exposes the native **Skip over whitespace**
+checkbox. Apply, OK and confirmed Restore feed the existing shared option read by
+`TranslationAssistantDialog::BadBlock`; no alternate navigation path is added.
+The dedicated E2E uses the actual Subtitle menu and modal assistant, distinguishes
+false/true Next and Previous behavior on mixed ASS blocks, preserves editor
+drafts/history, and checks exact config scope plus final ASS events.
+
+See [Translation Assistant preference closure](gacui-translation-preferences.md)
+for reproduction, the 15 named cases and native renderer evidence. The
+[runtime-first remaining inventory](gacui-preferences-remaining.md) records the
+213-descriptor baseline, caveated literal-disabled counts and why resolution,
+large-jump navigation, remaining Grid palette and wx/STC-only Interface settings
+are not enabled just because a shared wx consumer exists. Visual Tools remain
+out of scope.
+
+
+Final-version acceptance passed the new 15-case Translation Preferences workflow,
+all 13 generic Preferences groups, 27 real-entry assertions, and the existing
+Translation Assistant document/loaded-media workflows (5/3 groups). Every run used
+its original bounded supervisor and isolated profile with normal exit; the new
+and generic Preferences workers retain the original 110-second limit. The
+production target built with trial disabled. The topic document distinguishes
+content invariants from exact selection revision/notification deltas and lists
+the retained diagnostic attempts; no Visual Tools work is included.
+
+The final complete C++ target also passed: 2866 tests from 287 suites,
+2843 passed / 23 skipped / 0 failed. All three changed C++ sources completed
+independent-database clang-tidy with no owned modernize/performance findings.

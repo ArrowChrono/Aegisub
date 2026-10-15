@@ -81,6 +81,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_focus_on_click = OPT_GET("Subtitle/Grid/Focus Allow")->GetBool();
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
 	result.grid_inframe_background = OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor();
+	result.translation_skip_whitespace = OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool();
 	result.time_edit_overwrite = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
 	result.linked_file_policy = OPT_GET("App/Auto/Load Linked Files")->GetInt();
 	result.video_open_audio = OPT_GET("Video/Open Audio")->GetBool();
@@ -214,6 +215,7 @@ void ResetPreferencesOptions() {
 	OPT_SET("App/Auto/Backup")->Reset();
 	OPT_SET("Path/Auto/Backup")->Reset();
 	OPT_SET("Path/Screenshot")->Reset();
+	OPT_SET("Tool/Translation Assistant/Skip Whitespace")->Reset();
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
@@ -392,6 +394,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Colour/Subtitle Grid/Background/Inframe")->SetColor(options.grid_inframe_background);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
+	if (OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool() != options.translation_skip_whitespace)
+		OPT_SET("Tool/Translation Assistant/Skip Whitespace")->SetBool(options.translation_skip_whitespace);
 	if (OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool() != options.time_edit_overwrite)
 		OPT_SET("Subtitle/Time Edit/Insert Mode")->SetBool(options.time_edit_overwrite);
 	if (OPT_GET("App/Auto/Load Linked Files")->GetInt() != options.linked_file_policy)

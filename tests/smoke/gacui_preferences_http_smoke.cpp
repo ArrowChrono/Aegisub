@@ -32,6 +32,7 @@
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/translation_assistant_dialog.h"
 #include "ui/gacui/automation_manager_dialog.h"
 #include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/style_manager_dialog.h"
@@ -374,8 +375,8 @@ class Fixture final : public INativeControllerListener {
 			if (key_up)
 				key_up(info);
 		}
-	} owner_capture, preferences_capture;
-	INativeWindow *owner_capture_native = nullptr, *preferences_capture_native = nullptr;
+	} owner_capture, preferences_capture, translation_capture;
+	INativeWindow *owner_capture_native = nullptr, *preferences_capture_native = nullptr, *translation_capture_native = nullptr;
 	int capture_native_key_ups = 0, capture_native_triggers = 0, capture_width = 0, capture_height = 0;
 	std::string capture_title;
 	std::atomic<std::uint64_t> audio_source_creations{0}, audio_player_creations{0};
@@ -553,6 +554,10 @@ class Fixture final : public INativeControllerListener {
 		bool open = preferences && preferences->GetWindow()->GetOpening();
 		if (open && std::filesystem::exists("commands-bar-mode.txt"))
 			AttachNativeCapture(*preferences->GetWindow(), preferences_capture, preferences_capture_native);
+		auto *translation = editor->GetTranslationAssistant();
+		bool const translation_open = translation && translation->GetWindow()->GetOpening();
+		if (translation_open && std::filesystem::exists("translation-preferences-mode.txt"))
+			AttachNativeCapture(*translation->GetWindow(), translation_capture, translation_capture_native);
 		auto& observed = PreferencesDialogsPlugin::instance->dialogs;
 		bool file_open = observed.file && observed.file->GetOpening();
 		if (observed.message && observed.message_generation != observed_message_generation) {
@@ -653,7 +658,7 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_inframe_background.r) << ',' << static_cast<int>(options.grid_inframe_background.g) << ',' << static_cast<int>(options.grid_inframe_background.b) << ']' << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_inframe_background.r) << ',' << static_cast<int>(options.grid_inframe_background.g) << ',' << static_cast<int>(options.grid_inframe_background.b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -693,6 +698,12 @@ class Fixture final : public INativeControllerListener {
 				output << Json(attachment.GetEntryData());
 			}
 		output << R"(],"can_save":)" << document.CanSave() << R"(,"save_charset":)" << Json(OPT_GET("App/Save Charset")->GetString());
+		output << R"(,"translation_fields":{"open":)" << translation_open
+			   << R"(,"block":)" << (translation ? translation->CurrentBlock() : 0)
+			   << R"(,"original":)" << Json(translation_open ? Narrow(translation->GetOriginal()->GetText()) : "")
+			   << R"(,"draft":)" << Json(translation_open ? Narrow(translation->GetTranslation()->GetText()) : "")
+			   << R"(,"line_number":)" << Json(translation_open ? Narrow(translation->GetControl("lineNumber")->GetText()) : "")
+			   << R"(,"instance_id":)" << reinterpret_cast<std::uintptr_t>(translation) << '}';
 		output << R"(,"default_config_fences":)" << default_config_fences << R"(,"color_options":{"x":)" << OPT_GET("Tool/Colour Picker/Last/X")->GetInt() << R"(,"y":)" << OPT_GET("Tool/Colour Picker/Last/Y")->GetInt() << R"(,"recent":[)";
 		auto const& recent_colors = OPT_GET("Tool/Colour Picker/Recent Colours")->GetListColor();
 		for (std::size_t i = 0; i < recent_colors.size(); ++i) {
@@ -1171,6 +1182,7 @@ class Fixture final : public INativeControllerListener {
 		output << R"(},"fields":{)";
 		if (open) {
 
+			output << R"("translation_skip_whitespace":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue117"))->GetSelected() << ',';
 			output << R"("advanced_provider_choices":{)";
 			bool first_choice = true;
 			for (auto name : {"previewValue191", "previewValue196", "previewValue211", "previewValue215"}) {
@@ -1449,6 +1461,12 @@ class Fixture final : public INativeControllerListener {
 			Target(output, name.c_str(), owner, control);
 		}
 
+		if (translation_open) {
+			output << ',';
+			Target(output, "translation", *translation->GetWindow(), translation->GetTranslation());
+			output << ',';
+			Target(output, "translationCancel", *translation->GetWindow(), translation->GetControl("cancel"));
+		}
 		if (automation_open) {
 			output << ',';
 			Target(output, "commandBarAutomationClose", *automation_manager->GetWindow(), automation_manager->GetControl("close"));
@@ -1760,7 +1778,7 @@ class Fixture final : public INativeControllerListener {
 			output << ',';
 			Target(output, "optionsMenu", *host, item);
 		}
-		GuiToolstripButton *view_menu = nullptr;
+		GuiToolstripButton *view_menu = nullptr, *subtitle_menu = nullptr;
 		std::vector<GuiGraphicsComposition *> nodes{owner.GetBoundsComposition()};
 		while (!nodes.empty()) {
 			auto *node = nodes.back();
@@ -1769,12 +1787,27 @@ class Fixture final : public INativeControllerListener {
 				Require(!view_menu || view_menu == button, "Ambiguous View menu");
 				view_menu = button;
 			}
+			if (auto *button = dynamic_cast<GuiToolstripButton *>(node->GetAssociatedControl()); button && button->GetText() == L"Subtitle") {
+				Require(!subtitle_menu || subtitle_menu == button, "Ambiguous Subtitle menu");
+				subtitle_menu = button;
+			}
 			for (auto *child : node->Children())
 				nodes.push_back(child);
 		}
 		if (view_menu) {
 			output << ',';
 			Target(output, "viewMenu", owner, view_menu);
+		}
+		if (subtitle_menu) {
+			output << ',';
+			Target(output, "subtitleMenu", owner, subtitle_menu);
+		}
+		auto *translation_item = workspace->MediaCommands().GetMenuItem("tool/translation_assistant");
+		if (translation_item && translation_item->GetBoundsComposition()->GetEventuallyVisible()) {
+			auto *host = dynamic_cast<GuiWindow *>(translation_item->GetRelatedControlHost());
+			Require(host, "Translation Assistant menu lacks native popup host");
+			output << ',';
+			Target(output, "translationMenu", *host, translation_item);
 		}
 		auto& dialogs = PreferencesDialogsPlugin::instance->dialogs;
 		if (dialogs.message && dialogs.message_cancel) {
@@ -1849,7 +1882,7 @@ class Fixture final : public INativeControllerListener {
 		config::opt->Flush();
 		owner.SetText(L"Automation preferences owner");
 		owner.SetClientSize(Size(1280, std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
-		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt")))
+		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("translation-preferences-mode.txt")))
 			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
 		else
 			hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({})");

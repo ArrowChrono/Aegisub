@@ -406,7 +406,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
-	for (auto *check : {layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
+	for (auto *check : {layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
@@ -650,6 +650,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.grid_focus_on_click = layout->previewValue112->GetSelected(),
 		.grid_frame_highlight = layout->previewValue113->GetSelected(),
 		.grid_inframe_background = grid_inframe_background,
+		.translation_skip_whitespace = layout->previewValue117->GetSelected(),
 		.time_edit_overwrite = layout->previewValue080->GetSelected(),
 		.linked_file_policy = layout->previewValue004->GetSelectedIndex(),
 		.video_open_audio = layout->previewValue052->GetSelected(),
@@ -1050,6 +1051,7 @@ void PreferencesDialog::Load() {
 	layout->SetGridFrameHighlight(baseline.grid_frame_highlight);
 	grid_inframe_background = baseline.grid_inframe_background;
 	layout->previewValue149->SetSwatchColor(Color(grid_inframe_background.r, grid_inframe_background.g, grid_inframe_background.b));
+	layout->SetTranslationSkipWhitespace(baseline.translation_skip_whitespace);
 	layout->SetTimeEditOverwrite(baseline.time_edit_overwrite);
 	layout->SetLinkedFilePolicy(baseline.linked_file_policy);
 	layout->SetVideoOpenAudio(baseline.video_open_audio);
@@ -1199,6 +1201,7 @@ void PreferencesDialog::Refresh() {
 	layout->SetGridOverrideReplacement(layout->previewValue114->GetText());
 	layout->SetGridFocusOnClick(layout->previewValue112->GetSelected());
 	layout->SetGridFrameHighlight(layout->previewValue113->GetSelected());
+	layout->SetTranslationSkipWhitespace(layout->previewValue117->GetSelected());
 	layout->SetTimeEditOverwrite(layout->previewValue080->GetSelected());
 	layout->SetLinkedFilePolicy(layout->previewValue004->GetSelectedIndex());
 	layout->SetVideoOpenAudio(layout->previewValue052->GetSelected());
