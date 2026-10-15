@@ -58,6 +58,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.audio_inactive_lines_display_mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
 	result.audio_inactive_comments = OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool();
 	result.audio_cursor_time = OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool();
+	result.audio_overlay_font_face = OPT_GET("Audio/Karaoke/Font Face")->GetString();
+	result.audio_overlay_font_size = OPT_GET("Audio/Karaoke/Font Size")->GetInt();
 	result.audio_default_duration = OPT_GET("Timing/Default Duration")->GetInt();
 	result.audio_lead_in = OPT_GET("Audio/Lead/IN")->GetInt();
 	result.audio_lead_out = OPT_GET("Audio/Lead/OUT")->GetInt();
@@ -203,6 +205,8 @@ void ResetPreferencesOptions() {
 	for (auto const *option : audio_playback_options)
 		OPT_SET(option)->Reset();
 	OPT_SET(audio_playback_section::StepOption)->Reset();
+	OPT_SET("Audio/Karaoke/Font Face")->Reset();
+	OPT_SET("Audio/Karaoke/Font Size")->Reset();
 	OPT_SET("Video/Slider/Show Keyframes")->Reset();
 	OPT_SET("Audio/Lock Scroll on Cursor")->Reset();
 	OPT_SET("Audio/Line Boundaries Thickness")->Reset();
@@ -328,6 +332,10 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 			OPT_SET(audio_playback_options[index])->SetInt(options.audio_playback_lengths[index]);
 	if (OPT_GET(audio_playback_section::StepOption)->GetBool() != options.audio_when_video_stepping)
 		OPT_SET(audio_playback_section::StepOption)->SetBool(options.audio_when_video_stepping);
+	if (OPT_GET("Audio/Karaoke/Font Face")->GetString() != options.audio_overlay_font_face)
+		OPT_SET("Audio/Karaoke/Font Face")->SetString(options.audio_overlay_font_face);
+	if (OPT_GET("Audio/Karaoke/Font Size")->GetInt() != options.audio_overlay_font_size)
+		OPT_SET("Audio/Karaoke/Font Size")->SetInt(options.audio_overlay_font_size);
 	if (OPT_GET("Audio/Lock Scroll on Cursor")->GetBool() != options.audio_lock_scroll_on_cursor)
 		OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(options.audio_lock_scroll_on_cursor);
 	if (OPT_GET("Audio/Line Boundaries Thickness")->GetInt() != options.audio_line_boundaries_thickness)

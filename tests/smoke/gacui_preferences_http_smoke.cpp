@@ -655,6 +655,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"audio_when_video_stepping":)" << options.audio_when_video_stepping;
 		output << R"(,"video_slider_keyframes":)" << options.video_slider_keyframes;
+		output << R"(,"audio_overlay_font_face":)" << Json(options.audio_overlay_font_face) << R"(,"audio_overlay_font_size":)" << options.audio_overlay_font_size;
 		output << R"(,"audio_parameters_values":[)" << options.audio_default_duration << ',' << options.audio_lead_in << ',' << options.audio_lead_out << ',' << options.audio_dialogue_keyframes << ',' << options.audio_waveform_style << ',' << options.spectrum_quality << ',' << options.spectrum_input_format << ',' << options.spectrum_computation_mode << ',' << options.spectrum_mono_mix_mode << ',' << options.spectrum_freq_curve << ']';
 		output << R"(,"discord":{"enabled":)" << options.discord_enabled << R"(,"application_id":)" << Json(options.discord_application_id)
 			   << R"(,"application_name":)" << Json(options.discord_application_name) << R"(,"large_image_key":)" << Json(options.discord_large_image_key)
@@ -1148,7 +1149,21 @@ class Fixture final : public INativeControllerListener {
 			output << '[' << wave.range->first << ',' << wave.range->second << ']';
 		else
 			output << "null";
-		output << R"(,"frame":)";
+		output << R"(,"native_text":{"draw_count":)" << wave.draw_count << R"(,"face":)" << Json(wave.overlay_font_face)
+			   << R"(,"size":)" << wave.overlay_font_size << R"(,"scale_y":)" << wave.overlay_scale_y
+			   << R"(,"cursor_drawn":)" << wave.cursor_time_drawn << R"(,"cursor":[)";
+		for (std::size_t i = 0; i < wave.cursor_label_bounds.size(); ++i) {
+			if (i)
+				output << ',';
+			output << wave.cursor_label_bounds[i];
+		}
+		output << R"(],"ruler":[)";
+		for (std::size_t i = 0; i < wave.ruler_label_bounds.size(); ++i) {
+			if (i)
+				output << ',';
+			output << wave.ruler_label_bounds[i];
+		}
+		output << R"(]},"frame":)";
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 		auto *skia_view = workspace->Audio().SkiaView();
 		auto skia_snapshot = skia_view ? skia_view->DebugSnapshot() : AudioSkiaViewSnapshot{};
@@ -1195,7 +1210,8 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"surface_width":)" << skia_snapshot.surface.width << R"(,"surface_height":)" << skia_snapshot.surface.height
 				   << R"(,"drawn":)" << skia_snapshot.surface.drawn_revision << R"(,"revision":)" << skia_snapshot.surface.content_revision
 				   << R"(,"pending":)" << skia_snapshot.pending << R"(,"tiles":)" << frame->tiles.size()
-				   << R"(,"scale":)" << frame->content_scale << R"(,"markers":[)";
+				   << R"(,"scale":)" << frame->content_scale << R"(,"text_face":)" << Json(frame->text_style.face) << R"(,"text_size":)" << frame->text_style.size
+				   << R"(,"timeline_height":)" << (frame->timeline ? frame->timeline->height : 0) << R"(,"markers":[)";
 			for (std::size_t i = 0; i < frame->markers.size(); ++i) {
 				if (i)
 					output << ',';
@@ -1415,6 +1431,15 @@ class Fixture final : public INativeControllerListener {
 				output << Json(name) << R"(:{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
 					   << R"(,"enabled":)" << numeric->GetEnabled() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
+			}
+			{
+				auto *editor = preferences->GetControl("previewValue049");
+				generated::NumericSpinner *numeric = nullptr;
+				for (auto *parent = editor; parent && !numeric; parent = parent->GetParent())
+					numeric = dynamic_cast<generated::NumericSpinner *>(parent);
+				Require(numeric && numeric->GetTextEditor() == editor, "Audio overlay size must resolve its actual native spinner editor");
+				output << R"("audio_overlay_size":{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum() << R"(,"default":)" << numeric->GetDefaultValue() << "},";
 			}
 			output << R"("audio_parameters":{)";
 			for (int index = 24; index <= 47; ++index) {
@@ -2111,7 +2136,7 @@ class Fixture final : public INativeControllerListener {
 			};
 		}
 		AudioSessionSourceFactory observed_source;
-		if (std::filesystem::exists("advanced-provider-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt") || std::filesystem::exists("audio-colors-mode.txt")) {
+		if (std::filesystem::exists("advanced-provider-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("audio-overlay-mode.txt")) {
 			observed_source = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									 agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) {
 				if (!config::path)
@@ -2137,7 +2162,7 @@ class Fixture final : public INativeControllerListener {
 				++audio_player_creations;
 				return std::make_unique<ColorsSilentPlayer>(provider);
 			};
-		else if (std::filesystem::exists("audio-parameters-mode.txt"))
+		else if (std::filesystem::exists("audio-parameters-mode.txt") || std::filesystem::exists("audio-overlay-mode.txt"))
 			observed_player = [this](agi::AudioProvider *provider) {
 				++audio_player_creations;
 				return AudioPlayerFactory::GetAudioPlayer(provider);
@@ -2169,7 +2194,7 @@ class Fixture final : public INativeControllerListener {
 				CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Subtitle open", text);
 			}
 			else
-				error = FixtureFailureText(failure); }, std::move(observed_source), std::move(observed_player), std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Configured, discord_endpoint);
+				error = FixtureFailureText(failure); }, std::move(observed_source), std::move(observed_player), std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys, std::shared_ptr<agi::BackgroundRunnerFactory>{}, std::filesystem::exists("audio-overlay-native-mode.txt") ? AudioDisplayBackend::Legacy : AudioDisplayBackend::Configured, discord_endpoint);
 		editor = &workspace->Editor();
 		for (auto const& [command, button] : editor->GetMainToolbarButtons())
 			if (command == "app/options") {

@@ -316,7 +316,10 @@ class AudioSkiaView::Impl final {
 		frame.height = static_cast<float>(viewport.content.height);
 		frame.first_column_offset = static_cast<float>(viewport.first_column_offset);
 		frame.content_scale = static_cast<float>(layout.scale_x);
-		frame.text_style = {.face = "Segoe UI", .size = static_cast<float>(11 * layout.scale_y)};
+		frame.text_style = {.face = OPT_GET("Audio/Karaoke/Font Face")->GetString(),
+							.size = static_cast<float>(std::clamp(OPT_GET("Audio/Karaoke/Font Size")->GetInt() * (96.0 / 72.0) * layout.scale_y, 4.0, 256.0))};
+		if (frame.text_style.face.empty())
+			frame.text_style.face = "Segoe UI";
 		frame.draw_waveform_average = draw_average;
 		frame.amplitude = amplitude;
 		auto const& normal = styles[AudioStyle_Normal];
@@ -413,7 +416,7 @@ class AudioSkiaView::Impl final {
 			throw std::invalid_argument("Skia audio view requires content and error callbacks");
 		RefreshSettings();
 		surface = std::make_unique<CompositedAudioSurface>(window, composition, [this](std::exception_ptr const& failure) { Fail(failure); }, [this](CompositedGlLayout const& layout) { return Prepare(layout); });
-		for (auto const *name : {"Audio/Spectrum", "Audio/Renderer/Spectrum/Quality", "Audio/Renderer/Spectrum/Input Format",
+		for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size", "Audio/Spectrum", "Audio/Renderer/Spectrum/Quality", "Audio/Renderer/Spectrum/Input Format",
 								 "Audio/Renderer/Spectrum/Mono Mix Mode", "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve",
 								 "Audio/Renderer/Spectrum/Memory Max", "Audio/Display/Waveform Style", "Colour/Audio Display/Spectrum",
 								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End", "Colour/Audio Display/Line Boundary Inactive Line",

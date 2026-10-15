@@ -79,6 +79,8 @@ prop SpectrumMonoMixMode : int = -1 {}
 prop SpectrumFreqCurve : int = -1 {}
 prop AudioRenderingAvailable : bool = false {}
 prop AudioCursorTime : bool = true {}
+prop AudioOverlayFontFace : string = "" {}
+prop AudioOverlayFontSize : string = "" {}
 prop AudioPlayBefore : string = "" {}
 prop AudioPlayAfter : string = "" {}
 prop AudioPlayBegin : string = "" {}
@@ -881,30 +883,22 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel048" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Overlay labels and cursor font — Font Face">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel048" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Overlay labels and cursor font — Font Face" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue048" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 48 ? self.PreviewValues[48] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue048" Text-bind="self.AudioOverlayFontFace">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel049" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Overlay labels and cursor font — Font Size">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel049" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Overlay labels and cursor font — Font Size (pt)" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue049" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 49 ? self.PreviewValues[49] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue049" Text-bind="self.AudioOverlayFontSize" Minimum="1" Maximum="10000" DefaultValue="9" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

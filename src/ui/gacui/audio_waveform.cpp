@@ -80,6 +80,8 @@ class AudioWaveform::Impl {
 	bool pointer_shift = false;
 	ComPtr<ID2D1SolidColorBrush> brush;
 	ComPtr<IDWriteTextFormat> text_format;
+	std::string text_face;
+	float text_size = 0;
 	ID2D1RenderTarget *brush_target = nullptr;
 	HWND native_handle = nullptr;
 	bool releasing_mouse = false;
@@ -503,11 +505,30 @@ class AudioWaveform::Impl {
 			Check(args.rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0), brush.GetAddressOf()));
 			brush_target = args.rt;
 		}
-		if (!text_format) {
-			Check(args.factoryDWrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-													   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"", text_format.GetAddressOf()));
+		float dpi_x = 96, dpi_y = 96;
+		args.rt->GetDpi(&dpi_x, &dpi_y);
+		auto const scale_y = std::max(1.f, dpi_y / 96.f);
+		auto face = OPT_GET("Audio/Karaoke/Font Face")->GetString();
+		if (face.empty())
+			face = "Segoe UI";
+		// The shared option is in points; both audio consumers cap the final
+		// device-pixel em at the presenter's existing safe 4..256 range.
+		auto const size = static_cast<float>(std::clamp(OPT_GET("Audio/Karaoke/Font Size")->GetInt() * (96.0 / 72.0) * scale_y, 4.0, 256.0) / scale_y);
+		if (!text_format || face != text_face || size != text_size) {
+			text_format.Reset();
+			auto const wide_face = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(face.data()), static_cast<vl::vint>(face.size())));
+			Check(args.factoryDWrite->CreateTextFormat(wide_face.Buffer(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+													   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", text_format.GetAddressOf()));
 			Check(text_format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+			text_face = std::move(face);
+			text_size = size;
 		}
+		snapshot.overlay_font_face = text_face;
+		snapshot.overlay_font_size = text_format->GetFontSize();
+		snapshot.overlay_scale_y = scale_y;
+		snapshot.cursor_time_drawn = false;
+		snapshot.cursor_label_bounds = {};
+		snapshot.ruler_label_bounds = {};
 		auto left = static_cast<float>(args.bounds.x1);
 		auto right = static_cast<float>(args.bounds.x2);
 		auto top = static_cast<float>(args.bounds.y1);
@@ -605,20 +626,29 @@ class AudioWaveform::Impl {
 			auto x = left + XAt(time);
 			auto label = std::format(L"{:.3f}s", time / 1000.0);
 			args.rt->DrawText(label.data(), static_cast<UINT32>(label.size()), text_format.Get(),
-							  D2D1::RectF(x + 3.0f, top + 1.0f, x + 112.0f, body_top), brush.Get());
+							  D2D1::RectF(x + 3.0f, top + 1.0f, x + 112.0f, body_top), brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+			if (tick == 0)
+				snapshot.ruler_label_bounds = {x + 3.f - left, 1.f, x + 112.f - left, body_top - top};
 			args.rt->DrawLine(D2D1::Point2F(x, body_top - 4.0f), D2D1::Point2F(x, body_top), brush.Get());
 		}
 		if (snapshot.cursor_ms && !snapshot.playback_cursor && OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool()) {
 			auto const time = agi::Time(static_cast<int>(std::clamp<std::int64_t>(*snapshot.cursor_ms, 0, std::numeric_limits<int>::max()))).GetAssFormatted();
 			std::wstring const label(time.begin(), time.end());
-			auto const label_width = static_cast<float>(label.size()) * 8.f;
+			ComPtr<IDWriteTextLayout> layout;
+			Check(args.factoryDWrite->CreateTextLayout(label.data(), static_cast<UINT32>(label.size()), text_format.Get(),
+													   std::max(1.f, right - left), std::max(1.f, bottom - body_top), layout.GetAddressOf()));
+			DWRITE_TEXT_METRICS metrics{};
+			Check(layout->GetMetrics(&metrics));
+			auto const label_width = std::ceil(metrics.widthIncludingTrailingWhitespace);
+			auto const label_height = std::ceil(metrics.height);
 			auto const x = std::clamp(left + XAt(static_cast<long double>(*snapshot.cursor_ms)) - label_width * 0.5f,
 									  left + 2.f, std::max(left + 2.f, right - label_width - 2.f));
 			Color(0.10f, 0.12f, 0.15f);
-			args.rt->FillRectangle(D2D1::RectF(x, body_top + 2.f, x + label_width, body_top + 20.f), brush.Get());
+			args.rt->FillRectangle(D2D1::RectF(x, body_top + 2.f, x + label_width, body_top + 2.f + label_height), brush.Get());
 			Color(1.f, 1.f, 1.f);
-			args.rt->DrawText(label.c_str(), static_cast<UINT32>(label.size()), text_format.Get(),
-							  D2D1::RectF(x, body_top + 2.f, x + label_width, body_top + 20.f), brush.Get());
+			args.rt->DrawTextLayout(D2D1::Point2F(x, body_top + 2.f), layout.Get(), brush.Get());
+			snapshot.cursor_label_bounds = {x - left, body_top + 2.f - top, x + label_width - left, body_top + 2.f + label_height - top};
+			snapshot.cursor_time_drawn = true;
 		}
 		++snapshot.draw_count;
 	}
@@ -628,7 +658,7 @@ class AudioWaveform::Impl {
 		 std::function<void(std::exception_ptr)> report_error, bool external_rendering, std::shared_ptr<UiTimerHost> timers)
 		: control(new GuiCustomControl(theme::ThemeName::CustomControl)),
 		  composition(control->GetBoundsComposition()), callbacks(std::move(callbacks)), report_error(std::move(report_error)) {
-		for (auto const *name : {"Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time"})
+		for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size", "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time"})
 			option_connections.emplace_back(OPT_SUB(name, &Impl::RequestRender, this));
 		snapshot.zoom_level = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Horizontal")->GetInt(), -30, 50));
 		if (!timers)

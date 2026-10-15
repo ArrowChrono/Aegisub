@@ -3,11 +3,13 @@
 #include "audio_display_analysis.h"
 #include "audio_timing_edit.h"
 
+#include <array>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -63,6 +65,12 @@ struct AudioWaveformSnapshot {
 	int height = 0;
 	std::size_t ready_columns = 0;
 	std::uint64_t draw_count = 0;
+	std::string overlay_font_face;
+	float overlay_font_size = 0;
+	float overlay_scale_y = 1;
+	std::array<float, 4> cursor_label_bounds{};
+	std::array<float, 4> ruler_label_bounds{};
+	bool cursor_time_drawn = false;
 };
 
 // UI-only view over immutable, already computed columns. The parent owns the

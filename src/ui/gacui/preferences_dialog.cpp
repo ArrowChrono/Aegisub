@@ -393,6 +393,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->previewValue214);
 	ConfigureNumericSpinner(*layout->previewValue202);
 	ConfigureNumericSpinner(*layout->previewValue203);
+	ConfigureNumericSpinner(*layout->previewValue049);
 	ConfigureNumericSpinner(*layout->fontSize);
 	ConfigureNumericSpinner(*layout->gridFontSize);
 	ConfigureNumericSpinner(*layout->findHistory);
@@ -421,7 +422,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
 	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *text : {layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
+	for (auto *text : {layout->previewValue048, layout->previewValue049->GetTextEditor(), layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *choice : {layout->previewValue042, layout->previewValue043, layout->previewValue044, layout->previewValue045, layout->previewValue046, layout->previewValue047, layout->previewValue191, layout->previewValue196, layout->previewValue211, layout->previewValue215, layout->previewValue189, layout->previewValue190, layout->previewValue204, layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
 		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
@@ -702,7 +703,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"previewValue046", layout->previewValue046},
 		{"previewValue047", layout->previewValue047},
 		{"previewValue048", layout->previewValue048},
-		{"previewValue049", layout->previewValue049},
+		{"previewValue049", layout->previewValue049->GetTextEditor()},
 		{"previewValue050", layout->previewValue050},
 		{"previewValue051", layout->previewValue051},
 		{"previewValue052", layout->previewValue052},
@@ -956,6 +957,8 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 	auto history = layout->findHistory->GetParsedValue();
 	if (!layout->fontSize->GetValid() || !layout->gridFontSize->GetValid() || !layout->findHistory->GetValid() || !layout->previewValue006->GetValid() || !layout->previewValue005->GetValid() || !layout->previewValue086->GetValid() || !layout->previewValue057->GetValid() || !layout->previewValue060->GetValid() || !layout->previewValue061->GetValid())
 		return {};
+	if (!layout->previewValue049->GetValid())
+		return {};
 	if (!layout->previewValue169->GetValid())
 		return {};
 	if (!layout->previewValue031->GetValid())
@@ -1009,6 +1012,8 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.audio_inactive_lines_display_mode = layout->previewValue035->GetSelectedIndex(),
 		.audio_inactive_comments = layout->previewValue036->GetSelected(),
 		.audio_cursor_time = layout->previewValue039->GetSelected(),
+		.audio_overlay_font_face = Narrow(layout->previewValue048->GetText()),
+		.audio_overlay_font_size = static_cast<std::int64_t>(layout->previewValue049->GetParsedValue().Value()),
 		.audio_default_duration = static_cast<std::int64_t>(layout->previewValue024->GetParsedValue().Value()),
 		.audio_lead_in = static_cast<std::int64_t>(layout->previewValue025->GetParsedValue().Value()),
 		.audio_lead_out = static_cast<std::int64_t>(layout->previewValue026->GetParsedValue().Value()),
@@ -1384,6 +1389,8 @@ void PreferencesDialog::Load() {
 	layout->SetAudioInactiveLinesDisplayMode(baseline.audio_inactive_lines_display_mode);
 	layout->SetAudioInactiveComments(baseline.audio_inactive_comments);
 	layout->SetAudioCursorTime(baseline.audio_cursor_time);
+	layout->SetAudioOverlayFontFace(Wide(baseline.audio_overlay_font_face));
+	layout->SetAudioOverlayFontSize(itow(baseline.audio_overlay_font_size));
 	layout->SetAudioDefaultDuration(itow(baseline.audio_default_duration));
 	layout->SetAudioLeadIn(itow(baseline.audio_lead_in));
 	layout->SetAudioLeadOut(itow(baseline.audio_lead_out));
@@ -1608,6 +1615,8 @@ void PreferencesDialog::Refresh() {
 	layout->SetBackupEnabled(layout->previewValue172->GetSelected());
 	layout->SetBackupPath(layout->previewValue173->GetText());
 	layout->SetScreenshotPath(layout->previewValue058->GetText());
+	layout->SetAudioOverlayFontFace(layout->previewValue048->GetText());
+	layout->SetAudioOverlayFontSize(layout->previewValue049->GetText());
 	layout->SetFontFace(layout->fontFace->GetText());
 	layout->SetFontSize(layout->fontSize->GetText());
 	layout->SetGridFontFace(layout->gridFontFace->GetText());
