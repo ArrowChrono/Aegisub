@@ -76,3 +76,9 @@ Both complete C++ suites ran via the canonical `test-aegisub` target in RelWithD
 
 
 The existing generic Preferences regression passes 13 scenes with normal exit in `build-gacui/artifacts/audio-display-preferences-regression/gacui-preferences-http-a51889a4046e43cea817f9db3eeed5ec/result.json`. The directly related real-audio playback Preferences regression passes 50 scenes with normal exit in `build-gacui/artifacts/audio-display-playback-regression/gacui-preferences-http-ae9d06393e2544b88b6275eed20142ef/result.json`.
+
+## Audio Colors
+
+The six marker-color and scheme controls are documented separately in
+[Audio Colors preferences](gacui-audio-colors-preferences.md). They reuse this
+view's existing render consumers and do not create another audio pipeline.

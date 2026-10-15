@@ -416,7 +416,7 @@ class AudioSkiaView::Impl final {
 		for (auto const *name : {"Audio/Spectrum", "Audio/Renderer/Spectrum/Quality", "Audio/Renderer/Spectrum/Input Format",
 								 "Audio/Renderer/Spectrum/Mono Mix Mode", "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve",
 								 "Audio/Renderer/Spectrum/Memory Max", "Audio/Display/Waveform Style", "Colour/Audio Display/Spectrum",
-								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End",
+								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End", "Colour/Audio Display/Line Boundary Inactive Line",
 								 "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
 								 "Audio/Display/Draw/Video Position", "Audio/Display/Draw/Keyframes in Dialogue Mode", "Colour/Audio Display/Keyframe"})
 			connections.emplace_back(OPT_SUB(name, &Impl::RefreshSettings, this));

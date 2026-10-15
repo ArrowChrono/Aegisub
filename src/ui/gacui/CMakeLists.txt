@@ -434,7 +434,7 @@ target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_karao
 
 add_library(aegisub_gacui_preferences_layout OBJECT)
 target_link_libraries(aegisub_gacui_preferences_layout PUBLIC aegisub_gacui_runtime)
-aegisub_add_gacui_resource(aegisub_gacui_preferences_layout resources/preferences.xml AegisubPreferences DEPENDENCIES AegisubIntegerSpinner)
+aegisub_add_gacui_resource(aegisub_gacui_preferences_layout resources/preferences.xml AegisubPreferences DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
 target_compile_options(aegisub_gacui_preferences_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_preferences_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_preferences_layout)

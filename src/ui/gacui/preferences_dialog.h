@@ -22,10 +22,14 @@ class Hotkey;
 }
 namespace aegisub::gacui {
 class FontPickerDialog;
+class ColorPickerDialog;
 class KeyboardShortcuts;
 class PreferencesDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::unique_ptr<FontPickerDialog> font_picker;
+	std::unique_ptr<ColorPickerDialog> color_picker;
+	std::array<agi::Color, 4> audio_colors;
+	std::vector<std::pair<std::string, std::string>> audio_scheme_choices;
 	std::shared_ptr<agi::NotificationSink> notifications;
 	std::shared_ptr<agi::InteractionSink> interactions;
 	std::shared_ptr<agi::FileDialogService> files;
@@ -82,6 +86,8 @@ class PreferencesDialog {
 	void Refresh();
 	void Apply(bool close);
 	void PickFont(bool grid);
+	void PickAudioColor(std::size_t slot);
+	void RefreshAudioColorSwatches();
 	void PickDirectory(vl::presentation::controls::GuiSinglelineTextBox& text, std::string const& title);
 	void RestoreDefaults();
 	void Close();

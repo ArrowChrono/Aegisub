@@ -309,6 +309,46 @@ class GatedFontCatalogSource final : public IFontFamilyCatalogSource {
 		return catalog;
 	}
 };
+class ColorsSilentPlayer final : public AudioPlayer {
+	std::mutex mutex;
+	bool playing = false;
+	std::int64_t current = 0, end = 0;
+
+	public:
+	explicit ColorsSilentPlayer(agi::AudioProvider *source) : AudioPlayer(source) {}
+	void Play(std::int64_t, std::int64_t) override { throw std::runtime_error("Colors sink requires a cancellable playback start"); }
+	void PlayWithCancellation(std::int64_t first, std::int64_t count, std::stop_token const& stop) override {
+		if (first < 0 || count <= 0 || first > provider->GetNumSamples() || count > provider->GetNumSamples() - first)
+			throw std::runtime_error("Colors sink received an invalid provider sample range");
+		std::scoped_lock lock(mutex);
+		if (stop.stop_requested())
+			return;
+		current = first;
+		end = first + count;
+		playing = true;
+	}
+	void Stop() override {
+		std::scoped_lock lock(mutex);
+		playing = false;
+	}
+	bool IsPlaying() override {
+		std::scoped_lock lock(mutex);
+		return playing;
+	}
+	std::int64_t GetCurrentPosition() override {
+		std::scoped_lock lock(mutex);
+		return current;
+	}
+	std::int64_t GetEndPosition() override {
+		std::scoped_lock lock(mutex);
+		return end;
+	}
+	void SetEndPosition(std::int64_t value) override {
+		std::scoped_lock lock(mutex);
+		end = value;
+	}
+	void SetVolume(double) override {}
+};
 class Fixture final : public INativeControllerListener {
 	std::string error, last_observation, last_layout;
 	MainQueue queue{[this](auto const& failure) { error = FixtureFailureText(failure); }};
@@ -1821,7 +1861,7 @@ class Fixture final : public INativeControllerListener {
 			};
 		}
 		AudioSessionSourceFactory observed_source;
-		if (std::filesystem::exists("advanced-provider-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt")) {
+		if (std::filesystem::exists("advanced-provider-mode.txt") || std::filesystem::exists("audio-parameters-mode.txt") || std::filesystem::exists("audio-colors-mode.txt")) {
 			observed_source = [this](aegisub::media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									 agi::NotificationSink& notifications, std::shared_ptr<agi::SingleChoiceInteractionSink> choice) {
 				if (!config::path)
@@ -1842,7 +1882,12 @@ class Fixture final : public INativeControllerListener {
 			};
 		}
 		AudioSessionPlayerFactory observed_player;
-		if (std::filesystem::exists("audio-parameters-mode.txt"))
+		if (std::filesystem::exists("audio-colors-mode.txt"))
+			observed_player = [this](agi::AudioProvider *provider) {
+				++audio_player_creations;
+				return std::make_unique<ColorsSilentPlayer>(provider);
+			};
+		else if (std::filesystem::exists("audio-parameters-mode.txt"))
 			observed_player = [this](agi::AudioProvider *provider) {
 				++audio_player_creations;
 				return AudioPlayerFactory::GetAudioPlayer(provider);
@@ -2016,6 +2061,8 @@ class Fixture final : public INativeControllerListener {
 				commands[name] = button;
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
 			}
+		}
+		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
 			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810), Size(150, 32)));

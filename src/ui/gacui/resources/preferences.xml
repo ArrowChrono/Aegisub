@@ -2091,58 +2091,42 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel118" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Play cursor">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel118" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Play cursor" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue118" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 116 ? self.PreviewValues[116] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue118" Enabled-bind="self.AudioRenderingAvailable">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel119" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary start">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel119" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary start" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue119" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 117 ? self.PreviewValues[117] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue119" Enabled-bind="self.AudioRenderingAvailable">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel120" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary end">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel120" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary end" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue120" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 118 ? self.PreviewValues[118] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue120" Enabled-bind="self.AudioRenderingAvailable">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel121" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary inactive line">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel121" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Line boundary inactive line" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue121" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 119 ? self.PreviewValues[119] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue121" Enabled-bind="self.AudioRenderingAvailable">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -2445,30 +2429,24 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel142" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Spectrum">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel142" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Spectrum" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue142" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 140 ? self.PreviewValues[140] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue142" Enabled-bind="self.AudioRenderingAvailable">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl><TextList /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel143" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Waveform">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel143" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Waveform" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue143" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 141 ? self.PreviewValues[141] : 'Unavailable'">
+                                        <ComboBox ref.Name="previewValue143" Enabled-bind="self.AudioRenderingAvailable">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl><TextList /></att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

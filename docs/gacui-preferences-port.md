@@ -1346,3 +1346,11 @@ scene and reproduction command are documented in
 [General preferences](gacui-general-preferences.md). Undo Levels now uses the same shared history service across all recording paths;
 Normal-save UI state now controls the shared ASS writer for manual and every-change
 writes, while recovery copies retain their explicit state-preservation policy.
+
+## Audio Colors subset
+
+Interface → Colors now edits the four existing audio marker colors and the
+spectrum/waveform schemes, with the existing color picker and Skia consumers.
+See [Audio Colors preferences](gacui-audio-colors-preferences.md) for the exact
+six-option boundary, pending transaction, alpha behavior and capability guard.
+Other Colors categories and Visual Tools remain unported in this scope.

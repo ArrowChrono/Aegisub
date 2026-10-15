@@ -4,6 +4,11 @@
 #include "include/aegisub/toolbar.h"
 namespace aegisub::gacui {
 namespace {
+constexpr std::array<char const *, 4> audio_color_options{
+	"Colour/Audio Display/Play Cursor",
+	"Colour/Audio Display/Line boundary Start",
+	"Colour/Audio Display/Line boundary End",
+	"Colour/Audio Display/Line Boundary Inactive Line"};
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
@@ -40,6 +45,10 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.audio_lead_out = OPT_GET("Audio/Lead/OUT")->GetInt();
 	result.audio_dialogue_keyframes = OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	for (std::size_t index = 0; index < audio_color_options.size(); ++index)
+		result.audio_colors[index] = OPT_GET(audio_color_options[index])->GetColor();
+	result.audio_spectrum_scheme = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
+	result.audio_waveform_scheme = OPT_GET("Colour/Audio Display/Waveform")->GetString();
 	result.audio_waveform_style = OPT_GET("Audio/Display/Waveform Style")->GetInt();
 	result.spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
 	result.spectrum_input_format = OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt();
@@ -209,6 +218,10 @@ void ResetPreferencesOptions() {
 	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	for (auto const *option : audio_color_options)
+		OPT_SET(option)->Reset();
+	OPT_SET("Colour/Audio Display/Spectrum")->Reset();
+	OPT_SET("Colour/Audio Display/Waveform")->Reset();
 	OPT_SET("Audio/Renderer/Spectrum/Memory Max")->Reset();
 #endif
 	config::opt->Flush();
@@ -296,6 +309,13 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	if (OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool() != options.audio_dialogue_keyframes)
 		OPT_SET("Audio/Display/Draw/Keyframes in Dialogue Mode")->SetBool(options.audio_dialogue_keyframes);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	for (std::size_t index = 0; index < audio_color_options.size(); ++index)
+		if (OPT_GET(audio_color_options[index])->GetColor() != options.audio_colors[index])
+			OPT_SET(audio_color_options[index])->SetColor(options.audio_colors[index]);
+	if (OPT_GET("Colour/Audio Display/Spectrum")->GetString() != options.audio_spectrum_scheme)
+		OPT_SET("Colour/Audio Display/Spectrum")->SetString(options.audio_spectrum_scheme);
+	if (OPT_GET("Colour/Audio Display/Waveform")->GetString() != options.audio_waveform_scheme)
+		OPT_SET("Colour/Audio Display/Waveform")->SetString(options.audio_waveform_scheme);
 	if (OPT_GET("Audio/Display/Waveform Style")->GetInt() != options.audio_waveform_style)
 		OPT_SET("Audio/Display/Waveform Style")->SetInt(options.audio_waveform_style);
 	if (OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt() != options.spectrum_quality)

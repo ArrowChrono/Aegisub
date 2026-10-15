@@ -2168,6 +2168,28 @@ if(TARGET aegisub_gacui_host)
 endif()
 
 if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    if(TARGET gacui-preferences-http-smoke)
+        add_test(NAME gacui_audio_colors_unlisted_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/audio-colors-unlisted"
+                -Port 8939 -AudioColorsUnlisted)
+        set_tests_properties(gacui_audio_colors_unlisted_http_smoke PROPERTIES
+            TIMEOUT 130 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;preferences;audio;colors;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        add_test(NAME gacui_audio_colors_preferences_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/audio-colors"
+                -Port 8938 -AudioColors)
+        set_tests_properties(gacui_audio_colors_preferences_http_smoke PROPERTIES
+            TIMEOUT 210 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;preferences;audio;colors;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
     add_test(NAME gacui_general_save_ui_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"

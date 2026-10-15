@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <libaegisub/color.h>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -21,6 +22,9 @@ struct PreferencesOptions {
 	std::int64_t audio_lead_out = 350;
 	bool audio_dialogue_keyframes = true;
 	std::int64_t audio_waveform_style = 1;
+	std::array<agi::Color, 4> audio_colors{agi::Color(255, 255, 255), agi::Color(216, 0, 0), agi::Color(0, 0, 216), agi::Color(190, 190, 190)};
+	std::string audio_spectrum_scheme = "Icy Blue";
+	std::string audio_waveform_scheme = "Green";
 	std::int64_t spectrum_quality = 0;
 	std::int64_t spectrum_input_format = 0;
 	std::int64_t spectrum_computation_mode = 0;
