@@ -1,21 +1,15 @@
 #include "save_every_change.h"
+#include "staged_subtitle_write.h"
 
 #include "ass_file.h"
-#include "ass_io_core.h"
 #include "options.h"
-#include "subtitle_format.h"
 #include "subtitle_document.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
-#include <libaegisub/file_mapping.h>
-
-#include <unicode/utf8.h>
-#include <libaegisub/vfr.h>
 
 #include <condition_variable>
-#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -49,16 +43,6 @@ struct SaveEveryChange::State {
 	agi::signal::Connection option_connection;
 };
 
-namespace {
-struct StagingFile {
-	agi::fs::path path;
-	~StagingFile() {
-		std::error_code error;
-		std::filesystem::remove(path, error);
-	}
-};
-}
-
 SaveEveryChange::SaveEveryChange(SubtitleDocument& document)
 	: state(std::make_shared<State>()) {
 	state->document = &document;
@@ -76,25 +60,8 @@ SaveEveryChange::SaveEveryChange(SubtitleDocument& document)
 			}
 			State::Completion completion{.target = request->target, .fingerprint = {}, .error = {}, .generation = request->generation, .revision = request->revision};
 			try {
-				StagingFile staging{agi::fs::UniquePath(request->target.parent_path() / (agi::fs::HasExtension(request->target, "srt") ? ".aegisub-gac-auto-%%%%%%%%.srt" : ".aegisub-gac-auto-%%%%%%%%.ass"))};
-				AssWriteOptions options;
-				options.write_project_garbage = true;
-				options.write_ui_state = request->write_ui_state;
-				options.write_extradata = true;
-				if (agi::fs::HasExtension(request->target, "ass"))
-					WriteAssFileForCore(request->snapshot.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
-				else
-					SubtitleFormat::GetWriter(request->target)->WriteFile(request->snapshot.get(), staging.path, {}, request->encoding);
-				if (agi::fs::HasExtension(request->target, "ass")) {
-					agi::read_file_mapping output(staging.path);
-					std::size_t offset = 0;
-					while (offset < output.size()) {
-						UChar32 character;
-						U8_NEXT(output.read(), offset, output.size(), character);
-						if (character <= 0)
-							throw agi::InvalidInputException("Subtitle text must be valid UTF-8 without NUL characters");
-					}
-				}
+				StagedSubtitleWrite staging{agi::fs::UniquePath(request->target.parent_path() / (agi::fs::HasExtension(request->target, "srt") ? ".aegisub-gac-auto-%%%%%%%%.srt" : ".aegisub-gac-auto-%%%%%%%%.ass"))};
+				staging.Write(*request->snapshot, request->target, request->encoding, request->write_ui_state);
 				auto const fingerprint = SubtitleDocument::Fingerprint(staging.path, stop);
 				std::scoped_lock lock(owner->mutex);
 				if (owner->stopping || owner->generation != request->generation)

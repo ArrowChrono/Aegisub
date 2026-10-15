@@ -1,5 +1,6 @@
 #include "subtitle_document.h"
 #include "save_every_change.h"
+#include "staged_subtitle_write.h"
 #include "text_offsets.h"
 
 #include "ass_dialogue.h"
@@ -23,7 +24,6 @@
 #include "subtitle_timing_ops.h"
 
 #include <libaegisub/exception.h>
-#include <libaegisub/file_mapping.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
 #include <libaegisub/vfr.h>
@@ -209,14 +209,6 @@ struct ProjectReferencesUpdate {
 			properties.audio_file.swap(audio);
 			properties.video_file.swap(video);
 		}
-	}
-};
-
-struct StagingFile {
-	agi::fs::path path;
-	~StagingFile() {
-		std::error_code error;
-		std::filesystem::remove(path, error);
 	}
 };
 
@@ -1650,19 +1642,8 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	verify_current_file();
 	RetireFontPreview();
 	ProjectReferencesUpdate references(file->Properties, ScriptPaths(destination), GetTimelineFileReferences(), GetMediaFileReferences());
-	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / (agi::fs::HasExtension(destination, "srt") ? ".aegisub-gac-save-%%%%%%%%.srt" : ".aegisub-gac-save-%%%%%%%%.ass"))};
-	AssWriteOptions options;
-	options.write_project_garbage = true;
-	options.write_ui_state = config::GetBoolOptionOrDefault("App/Save UI State", true);
-	options.write_extradata = true;
-	if (agi::fs::HasExtension(destination, "ass"))
-		WriteAssFileForCore(file.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
-	else
-		SubtitleFormat::GetWriter(destination)->WriteFile(file.get(), staging.path, {}, "");
-	if (agi::fs::HasExtension(destination, "ass")) {
-		agi::read_file_mapping output(staging.path);
-		ValidateUtf8(std::string_view(output.read(), static_cast<std::size_t>(output.size())));
-	}
+	StagedSubtitleWrite staging{agi::fs::UniquePath(destination.parent_path() / (agi::fs::HasExtension(destination, "srt") ? ".aegisub-gac-save-%%%%%%%%.srt" : ".aegisub-gac-save-%%%%%%%%.ass"))};
+	staging.Write(*file, destination, "", config::GetBoolOptionOrDefault("App/Save UI State", true));
 	auto const written_fingerprint = Fingerprint(staging.path);
 	verify_current_file();
 	agi::fs::Rename(staging.path, destination);

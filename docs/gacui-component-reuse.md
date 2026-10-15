@@ -1266,3 +1266,48 @@ inspected; no layout change is intended or claimed. The four changed C++ files
 completed clang-tidy with no new modernize/performance diagnostic on changed
 lines. Runtime logs, captures and supervision results are retained under the
 validation build's `artifacts/component-reuse` and normal smoke artifact roots.
+
+## Staged save writer reuse
+
+`StagedSubtitleWrite` is a Gac-local owner of an unpublished temporary file. It
+shares format dispatch, ASS write options and ASS UTF-8/NUL validation between
+`SubtitleDocument::SaveAs` and `SaveEveryChange`. Construction precedes writing
+so write/validation exceptions still clean up the temporary file. The helper
+does not own publication or a generic save transaction.
+
+The callers retain their temporary-file naming, encoding and UI-state inputs,
+snapshot/reference preparation, fingerprint checks, generation/stop checks,
+locks and final rename. Saved revisions, filename changes and notifications
+remain after successful publication at their original sites. Periodic recovery
+files are not redirected through this original-file workflow. No cross-host
+shared implementation was changed.
+
+The 2026-10-15 RelWithDebInfo validation passed `gacui_editor_smoke`, including
+`ModelSavePreservesMetadataExtradataAndUnrelatedRows`,
+`ModelFailedSaveRetainsPathDirtyHistoryAndSourceBytes` and
+`ModelSaveRejectsExternalChangesWithoutLosingEdits`. The native Preferences
+`-AutosaveEveryChange` scenario passed all 18 recorded assertions. The controlled
+final `-ExternalChanges` and real-entry `-GeneralSaveUi` runs passed 43 and six
+assertions respectively, including normal process exit. Their initial failures
+were retained: a picker-loading timeout before saving, and a startup observer
+gap between two script-loading windows. Neither timing issue is claimed fixed
+by this extraction.
+
+The complete `test-aegisub` target exited successfully: 2728 reported cases,
+2695 passed, 33 skipped by existing optional-backend/runtime conditions, and no
+failures. All three changed writer C++ files completed clang-tidy without a new
+modernize/performance diagnostic on changed lines.
+
+The complete native-input `-Srt` scenario remains a known validation limit, not
+a pass. Rebuilding the exact tracked baseline `71d14bc902fe` reproduced its
+failure after the same 12 assertions. Both initial candidate and baseline wrote
+identical SRT bytes containing an unfinished override prefix during character-
+by-character input; the completed override was then classified unsavable. The
+final candidate comparison reproduced the same failed assertion. Changing that
+input/save policy or weakening its assertion is outside this extraction.
+
+The validation build retains initial results, paired baseline/candidate results,
+the exact restored patch comparison, build logs and GTest XML under
+`artifacts/component-reuse`. `validate.ps1 -Phase core` and
+`compare-save.ps1 -Phase candidate` there reproduce the bounded runs from the
+repository root with freshly built binaries.
