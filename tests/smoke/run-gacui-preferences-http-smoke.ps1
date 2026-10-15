@@ -957,6 +957,8 @@ function Check-Readonly($State) {
     $editable += 'previewValue191','previewValue192','previewValue207'
     if ($State.discord_available) { $editable += 'previewValue012','previewValue013','previewValue014','previewValue015' }
     $editable += 'previewValue164','previewValue166'
+    $editable += 'previewValue180','previewValue181'
+    if (@($State.previews | Where-Object name -ceq 'previewValue181')[0].value -ceq 'true') { $editable += 'previewValue182' }
     if ($State.hotkey_ui.capture_enabled) { $editable += 'previewValue167' }
     $editable=@($editable | Sort-Object)
     $status=@($State.previews | Where-Object role -ceq 'status')

@@ -41,6 +41,9 @@ struct PreferencesOptions {
 	std::string automation_autoload_path;
 	std::int64_t automation_trace_level = 3;
 	std::int64_t automation_autoreload_mode = 1;
+	std::int64_t debug_listen_port = 0;
+	bool debug_require_token = true;
+	std::string debug_token;
 	std::int64_t autosave_interval = 60;
 	std::string autosave_path = "?user/autosave";
 	bool backup_enabled = true;

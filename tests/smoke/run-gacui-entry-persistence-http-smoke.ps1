@@ -1,13 +1,43 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($GeneralSaveUi){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralSaveUi){200}elseif($GeneralMru -or $GeneralUndo){120}else{310})
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent -gt 1) {throw 'Select one bounded General scenario.'}
+$workerTimeout=$(if($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralSaveUi -or $LiveDebug){200}elseif($GeneralMru -or $GeneralUndo){120}else{310})
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+function Clear-LiveDebugProfileToken([string]$Directory) {
+    # Also called by the supervisor after a hard timeout, before retaining logs.
+    $user=Join-Path $Directory 'profile/user'
+    if(!(Test-Path -LiteralPath $user -PathType Container)) {return}
+    # agi::io::Save uses config_tmp_<8 lowercase hex digits>.json beside the
+    # final file (io.cpp TemporaryPath / fs.cpp UniquePath), with no backup.
+    # An interrupted temporary file can be incomplete JSON or incomplete UTF-8.
+    # Latin1 round-trips every byte, so redact only the ASCII Token value while
+    # preserving unrelated bytes and retaining the temporary-file evidence.
+    $token=[regex]::new('(?<prefix>"Token"\s*:\s*)"(?<value>(?:\\[\s\S]|[^"\\])*)(?:"|\\?\z)')
+    $unknown=@()
+    foreach($file in Get-ChildItem -LiteralPath $user -File | Where-Object {$_.Name -ceq 'config.json' -or $_.Name -cmatch '^config_tmp_[0-9a-f]{8}\.json$'}) {
+        if($file.Length -gt 4194304) {$unknown+=$file.Name;continue}
+        $raw=[Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file.FullName))
+        $safe=$token.Replace($raw,[Text.RegularExpressions.MatchEvaluator]{param($m) $m.Groups['prefix'].Value+'""'})
+        if($safe -cne $raw) {[IO.File]::WriteAllBytes($file.FullName,[Text.Encoding]::Latin1.GetBytes($safe))}
+        # A key cut immediately after its colon has no credential bytes yet.
+        # Any other non-string Token representation or unknown file structure
+        # is a safety failure, not an inferred successful credential cleanup.
+        $keys=[regex]::Matches($safe,'"Token"\s*:').Count
+        $emptyKeys=[regex]::Matches($safe,'"Token"\s*:\s*""').Count
+        $pendingKey=[int]([regex]::IsMatch($safe,'"Token"\s*:\s*\z'))
+        if($keys -ne $emptyKeys+$pendingKey -or ($safe.Length -and !$safe.TrimStart().StartsWith('{'))) {$unknown+=$file.Name;continue}
+        if($file.Name -ceq 'config.json') {
+            try {$null=[Text.UTF8Encoding]::new($false,$true).GetString([IO.File]::ReadAllBytes($file.FullName)) | ConvertFrom-Json -Depth 100}
+            catch {$unknown+=$file.Name}
+        }
+    }
+    if($unknown.Count) {throw ('Live Debug credential cleanup could not verify '+$unknown.Count+' isolated config file(s).')}
+}
 if(!$Worker) {
     $RunDirectory=Join-Path $artifactsPath ('gacui-entry-persistence-'+[Guid]::NewGuid().ToString('N')+'-profile Ω space')
     foreach($part in @('','profile/user','profile/local','profile/artifacts','os-profile','os-profile/Documents','os-profile/Desktop','os-profile/AppData/Roaming','os-profile/AppData/Local','temp')) {$null=New-Item -ItemType Directory -Path (Join-Path $RunDirectory $part) -Force}
@@ -18,6 +48,7 @@ if(!$Worker) {
     if($GeneralMru) {$start.ArgumentList.Add('-GeneralMru')}
     if($GeneralUndo) {$start.ArgumentList.Add('-GeneralUndo')}
     if($GeneralSaveUi) {$start.ArgumentList.Add('-GeneralSaveUi')}
+    if($LiveDebug) {$start.ArgumentList.Add('-LiveDebug')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -30,17 +61,42 @@ if(!$Worker) {
         if(!$process.WaitForExit($supervisorTimeout*1000)) {$timedOut=$true;$process.Kill($true);if(!$process.WaitForExit(3000)) {throw 'Worker tree exceeded termination deadline.'}}
         $exit=$process.ExitCode
         if(!$stdout.Wait(1000) -or !$stderr.Wait(1000)) {throw 'Worker log collection exceeded deadline.'}
+        if($LiveDebug) {Clear-LiveDebugProfileToken $RunDirectory}
         [IO.File]::WriteAllText((Join-Path $RunDirectory 'stdout.log'),$stdout.Result)
         [IO.File]::WriteAllText((Join-Path $RunDirectory 'stderr.log'),$stderr.Result)
     } finally {
         if($started -and !$process.HasExited) {$process.Kill($true);$null=$process.WaitForExit(3000)}
         $process.Dispose()
+        if($LiveDebug) {Clear-LiveDebugProfileToken $RunDirectory}
         [ordered]@{status=$(if(!$timedOut -and $exit -eq 0){'passed'}else{'failed'});worker_exit_code=$exit;timed_out=$timedOut;timeout_seconds=$supervisorTimeout;request_timeout_seconds=3;elapsed_ms=$watch.ElapsedMilliseconds;isolated_inactive_desktop=$true;global_input=$false;real_clipboard=$false} | ConvertTo-Json | Set-Content (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Entry persistence artifacts: '+[IO.Path]::GetRelativePath($repo,$RunDirectory))
     if($timedOut -or $exit -ne 0) {throw 'Real entry persistence E2E failed; inspect retained result.json and logs.'}
     $report=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
     if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne 2 -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks two completed real entry launches.'}
+    if($LiveDebug) {
+        $expected=@(
+            'EntryLiveDebugPortBoundariesAndInvalidPartitionsPreserveForeignOptions',
+            'EntryLiveDebugAutoPortAcceptsCorrectTokenAndRejectsWrongToken',
+            'EntryLiveDebugApplyDoesNotRestartOrRetokenActiveListener',
+            'EntryLiveDebugDisableReenableAdoptsNewPortAndToken',
+            'EntryLiveDebugCancelDiscardsPendingPortTokenAndDisabledAuthentication',
+            'EntryLiveDebugAuthenticatedLuaStopsResumesAndPublishesRealEdit',
+            'EntryLiveDebugBusyPortReportsOwnedBoundedFailureWithoutEnabling',
+            'EntryLiveDebugOkPersistsAuthenticatedConfiguration',
+            'EntryLiveDebugFreshProcessReadsOkPortTokenAndRetainsAuthentication',
+            'EntryLiveDebugRestoreNoPreservesAndYesPersistsSecureDefaultsWithoutRestart'
+        )
+        if($null -eq $report.PSObject.Properties['assertions'] -or $report.assertions -isnot [array] -or $report.assertions.Count -ne $expected.Count) {throw 'Live Debug report lacks its exact complete assertion inventory.'}
+        for($i=0;$i -lt $expected.Count;$i++) {if($report.assertions[$i] -isnot [string] -or $report.assertions[$i] -cne $expected[$i]) {throw 'Live Debug assertion inventory differs from the exact ordered case IDs.'}}
+        if($null -eq $report.PSObject.Properties['failures'] -or $report.failures -isnot [array] -or $report.failures.Count -ne 0) {throw 'Live Debug report lacks an explicitly empty failures array.'}
+        if($null -eq $report.PSObject.Properties['credential_safety'] -or $report.credential_safety -isnot [pscustomobject]) {throw 'Live Debug report lacks its typed credential-safety record.'}
+        $safety=$report.credential_safety
+        foreach($field in @('profile_token_scrubbed_after_process_disposal','io_payloads_retained','dap_payloads_retained')) {
+            if($null -eq $safety.PSObject.Properties[$field] -or $safety.$field -isnot [bool] -or $safety.$field -cne ($field -ceq 'profile_token_scrubbed_after_process_disposal')) {throw ('Live Debug credential-safety boolean missing or incorrect: '+$field)}
+        }
+        if($null -eq $safety.PSObject.Properties['retained_raw_secret_file_count'] -or $safety.retained_raw_secret_file_count -isnot [long] -or $safety.retained_raw_secret_file_count -ne 0) {throw 'Live Debug report lacks an integer zero raw-secret file count.'}
+    }
     return
 }
 $outputPath=[IO.Path]::GetFullPath($RunDirectory,$repo)
@@ -210,6 +266,10 @@ if($GeneralSaveUi) {
     . (Join-Path $repo 'tests/smoke/gacui_general_save_ui_http_scenario.ps1')
     $result.scenario='real-entry-general-save-ui'
 }
+if($LiveDebug) {
+    . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
+    $result.scenario='real-entry-live-debug-preferences'
+}
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
     $failureException=$_.Exception
@@ -219,7 +279,12 @@ catch {
 }
 finally {
     if($session) {$session.Dispose()}
+    $cleanupFailure=$null
+    if($LiveDebug) {
+        try {Debug-Cleanup} catch {$cleanupFailure=$_.Exception;$result.status='failed';$result.failures+='Credential cleanup verification failed.'}
+    }
     $client.Dispose();$handler.Dispose()
     $result.elapsed_ms=$watch.ElapsedMilliseconds
     $result | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
+    if($cleanupFailure) {throw $cleanupFailure}
 }

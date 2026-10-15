@@ -108,6 +108,9 @@ prop AutomationIncludePath : string = "" {}
 prop AutomationAutoloadPath : string = "" {}
 prop AutomationTraceLevel : int = 3 {}
 prop AutomationAutoreloadMode : int = 1 {}
+prop DebugListenPort : string = "0" {}
+prop DebugRequireToken : bool = true {}
+prop DebugToken : string = "" {}
 prop AudioCacheTypeIndex : int = -1 {}
 prop AudioCachePath : string = "" {}
 prop FFMSAudioErrorIndex : int = -1 {}
@@ -2923,40 +2926,40 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel180" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Listen port (0 = auto)">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Loopback only. Applied on the next Live Debug start; changing settings does not restart a running listener." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue180" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 178 ? self.PreviewValues[177] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue180" Text-bind="self.DebugListenPort" Minimum="0" Maximum="65535" DefaultValue="0" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel181" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Require attach token">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Keep authentication enabled. Applied on the next Live Debug start." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue181" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 179 ? self.PreviewValues[178] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue181" Selected-bind="self.DebugRequireToken" AutoFocus="true">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel182" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Attach token (blank = auto-generate)">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Stored in the existing profile configuration. Applied on the next Live Debug start; never shown in listener status." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue182" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 180 ? self.PreviewValues[179] : 'Unavailable'">
+                                        <SinglelineTextBox ref.Name="previewValue182" Text-bind="self.DebugToken" PasswordChar="*" Enabled-bind="self.DebugRequireToken">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>

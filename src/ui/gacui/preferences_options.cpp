@@ -121,6 +121,9 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.automation_autoload_path = OPT_GET("Path/Automation/Autoload")->GetString();
 	result.automation_trace_level = OPT_GET("Automation/Trace Level")->GetInt();
 	result.automation_autoreload_mode = OPT_GET("Automation/Autoreload Mode")->GetInt();
+	result.debug_listen_port = OPT_GET("Automation/Debug/Listen Port")->GetInt();
+	result.debug_require_token = OPT_GET("Automation/Debug/Require Token")->GetBool();
+	result.debug_token = OPT_GET("Automation/Debug/Token")->GetString();
 	result.command_buttons_enabled = OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool();
 	result.command_buttons = toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands"));
 	result.audio_provider = OPT_GET("Audio/Provider")->GetString();
@@ -230,6 +233,9 @@ void ResetPreferencesOptions() {
 	for (auto const *option : default_style_catalog_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("Automation/Autoreload Mode")->Reset();
+	OPT_SET("Automation/Debug/Listen Port")->Reset();
+	OPT_SET("Automation/Debug/Require Token")->Reset();
+	OPT_SET("Automation/Debug/Token")->Reset();
 	OPT_SET("Path/Automation/Base")->Reset();
 	OPT_SET("Path/Automation/Include")->Reset();
 	OPT_SET("Path/Automation/Autoload")->Reset();
@@ -384,6 +390,12 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 			OPT_SET(default_style_catalog_options[index])->SetString(options.default_style_catalogs[index]);
 	if (OPT_GET("Automation/Autoreload Mode")->GetInt() != options.automation_autoreload_mode)
 		OPT_SET("Automation/Autoreload Mode")->SetInt(options.automation_autoreload_mode);
+	if (OPT_GET("Automation/Debug/Listen Port")->GetInt() != options.debug_listen_port)
+		OPT_SET("Automation/Debug/Listen Port")->SetInt(options.debug_listen_port);
+	if (OPT_GET("Automation/Debug/Require Token")->GetBool() != options.debug_require_token)
+		OPT_SET("Automation/Debug/Require Token")->SetBool(options.debug_require_token);
+	if (OPT_GET("Automation/Debug/Token")->GetString() != options.debug_token)
+		OPT_SET("Automation/Debug/Token")->SetString(options.debug_token);
 	if (OPT_GET("Path/Automation/Base")->GetString() != options.automation_base_path)
 		OPT_SET("Path/Automation/Base")->SetString(options.automation_base_path);
 	if (OPT_GET("Path/Automation/Include")->GetString() != options.automation_include_path)

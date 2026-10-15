@@ -11,6 +11,7 @@
 #include "progress_dialog.h"
 #include "export_dialog.h"
 #include "auto4_lua_factory.h"
+#include "automation/automation_debug_ui.h"
 #include "automation/engine/automation_engine_registry.h"
 #include "automation/automation_text_extents.h"
 #include <libaegisub/path.h>
@@ -302,7 +303,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 										 return state;
 									 auto found = std::ranges::find_if(automation_menu_rows, [name](auto const& row) { return row.id == name; });
 									 if (found != automation_menu_rows.end())
-										 return EditorCommandState{.exists = true, .enabled = found->enabled && !editor->CommandsBlocked(), .checked = false};
+										 return EditorCommandState{.exists = true, .enabled = found->enabled && !editor->CommandsBlocked(), .checked = found->checked};
 									 return EditorCommandState{};
 								 },
 								 [this] {
@@ -520,8 +521,21 @@ void WorkspaceWindow::QueueAutomationRefresh() {
 
 void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
 	bool const idle = automation_initialized && !automation->Busy() && !editor->CommandsBlocked();
+	auto *debug_service = config::automation_debug_service;
+	bool const debug_enabled = debug_service && debug_service->IsEnabled();
+	std::string debug_label = debug_enabled ? "Live Debug: Enabled" : (debug_service ? "Live Debug: Disabled" : "Live Debug: Unavailable");
+	if (debug_enabled) {
+		auto const endpoint = debug_service->GetEndpoint();
+		if (endpoint.available)
+			debug_label += " (" + endpoint.host + ":" + std::to_string(endpoint.port) + ")";
+	}
 	automation_menu_rows = {{.id = "am/manager", .name = "Automation Manager...", .help = "Manage local and autoload scripts", .enabled = idle},
 							{.id = "am/reload", .name = "Reload All Scripts", .help = "Reload local and autoload scripts", .enabled = idle}};
+	automation_menu_rows.push_back({.id = "am/debug/toggle",
+									.name = std::move(debug_label),
+									.help = "Enable or disable live automation debug mode in the running Aegisub process",
+									.enabled = idle && debug_service && !video->IsDialogOpen() && !video->Snapshot().opening && !audio->Snapshot().opening,
+									.checked = debug_enabled});
 	if (idle && (validate || automation_validation_pending)) {
 		automation_macros = automation->Macros();
 		automation_validation_pending = false;
@@ -617,13 +631,20 @@ bool WorkspaceWindow::ExecuteAutomationCommand(std::string const& name, bool rep
 	bool const manager = name == "am/manager" || name == "am/meta";
 	bool const reload = name == "am/reload";
 	bool const rescan = name == "am/reload/autoload";
+	bool const debug = name == "am/debug/toggle";
 	bool const macro = std::ranges::any_of(automation_menu_rows, [&](auto const& row) { return !row.id.empty() && row.id == name; });
-	if (!manager && !reload && !rescan && !macro)
+	if (!manager && !reload && !rescan && !debug && !macro)
 		return false;
 	if (repeat || !automation_initialized || automation->Busy() || editor->CommandsBlocked() || video->IsDialogOpen() || video->Snapshot().opening || audio->Snapshot().opening)
 		return true;
 	try {
-		if (manager)
+		if (debug) {
+			auto const result = Automation4::ToggleAutomationDebugService(config::automation_debug_service);
+			if (result.show_error)
+				throw std::runtime_error(result.message);
+			editor->SetLastCommand(AutomationCaption(result.message));
+		}
+		else if (manager)
 			ShowAutomationManager();
 		else if (rescan)
 			automation->ReloadAutoload();
