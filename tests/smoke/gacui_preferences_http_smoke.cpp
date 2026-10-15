@@ -11,6 +11,7 @@
 #include "skia/audio/skia_audio_presenter.h"
 #endif
 #include "ui/gacui/video_jump_dialog.h"
+#include "ui/gacui/video_slider_keyframes.h"
 #include "app_runtime.h"
 #include "font_family_catalog_cache.h"
 #include "ass_dialogue.h"
@@ -653,6 +654,7 @@ class Fixture final : public INativeControllerListener {
 			output << options.audio_playback_lengths[i];
 		}
 		output << R"(],"audio_when_video_stepping":)" << options.audio_when_video_stepping;
+		output << R"(,"video_slider_keyframes":)" << options.video_slider_keyframes;
 		output << R"(,"audio_parameters_values":[)" << options.audio_default_duration << ',' << options.audio_lead_in << ',' << options.audio_lead_out << ',' << options.audio_dialogue_keyframes << ',' << options.audio_waveform_style << ',' << options.spectrum_quality << ',' << options.spectrum_input_format << ',' << options.spectrum_computation_mode << ',' << options.spectrum_mono_mix_mode << ',' << options.spectrum_freq_curve << ']';
 		output << R"(,"discord":{"enabled":)" << options.discord_enabled << R"(,"application_id":)" << Json(options.discord_application_id)
 			   << R"(,"application_name":)" << Json(options.discord_application_name) << R"(,"large_image_key":)" << Json(options.discord_large_image_key)
@@ -1021,7 +1023,7 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"scene_available":)" << video_state.scenechange_available << R"(,"scene_pending":)" << video_state.scenechange_pending
 			   << R"(,"scene_outcome":)" << static_cast<int>(video_state.scenechange_outcome) << R"(,"scene_error":)" << Json(video_state.scenechange_error)
 			   << R"(,"keyframe_revision":)" << video_state.keyframe_revision << R"(,"keyframes_path":)" << Json(agi::fs::PathToString(video_state.keyframes_file));
-		if (std::filesystem::exists("advanced-provider-mode.txt")) {
+		if (std::filesystem::exists("advanced-provider-mode.txt") || std::filesystem::exists("video-slider-keyframes-mode.txt")) {
 			Require(video_state.summary.keyframes.size() <= 256, "Representative generated keyframe inventory must remain bounded");
 			output << R"(,"keyframes":[)";
 			bool first_keyframe = true;
@@ -1034,6 +1036,31 @@ class Fixture final : public INativeControllerListener {
 			output << ']';
 		}
 		output << '}';
+
+		if (std::filesystem::exists("video-slider-keyframes-mode.txt")) {
+			auto const& painted = workspace->Video().DebugSliderKeyframesSnapshot();
+			auto rect = [&output](Rect const& bounds) { output << R"({"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << '}'; };
+			output << R"(,"video_slider":{"revision":)" << painted.content_revision << R"(,"drawn":)" << painted.drawn_revision
+				   << R"(,"paints":)" << painted.paint_count << R"(,"visible":)" << painted.visible
+				   << R"(,"source_generation":)" << painted.source_generation << R"(,"keyframe_revision":)" << painted.keyframe_revision
+				   << R"(,"frames":)" << painted.frame_count << R"(,"painted_position":)" << painted.painted_position << R"(,"handle_ratio":)" << painted.handle_ratio << R"(,"bounds":)";
+			rect(painted.bounds);
+			output << R"(,"handle":)";
+			rect(painted.handle);
+			output << R"(,"scale_x":)" << painted.scale_x << R"(,"scale_y":)" << painted.scale_y
+				   << R"(,"pixel_top":)" << painted.pixel_top << R"(,"pixel_bottom":)" << painted.pixel_bottom << R"(,"pixels":[)";
+			for (std::size_t i = 0; i < painted.marker_pixels.size(); ++i) {
+				if (i)
+					output << ',';
+				output << painted.marker_pixels[i];
+			}
+			auto *slider = workspace->Video().GetSeekBar();
+			output << R"(],"position":)" << slider->GetPosition() << R"(,"maximum":)" << slider->GetMaxPosition()
+				   << R"(,"control_visible":)" << slider->GetBoundsComposition()->GetEventuallyVisible()
+				   << R"(,"control_enabled":)" << slider->GetEnabled()
+				   << R"(,"focused":)" << (owner.GetGraphicsHost()->GetFocusedComposition() == slider->GetFocusableComposition())
+				   << R"(,"accepted_frames":)" << workspace->Video().DebugAcceptedFrameCount() << '}';
+		}
 
 		if (std::filesystem::exists("external-changes-mode.txt")) {
 			auto const& audio_state = workspace->Audio().Snapshot();
@@ -1631,7 +1658,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, "manualSave", owner, button);
 				}
 		}
-		if (std::filesystem::exists("autosave-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
+		if (std::filesystem::exists("video-slider-keyframes-mode.txt") || std::filesystem::exists("autosave-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			output << ',';
 			Target(output, "editorFont", owner, editor->GetButton(EditorAction::Font));
 			for (auto const& [command, button] : editor->GetMainToolbarButtons())
@@ -1724,6 +1751,20 @@ class Fixture final : public INativeControllerListener {
 		output << ',';
 		Target(output, "videoDisplay", owner, workspace->Video().GetDisplayComposition());
 		output << ',';
+		Target(output, "videoSeek", owner, workspace->Video().GetSeekBar());
+
+		if (std::filesystem::exists("video-slider-keyframes-mode.txt")) {
+			GuiColumnSplitterComposition *splitter = nullptr;
+			for (auto *ancestor = workspace->Video().GetSeekBar()->GetBoundsComposition()->GetParent(); ancestor && !splitter; ancestor = ancestor->GetParent()) {
+				for (auto *child : ancestor->Children())
+					if ((splitter = dynamic_cast<GuiColumnSplitterComposition *>(child)))
+						break;
+			}
+			Require(splitter, "Real video pane must expose its native splitter");
+			output << ',';
+			Target(output, "videoSplitter", owner, splitter);
+		}
+		output << ',';
 		Target(output, "audioDisplay", owner, workspace->Audio().Waveform().GetComposition());
 		if (std::filesystem::exists("audio-playback-mode.txt")) {
 			output << ',';
@@ -1747,7 +1788,7 @@ class Fixture final : public INativeControllerListener {
 				Target(output, name, owner, workspace->Audio().GetButton(action));
 			}
 		}
-		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 9>{{{"keyframesOpen", "keyframe/open"}, {"sceneGenerate", "video/keyframes/generate"}, {"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
+		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 10>{{{"keyframesClose", "keyframe/close"}, {"keyframesOpen", "keyframe/open"}, {"sceneGenerate", "video/keyframes/generate"}, {"audioOpen", "audio/open"}, {"audioClose", "audio/close"}, {"videoOpen", "video/open"}, {"dummyOpen", "video/open/dummy"}, {"videoJump", "video/jump"}, {"timecodesOpen", "timecode/open"}, {"videoClose", "video/close"}}}) {
 			auto *item = workspace->MediaCommands().GetMenuItem(command);
 			if (item->GetBoundsComposition()->GetEventuallyVisible()) {
 				auto *host = dynamic_cast<GuiWindow *>(item->GetRelatedControlHost());
@@ -2271,7 +2312,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
 			}
 		}
-		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
+		if (std::filesystem::exists("video-slider-keyframes-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
 			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810 + fixture_offset), Size(150, 32)));

@@ -70,6 +70,7 @@ prop AudioDefaultDuration : string = "" {}
 prop AudioLeadIn : string = "" {}
 prop AudioLeadOut : string = "" {}
 prop AudioDialogueKeyframes : bool = true {}
+prop VideoSliderKeyframes : bool = true {}
 prop AudioWaveformStyle : int = -1 {}
 prop SpectrumQuality : int = -1 {}
 prop SpectrumInputFormat : int = -1 {}
@@ -922,16 +923,12 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel050" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show keyframes in slider">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel050" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show keyframes in slider"></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue050" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 50 ? self.PreviewValues[50] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue050" Selected-bind="self.VideoSliderKeyframes">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

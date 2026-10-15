@@ -24,6 +24,8 @@ class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
 class ResizeRepaint;
 class VideoContextMenu;
+class VideoSliderKeyframes;
+struct VideoSliderKeyframesSnapshot;
 class VideoDetailsDialog;
 class DummyVideoDialog;
 class VideoAspectDialog;
@@ -82,6 +84,7 @@ class VideoWindow {
 	std::function<agi::fs::path()> script_path;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<CompositedVideoSurface> surface;
+	std::unique_ptr<VideoSliderKeyframes> slider_keyframes;
 	agi::signal::Connection overscan_connection;
 	std::unique_ptr<VideoSession> session;
 	std::unique_ptr<ResizeRepaint> repaint;
@@ -281,6 +284,7 @@ class VideoWindow {
 	// Diagnostics read the retained surface, without submitting another frame.
 	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
+	[[nodiscard]] VideoSliderKeyframesSnapshot const& DebugSliderKeyframesSnapshot() const;
 	std::vector<unsigned char> CaptureRgba();
 	CompositedVideoFrameImage CaptureFrameRgba(bool raw = false);
 	std::shared_ptr<VideoFrame> AlignmentPreviewFrame(int frame);

@@ -419,7 +419,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
-	for (auto *check : {layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051, layout->previewValue059})
+	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
@@ -545,6 +545,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"audioLeadOutUp", layout->previewValue026->GetIncreaseButton()},
 		{"audioLeadOutDown", layout->previewValue026->GetDecreaseButton()},
 		{"audioDialogueKeyframes", layout->previewValue037},
+		{"videoSliderKeyframes", layout->previewValue050},
 		{"audioWaveformStyle", layout->previewValue042},
 		{"spectrumQuality", layout->previewValue043},
 		{"spectrumInputFormat", layout->previewValue044},
@@ -1012,6 +1013,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.audio_lead_in = static_cast<std::int64_t>(layout->previewValue025->GetParsedValue().Value()),
 		.audio_lead_out = static_cast<std::int64_t>(layout->previewValue026->GetParsedValue().Value()),
 		.audio_dialogue_keyframes = layout->previewValue037->GetSelected(),
+		.video_slider_keyframes = layout->previewValue050->GetSelected(),
 		.audio_waveform_style = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue042, baseline.audio_waveform_style) : baseline.audio_waveform_style,
 		.audio_colors = layout->GetAudioRenderingAvailable() ? audio_colors : baseline.audio_colors,
 		.audio_spectrum_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->previewValue142, audio_scheme_choices, baseline.audio_spectrum_scheme) : baseline.audio_spectrum_scheme,
@@ -1386,6 +1388,7 @@ void PreferencesDialog::Load() {
 	layout->SetAudioLeadIn(itow(baseline.audio_lead_in));
 	layout->SetAudioLeadOut(itow(baseline.audio_lead_out));
 	layout->SetAudioDialogueKeyframes(baseline.audio_dialogue_keyframes);
+	layout->SetVideoSliderKeyframes(baseline.video_slider_keyframes);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	layout->SetAudioRenderingAvailable(true);
 #else
@@ -1568,6 +1571,7 @@ void PreferencesDialog::Refresh() {
 	layout->SetAudioLeadIn(layout->previewValue025->GetText());
 	layout->SetAudioLeadOut(layout->previewValue026->GetText());
 	layout->SetAudioDialogueKeyframes(layout->previewValue037->GetSelected());
+	layout->SetVideoSliderKeyframes(layout->previewValue050->GetSelected());
 	layout->SetAudioWaveformStyle(layout->previewValue042->GetSelectedIndex());
 	layout->SetSpectrumQuality(layout->previewValue043->GetSelectedIndex());
 	layout->SetSpectrumInputFormat(layout->previewValue044->GetSelectedIndex());

@@ -52,6 +52,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	for (std::size_t index = 0; index < audio_playback_options.size(); ++index)
 		result.audio_playback_lengths[index] = OPT_GET(audio_playback_options[index])->GetInt();
 	result.audio_when_video_stepping = OPT_GET(audio_playback_section::StepOption)->GetBool();
+	result.video_slider_keyframes = OPT_GET("Video/Slider/Show Keyframes")->GetBool();
 	result.audio_lock_scroll_on_cursor = OPT_GET("Audio/Lock Scroll on Cursor")->GetBool();
 	result.audio_line_boundaries_thickness = OPT_GET("Audio/Line Boundaries Thickness")->GetInt();
 	result.audio_inactive_lines_display_mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
@@ -202,6 +203,7 @@ void ResetPreferencesOptions() {
 	for (auto const *option : audio_playback_options)
 		OPT_SET(option)->Reset();
 	OPT_SET(audio_playback_section::StepOption)->Reset();
+	OPT_SET("Video/Slider/Show Keyframes")->Reset();
 	OPT_SET("Audio/Lock Scroll on Cursor")->Reset();
 	OPT_SET("Audio/Line Boundaries Thickness")->Reset();
 	OPT_SET("Audio/Inactive Lines Display Mode")->Reset();
@@ -261,6 +263,8 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Video/Slider/Show Keyframes")->GetBool() != options.video_slider_keyframes)
+		OPT_SET("Video/Slider/Show Keyframes")->SetBool(options.video_slider_keyframes);
 #ifdef WITH_DISCORD_PRESENCE
 	if (OPT_GET("Discord/Application ID")->GetString() != options.discord_application_id)
 		OPT_SET("Discord/Application ID")->SetString(options.discord_application_id);

@@ -1,4 +1,5 @@
 #include "video_window.h"
+#include "video_slider_keyframes.h"
 #include "workspace_layout.h"
 #include <GacUI.Windows.h>
 #include <ShlObj.h>
@@ -273,6 +274,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		pane->SetFocusableComposition(display);
 		this->container.AddChild(pane);
 	}
+	slider_keyframes = std::make_unique<VideoSliderKeyframes>(*seek, this->report_error);
 	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
 	RefreshOverscanMask();
 	overscan_connection = OPT_SUB("Video/Overscan Mask", &VideoWindow::RefreshOverscanMask, this);
@@ -911,6 +913,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	seek->SetTotalSize(std::max(1, state.frame_count - 1));
 	seek->SetBigMove(std::max(1, state.frame_count / 20));
 	seek->SetPosition(std::max(0, state.requested_frame));
+	slider_keyframes->Update(state);
 	if (state.loaded) {
 		if (manages_title)
 			window->SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
@@ -1100,6 +1103,7 @@ void VideoWindow::RequestPlaybackFrame(int frame) {
 void VideoWindow::CancelPlaybackFrames() { session->CancelPlaybackFrames(); }
 
 VideoSessionSnapshot const& VideoWindow::Snapshot() const { return session->Snapshot(); }
+VideoSliderKeyframesSnapshot const& VideoWindow::DebugSliderKeyframesSnapshot() const { return slider_keyframes->Snapshot(); }
 
 void VideoWindow::SeekTime(int milliseconds) {
 	if (Snapshot().loaded)
