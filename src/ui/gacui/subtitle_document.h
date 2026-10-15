@@ -220,6 +220,7 @@ class SubtitleDocument {
 	[[nodiscard]] MediaFileReferences GetMediaFileReferences() const;
 	void SetMediaFileReferences(MediaFileReferences const& references);
 	void SetVideoViewState(int position, int aspect_mode, double aspect_ratio, double zoom);
+	void SetGridViewState(int scroll_position);
 	[[nodiscard]] TimelineFileReferences GetTimelineFileReferences() const;
 	void SetTimelineFileReferences(TimelineFileReferences const& references);
 	[[nodiscard]] bool IsModified() const;

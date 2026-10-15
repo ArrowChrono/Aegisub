@@ -284,8 +284,8 @@ function Entry-Stop {
     if($exit -ne 0) {throw 'Normal real-entry close returned a nonzero exit code.'}
     $session.Dispose();$script:session=$null;$script:base=$null
 }
-function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes) {
-    if($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} else {Entry-Key 'Ctrl+O'}
+function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs) {
+    if($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
     do {
         Check-Process

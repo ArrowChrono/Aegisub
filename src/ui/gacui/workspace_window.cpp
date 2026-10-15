@@ -1,4 +1,5 @@
 #include "workspace_window.h"
+#include "subtitle_grid.h"
 #include "discord_presence_session.h"
 #include "periodic_autosave.h"
 #include "external_file_changes.h"
@@ -207,6 +208,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		return state.summary.timecodes.IsLoaded() ? &state.summary.timecodes : nullptr;
 	});
 	auto update_save_properties = [this] {
+		this->document.SetGridViewState(editor->GetGrid()->FirstVisibleRow());
 		if (timeline_pending || timeline_loading || (associated_files && !associated_files->ordinary_audio))
 			return;
 		auto const& state = video->Snapshot();

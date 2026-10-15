@@ -30,6 +30,7 @@ struct SaveEveryChange::State {
 		std::uint64_t generation;
 		int revision;
 		std::string encoding;
+		bool write_ui_state;
 	};
 	struct Completion {
 		agi::fs::path target;
@@ -78,7 +79,7 @@ SaveEveryChange::SaveEveryChange(SubtitleDocument& document)
 				StagingFile staging{agi::fs::UniquePath(request->target.parent_path() / (agi::fs::HasExtension(request->target, "srt") ? ".aegisub-gac-auto-%%%%%%%%.srt" : ".aegisub-gac-auto-%%%%%%%%.ass"))};
 				AssWriteOptions options;
 				options.write_project_garbage = true;
-				options.write_ui_state = true;
+				options.write_ui_state = request->write_ui_state;
 				options.write_extradata = true;
 				if (agi::fs::HasExtension(request->target, "ass"))
 					WriteAssFileForCore(request->snapshot.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);
@@ -195,7 +196,7 @@ void SaveEveryChange::Queue() {
 		if (!snapshot->Extradata.empty())
 			snapshot->CleanExtradata();
 		std::scoped_lock lock(state->mutex);
-		state->pending.emplace(State::Request{.snapshot = std::move(snapshot), .target = document.filename, .expected = expected, .generation = state->generation, .revision = document.history->CurrentRevision(), .encoding = OPT_GET("App/Save Charset")->GetString()});
+		state->pending.emplace(State::Request{.snapshot = std::move(snapshot), .target = document.filename, .expected = expected, .generation = state->generation, .revision = document.history->CurrentRevision(), .encoding = OPT_GET("App/Save Charset")->GetString(), .write_ui_state = config::GetBoolOptionOrDefault("App/Save UI State", true)});
 		state->changed.notify_one();
 	}
 	catch (agi::Exception const& error) {

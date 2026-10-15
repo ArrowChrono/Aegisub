@@ -107,3 +107,64 @@ still owned a modal window and correctly failed to observe a picker. The scene
 now observes the live private main window enabled and Automation modal absent
 before any input; it does not retry the lost key or relax picker ownership.
 That failed run remains separate from the accepted result.
+
+## Save subtitle UI state
+
+General Save UI state in subtitles files now controls the existing
+`App/Save UI State` option (default true). Ordinary ASS Save/Save As and Save on
+Every Change use the same shared writer policy. Only Video Zoom Percent, Scroll
+Position, Active Line and Video Position are filtered by this option; project
+media/timeline references, aspect-ratio settings, Automation/export metadata,
+styles, events and used extradata remain independent.
+
+The existing workspace pre-save callback now captures the actual grid viewport
+and active document row, alongside its existing video/frame/zoom capture, instead
+of retaining grid values from the loaded file. Automatic original-file writes
+capture the option on the UI thread in their existing request snapshot; their
+worker never reads the mutable configuration service. Periodic `.AUTOSAVE.ass`
+recovery copies deliberately retain UI state regardless of the ordinary-save
+option, so recovery metadata is not discarded.
+
+The manual writer hardcoded UI-state output starting in `dbec38f8c`, and the
+original-file automatic writer did the same in `dc3dc356c`. Both now consume the
+configured policy without replacing the existing writer or path services.
+
+Reproduce the real-entry save-policy scene from the repository root:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-entry-trial/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/general-save-ui `
+  -Port 8937 -GeneralSaveUi
+```
+
+This scene has finite 190/200/210-second worker/supervisor/CTest bounds for its
+manual Save, Save As, original-file automatic write, periodic recovery and
+fresh-process interactions. Existing generic and entry-scene bounds are not
+changed. Its 120-event source retains Unicode/comment rows, styles and used
+extradata, while actual native grid navigation, video frame/zoom and aspect-ratio
+controls supply nonzero state. Recovery is checked against the last captured
+pre-save state, not misrepresented as a new periodic viewport capture.
+
+The accepted save-policy run passed all six named assertions in 29.15 seconds,
+with two normal real-entry exits and two native final-composition captures.
+The manual native scene independently observed row 119, first visible row 108,
+video frame 10 at 0:00:00.700 and 50% zoom before Save. The periodic oracle uses
+the pre-notification request snapshot: active row 120 with the prior viewport
+108/frame 10, while separate native observations show the later viewport 109
+and auto-seek to frame 299. This explicitly distinguishes queued state from
+subsequent UI movement.
+
+Complete generic Preferences passed thirteen groups in 87.58 seconds; original
+real-entry persistence passed 27 assertions in 33.30 seconds. MRU and Undo
+specialized regressions also passed. The full C++ target passed 2843 cases,
+skipped 23 and failed none. All six changed C++ files completed clang-tidy;
+existing warnings outside changed lines remain, with no new owned
+modernize/performance findings after the final changed-line fix.
+
+The strict option-only fence starts after a real native Preferences OK commits
+the isolated merged profile, asserting every explicitly seeded leaf first.
+It does not confuse first-write serialization of default keys with a feature
+mutation. Subsequent Apply compares the entire configuration excluding only
+`App/Save UI State`; Cancel compares complete raw bytes. Failed diagnostic runs
+remain separate artifacts, not successful acceptance evidence.

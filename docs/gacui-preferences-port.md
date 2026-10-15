@@ -1344,4 +1344,5 @@ MRU service retains its insertion/load pruning and duplicate-rotation semantics;
 Preferences does not eagerly trim history on Apply. The isolated real-entry
 scene and reproduction command are documented in
 [General preferences](gacui-general-preferences.md). Undo Levels now uses the same shared history service across all recording paths;
-normal-save UI state and the remaining General fields are separate scopes.
+Normal-save UI state now controls the shared ASS writer for manual and every-change
+writes, while recovery copies retain their explicit state-preservation policy.

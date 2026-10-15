@@ -1552,6 +1552,13 @@ void SubtitleDocument::SetMediaFileReferences(MediaFileReferences const& referen
 	update.committed = true;
 }
 
+void SubtitleDocument::SetGridViewState(int scroll_position) {
+	if (!file)
+		return;
+	file->Properties.active_row = std::clamp(active_row, 0, std::max(0, RowCount() - 1));
+	file->Properties.scroll_position = std::clamp(scroll_position, 0, std::max(0, RowCount() - 1));
+}
+
 void SubtitleDocument::SetVideoViewState(int position, int aspect_mode, double aspect_ratio, double zoom) {
 	if (!file)
 		return;
@@ -1646,7 +1653,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	StagingFile staging{agi::fs::UniquePath(destination.parent_path() / (agi::fs::HasExtension(destination, "srt") ? ".aegisub-gac-save-%%%%%%%%.srt" : ".aegisub-gac-save-%%%%%%%%.ass"))};
 	AssWriteOptions options;
 	options.write_project_garbage = true;
-	options.write_ui_state = true;
+	options.write_ui_state = config::GetBoolOptionOrDefault("App/Save UI State", true);
 	options.write_extradata = true;
 	if (agi::fs::HasExtension(destination, "ass"))
 		WriteAssFileForCore(file.get(), staging.path, agi::vfr::Framerate(), "UTF-8", options);

@@ -243,6 +243,10 @@ void SubtitleGrid::RefreshDocument() {
 		selection_changed();
 }
 
+int SubtitleGrid::FirstVisibleRow() {
+	return static_cast<int>(std::clamp(GetViewPosition().y / std::max(1, RealizedLineHeight()), static_cast<vl::vint>(0), static_cast<vl::vint>(std::max(0, document.RowCount() - 1))));
+}
+
 void SubtitleGrid::RestoreFirstVisibleRow(int row) {
 	auto const generation = ++restore_generation;
 	GetContainerComposition()->ForceCalculateSizeImmediately();

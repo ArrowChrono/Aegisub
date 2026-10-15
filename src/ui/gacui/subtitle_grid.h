@@ -68,6 +68,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	// Call after atomically replacing the document on the UI thread.
 	void RefreshDocument();
 	void RestoreFirstVisibleRow(int row);
+	[[nodiscard]] int FirstVisibleRow();
 	// Start and End follow the edit box's time display mode. Frame mode needs the
 	// loaded timecodes; without them the shared formatter leaves the cells empty.
 	void SetDisplayOptions(presentation::SubtitleGridDisplayOptions const& options, bool timecodes_changed = false);

@@ -49,6 +49,7 @@ prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
 prop MruLimit : string = "" {}
 prop UndoLevels : string = "" {}
+prop SaveUiState : bool = true {}
 
 prop WheelZoom : bool = false {}
 prop SnapMarkers : bool = false {}
@@ -206,16 +207,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel002" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Save UI state in subtitles files">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel002" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Save UI state in subtitles files" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue002" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 2 ? self.PreviewValues[2] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue002" Selected-bind="self.SaveUiState">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
