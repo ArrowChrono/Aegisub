@@ -439,46 +439,13 @@ function Entry-Portable {
     [IO.File]::WriteAllText((Join-Path $stage 'mru.json'),'{"Subtitle":[]}')
     $candidate=[ResizeProbeDesktop]::new((Join-Path $stage 'AegisubGac.exe'),[string[]]@(),$stage)
     try {
-    $ready=[Diagnostics.Stopwatch]::StartNew();$owner=$null;$seen=[ordered]@{};$states=@();$lastState=''
-    do {
-        if($watch.Elapsed.TotalSeconds -ge 300 -or $candidate.Process.HasExited) {throw 'Portable default entry failed before completing its owned startup modals.'}
-        $tops=@([AttachmentShellInput]::TopWindows($candidate.OwnedDesktopHandle)|Where-Object {$_.ProcessId -eq $candidate.Process.Id})
-        $mains=@($tops|Where-Object {$_.Class -ceq 'VczhWindow' -and $_.Visible -and $_.Text -like 'AegisubGac*'})
-        if($mains.Count -gt 1){throw 'Owned main window is not unique'}
-        if($mains.Count -eq 1) {
-            $main=$mains[0]
-            $modals=@($tops|Where-Object {$_.Class -ceq 'VczhWindow' -and $_.Visible -and $_.Text -ceq 'Automation'})
-            foreach($modal in $modals) {
-                $key=[string]$modal.Handle
-                if($modal.Owner -ne $main.Handle) {
-                    if(!$seen.Contains($key)) {
-                        [ordered]@{process_id=$candidate.Process.Id;elapsed_ms=$ready.ElapsedMilliseconds;main=$main;modal=$modal;owned_windows=$tops;verified_modals=@($seen.Values)} | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath 'portable-startup-unverified-modal.json') -Encoding utf8NoBOM
-                        throw 'Unverified Automation modal owner is not the actual owned main window'
-                    }
-                    if($modal.Owner -ne 0 -and @($tops | Where-Object {$_.Handle -eq $modal.Owner -and $_.Class -ceq 'GodWindow'}).Count -ne 1) {throw 'Verified startup modal owner reset is neither null nor the owned native GodWindow.'}
-                    if(!$seen[$key].Contains('closing_owner_reset_ms')) {
-                        $seen[$key]['closing_owner_reset_ms']=$ready.ElapsedMilliseconds
-                        $seen[$key]['closing_owner_reset_to']=$modal.Owner
-                    }
-                    continue
-                }
-                if(!$seen.Contains($key)) {$seen[$key]=[ordered]@{hwnd=$modal.Handle;owner=$modal.Owner;process_id=$modal.ProcessId;seen_ms=$ready.ElapsedMilliseconds;seen_closed=$false;closed_ms=$null}}
-            }
-            foreach($key in @($seen.Keys)) {
-                if(!@($tops|Where-Object {$_.Handle -eq $seen[$key].hwnd -and $_.Visible}).Count -and !$seen[$key].seen_closed) {$seen[$key].seen_closed=$true;$seen[$key].closed_ms=$ready.ElapsedMilliseconds}
-            }
-            if($seen.Count -gt 2){throw 'More than two distinct Automation startup modal windows observed'}
-            $visibleOwned=@($tops|Where-Object {$_.Visible -and $_.Class -in @('VczhWindow','#32770')})
-            $state=($visibleOwned|Select-Object Handle,Owner,Class,Text,Enabled|ConvertTo-Json -Compress)
-            if($state -cne $lastState){$states+= [ordered]@{elapsed_ms=$ready.ElapsedMilliseconds;windows=$visibleOwned};$lastState=$state}
-            $closed=@($seen.Values|Where-Object {$_.seen_closed})
-            $other=@($visibleOwned|Where-Object {$_.Handle -ne $main.Handle})
-            if($seen.Count -eq 2 -and $closed.Count -eq 2 -and $main.Enabled -and $main.Text -ceq 'AegisubGac | No document' -and !$other.Count) {$owner=$main;break}
-        }
-        Start-Sleep -Milliseconds 10
-    } while($ready.Elapsed.TotalSeconds -lt 5)
-    [ordered]@{process_id=$candidate.Process.Id;readiness_timeout_seconds=5;readiness_elapsed_ms=$ready.ElapsedMilliseconds;modals=@($seen.Values);native_states=$states} | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath 'portable-startup-native.json') -Encoding utf8NoBOM
+    $ready=[Diagnostics.Stopwatch]::StartNew()
+    $startup=[AttachmentShellInput]::WaitForStartup($candidate.OwnedDesktopHandle,$candidate.Process,(300000-$watch.ElapsedMilliseconds))
+    $startup | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath 'portable-startup-native.json') -Encoding utf8NoBOM
     $result['portable_startup_native_file']='portable-startup-native.json'
+    if($startup.error) {throw $startup.error}
+    if($watch.Elapsed.TotalSeconds -ge 300) {throw 'Portable entry startup exceeded total scenario deadline.'}
+    $owner=$startup.owner
     if(!$owner){throw 'Two distinct owned Automation startup modals did not finish within original five-second readiness'}
     $ping=$candidate.PingOwnedWindow($owner.Handle)
     [ordered]@{process_id=$candidate.Process.Id;arguments=@();owned_ready_window=$owner;wm_null_elapsed_ms=$ping} | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath 'portable-ready-native.json') -Encoding utf8NoBOM

@@ -595,10 +595,10 @@ function Click([string] $Name) {
     $target = $resolved.target
     $null = Request 'IO' $resolved.id "!LeftClick:$($target.center[0]),$($target.center[1])"
 }
-function Key([string] $Name, [string] $Key) {
+function Key([string] $Name, [string[]] $Keys) {
     if (Scroll-Target $Name) { $null = Ensure-Target $Name }
     $resolved = Resolve-Target $Name
-    $null = Request 'IO' $resolved.id "!KeyPress:$Key"
+    foreach ($key in $Keys) { $null = Request 'IO' $resolved.id "!KeyPress:$key" }
 }
 function Text([string] $Name, [string] $Value) {
     if (Scroll-Target $Name) { $null = Ensure-Target $Name }
@@ -636,9 +636,8 @@ function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
 }
 function Media-Choice([string] $Name, [int] $Index) {
     Click $Name
-    Key $Name 'Home'
-    for ($step=0; $step -lt $Index; $step++) { Key $Name 'Down' }
-    Key $Name 'Enter'
+    $keys = @('Home') + @('Down') * $Index + @('Enter')
+    Key $Name $keys
     $null=Wait-State {param($s) @($s.previews | Where-Object name -ceq $Name)[0].value -ceq [string]$Index}
 }
 function Media-Defaults($State) { Same-Media $State @($false,$true,$false,$true,$true,$true) @(8,5,8,0,2,4,7) '?video' }

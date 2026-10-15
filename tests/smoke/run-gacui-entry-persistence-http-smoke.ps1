@@ -110,6 +110,82 @@ $checkedEnumeration=@"
             throw new InvalidOperationException("Owned desktop enumeration failed: "+error);
 "@
 $shellSource=$shellSource.Replace($enumeration,$checkedEnumeration.TrimEnd())
+$startupObserver=@'
+    public sealed class StartupModal {
+        public long hwnd, owner, seen_ms, closed_ms;
+        public uint process_id;
+        public bool seen_closed;
+        public long? closing_owner_reset_ms, closing_owner_reset_to;
+    }
+    public sealed class StartupState {
+        public long elapsed_ms;
+        public Window[] windows;
+    }
+    public sealed class StartupReadiness {
+        public uint process_id;
+        public int readiness_timeout_seconds=5;
+        public long readiness_elapsed_ms;
+        public Window owner;
+        public List<StartupModal> modals=new List<StartupModal>();
+        public List<StartupState> native_states=new List<StartupState>();
+        public string error;
+    }
+    public static StartupReadiness WaitForStartup(IntPtr desktop, System.Diagnostics.Process process, long totalRemainingMs) {
+        var result=new StartupReadiness {process_id=(uint)process.Id};
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        string previous="";
+        try {
+            while(watch.ElapsedMilliseconds<5000 && watch.ElapsedMilliseconds<totalRemainingMs) {
+                if(process.HasExited) throw new InvalidOperationException("Portable entry exited during startup");
+                var tops=new List<Window>();
+                EnumProc callback=(h,p)=>{
+                    uint pid; GetWindowThreadProcessId(h,out pid);
+                    if(pid!=result.process_id || !IsWindowVisible(h)) return true;
+                    var cls=new StringBuilder(256); GetClassNameW(h,cls,cls.Capacity);
+                    if(cls.ToString()=="VczhWindow" || cls.ToString()=="#32770") {
+                        var window=Read(h);
+                        if(window.ProcessId!=result.process_id) throw new InvalidOperationException("Startup window process identity changed during observation");
+                        if(window.Visible) tops.Add(window);
+                    }
+                    return true;
+                };
+                ClearNativeError(0);
+                bool enumerated=EnumDesktopWindows(desktop,callback,IntPtr.Zero);
+                int nativeError=Marshal.GetLastWin32Error();
+                GC.KeepAlive(callback);
+                if(!enumerated && (nativeError!=0 || tops.Count!=0)) throw new InvalidOperationException("Owned startup enumeration failed: "+nativeError);
+                var mains=tops.FindAll(w=>w.Class=="VczhWindow" && w.Visible && w.Text.StartsWith("AegisubGac",StringComparison.Ordinal));
+                if(mains.Count>1) throw new InvalidOperationException("Owned main window is not unique");
+                string current=String.Join(";",tops.ConvertAll(w=>w.Handle+":"+w.Owner+":"+w.Text+":"+w.Enabled));
+                if(current!=previous) {result.native_states.Add(new StartupState {elapsed_ms=watch.ElapsedMilliseconds,windows=tops.ToArray()});previous=current;}
+                if(mains.Count==1) {
+                    var main=mains[0];
+                    foreach(var modal in tops.FindAll(w=>w.Class=="VczhWindow" && w.Visible && w.Text=="Automation")) {
+                        var seen=result.modals.Find(m=>m.hwnd==modal.Handle);
+                        if(modal.Owner!=main.Handle) {
+                            if(seen==null) throw new InvalidOperationException("Unverified Automation modal owner is not the actual owned main window");
+                            if(modal.Owner!=0) {
+                                var resetOwner=Read(new IntPtr(modal.Owner));
+                                if(resetOwner.ProcessId!=result.process_id || resetOwner.Class!="GodWindow") throw new InvalidOperationException("Verified startup modal owner reset is neither null nor the owned native GodWindow");
+                            }
+                            if(!seen.closing_owner_reset_ms.HasValue) {seen.closing_owner_reset_ms=watch.ElapsedMilliseconds;seen.closing_owner_reset_to=modal.Owner;}
+                        } else if(seen==null) result.modals.Add(new StartupModal {hwnd=modal.Handle,owner=modal.Owner,process_id=modal.ProcessId,seen_ms=watch.ElapsedMilliseconds});
+                    }
+                    foreach(var seen in result.modals) {
+                        if(!seen.seen_closed && !tops.Exists(w=>w.Handle==seen.hwnd && w.Visible)) {seen.seen_closed=true;seen.closed_ms=watch.ElapsedMilliseconds;}
+                    }
+                    if(result.modals.Count>2) throw new InvalidOperationException("More than two distinct Automation startup modal windows observed");
+                    if(result.modals.Count==2 && result.modals.TrueForAll(m=>m.seen_closed) && main.Enabled && main.Text=="AegisubGac | No document" && tops.Count==1) {result.owner=main;break;}
+                }
+                System.Threading.Thread.Sleep(1);
+            }
+            if(result.owner==null) throw new InvalidOperationException("Two distinct owned Automation startup modals did not finish within original five-second readiness");
+        } catch(Exception error) {result.error=error.Message;}
+        result.readiness_elapsed_ms=watch.ElapsedMilliseconds;
+        return result;
+    }
+'@
+$shellSource=$shellSource.Replace('    public static Window[] Children(long dialog) {',$startupObserver+"`n    public static Window[] Children(long dialog) {")
 Add-Type -TypeDefinition $shellSource
 $handler=[Net.Http.HttpClientHandler]::new();$handler.UseProxy=$false
 $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(3)

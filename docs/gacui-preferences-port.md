@@ -1286,3 +1286,53 @@ executable and staged files, while no E2E launch uses a real user's profile.
 The root cause and repository-relative reproduction command are in
 [`gacui-entry-persistence.md`](gacui-entry-persistence.md). This entry coverage
 does not establish true Discord integration or Visual Tools support.
+## Bounded generic Preferences E2E
+
+The generic HTTP scene retains its original 110-second worker deadline,
+120-second supervisor bound and five-second per-request/state bounds. It runs
+all thirteen behavior groups, including pending timing/metadata and UTF-16
+selection preservation, Restore No/Yes, immediate persistence, and final ASS
+and hotkey checks. No scene or assertion is removed to fit the bound.
+
+The timeout was cumulative harness work, not evidence of a hung timing editor.
+The two failed runs stopped after ten groups at about 110.1 seconds. Their
+347/365 Controls requests spent about 60.6 seconds dumping, transferring and
+retaining complete native control trees; IO requests spent less than one second.
+Unmeasured time includes state polling, parsing and target traversal; those
+components were not independently profiled and are not assigned invented totals.
+
+Commit `c1ae1faba1` introduced `Media-Choice` with a separate target resolution
+for Home, every Down and Enter. Each resolution re-read the complete native tree
+and scroll/state observation even though there was no intermediate assertion or
+window transition in the combo selection sequence. The growing representative
+scene paid that cost repeatedly. This identifies the introducing redundant-work
+pattern, not a bisected first revision whose elapsed time exceeded 110 seconds.
+
+The runner now resolves a target once for an uninterrupted sequence and still
+submits every key as its own ordered native HTTP IO request. Only combo selection
+uses a multi-key sequence; all existing single-key callers retain their behavior.
+The existing native service validates the live window id for every IO request,
+and the exact selected-index state assertion remains after Enter. There is no
+cross-dialog window-id cache or change to the application or vendor service.
+
+With this repair, the complete generic scene passed thirteen groups and exited
+normally in 83.62 seconds; the final repeat also passed in 94.30 seconds, leaving the original deadline unchanged. Its eight
+native captures, final ASS, immediate restored configuration, fixture result,
+request trace and supervisor result remain reproducible artifacts. Of the old
+run's 528 native inputs, 527 match the repaired run's prefix exactly; the sole
+text difference is the expected isolated run-specific `input.ass` filename.
+Every assertion assignment in the complete runner remains unchanged.
+
+Reproduce from the repository root with a fixture built using the same feature
+definitions, include paths and libraries as its host:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 `
+  -Executable build-gacui/RelWithDebInfo/gacui-preferences-http-smoke.exe `
+  -ArtifactsRoot build-gacui/artifacts/preferences-timeout `
+  -Port 8934
+```
+
+The scene keeps the private inactive desktop, isolated profile and private
+Discord IPC endpoint. It neither connects a real Discord account nor changes
+Visual Tools support.
