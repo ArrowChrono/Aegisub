@@ -2254,6 +2254,14 @@ class Fixture final : public INativeControllerListener {
 					 {"srtEventStyle", [this] { document.ApplyMetadata(SubtitleMetadataEdit{.style = "Extra SRT Style"}); }},
 					 {"srtAttachment", [this] { document.RunAutomation(document.Revision(), [](AssFile& file) { file.Attachments.emplace_back(std::string("fontname: embedded.ttf"), AssEntryGroup::FONT); file.Attachments.back().AddData("!!!!"); file.Commit("SRT fixture attachment", AssFile::COMMIT_ATTACHMENT); }); }},
 					 {"srtExternalOn", [] { OPT_SET("App/Auto/Reload External Changes")->SetBool(true); }},
+					 {"srtClipboardUnsupported", [] {
+						  auto *clipboard = GetCurrentController()->ClipboardService();
+						  Require(dynamic_cast<FakeClipboardService *>(clipboard), "SRT paste requires the installed in-process clipboard service");
+						  auto writer = clipboard->WriteClipboard();
+						  Require(static_cast<bool>(writer), "In-process SRT clipboard has no writer");
+						  writer->SetText(L"{\\pos(123,456)}Automatic forbidden \u03A9\U0001F600");
+						  Require(writer->Submit(), "In-process clipboard rejected the SRT fixture");
+					  }},
 					 {"srtNormalizeComment", [this] { document.RunAutomation(document.Revision(), [](AssFile& file) { auto *line = new AssDialogue; line->Comment = true; line->Start = 8000; line->End = 9000; line->Text = "Excluded SRT comment"; file.Events.push_back(*line); file.Commit("SRT fixture comment", AssFile::COMMIT_DIAG_ADDREM); }); }}}) {
 				auto *button = new GuiButton(theme::ThemeName::Button);
 				button->SetText(Wide(name));

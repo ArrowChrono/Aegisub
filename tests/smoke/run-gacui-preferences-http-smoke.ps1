@@ -3398,11 +3398,33 @@ function Run-Srt {
     if (![IO.File]::ReadAllText((Join-Path $outputPath 'ordinary.srt')).Contains('Actual SRT automatic Ω😀 café')) { throw 'EveryChange did not actually write eligible SRT source.' }
     Srt-Evidence 'SrtEveryChangeWritesActualOriginalSrt' $s
     $eligibleBytes=EveryChange-Bytes 'ordinary.srt'
-    Text 'body' '{\pos(123,456)}Automatic forbidden Ω😀'
+    Text 'body' '{\pos(123,456)'
+    $s=Wait-State {param($s) !$s.modified -and $s.can_save -and $s.owner_fields.body -ceq '{\pos(123,456)'}
+    $prefixExpected="1`r`n00:00:01,250 --> 00:00:03,500`r`n{\pos(123,456)`r`n`r`n2`r`n00:00:04,000 --> 00:00:05,750`r`n<u>Under</u> <s>Strike</s>`r`n`r`n"
+    $prefixBytes=[Convert]::ToBase64String([byte[]](@(239,187,191)+[Text.Encoding]::UTF8.GetBytes($prefixExpected)))
+    if((EveryChange-Bytes 'ordinary.srt') -cne $prefixBytes){throw 'Native unclosed override input must automatically save the complete literal SRT oracle.'}
+    $prefixWriteTime=[IO.File]::GetLastWriteTimeUtc((Join-Path $outputPath 'ordinary.srt')).Ticks
+    $prefixRevision=$s.committed_revision
+    $inputBoundaries=[ordered]@{unclosed=[ordered]@{committed_revision=$prefixRevision;source_bytes=$prefixBytes;source_write_ticks=$prefixWriteTime}}
+    Srt-Evidence 'SrtEveryChangeSavesNativeUnclosedOverrideAsLiteralText' $s
+    Key 'body' 'End'; $body=Resolve-Target 'body'; $null=Request 'IO' $body.id '!Type:}'
+    $s=Wait-State {param($s) $s.modified -and !$s.can_save -and $s.owner_fields.body -ceq '{\pos(123,456)}'}
+    if($s.committed_revision -ne ($prefixRevision+1)){throw 'One native closing brace must publish exactly one committed revision.'}
+    $snapshot=Srt-Snapshot $s; $quiet=[Diagnostics.Stopwatch]::StartNew()
+    do { $s=Wait-State {param($s) !$s.loading}; Srt-Unchanged $s $snapshot; if((EveryChange-Bytes 'ordinary.srt') -cne $prefixBytes -or [IO.File]::GetLastWriteTimeUtc((Join-Path $outputPath 'ordinary.srt')).Ticks -ne $prefixWriteTime){throw 'Closing an unsupported override rewrote the previously saved literal SRT bytes or modification time.'}; Start-Sleep -Milliseconds 25 } while($quiet.ElapsedMilliseconds -lt 650)
+    $inputBoundaries.closed=[ordered]@{committed_revision=$s.committed_revision;source_bytes=(EveryChange-Bytes 'ordinary.srt');source_write_ticks=[IO.File]::GetLastWriteTimeUtc((Join-Path $outputPath 'ordinary.srt')).Ticks}
+    Srt-Evidence 'SrtEveryChangeClosingNativeOverrideKeepsSavedBytesAndTime' $s
+    Text 'body' 'Actual SRT automatic Ω😀 café'
+    $s=Wait-State {param($s) !$s.modified -and $s.can_save -and $s.owner_fields.body -ceq 'Actual SRT automatic Ω😀 café' -and (EveryChange-Bytes 'ordinary.srt') -ceq $eligibleBytes}
+    $atomicRevision=$s.committed_revision
+    Click 'srtClipboardUnsupported'; Click 'body'; Key 'body' @('Ctrl+A','Ctrl+V')
     $s=Wait-State {param($s) $s.modified -and !$s.can_save -and $s.owner_fields.body -ceq '{\pos(123,456)}Automatic forbidden Ω😀'}
+    if($s.committed_revision -ne ($atomicRevision+1)){throw 'One native paste must publish exactly one committed revision.'}
     $snapshot=Srt-Snapshot $s; $quiet=[Diagnostics.Stopwatch]::StartNew()
     do { $s=Wait-State {param($s) !$s.loading}; Srt-Unchanged $s $snapshot; if((EveryChange-Bytes 'ordinary.srt') -cne $eligibleBytes){throw 'Ineligible automatic edit overwrote SRT source.'}; Start-Sleep -Milliseconds 25 } while($quiet.ElapsedMilliseconds -lt 650)
     Srt-Evidence 'SrtEveryChangeRejectsUnrepresentableEditsWithoutSourceWrite' $s
+    $inputBoundaries.atomic=[ordered]@{input='native Ctrl+V';committed_revision_before=$atomicRevision;committed_revision_after=$s.committed_revision;expected_source_bytes=$eligibleBytes;actual_source_bytes=(EveryChange-Bytes 'ordinary.srt')}
+    $inputBoundaries | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath 'srt-native-input-boundaries.json') -Encoding utf8NoBOM
     Click 'srtEveryOff'; $null=Wait-State {param($s) !$s.options.autosave_on_every_change}
     $recoveryDirectory=Join-Path $outputPath 'profile/user/srt-recovery'
     $s=Autosave-Apply $true 1 '?user/srt-recovery'; $recoverySnapshot=Autosave-Snapshot $s; $recoveryEvents=$s.events; $recoveryBytes=EveryChange-Bytes 'ordinary.srt'

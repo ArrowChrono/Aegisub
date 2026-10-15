@@ -1298,13 +1298,16 @@ The complete `test-aegisub` target exited successfully: 2728 reported cases,
 failures. All three changed writer C++ files completed clang-tidy without a new
 modernize/performance diagnostic on changed lines.
 
-The complete native-input `-Srt` scenario remains a known validation limit, not
-a pass. Rebuilding the exact tracked baseline `71d14bc902fe` reproduced its
-failure after the same 12 assertions. Both initial candidate and baseline wrote
+The initial native-input `-Srt` scenario failed after 12 assertions on both the
+exact tracked baseline `71d14bc902fe` and the extraction candidate. Both wrote
 identical SRT bytes containing an unfinished override prefix during character-
-by-character input; the completed override was then classified unsavable. The
-final candidate comparison reproduced the same failed assertion. Changing that
-input/save policy or weakening its assertion is outside this extraction.
+by-character input; the completed override was then classified unsavable.
+The subsequent correction in `docs/gacui-srt-workflow.md` identifies the test's
+input-boundary error: multiple live commits were treated as one atomic edit.
+It preserves the production policy and original source-byte assertion, uses a
+single native paste for that atomic case, and separately verifies the eligible
+prefix and ineligible closing-brace commits. The restored final scenario now
+passes all 31 cases; the original failures remain retained evidence.
 
 The validation build retains initial results, paired baseline/candidate results,
 the exact restored patch comparison, build logs and GTest XML under
@@ -1371,8 +1374,9 @@ other diagnostics remain recorded rather than suppressed.
 Initial failures, final results, request traces, captures, GTest XML and
 changed-line diagnostics are retained under the validation build's
 `artifacts/component-reuse-integration`. The short `artifacts/reuse-advanced`
-root retains the final advanced-media runs. The previously documented native
-SRT input/save limitation remains outside this integration.
+root retains the final advanced-media runs. The initial integration left the
+SRT input-boundary failure unresolved; its subsequent test-only correction is
+documented in `docs/gacui-srt-workflow.md`.
 
 ### Real-entry startup readiness
 
