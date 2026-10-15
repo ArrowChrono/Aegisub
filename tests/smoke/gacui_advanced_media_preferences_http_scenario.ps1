@@ -115,7 +115,7 @@ function AdvancedMedia-OpenMedia([string] $Menu,[string] $Item) {
         Click 'confirmNo'
     }
     $s=Wait-State {param($s) !$s.confirm -and $s.commands_ready -and $s.owner_enabled -and !$s.audio_playback.opening -and !$s.video.opening}
-    if($case) {CommandsBar-Evidence $case $s}
+    if($case) {Preferences-Evidence $case $s}
     return $s
 }
 function AdvancedMedia-Runtime($State,[string] $Audio,[string] $Video) {
@@ -153,18 +153,18 @@ function Run-AdvancedMedia {
         if($choice.index -ne -1 -or $choice.text -cne $unknown[$i] -or @($choice.items | Where-Object id -ceq $unknown[$i]).Count -ne 0) {throw 'Unknown stored value must remain visible and unselected without polluting factory choices.'}
     }
     $s=CommandsBar-Capture 'AdvancedMediaNativeAudioFactoryChoicesAndBufferControls' 'previewValue189'
-    CommandsBar-Evidence 'AdvancedMediaNativeAudioFactoryChoicesAndBufferControls' $s
+    Preferences-Evidence 'AdvancedMediaNativeAudioFactoryChoicesAndBufferControls' $s
     $s=AdvancedMedia-Page 'advancedVideo'
     $s=CommandsBar-Capture 'AdvancedMediaNativeVideoFactoryChoicesAndFixedSubtitleProvider' 'previewValue204'
-    CommandsBar-Evidence 'AdvancedMediaNativeVideoFactoryChoicesAndFixedSubtitleProvider' $s
+    Preferences-Evidence 'AdvancedMediaNativeVideoFactoryChoicesAndFixedSubtitleProvider' $s
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $hotkeysBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
     $s=Select-Page 0; Text 'findHistory' '17'; Click 'apply'
     $s=Wait-State {param($s) !$s.fields.apply_enabled}
     AdvancedMedia-Values $s $unknown 137 7 -Disk
-    $diff=CommandsBar-ConfigDiff $configBefore ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $diff=Preferences-ConfigDiff $configBefore ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     if($diff.Count -ne 1 -or $diff[0].path -cne '/Limits/Find Replace') {throw 'Unrelated Apply silently normalized unknown provider/player preferences.'}
-    CommandsBar-Evidence 'AdvancedMediaUnknownSeedSurvivesUnrelatedApply' $s
+    Preferences-Evidence 'AdvancedMediaUnknownSeedSurvivesUnrelatedApply' $s
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $null=AdvancedMedia-Page
     foreach($case in @(@('previewValue202','0'),@('previewValue202','1001'),@('previewValue202','bad'),@('previewValue203','0'),@('previewValue203','101'),@('previewValue203','3.5'),@('previewValue202',''),@('previewValue203',''))) {
@@ -173,7 +173,7 @@ function Run-AdvancedMedia {
         Click 'apply'; Click 'accept'; $s=Wait-State {param($s) $s.open -and !$s.fields.accept_enabled}
         AdvancedMedia-Values $s $unknown 137 7
         if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $configBefore) {throw 'Rejected buffer boundary changed persisted configuration bytes.'}
-        CommandsBar-Evidence ('AdvancedMediaInvalidBufferRejected'+$case[0]+$(if($case[1] -ceq '') {'Empty'} elseif($case[1] -ceq '0') {'BelowMinimum'} elseif($case[1] -in @('1001','101')) {'AboveMaximum'} else {'NonInteger'})) $s
+        Preferences-Evidence ('AdvancedMediaInvalidBufferRejected'+$case[0]+$(if($case[1] -ceq '') {'Empty'} elseif($case[1] -ceq '0') {'BelowMinimum'} elseif($case[1] -in @('1001','101')) {'AboveMaximum'} else {'NonInteger'})) $s
         Text $case[0] $(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
     }
     foreach($case in @(@('previewValue202','1'),@('previewValue202','1000'),@('previewValue203','1'),@('previewValue203','100'))) {
@@ -183,29 +183,29 @@ function Run-AdvancedMedia {
         $before=$s.capture_native.key_ups; Key $case[0] 'F12'
         $s=Wait-State {param($s) $s.capture_native.key_ups -gt $before}
         if(@($s.previews | Where-Object name -ceq $case[0])[0].value -cne $case[1]) {throw 'Buffer spinner crossed its exact accepted boundary.'}
-        CommandsBar-Evidence ('AdvancedMediaAcceptedBoundary'+$case[0]+$(if($case[1] -ceq '1') {'Minimum'} else {'Maximum'})) $s
+        Preferences-Evidence ('AdvancedMediaAcceptedBoundary'+$case[0]+$(if($case[1] -ceq '1') {'Minimum'} else {'Maximum'})) $s
         Text $case[0] $(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
     }
     $s=CommandsBar-Capture 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' 'previewValue202'
-    CommandsBar-Evidence 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' $s
+    Preferences-Evidence 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' $s
     $first=@($ffAudio,$player,$lsVideo)
     $null=AdvancedMedia-Edit $first 23 4; Click 'cancel';$s=Wait-State {param($s) !$s.open}
     AdvancedMedia-Values $s $unknown 137 7 -Disk
     if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $configBefore) {throw 'Cancel wrote advanced preference bytes.'}
-    CommandsBar-Evidence 'AdvancedMediaCancelPreservesUnknownValuesAndExactConfigBytes' $s
+    Preferences-Evidence 'AdvancedMediaCancelPreservesUnknownValuesAndExactConfigBytes' $s
     $null=AdvancedMedia-Edit $first 23 4;Click 'apply'
     $s=Wait-State {param($s) $s.open -and !$s.fields.apply_enabled}
     AdvancedMedia-Values $s $first 23 4 -Disk
     if($s.audio_playback.loaded -or $s.video.loaded) {throw 'Preferences Apply opened unloaded media.'}
-    $diff=CommandsBar-ConfigDiff $configBefore ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $diff=Preferences-ConfigDiff $configBefore ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     $allowed=@(('/Audio'+'/Provider'),('/Audio'+'/Player'),('/Video'+'/Provider'),('/Player/Audio/DirectSound/'+'Buffer Latency'),('/Player/Audio/DirectSound/'+'Buffer Length'))
     if($diff.Count -ne 5 -or @($diff | Where-Object {$_.path -cnotin $allowed}).Count -ne 0 -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeysBefore) {throw 'Apply omitted an intended advanced key or wrote outside the exact five-key scope/Hotkeys.'}
     $diff | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'advanced-media-apply-diff.json') -Encoding utf8NoBOM
-    CommandsBar-Evidence 'AdvancedMediaApplyExactFiveKeyScopeAndUnloadedMediaPreserved' $s
+    Preferences-Evidence 'AdvancedMediaApplyExactFiveKeyScopeAndUnloadedMediaPreserved' $s
     $null=AdvancedMedia-Edit $first 31 3; Click 'accept'; $s=Wait-State {param($s) !$s.open}
     AdvancedMedia-Values $s $first 31 3 -Disk
     $s=CommandsBar-Restart 'advanced-media-edited'; AdvancedMedia-Values $s $first 31 3 -Disk
-    CommandsBar-Evidence 'AdvancedMediaOkFreshRestartPersistsFiveValues' $s
+    Preferences-Evidence 'AdvancedMediaOkFreshRestartPersistsFiveValues' $s
     Click 'load';$null=Wait-State {param($s) $s.file_open -and !$s.file_loading};Text 'fileName' (Join-Path $outputPath 'input.ass');Click 'fileAccept'
     $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open}
     $s=AdvancedMedia-OpenMedia 'audioMenu' 'audioOpen'
@@ -233,11 +233,11 @@ function Run-AdvancedMedia {
     $draft=Wait-State {param($s) $s.time_mode -eq 0 -and $s.time_fields.start -ceq '0:00:01.37' -and $s.time_fields.end -ceq '0:00:04.29' -and $s.time_fields.duration -ceq '0:00:02.92'}
     & $sameModeCycle $draft
     if(($draft.owner_fields | ConvertTo-Json -Compress) -cne ($unrefreshedDraft.owner_fields | ConvertTo-Json -Compress)) {throw 'Returning to ASS time display changed the complete owner input fields.'}
-    CommandsBar-Evidence 'AdvancedMediaNativeModeCycleEstablishesExactDerivedDurationWithoutCommittingDraft' $draft
+    Preferences-Evidence 'AdvancedMediaNativeModeCycleEstablishesExactDerivedDurationWithoutCommittingDraft' $draft
     $events=@(Get-Content -LiteralPath (Join-Path $outputPath 'input.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     $events[0]='Dialogue: 0,0:00:01.00,0:00:04.00,Default,Actor,0,0,0,,Provider draft Ω😀 café'
     if(($draft.events -join "`n") -cne ($events -join "`n") -or !$draft.modified -or !$draft.can_undo -or $draft.can_redo -or $draft.committed_revision -ne $draft.revision -or ($draft.body_caret -join ',') -cne '0,23,0,23' -or ($draft.selection -join ',') -cne '23,23,23') {throw 'Independent baseline must contain committed Unicode body and undo history while timing/actor/effect/layer/margin remain pending.'}
-    CommandsBar-Evidence 'AdvancedMediaCommittedBodyAndPendingMetadataBaseline' $draft
+    Preferences-Evidence 'AdvancedMediaCommittedBodyAndPendingMetadataBaseline' $draft
     $runtime=$draft.advanced_media_runtime
     $second=@($lsAudio,$player,$ffVideo)
     $null=AdvancedMedia-Edit $second 29 4;Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
@@ -256,7 +256,7 @@ function Run-AdvancedMedia {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.fields.apply_enabled};AdvancedMedia-DraftUnchanged $s $draft $events
     AdvancedMedia-Values $s $second 29 4 -Disk
     if($s.generation -ne $generation -or (@($s.previews | Where-Object {$_.name -in @('previewValue189','previewValue190','previewValue202','previewValue203','previewValue204')} | Select-Object name,value) | ConvertTo-Json -Compress) -cne $pending) {throw 'Restore No reopened Preferences or discarded pending edits.'}
-    CommandsBar-Evidence 'AdvancedMediaRestoreNoPreservesPendingPreferenceAndComplexOwnerDrafts' $s
+    Preferences-Evidence 'AdvancedMediaRestoreNoPreservesPendingPreferenceAndComplexOwnerDrafts' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     AdvancedMedia-Values $s @('ffmpegsource','XAudio2','ffmpegsource') 100 5 -Disk;AdvancedMedia-DraftUnchanged $s $draft $events
@@ -264,7 +264,7 @@ function Run-AdvancedMedia {
     Click 'cancel';$s=Wait-State {param($s) !$s.open};AdvancedMedia-DraftUnchanged $s $draft $events
     $s=AdvancedMedia-Page;AdvancedMedia-Values $s @('ffmpegsource','XAudio2','ffmpegsource') 100 5 -Disk;AdvancedMedia-DraftUnchanged $s $draft $events
     Click 'cancel';$s=Wait-State {param($s) !$s.open}
-    CommandsBar-Evidence 'AdvancedMediaRestoreYesImmediateDefaultsSurviveCancelAndReopenWithoutReplacingMediaOrDraft' $s
+    Preferences-Evidence 'AdvancedMediaRestoreYesImmediateDefaultsSurviveCancelAndReopenWithoutReplacingMediaOrDraft' $s
     $cleanupBefore=$s
     Click 'discardDraft'
     $s=Wait-State {param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.effect -ceq '' -and $s.owner_fields.layer -ceq '0' -and $s.owner_fields.margin -ceq '0' -and $s.owner_fields.body -ceq 'Provider draft Ω😀 café'}
@@ -272,11 +272,11 @@ function Run-AdvancedMedia {
         if((ConvertTo-Json -InputObject $s.$field -Depth 30 -Compress) -cne (ConvertTo-Json -InputObject $cleanupBefore.$field -Depth 30 -Compress)) {throw ('Explicit cleanup discard changed committed document/history field: '+$field)}
     }
     if(($s.grid.document_ids -join ',') -cne ($cleanupBefore.grid.document_ids -join ',') -or ($s.grid.selected -join ',') -cne ($cleanupBefore.grid.selected -join ',')) {throw 'Explicit cleanup discard changed committed line identity or selection.'}
-    CommandsBar-Evidence 'AdvancedMediaExplicitNativeCleanupDiscardPreservesCommittedUnicodeBodyHistoryAndSelection' $s
+    Preferences-Evidence 'AdvancedMediaExplicitNativeCleanupDiscardPreservesCommittedUnicodeBodyHistoryAndSelection' $s
     $s=CommandsBar-Restart 'advanced-media-restored'
     AdvancedMedia-Values $s @('ffmpegsource','XAudio2','ffmpegsource') 100 5 -Disk
     if($s.audio_playback.loaded -or $s.video.loaded -or $s.draft) {throw 'Restored process restart must not resurrect media sessions or unsaved owner drafts.'}
-    CommandsBar-Evidence 'AdvancedMediaRestoreDefaultsSurviveFreshProcessRestart' $s
+    Preferences-Evidence 'AdvancedMediaRestoreDefaultsSurviveFreshProcessRestart' $s
     CommandsBar-Finish
     $result.status='passed';$result.normal_exit=$true
 }

@@ -9,7 +9,7 @@ if ($MarginSpin) {
 function MarginSpin-Case([string] $Id,$State) {
     if($Id -cnotmatch '^MarginSpin[A-Za-z0-9]+$' -or $Id -cin $script:marginSpinCases) {throw 'Margin case IDs must be unique and report safe.'}
     $script:marginSpinCases += $Id
-    CommandsBar-Evidence $Id $State
+    Preferences-Evidence $Id $State
 }
 function MarginSpin-Page {
     $null=Open-Preferences
@@ -110,7 +110,7 @@ function Run-MarginSpin {
     if($s.fields.margin_spin.text -cne '3') {throw 'Reopen kept cancelled margin draft.'}
     Text 'previewValue086' '7';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.margin_spin_step -eq 7}
     MarginSpin-Options $s 7 -Disk;MarginSpin-Unchanged $s $baseline
-    $changes=CommandsBar-ConfigDiff $store ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $changes=Preferences-ConfigDiff $store ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     if($changes.Count -ne 1 -or $changes[0].path -cne $script:marginSpinOptionPath -or $changes[0].before_value -ne 3 -or $changes[0].after_value -ne 7) {throw 'Apply must persist exactly one margin step option.'}
     MarginSpin-Case 'MarginSpinApplyExactOneKeyPreservesComplexOwner' $s
     Click 'cancel';$null=Wait-State {param($s) !$s.open}

@@ -1311,3 +1311,28 @@ the exact restored patch comparison, build logs and GTest XML under
 `artifacts/component-reuse`. `validate.ps1 -Phase core` and
 `compare-save.ps1 -Phase candidate` there reproduce the bounded runs from the
 repository root with freshly built binaries.
+
+## Preferences HTTP support ownership
+
+`gacui_preferences_http_support.ps1` now owns `Preferences-Evidence` and
+`Preferences-ConfigDiff`. The runner explicitly loads this support file before
+the scenario scripts. The two function bodies are unchanged from their former
+CommandsBar-prefixed definitions; eleven scenario files now call the neutral
+names. CommandsBar-specific configuration stripping, capture orchestration and
+workflow behavior remain with that scenario.
+
+The config comparison still distinguishes missing fields, nulls, value types,
+case-sensitive strings and array positions. Evidence JSON encoding, assertion
+IDs, native capture checks and process/request deadlines are unchanged. A
+controlled 46-check artifact comparison verified function-body equivalence,
+exact caller-only migrations, literal config-diff edge cases and identical
+Unicode evidence bytes; it is supporting evidence, not a replacement for E2E.
+
+On 2026-10-15 the RelWithDebInfo native HTTP runner passed all eleven affected
+scenarios with normal fixture exits: `-CommandsBar`, `-MarginSpin`,
+`-TranslationPreferences`, `-FastJump`, `-AudioPlayback`, `-AudioDisplay`,
+`-AudioParameters`, `-AudioColors`, `-AdvancedMedia`, `-AdvancedProvider` and
+`-Discord`. Existing assertions were not loosened and no new unit-test suite was
+added. The validation build retains per-scenario results and request/capture
+artifacts under `artifacts/component-reuse`; its `validate.ps1 -Phase preferences`
+replays this bounded serial batch from the repository root.

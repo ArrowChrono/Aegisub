@@ -197,7 +197,7 @@ function Run-AudioParameters {
     if((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $before) {throw 'Cancel changed exact original configuration bytes.'}
     AudioParameters-Case 'AudioParametersCancelExactBytesAndCompleteOwner' $s
     $null=AudioParameters-Page;$null=AudioParameters-Set $changed;Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled};AudioParameters-Values $s $changed -Disk;AudioParameters-Unchanged $s $owner
-    $diff=CommandsBar-ConfigDiff $before (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
+    $diff=Preferences-ConfigDiff $before (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
     $allowed=@($script:audioParametersKeys | ForEach-Object {'/'+$_})
     if($diff.Count -ne 10 -or @($diff | Where-Object path -cnotin $allowed).Count) {throw 'Apply must change exactly ten approved keys and no other supported/unrelated scope.'}
     AudioParameters-Case 'AudioParametersApplyExactlyTenKeysPreservesOwner' $s $diff
@@ -302,7 +302,7 @@ function Run-AudioParameters {
     $unknownBefore=$s;$unknownConfigBefore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'previewValue024' '3001';$null=Wait-State {param($s) (AudioParameters-Value $s 'previewValue024') -ceq '3001' -and $s.fields.apply_enabled};Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.audio_parameters_values[0] -eq 3001}
     AudioParameters-Values $s @(3001,100,350,$true,9,9,9,9,9,9) -Disk
-    $unknownDiff=@(CommandsBar-ConfigDiff $unknownConfigBefore (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')))
+    $unknownDiff=@(Preferences-ConfigDiff $unknownConfigBefore (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')))
     if($unknownDiff.Count -ne 1 -or $unknownDiff[0].path -cne '/Timing/Default Duration') {throw 'Unrelated numeric Apply normalized an unknown enum or changed collateral configuration.'}
     AudioParameters-Case 'AudioParametersUnknownEnumRawPreservedByUnrelatedApply' $s @{before=$unknownBefore;after=$s;unknown_raw_value=9;native_selected_index=-1;native_text='9';configuration_diff=$unknownDiff}
     Click 'cancel';$null=Wait-State {param($s) !$s.open};CommandsBar-Finish

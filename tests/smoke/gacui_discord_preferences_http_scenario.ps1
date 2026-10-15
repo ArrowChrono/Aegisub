@@ -120,7 +120,7 @@ function Discord-Config([bool] $Enabled,[string] $Id,[string] $Name,[string] $As
     $tree=$raw | ConvertFrom-Json
     if($tree.Discord.Enabled -ne $Enabled -or $tree.Discord.'Application ID' -cne $Id -or $tree.Discord.'Application Name' -cne $Name -or $tree.Discord.'Large Image Key' -cne $Asset -or (Discord-Without $raw) -cne $Scope) {
         [IO.File]::WriteAllText((Join-Path $outputPath 'DiscordConfigScopeFailureAfter.json'),$raw)
-        CommandsBar-ConfigDiff $script:discordConfigBeforeRaw $raw | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath 'DiscordConfigScopeFailureDiff.json') -Encoding utf8NoBOM
+        Preferences-ConfigDiff $script:discordConfigBeforeRaw $raw | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath 'DiscordConfigScopeFailureDiff.json') -Encoding utf8NoBOM
         throw 'Exact four Discord keys or unrelated configuration differ.'
     }
 }

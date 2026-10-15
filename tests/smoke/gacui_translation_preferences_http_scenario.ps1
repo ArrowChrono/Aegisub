@@ -17,7 +17,7 @@ function TranslationPreferences-Hotkeys {
 function TranslationPreferences-Case([string] $Id,$State) {
     if($Id -cnotmatch '^TranslationPreferences[A-Za-z0-9]+$' -or $Id -cin $script:translationPreferenceCases) {throw 'Translation preference case IDs must be unique and report safe.'}
     $script:translationPreferenceCases += $Id
-    CommandsBar-Evidence $Id $State
+    Preferences-Evidence $Id $State
 }
 function TranslationPreferences-Owner($State) {
     return [ordered]@{snapshot=(Backup-Snapshot $State);committed_revision=$State.committed_revision;styles=$State.styles;attachments=$State.attachments;event_times=$State.event_times} | ConvertTo-Json -Depth 40 -Compress
@@ -118,7 +118,7 @@ function Run-TranslationPreferences {
     if(!$s.fields.translation_skip_whitespace) {throw 'Reopen retained cancelled checkbox draft.'}
     Click 'previewValue117';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.translation_skip_whitespace}
     TranslationPreferences-Options $s $false;TranslationPreferences-Unchanged $s $baseline
-    $changes=CommandsBar-ConfigDiff $store ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $changes=Preferences-ConfigDiff $store ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     if($changes.Count -ne 1 -or $changes[0].path -cne $script:translationOptionPath -or $changes[0].before_value -ne $true -or $changes[0].after_value -ne $false) {throw 'Apply must change exactly the one translation option.'}
     TranslationPreferences-Case 'TranslationPreferencesApplyExactOneKeyPreservesOwner' $s
     Click 'cancel';$null=Wait-State {param($s) !$s.open}

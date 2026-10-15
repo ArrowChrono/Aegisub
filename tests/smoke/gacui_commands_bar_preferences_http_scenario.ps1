@@ -20,10 +20,6 @@ if ($CommandsBar) {
     [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'), '{"Default":{"app/options":["Alt-O"],"legacy/unknown":["Ctrl-F11"]},"Subtitle Grid":{"edit/line/duplicate":["Ctrl-F8"]},"Audio":{"gacui/audio/zoom-in":["Ctrl-F9"]}}')
     $script:commandBarSeed=@('gacui/edit/discard|Discard staged body once','','edit/line/duplicate|Duplicate selected event once','gacui/audio/zoom-in|Zoom audio viewport once','video/frame/next|Advance video exactly one frame','am/manager|Open Automation manager once','legacy/unknown|Unavailable preserved command','edit/line/duplicate|Repeated command remains distinct')
 }
-function CommandsBar-Evidence([string] $Id,$State) {
-    $State | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath ($Id+'.json')) -Encoding utf8NoBOM
-    $result.assertions += $Id
-}
 function CommandsBar-Capture([string] $Id,[string] $Target) {
     $s=Wait-State {param($s) $s.geometry_ready -and $(if($s.open) {$s.capture_native.preferences_attached} else {$s.capture_native.owner_attached})}
     $snapshot=Srt-Snapshot $s
@@ -63,32 +59,6 @@ function CommandsBar-WithoutConfig([string] $Raw) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
     $null=$config.Subtitle.'Edit Box'.Remove('Command Buttons')
     return $config | ConvertTo-Json -Depth 100 -Compress
-}
-function CommandsBar-ConfigDiff([string] $Before,[string] $After) {
-    $changes=[Collections.Generic.List[object]]::new()
-    $compare={
-        param($Left,$Right,[string] $Path,[bool] $LeftPresent=$true,[bool] $RightPresent=$true)
-        $leftType=if(!$LeftPresent) {'missing'} elseif($null -eq $Left) {'null'} else {$Left.GetType().FullName}
-        $rightType=if(!$RightPresent) {'missing'} elseif($null -eq $Right) {'null'} else {$Right.GetType().FullName}
-        if($LeftPresent -and $RightPresent -and $Left -is [Collections.IDictionary] -and $Right -is [Collections.IDictionary]) {
-            $keys=@(@($Left.Keys)+@($Right.Keys) | Sort-Object -Unique)
-            foreach($key in $keys) {
-                $child=$Path+'/'+([string]$key).Replace('~','~0').Replace('/','~1')
-                & $compare $Left[$key] $Right[$key] $child $Left.Contains($key) $Right.Contains($key)
-            }
-        } elseif($LeftPresent -and $RightPresent -and $Left -is [Array] -and $Right -is [Array]) {
-            $count=[Math]::Max($Left.Count,$Right.Count)
-            for($i=0;$i -lt $count;$i++) {
-                & $compare $(if($i -lt $Left.Count) {$Left[$i]} else {$null}) $(if($i -lt $Right.Count) {$Right[$i]} else {$null}) ($Path+'/'+$i) ($i -lt $Left.Count) ($i -lt $Right.Count)
-            }
-        } elseif($leftType -cne $rightType -or ($Left -is [string] -and $Left -cne $Right) -or ($Left -isnot [string] -and $Left -ne $Right)) {
-            $changes.Add([ordered]@{path=$Path;before_present=$LeftPresent;after_present=$RightPresent;before_type=$leftType;after_type=$rightType;before_value=$Left;after_value=$Right})
-        }
-    }
-    $left=$Before | ConvertFrom-Json -AsHashtable
-    $right=$After | ConvertFrom-Json -AsHashtable
-    & $compare $left $right ''
-    return ,$changes.ToArray()
 }
 function CommandsBar-Entries($State,[string[]] $Expected,[bool] $Enabled,[switch] $Disk) {
     if((ConvertTo-Json -InputObject @($State.command_bar.entries) -Compress) -cne (ConvertTo-Json -InputObject @($Expected) -Compress) -or $State.command_bar.enabled -ne $Enabled) {throw ('Complete ordered Commands Bar entries/enabled differ: expected='+(ConvertTo-Json -InputObject @($Expected) -Compress)+' actual='+(ConvertTo-Json -InputObject @($State.command_bar.entries) -Compress)+' enabled='+$State.command_bar.enabled)}
@@ -140,7 +110,7 @@ function Run-CommandsBar {
     $result.screenshots=@()
     $s=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready}
     if ($CommandsBarLegacy) {
-        CommandsBar-Evidence 'CommandsBarLegacyStringRealStartupObserved' $s
+        Preferences-Evidence 'CommandsBarLegacyStringRealStartupObserved' $s
         CommandsBar-Entries $s @('edit/undo','','legacy/unknown','edit/undo') $true
         $s=CommandsBar-Page
         if($s.command_bar_ui.rows.Count -ne 4 -or $s.command_bar_ui.rows[1][2] -cne 'Separator') { throw 'Legacy startup rows differ from literal four-row oracle.' }
@@ -149,12 +119,12 @@ function Run-CommandsBar {
     }
     CommandsBar-Entries $s $script:commandBarSeed $true -Disk
     if($s.command_bar.buttons.Count -ne 6 -or $s.command_bar.buttons[5].command -cne 'edit/line/duplicate' -or $s.command_bar.buttons[5].caption -cne 'Repeated command remains distinct' -or @($s.command_bar.buttons | Where-Object command -ceq 'legacy/unknown').Count -ne 0) {throw 'Runtime must skip unavailable commands and preserve distinct duplicate buttons.'}
-    CommandsBar-Evidence 'CommandsBarTypedListPreservesSeparatorUnknownDuplicateAndCustomLabels' $s
+    Preferences-Evidence 'CommandsBarTypedListPreservesSeparatorUnknownDuplicateAndCustomLabels' $s
     $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-config-before-apply.json'),$store)
     $s=CommandsBar-Page
     $s=CommandsBar-Capture 'CommandsBarNativeDetailsThreeColumns' 'commandButtonList'
-    CommandsBar-Evidence 'CommandsBarNativeDetailsThreeColumns' $s
+    Preferences-Evidence 'CommandsBarNativeDetailsThreeColumns' $s
     if($s.command_bar_ui.rows.Count -ne 8 -or $s.command_bar_ui.rows[1][1] -cne '-' -or $s.command_bar_ui.rows[1][2] -cne 'Separator' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command' -or $s.command_bar_ui.rows[2][2] -cne 'Duplicate the selected lines' -or $s.command_bar_ui.rows[7][2] -cne 'Duplicate the selected lines' -or $s.command_bar_ui.rows[3][2] -cne 'Zoom in on the audio display') {throw 'Native details list must expose independent display/command/description values.'}
     $null=CommandsBar-Select 0
     $s=Wait-State {param($s) !$s.command_bar_ui.commandButtonUp.enabled -and $s.command_bar_ui.commandButtonDown.enabled}
@@ -173,10 +143,10 @@ function Run-CommandsBar {
     $optionsRows=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'app/options' })
     $unknownRows=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'legacy/unknown' })
     if($optionsRows.Count -ne 1 -or $optionsRows[0][2] -cne 'Configure Aegisub' -or $unknownRows.Count -ne 1 -or $unknownRows[0][2] -cne 'No host label available') {throw 'Hotkeys static command help or unavailable-command fallback differs.'}
-    CommandsBar-Evidence 'CommandsBarAndHotkeysShareExactHelpWithPendingCommandEdit' $s
+    Preferences-Evidence 'CommandsBarAndHotkeysShareExactHelpWithPendingCommandEdit' $s
     Click 'page:commandsBar'; $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 8 -and $s.targets.commandButtonList}
     if($s.command_bar_ui.rows[6][0] -cne 'Changed unavailable label Ω' -or $s.command_bar_ui.rows[6][1] -cne 'legacy/new-unknown' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command' -or !$s.fields.apply_enabled -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyBytes) {throw 'Cross-page help inspection changed or committed the pending form or saved configuration.'}
-    CommandsBar-Evidence 'CommandsBarPendingEditSurvivesHotkeysHelpInspectionWithoutWrites' $s
+    Preferences-Evidence 'CommandsBarPendingEditSurvivesHotkeysHelpInspectionWithoutWrites' $s
     Click 'commandButtonNew'; $s=Wait-State {param($s) $s.command_bar_ui.rows.Count -eq 9 -and $s.command_bar_ui.commandButtonDisplayName.enabled}
     Text 'commandButtonDisplayName' 'New redo'; Text 'commandButtonCommand' 'edit/redo'
     Click 'commandButtonUp'; $s=Wait-State {param($s) $s.command_bar_ui.selected -eq 7 -and $s.command_bar_ui.rows[7][1] -ceq 'edit/redo'}
@@ -188,15 +158,15 @@ function Run-CommandsBar {
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}
     if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store) {throw 'Cancel changed config bytes.'}
     CommandsBar-Entries $s $script:commandBarSeed $true -Disk
-    CommandsBar-Evidence 'CommandsBarNativeNewSeparatorEditDeleteMoveBoundariesCancelPreservesBytes' $s
+    Preferences-Evidence 'CommandsBarNativeNewSeparatorEditDeleteMoveBoundariesCancelPreservesBytes' $s
     $s=CommandsBar-Page; $s=CommandsBar-Edit 6 'Edited unavailable Ω' 'legacy/edited'
     Click 'apply'; $expected=@($script:commandBarSeed); $expected[6]='legacy/edited|Edited unavailable Ω'
     $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.command_bar.entries[6] -ceq $expected[6]}
     CommandsBar-Entries $s $expected $true -Disk
     $afterApply=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-config-after-apply.json'),$afterApply)
-    $applyDiff=CommandsBar-ConfigDiff $store $afterApply
-    $unrelatedDiff=CommandsBar-ConfigDiff (CommandsBar-WithoutConfig $store) (CommandsBar-WithoutConfig $afterApply)
+    $applyDiff=Preferences-ConfigDiff $store $afterApply
+    $unrelatedDiff=Preferences-ConfigDiff (CommandsBar-WithoutConfig $store) (CommandsBar-WithoutConfig $afterApply)
     [ordered]@{all_change_count=$applyDiff.Count;all_changes=$applyDiff;unrelated_change_count=$unrelatedDiff.Count;unrelated_changes=$unrelatedDiff} | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'commands-bar-config-apply-diff.json') -Encoding utf8NoBOM
     if((CommandsBar-WithoutConfig $afterApply) -cne (CommandsBar-WithoutConfig $store)) {throw 'Commands Bar Apply changed unrelated config tree.'}
     $null=CommandsBar-Edit 6 'OK unavailable Ω' 'legacy/ok-saved'
@@ -208,10 +178,10 @@ function Run-CommandsBar {
     Click 'commandButtonsEnabled'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.command_bar.enabled -and $s.command_bar.row.visible}
     $s=CommandsBar-Restart 'edited'
     CommandsBar-Entries $s $expected $true -Disk
-    CommandsBar-Evidence 'CommandsBarApplyOkToggleReopenFreshRestartPersistExactList' $s
+    Preferences-Evidence 'CommandsBarApplyOkToggleReopenFreshRestartPersistExactList' $s
     Click 'commandBar0'; $s=CommandsBar-Barrier
     if($s.loaded -or $s.modified -or $s.draft -or $s.command_bar.buttons[0].enabled) {throw 'Disabled discard button executed against empty document.'}
-    CommandsBar-Evidence 'CommandsBarDisabledButtonNativeClickHasNoDocumentEffect' $s
+    Preferences-Evidence 'CommandsBarDisabledButtonNativeClickHasNoDocumentEffect' $s
     Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading}
     Text 'fileName' (Join-Path $outputPath 'input.ass'); Click 'fileAccept'; $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open}
     Text 'body' 'Commands Bar body Ω😀'; Text 'start' '0:00:00.85'; Text 'actor' 'Commands Bar actor Ω'
@@ -219,21 +189,21 @@ function Run-CommandsBar {
     $null=CommandsBar-Page; Click 'commandBar0'; $s=CommandsBar-Barrier
     Srt-Unchanged $s $snapshot
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Srt-Unchanged $s $snapshot
-    CommandsBar-Evidence 'CommandsBarModalPreferencesBlocksNativeOwnerClickPreservesComplexDraft' $s
+    Preferences-Evidence 'CommandsBarModalPreferencesBlocksNativeOwnerClickPreservesComplexDraft' $s
     Click 'commandBar0'; $s=Wait-State {param($s) !$s.draft -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.start -ceq '0:00:01.00'}
-    CommandsBar-Evidence 'CommandsBarBodyDiscardClickRestoresAllStagedFieldsOnce' $s
+    Preferences-Evidence 'CommandsBarBodyDiscardClickRestoresAllStagedFieldsOnce' $s
     Click 'gridRow0'; $s=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0'}
     $before=@($s.events); $rev=$s.revision
     Click 'commandBar1'; $s=Wait-State {param($s) $s.events.Count -eq ($before.Count+1) -and $s.revision -gt $rev}
     $duplicated=@($before[0],$before[0])+@($before | Select-Object -Skip 1)
     if(($s.events -join "`n") -cne ($duplicated -join "`n") -or $s.active -ne 1 -or ($s.grid.selected -join ',') -cne '1') {throw 'Grid command button did not duplicate exactly selected event once.'}
-    CommandsBar-Evidence 'CommandsBarGridDuplicateClickCreatesExactlyOneSelectedCopy' $s
+    Preferences-Evidence 'CommandsBarGridDuplicateClickCreatesExactlyOneSelectedCopy' $s
     Click 'hotkeyAudioBlank'; $s=Wait-State {param($s) $s.hotkey_audio.loaded -and !$s.hotkey_audio.opening}
     $audioSnapshot=Srt-Snapshot $s; $span=[int64][Math]::Floor(($s.hotkey_audio.end-$s.hotkey_audio.start)*0.5)
     $first=[int64][Math]::Max(0,[Math]::Floor(($s.hotkey_audio.start+$s.hotkey_audio.end-$span)/2))
     Click 'commandBar2'; $s=Wait-State {param($s) $s.hotkey_audio.start -eq $first -and $s.hotkey_audio.end -eq ($first+$span)}
     Srt-Unchanged $s $audioSnapshot
-    CommandsBar-Evidence 'CommandsBarAudioZoomClickChangesExactViewportOnceOnly' $s
+    Preferences-Evidence 'CommandsBarAudioZoomClickChangesExactViewportOnceOnly' $s
     Click 'discardDraft'; $null=Wait-State {param($s) !$s.draft}
     $s=Wait-State {param($s) !$s.draft -and !$s.open -and $s.geometry_ready}
     $menuBaseline=Srt-Snapshot $s
@@ -245,31 +215,31 @@ function Run-CommandsBar {
         return @($tree.Popups).Count -eq 0
     }
     Srt-Unchanged $s $menuBaseline
-    CommandsBar-Evidence 'CommandsBarVideoMenuStartsWithoutTooltipAndPreservesCompleteDocument' $s
+    Preferences-Evidence 'CommandsBarVideoMenuStartsWithoutTooltipAndPreservesCompleteDocument' $s
     Click 'videoMenu'; $null=Wait-State {param($s) $s.targets.dummyOpen}; Click 'dummyOpen'; $null=Wait-State {param($s) $s.video.dummy_open}
     foreach($entry in @(@('dummyWidth','317'),@('dummyHeight','239'),@('dummyFps','29.97'),@('dummyFrames','73'))) {Text $entry[0] $entry[1]}
     Click 'dummyaccept'; $s=Wait-State {param($s) $s.video.loaded -and !$s.video.opening -and $s.video.frames -eq 73 -and $s.video.drawn -and !$s.video.pending}
     $videoSnapshot=Hotkeys-DocumentSnapshot $s; $next=$s.video.frame+1
     Click 'commandBar3'; $s=Wait-State {param($s) $s.video.frame -eq $next -and $s.video.requested -eq $next -and $s.video.drawn -and !$s.video.pending}
     if((Hotkeys-DocumentSnapshot $s) -cne $videoSnapshot) {throw 'Video button changed document instead of only exactly next media frame.'}
-    CommandsBar-Evidence 'CommandsBarVideoNextClickRequestsAndDrawsExactlyOneFrame' $s
+    Preferences-Evidence 'CommandsBarVideoNextClickRequestsAndDrawsExactlyOneFrame' $s
     Click 'commandBar4'; $s=Wait-State {param($s) $s.command_bar_automation.open -and !$s.owner_enabled -and $s.targets.commandBarAutomationClose}
     if((Hotkeys-DocumentSnapshot $s) -cne $videoSnapshot) {throw 'Automation manager opening changed the document.'}
     Click 'commandBarAutomationClose'; $s=Wait-State {param($s) !$s.command_bar_automation.open -and $s.owner_enabled}
-    CommandsBar-Evidence 'CommandsBarAutomationManagerClickOpensRealModalAndClosesNormally' $s
+    Preferences-Evidence 'CommandsBarAutomationManagerClickOpensRealModalAndClosesNormally' $s
     $wideLogicalWidth=$s.logical_client_size[0]; $wideNativeWidth=$s.native_client_size[0]
     $wideRowWidth=$s.command_bar.row.bounds.x2-$s.command_bar.row.bounds.x1
     $session.ResizeCommandsBarOwner(1100,960,[string]$s.targets.body.window_title)
     $s=Wait-State {param($s) $s.logical_client_size[0] -eq 1100 -and $s.logical_client_size[0] -lt $wideLogicalWidth -and $s.native_client_size[0] -lt $wideNativeWidth -and ($s.command_bar.row.bounds.x2-$s.command_bar.row.bounds.x1) -lt $wideRowWidth -and $s.command_bar.buttons.Count -eq 6 -and @($s.command_bar.buttons | ForEach-Object {$_.geometry.bounds.y1} | Select-Object -Unique).Count -ge 3}
     CommandsBar-Geometry $s
     $s=CommandsBar-Capture 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' 'body'
-    CommandsBar-Evidence 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' $s
+    Preferences-Evidence 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' $s
     $narrowLogicalWidth=$s.logical_client_size[0]
     $narrowRowHeight=$s.command_bar.row.bounds.y2-$s.command_bar.row.bounds.y1
     $session.ResizeCommandsBarOwner(1280,960,[string]$s.targets.body.window_title)
     $s=Wait-State {param($s) $s.logical_client_size[0] -eq 1280 -and $s.logical_client_size[0] -gt $narrowLogicalWidth -and ($s.command_bar.row.bounds.y2-$s.command_bar.row.bounds.y1) -lt $narrowRowHeight}
     CommandsBar-Geometry $s
-    CommandsBar-Evidence 'CommandsBarWideRestoreReturnsRowHeightAndKeepsEditorGridSeparated' $s
+    Preferences-Evidence 'CommandsBarWideRestoreReturnsRowHeightAndKeepsEditorGridSeparated' $s
     $null=CommandsBar-Page; $null=CommandsBar-Edit 6 'Pending restore' 'legacy/pending'
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm -and $s.command_bar_ui.rows[6][1] -ceq 'legacy/pending'}; CommandsBar-Entries $s $expected $true -Disk
@@ -277,7 +247,7 @@ function Run-CommandsBar {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and !$s.command_bar.enabled}
     CommandsBar-Entries $s @('') $false -Disk
     Click 'cancel'; $s=CommandsBar-Restart 'restored'; CommandsBar-Entries $s @('') $false -Disk
-    CommandsBar-Evidence 'CommandsBarRestoreNoPreservesPendingYesImmediateDefaultsSurviveCancelRestart' $s
+    Preferences-Evidence 'CommandsBarRestoreNoPreservesPendingYesImmediateDefaultsSurviveCancelRestart' $s
     foreach($partition in @(@('EmptyList',@(),@()),@('LegacyString',' edit/undo ; - ; legacy/unknown , edit/undo ',@('edit/undo','','legacy/unknown','edit/undo')))) {
         CommandsBar-Finish; Hotkeys-ArchiveProcess ('commands-bar-'+$partition[0]); $session.Dispose()
         $config=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json -AsHashtable
@@ -291,7 +261,7 @@ function Run-CommandsBar {
         $s=CommandsBar-Page
         if($s.command_bar_ui.rows.Count -ne $partition[2].Count) {throw 'Real loader legacy/empty profile did not appear exactly in editable details list.'}
         Click 'cancel'; $s=Wait-State {param($s) !$s.open}
-        CommandsBar-Evidence ('CommandsBar'+$partition[0]+'UsesRealStartupLoaderWithoutDefaultFallback') $s
+        Preferences-Evidence ('CommandsBar'+$partition[0]+'UsesRealStartupLoaderWithoutDefaultFallback') $s
     }
     CommandsBar-Finish
     $result.status='passed'; $result.normal_exit=$true

@@ -48,7 +48,7 @@ function AudioDisplay-Apply([bool]$Lock,[int]$Thickness,[int]$Mode,[bool]$Commen
 }
 function AudioDisplay-Contexts([string]$Expected,[string]$Id) {
     $s=Wait-State {param($s) (ConvertTo-Json -InputObject @($s.audio_display.contexts) -Depth 8 -Compress) -ceq $Expected}
-    CommandsBar-Evidence $Id $s;return $s
+    Preferences-Evidence $Id $s;return $s
 }
 function AudioDisplay-Frame([int]$Thickness,[string]$Id,[int]$Kind) {
     $s=Wait-State {param($s) $s.audio_display.frame -and $s.audio_display.frame.kind -eq $Kind -and $s.audio_display.frame.markers.Count -ge 2 -and $s.audio_display.frame.styles.Count -gt 1 -and !$s.audio_display.frame.pending -and $s.audio_display.frame.tiles -gt 0 -and $s.audio_display.frame.drawn -eq $s.audio_display.frame.revision}
@@ -77,7 +77,7 @@ function AudioDisplay-Frame([int]$Thickness,[string]$Id,[int]$Kind) {
     }
     if($verified -eq 0) {throw 'No isolated visible actual boundary marker was measured in Skia pixels.'}
     [ordered]@{image=$rawName;width=$f.surface_width;height=$f.surface_height;markers=$measurements} | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath ($Id+'-pixels.json')) -Encoding utf8NoBOM
-    CommandsBar-Evidence $Id $s;return $s
+    Preferences-Evidence $Id $s;return $s
 }
 function AudioDisplay-ViewportKey([string]$Action) {
     $keys=@{In='F7';Out='F6';Right='F5';Left='F4'}
@@ -92,7 +92,7 @@ function AudioDisplay-ViewportKey([string]$Action) {
         $expected=[Math]::Clamp([int64]($inputStart+$(if($Action -ceq 'Right'){1}else{-1})*[Math]::Floor($span/2)),[int64]0,[int64](8000-$span))
         if($v.after_start -ne $expected -or ($v.after_end-$v.after_start) -ne $span) {throw 'Native audio pan dispatcher did not move exactly half the viewport with source clipping.'}
     }
-    CommandsBar-Evidence ('AudioDisplayNativeViewport'+$Action+$v.sequence) $s
+    Preferences-Evidence ('AudioDisplayNativeViewport'+$Action+$v.sequence) $s
     return $s
 }
 function AudioDisplay-Move([double]$Fraction) {
@@ -121,21 +121,21 @@ function Run-AudioDisplay {
     Click 'cancel';$s=Wait-State {param($s) !$s.open}
     AudioDisplay-Options $s $initial.lock $initial.thickness $initial.mode $initial.comments $initial.cursor_time
     if((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $before) {throw 'AudioDisplay Cancel changed config bytes.'}
-    CommandsBar-Evidence 'AudioDisplayCancelDiscardsFivePendingValuesAndPreservesConfigBytes' $s
+    Preferences-Evidence 'AudioDisplayCancelDiscardsFivePendingValuesAndPreservesConfigBytes' $s
     $null=AudioDisplay-Page;$null=AudioDisplay-Edit $false 5 0 $true $false;Click 'apply'
     $s=Wait-State {param($s) $s.open -and !$s.fields.apply_enabled};AudioDisplay-Options $s $false 5 0 $true $false -Disk
     $after=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
-    $diff=CommandsBar-ConfigDiff $before $after
+    $diff=Preferences-ConfigDiff $before $after
     $allowed=@('/Audio/Lock Scroll on Cursor','/Audio/Line Boundaries Thickness','/Audio/Inactive Lines Display Mode','/Audio/Display/Draw/Inactive Comments','/Audio/Display/Draw/Cursor Time')
     if(@($diff | Where-Object {$_.path -cnotin $allowed}).Count -or $diff.Count -ne 5) {throw 'AudioDisplay Apply changed unrelated option keys.'}
     $diff | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'audio-display-apply-diff.json') -Encoding utf8NoBOM
     $s=CommandsBar-Capture 'AudioDisplayNativeAudioPreferencesEditableControls' 'previewValue033'
-    CommandsBar-Evidence 'AudioDisplayNativeAudioPreferencesEditableControls' $s
-    CommandsBar-Evidence 'AudioDisplayApplyCommitsFiveValuesWithoutClosingAndOnlyFiveKeyScope' $s
+    Preferences-Evidence 'AudioDisplayNativeAudioPreferencesEditableControls' $s
+    Preferences-Evidence 'AudioDisplayApplyCommitsFiveValuesWithoutClosingAndOnlyFiveKeyScope' $s
     $null=AudioDisplay-Edit $false 3 2 $false $true;Click 'accept';$s=Wait-State {param($s) !$s.open}
     AudioDisplay-Options $s $false 3 2 $false $true -Disk
     $s=CommandsBar-Restart 'audio-display-edited';AudioDisplay-Options $s $false 3 2 $false $true -Disk
-    CommandsBar-Evidence 'AudioDisplayOkFiveValuesSurviveFreshProcessRestart' $s
+    Preferences-Evidence 'AudioDisplayOkFiveValuesSurviveFreshProcessRestart' $s
     AudioDisplay-Load
     $null=AudioDisplay-Apply $false 3 0 $false $true
     $null=AudioDisplay-Contexts '[]' 'AudioDisplayModeNoneOmitsAllInactiveUnselectedRanges'
@@ -158,13 +158,13 @@ function Run-AudioDisplay {
     Text 'start' '0:00:03.10';Text 'end' '0:00:06.40'
     $s=Wait-State {param($s) $s.draft -and ($s.audio_display.range -join ',') -ceq '3100,6400'}
     if(($s.event_times[4] -join ',') -cne '3500,6000') {throw 'AudioDisplay timing draft committed document unexpectedly.'}
-    CommandsBar-Evidence 'AudioDisplayMultiSelectActiveTimingDraftUpdatesPrimaryWithoutCommitting' $s
+    Preferences-Evidence 'AudioDisplayMultiSelectActiveTimingDraftUpdatesPrimaryWithoutCommitting' $s
     $null=AudioDisplay-Contexts '[[3100,6400,true]]' 'AudioDisplayMultiSelectTimingDraftUpdatesSelectedContext'
     $s=Wait-State {param($s) $s.audio_display.frame -and !$s.audio_display.frame.pending -and $s.audio_display.frame.tiles -gt 0 -and $s.audio_display.frame.drawn -eq $s.audio_display.frame.revision -and $s.audio_display.frame.markers.Count -eq 4}
     $selectedWidth=[Math]::Max(1,[Math]::Round(3*$s.audio_display.frame.scale))
     if(@($s.audio_display.frame.markers | Where-Object {$_.width -ne $selectedWidth}).Count) {throw 'Actual selected and primary timing draft markers do not share the applied thickness.'}
     $s=CommandsBar-Capture 'AudioDisplaySelectedAndPrimaryDraftBoundaryWidths' 'body'
-    CommandsBar-Evidence 'AudioDisplaySelectedAndPrimaryDraftBoundaryWidths' $s
+    Preferences-Evidence 'AudioDisplaySelectedAndPrimaryDraftBoundaryWidths' $s
     Click 'discardDraft';$null=Wait-State {param($s) !$s.draft}
     Click 'gridRow2';$null=Wait-State {param($s) $s.active -eq 2}
     Text 'body' 'Audio display staged Ω😀 終'
@@ -173,14 +173,14 @@ function Run-AudioDisplay {
     Text 'start' '0:00:00.90';Text 'end' '0:00:04.10';Text 'actor' 'Cursor actor Ω😀'
     $s=Wait-State {param($s) $s.draft -and ($s.audio_display.range -join ',') -ceq '900,4100' -and $s.owner_fields.body -ceq 'Audio display staged Ω😀 終' -and $s.owner_fields.actor -ceq 'Cursor actor Ω😀'}
     if(($s.events -join "`n") -cne $singleCommitted -or ($s.event_times[2] -join ',') -cne '1000,4000') {throw 'AudioDisplay active draft unexpectedly committed.'}
-    CommandsBar-Evidence 'AudioDisplaySingleActiveTimingDraftChangesPrimaryOnly' $s
+    Preferences-Evidence 'AudioDisplaySingleActiveTimingDraftChangesPrimaryOnly' $s
     $singleDraft=Srt-Snapshot $s
     $null=AudioDisplay-Apply $false 3 3 $true $true
     $s=Wait-State {param($s) !$s.open};Srt-Unchanged $s $singleDraft
-    CommandsBar-Evidence 'AudioDisplayApplyPreservesCompleteUnicodeMetadataAndTimingDraft' $s
+    Preferences-Evidence 'AudioDisplayApplyPreservesCompleteUnicodeMetadataAndTimingDraft' $s
     Click 'discardDraft';$s=Wait-State {param($s) !$s.draft -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.body -ceq 'Audio display staged Ω😀 終' -and ($s.audio_display.range -join ',') -ceq '1000,4000'}
     if(($s.events -join "`n") -cne $singleCommitted) {throw 'Explicit draft cleanup changed complete committed events.'}
-    CommandsBar-Evidence 'AudioDisplayExplicitDraftCleanupKeepsCompleteCommittedEvents' $s
+    Preferences-Evidence 'AudioDisplayExplicitDraftCleanupKeepsCompleteCommittedEvents' $s
     Click 'audioFit';$null=Wait-State {param($s) $s.audio_display.frame}
     $s=Wait-State {param($s) $s.audio_display.frame};if($s.audio_display.frame.kind -eq 1) {Click 'audioSpectrum';$null=Wait-State {param($s) $s.audio_display.frame.kind -eq 0}}
     foreach($kind in @('Waveform','Spectrum')) {
@@ -197,13 +197,13 @@ function Run-AudioDisplay {
     $ms=[int]$s.audio_display.frame.cursor.time; $ms=[int]([Math]::Floor(($ms+5)/10)*10)
     $expected='{0}:{1:00}:{2:00}.{3:00}' -f ([int][Math]::Floor($ms/3600000)),([int][Math]::Floor($ms/60000)%60),([int][Math]::Floor($ms/1000)%60),([int][Math]::Floor(($ms%1000)/10))
     if($s.audio_display.frame.cursor.label -cne $expected) {throw 'AudioDisplay mouse cursor actual label does not match ASS time.'}
-    $s=CommandsBar-Capture 'AudioDisplayMouseCursorLabelMatchesActualTime' 'body';CommandsBar-Evidence 'AudioDisplayMouseCursorLabelMatchesActualTime' $s
+    $s=CommandsBar-Capture 'AudioDisplayMouseCursorLabelMatchesActualTime' 'body';Preferences-Evidence 'AudioDisplayMouseCursorLabelMatchesActualTime' $s
     $null=AudioDisplay-Apply $false 5 3 $true $false
     $s=AudioDisplay-Move 0.43
     if($s.audio_display.frame.cursor.label -cne '') {throw 'AudioDisplay disabled cursor time still has label.'}
-    CommandsBar-Evidence 'AudioDisplayCursorTimeDisabledHidesLabelButRetainsMouseCursor' $s
+    Preferences-Evidence 'AudioDisplayCursorTimeDisabledHidesLabelButRetainsMouseCursor' $s
     $t=Resolve-Target 'body';$null=Request 'IO' $t.id "!MouseMove:$($t.target.center[0]),$($t.target.center[1])"
-    $s=Wait-State {param($s) $null -eq $s.audio_display.frame.cursor};CommandsBar-Evidence 'AudioDisplayMouseLeaveRemovesCursorAndLabel' $s
+    $s=Wait-State {param($s) $null -eq $s.audio_display.frame.cursor};Preferences-Evidence 'AudioDisplayMouseLeaveRemovesCursorAndLabel' $s
     foreach($lock in @($false,$true)) {
         $null=AudioDisplay-Apply $lock 5 3 $true $true
         Click 'audioFit';$null=AudioDisplay-ViewportKey 'In';$null=AudioDisplay-ViewportKey 'In';Click 'audioPlay'
@@ -216,22 +216,22 @@ function Run-AudioDisplay {
             $s=Wait-State {param($s) $s.audio_playback.id -eq $id -and $s.audio_playback.playing -and $s.audio_playback.current -gt $sample -and $s.audio_display.start -ne $manual}
             $time=$s.audio_playback.current*1000.0/$s.audio_playback.rate;$span=$s.audio_display.end-$s.audio_display.start
             if($time -lt $s.audio_display.start-50 -or $time -gt $s.audio_display.end+50) {throw 'Locked playback cursor remains outside visible viewport.'}
-            CommandsBar-Evidence 'AudioDisplayLockedPlaybackRestoresViewportAfterManualPan' $s
+            Preferences-Evidence 'AudioDisplayLockedPlaybackRestoresViewportAfterManualPan' $s
         } else {
             $s=Wait-State {param($s) $s.audio_playback.id -eq $id -and $s.audio_playback.playing -and $s.audio_playback.current -gt ($sample+4800)}
             if($s.audio_display.start -ne $manual) {throw 'Unlocked playback undid manual pan.'}
-            CommandsBar-Evidence 'AudioDisplayUnlockedPlaybackRetainsManualPanAcrossRealTicks' $s
+            Preferences-Evidence 'AudioDisplayUnlockedPlaybackRetainsManualPanAcrossRealTicks' $s
         }
         Click 'audioStop';$null=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.starting -and !$s.audio_playback.stopping}
     }
     $null=AudioDisplay-Page;$null=AudioDisplay-Edit $true 4 1 $true $false
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm}
     if(@($s.previews | Where-Object name -ceq 'previewValue033')[0].value -cne '4') {throw 'Restore No discarded pending thickness.'}
-    CommandsBar-Evidence 'AudioDisplayRestoreNoRetainsPendingFiveValues' $s
+    Preferences-Evidence 'AudioDisplayRestoreNoRetainsPendingFiveValues' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled}
     AudioDisplay-Options $s $false 2 3 $false $true -Disk
     Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $s=CommandsBar-Restart 'audio-display-restored';AudioDisplay-Options $s $false 2 3 $false $true -Disk
-    CommandsBar-Evidence 'AudioDisplayConfirmedRestoreDefaultsSurviveCancelAndFreshRestart' $s
+    Preferences-Evidence 'AudioDisplayConfirmedRestoreDefaultsSurviveCancelAndFreshRestart' $s
     CommandsBar-Finish;$result.status='passed';$result.normal_exit=$true
 }

@@ -121,14 +121,14 @@ function AudioPlayback-Play([string] $Target,[int] $FirstMs,[int] $EndMs,[string
     $s=Wait-State {param($s) $s.audio_playback.id -gt $before -and $s.audio_playback.first -eq $first -and $s.audio_playback.end -eq $end -and ($s.audio_playback.playing -or $s.audio_playback.completed)}
     $playId=$s.audio_playback.id
     $progress=Wait-State {param($s) $s.audio_playback.id -eq $playId -and $s.audio_playback.playing -and $s.audio_playback.current -gt $first -and $s.audio_playback.current -le $end}
-    CommandsBar-Evidence ($Id+'Started') $progress
+    Preferences-Evidence ($Id+'Started') $progress
     $completed=Wait-State {param($s) $s.audio_playback.id -eq $playId -and $s.audio_playback.completed -and !$s.audio_playback.playing -and !$s.audio_playback.starting -and $s.audio_playback.current -eq $end}
     Autosave-Unchanged $completed $owner
-    CommandsBar-Evidence ($Id+'Completed') $completed
+    Preferences-Evidence ($Id+'Completed') $completed
     Click 'audioStop'; $s=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.starting -and !$s.audio_playback.stopping}
     if($s.audio_playback.error) {throw ('Real section audition failed: '+$s.audio_playback.error)}
     Autosave-Unchanged $s $owner
-    CommandsBar-Evidence $Id $s
+    Preferences-Evidence $Id $s
 }
 function AudioPlayback-Barrier {
     $s=Wait-State {param($s) $true}
@@ -143,7 +143,7 @@ function AudioPlayback-NoPlay([string] $Target,[string] $Id) {
     $s=Wait-State {param($s) $true}; $before=[uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum
     $owner=Autosave-Snapshot $s; Click $Target; $s=AudioPlayback-Barrier
     if([uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum -ne $before -or (Autosave-Snapshot $s) -cne $owner) {throw 'Guarded playback dispatched audio or changed owner.'}
-    CommandsBar-Evidence $Id $s
+    Preferences-Evidence $Id $s
 }
 function Run-AudioPlayback {
     $result.screenshots=@()
@@ -153,43 +153,43 @@ function Run-AudioPlayback {
     $s=Wait-State {param($s) $null -ne $s.audio_unloaded_guard}
     $guard=$s.audio_unloaded_guard
     if($guard.loaded -or $guard.opening -or $guard.commands.Count -ne 4 -or @($guard.commands | Where-Object {$_.enabled -or !$_.recognized -or $_.before_id -ne $_.after_id}).Count -or $guard.before_id -ne $guard.after_id -or (Autosave-Snapshot $s) -cne $owner) {throw 'Real disabled command dispatch started audition without a loaded source.'}
-    CommandsBar-Evidence 'AudioPlaybackNoLoadedAudioDoesNotDispatch' $s
+    Preferences-Evidence 'AudioPlaybackNoLoadedAudioDoesNotDispatch' $s
     $s=AudioPlayback-Page
     $script:audioPlaybackKeys=@(27..30 | ForEach-Object {$name='previewValue'+$_.ToString('000');@($s.previews | Where-Object name -ceq $name)[0].key})
     foreach($name in @('previewValue022','previewValue027','previewValue028','previewValue029','previewValue030')) {if(!@($s.previews | Where-Object name -ceq $name)[0].enabled) {throw 'Playback preference is not editable.'}}
-    $s=CommandsBar-Capture 'AudioPlaybackEditableControls' 'previewValue027';CommandsBar-Evidence 'AudioPlaybackEditableControls' $s
+    $s=CommandsBar-Capture 'AudioPlaybackEditableControls' 'previewValue027';Preferences-Evidence 'AudioPlaybackEditableControls' $s
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     Text 'previewValue027' '701'; Key 'previewValue027' 'Up'
     $s=Wait-State {param($s) @($s.previews | Where-Object name -ceq 'previewValue027')[0].value -ceq '702'}
     Key 'previewValue027' 'Down';$s=Wait-State {param($s) @($s.previews | Where-Object name -ceq 'previewValue027')[0].value -ceq '701'}
-    CommandsBar-Evidence 'AudioPlaybackSpinnerNativeUpDownStepExactlyOnce' $s
+    Preferences-Evidence 'AudioPlaybackSpinnerNativeUpDownStepExactlyOnce' $s
     foreach($invalid in @(@('previewValue027','-1'),@('previewValue028','36001'),@('previewValue029','not-a-number'),@('previewValue030','3.5'))) {
         Text $invalid[0] $invalid[1]; Key $invalid[0] 'Enter'
         $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $invalid[0])[0].value -ceq $invalid[1]}
         Click 'apply';Click 'accept';$s=Wait-State {param($s) $s.open -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
         AudioPlayback-Options $s $initial $initialStep
         if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $configBefore) {throw 'Invalid duration changed persistent configuration.'}
-        CommandsBar-Evidence ('AudioPlaybackInvalidDurationRejected'+$invalid[0]) $s
+        Preferences-Evidence ('AudioPlaybackInvalidDurationRejected'+$invalid[0]) $s
         Text $invalid[0] '500'
     }
     $null=AudioPlayback-Edit @(701,1103,907,1209) (!$initialStep)
     AudioPlayback-Options (Wait-State {param($s) $true}) $initial $initialStep
     Click 'cancel';$s=Wait-State {param($s) !$s.open};AudioPlayback-Options $s $initial $initialStep
     if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $configBefore) {throw 'Cancel changed configuration bytes.'}
-    CommandsBar-Evidence 'AudioPlaybackCancelPreservesActiveValuesAndConfigBytes' $s
+    Preferences-Evidence 'AudioPlaybackCancelPreservesActiveValuesAndConfigBytes' $s
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(701,1103,907,1209) $true;Click 'apply'
     $s=Wait-State {param($s) !$s.fields.apply_enabled};AudioPlayback-Options $s @(701,1103,907,1209) $true -Disk
     $afterApply=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
-    $diff=CommandsBar-ConfigDiff $configBefore $afterApply
+    $diff=Preferences-ConfigDiff $configBefore $afterApply
     $allowed=@($script:audioPlaybackKeys | ForEach-Object {'/'+$_})+@('/Audio/Plays When Stepping Video')
     $diff | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'audio-config-apply-diff.json') -Encoding utf8NoBOM
     if(@($diff | Where-Object {$_.path -cnotin $allowed}).Count -or $diff.Count -ne 5) {throw 'Audio Apply changed unrelated options or omitted one of five intended changes.'}
     Copy-Item (Join-Path $outputPath 'profile/user/config.json') (Join-Path $outputPath 'audio-config-after-apply.json')
-    CommandsBar-Evidence 'AudioPlaybackApplyCommitsAllFiveValuesWithoutClosing' $s
+    Preferences-Evidence 'AudioPlaybackApplyCommitsAllFiveValuesWithoutClosing' $s
     $null=AudioPlayback-Edit @(700,1000,9000,9000) $true;Click 'accept'
     $s=Wait-State {param($s) !$s.open};AudioPlayback-Options $s @(700,1000,9000,9000) $true -Disk
     $s=CommandsBar-Restart 'audio-edited';AudioPlayback-Options $s @(700,1000,9000,9000) $true -Disk
-    CommandsBar-Evidence 'AudioPlaybackOkFreshRestartPersistsFiveValues' $s
+    Preferences-Evidence 'AudioPlaybackOkFreshRestartPersistsFiveValues' $s
     Click 'load';$null=Wait-State {param($s) $s.file_open -and !$s.file_loading};Text 'fileName' (Join-Path $outputPath 'input.ass');Click 'fileAccept'
     $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open}
     $s=AudioPlayback-OpenMedia 'audioMenu' 'audioOpen' 'audio.wav'
@@ -221,22 +221,22 @@ function Run-AudioPlayback {
     $null=AudioPlayback-Page; $s=Wait-State {param($s) $s.open};$modalOwner=Autosave-Snapshot $s;$modalFrame=$s.video.frame;$modalRequested=$s.video.requested;$modalAudio=[uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum
     Click 'commandBar0';$s=AudioPlayback-Barrier
     if($s.video.frame -ne $modalFrame -or $s.video.requested -ne $modalRequested -or [uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum -ne $modalAudio -or (Autosave-Snapshot $s) -cne $modalOwner) {throw 'Preferences modal allowed a video step, audio audition, or owner edit.'}
-    CommandsBar-Evidence 'AudioPlaybackModalBlocksVideoStepAndAuditionPreservesComplexDraft' $s
+    Preferences-Evidence 'AudioPlaybackModalBlocksVideoStepAndAuditionPreservesComplexDraft' $s
     Click 'cancel';$s=Wait-State {param($s) !$s.open};$stepOwner=Autosave-Snapshot $s
     $before=[uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum;Click 'commandBar0'
     $s=Wait-State {param($s) $s.video.frame -eq 41 -and $s.video.drawn -and @(AudioPlayback-Log | Where-Object {$_.id -gt $before -and $_.first -eq 76800 -and $_.end -eq 78720 -and ($_.playing -or $_.completed)}).Count -gt 0}
     if((Autosave-Snapshot $s) -cne $stepOwner) {throw 'Video Next audition changed the complete owner or draft.'}
-    CommandsBar-Evidence 'AudioPlaybackVideoNextAuditionsExactlyCrossedRealFrameWithDraft' $s
+    Preferences-Evidence 'AudioPlaybackVideoNextAuditionsExactlyCrossedRealFrameWithDraft' $s
     $null=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.starting};$before=[uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum;Click 'commandBar1'
     $s=Wait-State {param($s) $s.video.frame -eq 40 -and $s.video.drawn -and @(AudioPlayback-Log | Where-Object {$_.id -gt $before -and $_.first -eq 76800 -and $_.end -eq 78720 -and ($_.playing -or $_.completed)}).Count -gt 0}
     if((Autosave-Snapshot $s) -cne $stepOwner) {throw 'Video Previous audition changed the complete owner or draft.'}
-    CommandsBar-Evidence 'AudioPlaybackVideoPreviousAuditionsExactlyCrossedRealFrameWithDraft' $s
+    Preferences-Evidence 'AudioPlaybackVideoPreviousAuditionsExactlyCrossedRealFrameWithDraft' $s
     $null=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.starting}
     $null=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.starting}
     Click 'videoDisplay';$before=[uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum;Key 'videoDisplay' 'Right'
     $s=Wait-State {param($s) $s.video.frame -eq 41 -and $s.video.drawn -and @(AudioPlayback-Log | Where-Object {$_.id -gt $before -and $_.first -eq 76800 -and $_.end -eq 78720 -and ($_.playing -or $_.completed)}).Count -gt 0}
     if((Autosave-Snapshot $s) -cne $stepOwner) {throw 'Video keyboard Next audition changed the complete owner or draft.'}
-    CommandsBar-Evidence 'AudioPlaybackNativeVideoHotkeyNextUsesEnabledStepAuditionAndPreservesDraft' $s
+    Preferences-Evidence 'AudioPlaybackNativeVideoHotkeyNextUsesEnabledStepAuditionAndPreservesDraft' $s
     $null=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.starting};Key 'videoDisplay' 'Left'
     $s=Wait-State {param($s) $s.video.frame -eq 40 -and $s.video.drawn}
     if((Autosave-Snapshot $s) -cne $stepOwner) {throw 'Video keyboard Previous changed the complete owner or draft.'}
@@ -244,20 +244,20 @@ function Run-AudioPlayback {
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(700,1000,9000,9000) $false;Click 'apply';Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $before=[uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum;Click 'commandBar0';$s=Wait-State {param($s) $s.video.frame -eq 41 -and $s.video.drawn}
     if([uint64](AudioPlayback-Log | Measure-Object id -Maximum).Maximum -ne $before) {throw 'Disabled video stepping still requested audio.'}
-    CommandsBar-Evidence 'AudioPlaybackDisabledStepAdvancesVideoWithoutAudioRequest' $s
-    $s=CommandsBar-Capture 'AudioPlaybackRealWaveformVideoAndComplexDraft' 'body';CommandsBar-Evidence 'AudioPlaybackRealWaveformVideoAndComplexDraft' $s
+    Preferences-Evidence 'AudioPlaybackDisabledStepAdvancesVideoWithoutAudioRequest' $s
+    $s=CommandsBar-Capture 'AudioPlaybackRealWaveformVideoAndComplexDraft' 'body';Preferences-Evidence 'AudioPlaybackRealWaveformVideoAndComplexDraft' $s
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(700,1000,9000,9000) $true;Click 'accept';$null=Wait-State {param($s) !$s.open}
     $s=Wait-State {param($s) $true};$owner=Autosave-Snapshot $s
     Click 'audioOpeningGuard'
     $s=Wait-State {param($s) $null -ne $s.audio_opening_guard -and !$s.audio_playback.opening -and $s.audio_playback.loaded -and $s.video.drawn}
     $guard=$s.audio_opening_guard
     if(!$guard.audio_opening -or $guard.video_opening -or $guard.audio_enabled -or !$guard.step_enabled -or !$guard.audio_recognized -or !$guard.step_recognized -or $guard.audio_after_id -ne $guard.audio_before_id -or $guard.video_after_frame -ne ($guard.video_before_frame+1) -or (Autosave-Snapshot $s) -cne $owner) {throw 'Real audio opening must suppress audition while allowing ready-video step without audition or draft edits.'}
-    CommandsBar-Evidence 'AudioPlaybackRealAudioOpeningRejectsAuditionButAllowsSilentVideoStep' $s
+    Preferences-Evidence 'AudioPlaybackRealAudioOpeningRejectsAuditionButAllowsSilentVideoStep' $s
     Click 'videoOpeningGuard'
     $s=Wait-State {param($s) $null -ne $s.video_opening_guard -and !$s.video.opening -and $s.video.loaded -and $s.video.drawn}
     $guard=$s.video_opening_guard
     if(!$guard.video_opening -or $guard.step_enabled -or !$guard.step_recognized -or $guard.video_after_frame -ne $guard.video_before_frame -or $guard.audio_after_id -ne $guard.audio_before_id -or (Autosave-Snapshot $s) -cne $owner) {throw 'Real video opening must reject step and audio audition without draft edits.'}
-    CommandsBar-Evidence 'AudioPlaybackRealVideoOpeningRejectsStepAndAudition' $s
+    Preferences-Evidence 'AudioPlaybackRealVideoOpeningRejectsStepAndAudition' $s
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(700,1000,9000,9000) $false;Click 'accept';$null=Wait-State {param($s) !$s.open}
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(400,600,800,1000) $true
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm};AudioPlayback-Options $s @(700,1000,9000,9000) $false -Disk
@@ -265,12 +265,12 @@ function Run-AudioPlayback {
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled}
     AudioPlayback-Options $s @(500,500,500,500) $false -Disk
     Click 'cancel';$s=Wait-State {param($s) !$s.open -and $s.commands_ready}
-    CommandsBar-Evidence 'AudioPlaybackCleanupBeforeDiscardVerifiedComplexDraft' $s
+    Preferences-Evidence 'AudioPlaybackCleanupBeforeDiscardVerifiedComplexDraft' $s
     $cleanupEvents=$s.events -join "`n";$cleanupRevision=$s.revision;$cleanupActive=$s.active;$cleanupSelection=$s.grid.selected -join ','
     Click 'discardDraft';$s=Wait-State {param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.end -ceq '0:00:04.00' -and $s.owner_fields.actor -ceq 'Actor'}
     if(($s.events -join "`n") -cne $cleanupEvents -or $s.revision -ne $cleanupRevision -or $s.active -ne $cleanupActive -or ($s.grid.selected -join ',') -cne $cleanupSelection) {throw 'Explicit test cleanup discard changed committed events, history or selection.'}
-    CommandsBar-Evidence 'AudioPlaybackCleanupNativeDiscardLeavesCommittedDocumentAndSelectionUntouched' $s
+    Preferences-Evidence 'AudioPlaybackCleanupNativeDiscardLeavesCommittedDocumentAndSelectionUntouched' $s
     $s=CommandsBar-Restart 'audio-restored';AudioPlayback-Options $s @(500,500,500,500) $false -Disk
-    CommandsBar-Evidence 'AudioPlaybackRestoreNoPreservesDraftYesDefaultsSurviveCancelRestart' $s
+    Preferences-Evidence 'AudioPlaybackRestoreNoPreservesDraftYesDefaultsSurviveCancelRestart' $s
     CommandsBar-Finish;$result.status='passed';$result.normal_exit=$true
 }

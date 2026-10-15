@@ -28,7 +28,7 @@ function FastJump-Hotkeys {
 function FastJump-Case([string] $Id,$State) {
     if($Id -cnotmatch '^FastJump[A-Za-z0-9]+$' -or $Id -cin $script:fastJumpCases) {throw 'Fast jump case IDs must be unique and report safe.'}
     $script:fastJumpCases += $Id
-    CommandsBar-Evidence $Id $State
+    Preferences-Evidence $Id $State
 }
 function FastJump-Owner($State) {
     return [ordered]@{snapshot=(Backup-Snapshot $State);committed_revision=$State.committed_revision;styles=$State.styles;attachments=$State.attachments;event_times=$State.event_times;script_info=$State.script_info;project_references=$State.project_references} | ConvertTo-Json -Depth 40 -Compress
@@ -167,7 +167,7 @@ function Run-FastJump {
     $s=FastJump-Apply 7
     $applyStore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     [IO.File]::WriteAllText((Join-Path $outputPath 'fast-jump-apply-after-config.json'),$applyStore)
-    $changes=CommandsBar-ConfigDiff $store $applyStore
+    $changes=Preferences-ConfigDiff $store $applyStore
     $changes | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'fast-jump-apply-config-diff.json') -Encoding utf8NoBOM
     if($changes.Count -ne 1 -or $changes[0].path -cne '/Video/Slider/Fast Jump Step' -or $changes[0].before_value -ne 10 -or $changes[0].after_value -ne 7) {throw 'Apply must persist exactly Video/Slider/Fast Jump Step.'}
     FastJump-Case 'FastJumpApplyChangesExactlyOneKeyAndPreservesOwner' $s

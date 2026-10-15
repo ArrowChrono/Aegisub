@@ -3522,6 +3522,7 @@ function Run-Srt {
     $result.status='passed'; $result.normal_exit=$true
 }
 
+. (Join-Path $repo 'tests/smoke/gacui_preferences_http_support.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_margin_spin_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_translation_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_fast_jump_preferences_http_scenario.ps1')

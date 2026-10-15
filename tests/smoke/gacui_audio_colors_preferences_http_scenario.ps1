@@ -101,7 +101,7 @@ function AudioColors-Frame([string]$Id,[int]$Kind,[int[][]]$Colors) {
     if(($s.audio_factory | ConvertTo-Json -Compress) -cne $script:audioColorsFactory) {throw 'Color-only Apply reopened the audio source or player.'}
     Srt-Unchanged $s $script:audioColorsDocument
     [ordered]@{id=$Id;rgba=[IO.Path]::GetFileName($file);kind=$Kind;markers=$measurements;factory=$s.audio_factory;sha256=(Get-FileHash $file).Hash} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath ($Id+'-pixels.json')) -Encoding utf8NoBOM
-    CommandsBar-Evidence $Id $s
+    Preferences-Evidence $Id $s
     return [pscustomobject]@{state=$s;hash=(Get-FileHash $file).Hash}
 }
 function Run-AudioColors {
@@ -174,7 +174,7 @@ function Run-AudioColorsUnlisted {
     if(@(AudioColors-Nodes $w|Where-Object {(AudioColors-NativeText $_.node) -ceq 'Icy Blue' -and (AudioColors-Visible $_.node $w)}).Count -ne 1) {throw 'Actual native scheme editor did not display its retained unlisted built-in value.'}
     $null=CommandsBar-Capture 'AudioColorsUnlistedBuiltinTextAndUnrelatedApplyPreservation' 'cancel'
     Click 'cancel';$s=Wait-State {param($s) !$s.open};Srt-Unchanged $s $document
-    CommandsBar-Evidence 'AudioColorsUnlistedCatalogPreservesCompleteDocumentAndHistory' $s
+    Preferences-Evidence 'AudioColorsUnlistedCatalogPreservesCompleteDocumentAndHistory' $s
     Click 'finish'
     if($session.WaitForExit(5000) -ne 0) {throw 'Unlisted audio scheme fixture did not close normally.'}
     $final=@(Get-Content (Join-Path $outputPath 'final.ass')|Where-Object {$_ -match '^(Dialogue|Comment):'})
