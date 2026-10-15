@@ -1336,3 +1336,12 @@ pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 `
 The scene keeps the private inactive desktop, isolated profile and private
 Discord IPC endpoint. It neither connects a real Discord account nor changes
 Visual Tools support.
+
+## General file history capacity
+
+The General Files control now edits the existing 0..16 MRU capacity. The shared
+MRU service retains its insertion/load pruning and duplicate-rotation semantics;
+Preferences does not eagerly trim history on Apply. The isolated real-entry
+scene and reproduction command are documented in
+[General preferences](gacui-general-preferences.md). Undo depth, normal-save UI
+state and the remaining General fields are separate migration scopes.

@@ -1,5 +1,5 @@
 function Check-Process {
-    if($watch.Elapsed.TotalSeconds -ge 300) {throw 'Entry E2E exceeded its finite 300-second worker deadline.'}
+    if($watch.Elapsed.TotalSeconds -ge $workerTimeout) {throw ('Entry E2E exceeded its finite '+$workerTimeout+'-second worker deadline.')}
     if($session -and $session.Process.HasExited) {throw 'Real entry exited before the scenario completed.'}
 }
 function Entry-Request([string]$Operation,[string]$WindowId='',[string]$Command='') {
@@ -364,12 +364,13 @@ function Entry-TimecodeConsumer([int]$Milliseconds) {
         return $frames.Count -eq 1 -and $zoom.Count -eq 1
     }
 }
-function Entry-Recent([string[]]$Names,[string]$Choose='') {
+function Entry-Recent([string[]]$Names,[string]$Choose='',[switch]$ReenterRecent) {
     Entry-Click 'Video'
     $tree=Entry-Wait {param($t) @(foreach($p in $t.Popups) {Entry-Nodes $p | Where-Object {(Entry-NodeText $_.node) -ceq 'Open Timecodes File...'}}).Count -eq 1}
     $open=@(foreach($p in $tree.Popups) {Entry-Nodes $p | Where-Object {(Entry-NodeText $_.node) -ceq 'Open Timecodes File...'}})[0]
     $labels=@(Entry-Nodes $open.window | Where-Object {(Entry-NodeText $_.node) -ceq 'Recent' -and $_.node.bounds.y1 -gt $open.node.bounds.y1} | Sort-Object {$_.node.bounds.y1})
     if(!$labels.Count) {throw 'Actual Video menu lacks the Timecodes Recent group.'}
+    if($ReenterRecent) {Entry-ClickTarget $open -Hover}
     Entry-ClickTarget $labels[0] -Hover
     $tree=Entry-Wait {
         param($t)

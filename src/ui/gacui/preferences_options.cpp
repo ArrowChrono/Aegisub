@@ -74,6 +74,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.linked_file_policy = OPT_GET("App/Auto/Load Linked Files")->GetInt();
 	result.video_open_audio = OPT_GET("Video/Open Audio")->GetBool();
 	result.find_history = OPT_GET("Limits/Find Replace")->GetInt();
+	result.mru_limit = OPT_GET("Limits/MRU")->GetInt();
 	result.spectrum_cache_memory = OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt();
 	result.automation_base_path = OPT_GET("Path/Automation/Base")->GetString();
 	result.automation_include_path = OPT_GET("Path/Automation/Include")->GetString();
@@ -203,7 +204,7 @@ void ResetPreferencesOptions() {
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace"})
+	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU"})
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	OPT_SET("Audio/Renderer/Spectrum/Memory Max")->Reset();
@@ -371,6 +372,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Video/Open Audio")->SetBool(options.video_open_audio);
 	if (OPT_GET("Limits/Find Replace")->GetInt() != options.find_history)
 		OPT_SET("Limits/Find Replace")->SetInt(options.find_history);
+	if (OPT_GET("Limits/MRU")->GetInt() != options.mru_limit)
+		OPT_SET("Limits/MRU")->SetInt(options.mru_limit);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	if (OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt() != options.spectrum_cache_memory)
 		OPT_SET("Audio/Renderer/Spectrum/Memory Max")->SetInt(options.spectrum_cache_memory);

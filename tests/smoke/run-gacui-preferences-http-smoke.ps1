@@ -669,7 +669,7 @@ function Disk-Defaults {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Limits.MRU -ne 16 -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
         $config.Player.Audio.OSS.Device -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
         $config.Colour.'Subtitle Grid'.'Active Border' -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
@@ -718,6 +718,7 @@ function Without-LiveOptions([string] $Raw) {
     $null=$config.Video.Remove('Open Audio')
     $null=$config.Subtitle.'Time Edit'.Remove('Insert Mode')
     $null=$config.Limits.Remove('Find Replace')
+    $null=$config.Limits.Remove('MRU')
     $null=$config.Subtitle.'Edit Box'.Remove('Command Buttons')
     foreach ($key in @('Lock Scroll on Cursor','Line Boundaries Thickness','Inactive Lines Display Mode','Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
     $null=$config.Timing.Remove('Default Duration'); $null=$config.Audio.Lead.Remove('IN'); $null=$config.Audio.Lead.Remove('OUT'); $null=$config.Audio.Display.Draw.Remove('Keyframes in Dialogue Mode')
@@ -858,6 +859,7 @@ function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
+    $editable += 'previewValue006'
     $editable += 'previewValue024','previewValue025','previewValue026','previewValue037'
     if ($State.spectrum_cache_available) { $editable += 'previewValue193','previewValue042','previewValue043','previewValue044','previewValue045'; if ($State.fields.audio_parameters.previewValue046.enabled) { $editable += 'previewValue046' }; if ($State.fields.audio_parameters.previewValue047.enabled) { $editable += 'previewValue047' } }
     foreach ($name in @('previewValue189','previewValue190','previewValue204')) { if ($State.fields.advanced_media_choices.$name.items.Count -gt 0) { $editable += $name } }
@@ -3905,7 +3907,7 @@ try {
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
-        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Audio.Lead.IN -ne 100) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
+        $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Limits.MRU -ne 16 -or $config.Audio.Lead.IN -ne 100) { throw 'Persisted config does not match independent nine-default literal oracle plus sentinel.' }
     Hotkeys-DefaultOracle $s
     $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }

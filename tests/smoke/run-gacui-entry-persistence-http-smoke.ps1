@@ -1,11 +1,12 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
+$workerTimeout=$(if($GeneralMru){110}else{300});$supervisorTimeout=$(if($GeneralMru){120}else{310})
 if(!$Worker) {
     $RunDirectory=Join-Path $artifactsPath ('gacui-entry-persistence-'+[Guid]::NewGuid().ToString('N')+'-profile Ω space')
     foreach($part in @('','profile/user','profile/local','profile/artifacts','os-profile','os-profile/Documents','os-profile/Desktop','os-profile/AppData/Roaming','os-profile/AppData/Local','temp')) {$null=New-Item -ItemType Directory -Path (Join-Path $RunDirectory $part) -Force}
@@ -13,6 +14,7 @@ if(!$Worker) {
     $start.FileName=Join-Path $PSHOME 'pwsh.exe';$start.WorkingDirectory=$repo
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     foreach($arg in @('-NoLogo','-NoProfile','-NonInteractive','-File',$PSCommandPath,'-Executable',$executablePath,'-ArtifactsRoot',$artifactsPath,'-Port',[string]$Port,'-RunDirectory',$RunDirectory,'-Worker')) {$start.ArgumentList.Add($arg)}
+    if($GeneralMru) {$start.ArgumentList.Add('-GeneralMru')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -22,7 +24,7 @@ if(!$Worker) {
     try {
         if(!$process.Start()) {throw 'Entry persistence worker did not start.'};$started=$true
         $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
-        if(!$process.WaitForExit(310000)) {$timedOut=$true;$process.Kill($true);if(!$process.WaitForExit(3000)) {throw 'Worker tree exceeded termination deadline.'}}
+        if(!$process.WaitForExit($supervisorTimeout*1000)) {$timedOut=$true;$process.Kill($true);if(!$process.WaitForExit(3000)) {throw 'Worker tree exceeded termination deadline.'}}
         $exit=$process.ExitCode
         if(!$stdout.Wait(1000) -or !$stderr.Wait(1000)) {throw 'Worker log collection exceeded deadline.'}
         [IO.File]::WriteAllText((Join-Path $RunDirectory 'stdout.log'),$stdout.Result)
@@ -30,7 +32,7 @@ if(!$Worker) {
     } finally {
         if($started -and !$process.HasExited) {$process.Kill($true);$null=$process.WaitForExit(3000)}
         $process.Dispose()
-        [ordered]@{status=$(if(!$timedOut -and $exit -eq 0){'passed'}else{'failed'});worker_exit_code=$exit;timed_out=$timedOut;timeout_seconds=310;request_timeout_seconds=3;elapsed_ms=$watch.ElapsedMilliseconds;isolated_inactive_desktop=$true;global_input=$false;real_clipboard=$false} | ConvertTo-Json | Set-Content (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
+        [ordered]@{status=$(if(!$timedOut -and $exit -eq 0){'passed'}else{'failed'});worker_exit_code=$exit;timed_out=$timedOut;timeout_seconds=$supervisorTimeout;request_timeout_seconds=3;elapsed_ms=$watch.ElapsedMilliseconds;isolated_inactive_desktop=$true;global_input=$false;real_clipboard=$false} | ConvertTo-Json | Set-Content (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Entry persistence artifacts: '+[IO.Path]::GetRelativePath($repo,$RunDirectory))
     if($timedOut -or $exit -ne 0) {throw 'Real entry persistence E2E failed; inspect retained result.json and logs.'}
@@ -193,6 +195,10 @@ $base=$null
 $watch=[Diagnostics.Stopwatch]::StartNew();$session=$null;$sequence=0;$captureSequence=0;$phase='bootstrap'
 $result=[ordered]@{status='failed';scenario='real-entry-persistence';assertions=@();launches=@();failures=@();normal_exit=$false;default_profile_runtime_tested=$false}
 . (Join-Path $repo 'tests/smoke/gacui_entry_persistence_http_scenario.ps1')
+if($GeneralMru) {
+    . (Join-Path $repo 'tests/smoke/gacui_general_mru_http_scenario.ps1')
+    $result.scenario='real-entry-general-mru'
+}
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
     $failureException=$_.Exception

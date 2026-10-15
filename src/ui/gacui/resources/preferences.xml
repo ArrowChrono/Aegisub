@@ -47,6 +47,7 @@ prop TimeEditOverwrite : bool = true {}
 prop LinkedFilePolicy : int = 2 {}
 prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
+prop MruLimit : string = "" {}
 
 prop WheelZoom : bool = false {}
 prop SnapMarkers : bool = false {}
@@ -278,16 +279,12 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel006" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Files">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel006" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Files" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue006" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 6 ? self.PreviewValues[6] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue006" Text-bind="self.MruLimit" Minimum="0" Maximum="16" DefaultValue="16" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
