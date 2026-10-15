@@ -49,6 +49,7 @@ prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
 prop MruLimit : string = "" {}
 prop UndoLevels : string = "" {}
+prop MarginSpinStep : string = "" {}
 prop SaveUiState : bool = true {}
 
 prop WheelZoom : bool = false {}
@@ -1520,15 +1521,12 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel086" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Margin spin step">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue086" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 86 ? self.PreviewValues[86] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue086" Text-bind="self.MarginSpinStep" Minimum="1" Maximum="10000" DefaultValue="1" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

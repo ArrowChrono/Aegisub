@@ -1354,3 +1354,11 @@ spectrum/waveform schemes, with the existing color picker and Skia consumers.
 See [Audio Colors preferences](gacui-audio-colors-preferences.md) for the exact
 six-option boundary, pending transaction, alpha behavior and capability guard.
 Other Colors categories and Visual Tools remain unported in this scope.
+
+## Interface margin spin step
+
+The native 1..10000 spinner now writes the shared margin step, and existing
+editor Up/Down reads it at input time rather than retaining a startup value.
+See [Margin spin step preferences](gacui-margin-spin-preferences.md) for the
+exact Apply/Cancel/Restore, runtime, preservation and isolated E2E boundaries.
+Visual Tools remain outside this scope.

@@ -653,7 +653,7 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -1243,6 +1243,17 @@ class Fixture final : public INativeControllerListener {
 			output << "],";
 			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue193"));
 			Require(cache, "Actual spectrum cache NumericSpinner unavailable");
+			{
+				auto *control = preferences->GetControl("marginSpinStep");
+				generated::NumericSpinner *numeric = nullptr;
+				for (auto *parent = control; parent && !numeric; parent = parent->GetParent())
+					numeric = dynamic_cast<generated::NumericSpinner *>(parent);
+				Require(numeric && numeric->GetTextEditor() == control, "Margin step must resolve its actual native spinner editor");
+				output << R"("margin_spin":{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
+					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled()
+					   << R"(,"step":)" << numeric->GetStepValue() << "},";
+			}
 			output << R"("audio_parameters":{)";
 			for (int index = 24; index <= 47; ++index) {
 				if (index > 26 && index != 37 && index < 42)
@@ -1638,7 +1649,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
+			for (auto name : {"marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -2177,7 +2188,7 @@ class Fixture final : public INativeControllerListener {
 		owner.WindowOpened.AttachLambda([this](auto *, auto&) {
 			if (std::filesystem::exists("commands-bar-mode.txt"))
 				AttachNativeCapture(owner, owner_capture, owner_capture_native);
-			if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt")) && !owner_keys_installed) {
+			if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("margin-spin-mode.txt")) && !owner_keys_installed) {
 				owner.GetNativeWindow()->InstallListener(&owner_keys);
 				owner_keys_installed = true;
 			}

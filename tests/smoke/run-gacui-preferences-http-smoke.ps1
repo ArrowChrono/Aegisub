@@ -8,6 +8,7 @@ param(
     [switch] $GridDisplay,
     [switch] $GridFocus,
     [switch] $GridFrame,
+    [switch] $MarginSpin,
     [switch] $SpectrumCache,
     [switch] $TimeInput,
     [switch] $LinkedMedia,
@@ -40,8 +41,8 @@ if ($CommandsBarLegacy -and !$CommandsBar) { throw 'CommandsBarLegacy requires C
 if ($DiscordLifecycle -and !$Discord) { throw 'DiscordLifecycle requires Discord.' }
 $Transport = 'http'
 
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$MarginSpin.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -69,6 +70,7 @@ if (!$Worker) {
     if ($GridDisplay) { $start.ArgumentList.Add('-GridDisplay') }
     if ($GridFocus) { $start.ArgumentList.Add('-GridFocus') }
     if ($GridFrame) { $start.ArgumentList.Add('-GridFrame') }
+    if ($MarginSpin) { $start.ArgumentList.Add('-MarginSpin') }
     if ($SpectrumCache) { $start.ArgumentList.Add('-SpectrumCache') }
     if ($TimeInput) { $start.ArgumentList.Add('-TimeInput') }
     if ($LinkedMedia) { $start.ArgumentList.Add('-LinkedMedia') }
@@ -138,6 +140,11 @@ if (!$Worker) {
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
+    }
+    if ($MarginSpin -and !$timedOut -and $exitCode -eq 0) {
+        $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
+        $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
+        if($parsed.status -cne 'passed' -or !$parsed.normal_exit -or $parsed.case_count -ne 22 -or $parsed.expected_case_count -ne 22 -or $parsed.case_ids.Count -ne 22 -or $parsed.assertions.Count -ne 22 -or @($parsed.case_ids | Sort-Object -Unique).Count -ne 22 -or @($parsed.case_ids | Where-Object {$_ -cnotmatch '^MarginSpin[A-Za-z0-9]+$'}).Count -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120) {throw 'Margin supervisor requires all 22 report-safe cases, normal fixture exit and unchanged bounded timeout.'}
     }
     if ($AudioParameters -and !$timedOut -and $exitCode -eq 0) {
         $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
@@ -713,9 +720,9 @@ function Without-LiveOptions([string] $Raw) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
     if ($script:discordAvailable) { foreach ($key in @('Enabled','Application ID','Application Name','Large Image Key')) { $null=$config.Discord.Remove($key) } }
     foreach ($key in @('Prefer Localized Family Names','Use Contains Matching','Auto Expand List On Input','Compact Vertical Font List')) { $null=$config.Subtitle.Font.Remove($key) }
-    foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
+    foreach ($key in @('Font Face','Font Size','Margin Spin Step')) { $null=$config.Subtitle.'Edit Box'.Remove($key) }
     foreach ($key in @('Ignore Whitespace','Ignore Punctuation')) { $null=$config.Subtitle.'Character Counter'.Remove($key) }
-    foreach ($key in @('Font Face','Font Size')) { $null=$config.Subtitle.Grid.Remove($key) }
+    foreach ($key in @('Font Face','Font Size','Margin Spin Step')) { $null=$config.Subtitle.Grid.Remove($key) }
     $null=$config.Subtitle.Grid.Remove('Hide Overrides Char')
     $null=$config.Subtitle.Grid.Remove('Focus Allow')
     $null=$config.Subtitle.Grid.Remove('Highlight Subtitles in Frame')
@@ -866,7 +873,7 @@ function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
-    $editable += 'previewValue002','previewValue005','previewValue006'
+    $editable += 'previewValue002','previewValue005','previewValue006','previewValue086'
     if ($State.spectrum_cache_available) { $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','previewValue142','previewValue143' }
     $editable += 'previewValue024','previewValue025','previewValue026','previewValue037'
     if ($State.spectrum_cache_available) { $editable += 'previewValue193','previewValue042','previewValue043','previewValue044','previewValue045'; if ($State.fields.audio_parameters.previewValue046.enabled) { $editable += 'previewValue046' }; if ($State.fields.audio_parameters.previewValue047.enabled) { $editable += 'previewValue047' } }
@@ -3488,6 +3495,7 @@ function Run-Srt {
     $result.status='passed'; $result.normal_exit=$true
 }
 
+. (Join-Path $repo 'tests/smoke/gacui_margin_spin_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_hotkeys_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_commands_bar_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_audio_playback_preferences_http_scenario.ps1')
@@ -3510,6 +3518,7 @@ try {
     if ($TimeInput) { Run-TimeInput; return }
     if ($LinkedMedia) { Run-LinkedMedia; return }
     if ($FontCatalog) { Run-FontCatalog; return }
+    if ($MarginSpin) { Run-MarginSpin; return }
     if ($Hotkeys) { Run-Hotkeys; return }
     if ($AdvancedProvider) { Run-AdvancedProvider; return }
     if ($AdvancedMedia) { Run-AdvancedMedia; return }

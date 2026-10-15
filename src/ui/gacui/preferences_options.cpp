@@ -74,6 +74,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.screenshot_path = OPT_GET("Path/Screenshot")->GetString();
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
+	result.margin_spin_step = OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt();
 	result.grid_font_face = OPT_GET("Subtitle/Grid/Font Face")->GetString();
 	result.grid_font_size = OPT_GET("Subtitle/Grid/Font Size")->GetInt();
 	result.grid_override_replacement = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
@@ -215,7 +216,7 @@ void ResetPreferencesOptions() {
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
+	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const *option : audio_color_options)
@@ -374,6 +375,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Path/Screenshot")->SetString(options.screenshot_path);
 	if (OPT_GET("Subtitle/Edit Box/Font Face")->GetString() != options.font_face)
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString(options.font_face);
+	if (OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt() != options.margin_spin_step)
+		OPT_SET("Subtitle/Edit Box/Margin Spin Step")->SetInt(options.margin_spin_step);
 	if (OPT_GET("Subtitle/Edit Box/Font Size")->GetInt() != options.font_size)
 		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(options.font_size);
 	if (OPT_GET("Subtitle/Grid/Font Face")->GetString() != options.grid_font_face)

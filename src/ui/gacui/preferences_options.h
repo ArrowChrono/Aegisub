@@ -45,6 +45,7 @@ struct PreferencesOptions {
 	std::string screenshot_path;
 	std::string font_face;
 	std::int64_t font_size = 10;
+	std::int64_t margin_spin_step = 1;
 	std::string grid_font_face;
 	std::int64_t grid_font_size = 8;
 	std::string grid_override_replacement;
