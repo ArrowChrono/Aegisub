@@ -59,8 +59,8 @@ std::string Canonical(json::UnknownElement const& value) {
 void LiteralState(bool overwrite) {
 	Require(ReadPreferencesOptions().time_edit_overwrite == overwrite, "Preferences projection differs from literal policy");
 	Require(OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool() == overwrite, "Actual option differs from literal policy");
-	Require(OPT_GET("Audio/Lead/IN")->GetInt() == 137 && OPT_GET("Audio/Lead/OUT")->GetInt() == 239,
-			"Unopened audio lead sentinels were reset or changed");
+	Require(OPT_GET("App/Toolbar Icon Size")->GetInt() == 24 && !OPT_GET("App/Show Toolbar")->GetBool(),
+			"Read-only toolbar sentinels were reset or changed");
 }
 
 void LinkedState(std::int64_t policy, bool audio) {
@@ -162,8 +162,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	auto const config = user / "config.json";
 
 	if (phase == "automation-apply") {
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "baseline-config.json", baseline);
@@ -201,8 +201,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	}
 	else if (phase == "external-changes-apply") {
 		Require(ReadPreferencesOptions().reload_external_changes, "Original external-changes default must be true");
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "baseline-config.json", baseline);
@@ -232,8 +232,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	}
 	else if (phase == "every-change-apply") {
 		Require(!ReadPreferencesOptions().autosave_on_every_change, "Original every-change default must be false");
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "baseline-config.json", baseline);
@@ -263,8 +263,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	}
 	else if (phase == "autosave-apply") {
 		Require(ReadPreferencesOptions().autosave_enabled && ReadPreferencesOptions().autosave_interval == 60 && ReadPreferencesOptions().autosave_path == "?user/autosave", "Original autosave defaults differ");
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "baseline-config.json", baseline);
@@ -301,8 +301,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	else if (phase == "backup-apply") {
 		Require(ReadPreferencesOptions().backup_enabled && ReadPreferencesOptions().backup_path == "?user/autoback",
 				"Original backup defaults must remain true and ?user/autoback");
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "baseline-config.json", baseline);
@@ -337,8 +337,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	}
 	else if (phase == "linked-apply") {
 		Require(ReadPreferencesOptions().linked_file_policy == 2 && ReadPreferencesOptions().video_open_audio, "Linked-media defaults must be Ask and true");
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		Write(artifacts / "baseline-config.json", Read(config));
 		OPT_SET("App/Auto/Load Linked Files")->SetInt(9);
@@ -384,8 +384,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	}
 	else if (phase == "apply") {
 		Require(ReadPreferencesOptions().time_edit_overwrite, "Existing default must be true");
-		OPT_SET("Audio/Lead/IN")->SetInt(137);
-		OPT_SET("Audio/Lead/OUT")->SetInt(239);
+		OPT_SET("App/Toolbar Icon Size")->SetInt(24);
+		OPT_SET("App/Show Toolbar")->SetBool(false);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "baseline-config.json", baseline);
@@ -435,8 +435,8 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 		evidence["autosave_on_every_change"] = phase == "every-change-apply";
 	if (phase.starts_with("external-changes-"))
 		evidence["reload_external_changes"] = phase != "external-changes-apply";
-	evidence["audio_lead_in"] = int64_t{137};
-	evidence["audio_lead_out"] = int64_t{239};
+	evidence["toolbar_icon_size"] = int64_t{24};
+	evidence["show_toolbar"] = false;
 	evidence["gui_created"] = false;
 	Write(artifacts / (phase + "-result.json"), evidence);
 }
