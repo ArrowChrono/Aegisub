@@ -60,6 +60,10 @@ struct PreferencesOptions {
 	bool grid_focus_on_click = true;
 	bool grid_frame_highlight = true;
 	std::array<agi::Color, 13> grid_colors{agi::Color(0, 0, 0), agi::Color(255, 255, 255), agi::Color(0, 0, 0), agi::Color(206, 255, 231), agi::Color(255, 0, 0), agi::Color(255, 253, 234), agi::Color(216, 222, 245), agi::Color(211, 238, 238), agi::Color(165, 207, 231), agi::Color(196, 236, 201), agi::Color(255, 91, 239), agi::Color(190, 190, 190), agi::Color(255, 0, 0)};
+	std::int64_t character_limit = 40;
+	std::int64_t cps_warning_threshold = 15;
+	std::int64_t cps_error_threshold = 30;
+	bool show_decimal_cps = false;
 	bool translation_skip_whitespace = true;
 	bool time_edit_overwrite = true;
 	std::int64_t linked_file_policy = 2;

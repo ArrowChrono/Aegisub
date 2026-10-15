@@ -312,6 +312,7 @@ class EditorWindow {
 	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margin_editors{};
 	vl::presentation::controls::GuiLabel *char_count_label = nullptr;
+	vl::Ptr<vl::presentation::elements::GuiSolidBackgroundElement> char_count_background;
 	std::vector<std::string> style_names;
 	bool updating_metadata = false;
 	std::function<std::optional<DisplayedVideoFrame>()> displayed_video;

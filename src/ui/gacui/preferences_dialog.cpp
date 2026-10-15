@@ -397,6 +397,11 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->fontSize);
 	ConfigureNumericSpinner(*layout->gridFontSize);
 	ConfigureNumericSpinner(*layout->findHistory);
+	for (auto *spinner : {layout->previewValue106, layout->previewValue107, layout->previewValue108}) {
+		ConfigureNumericSpinner(*spinner);
+		connections.Listen(spinner->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
+	}
+	connections.Listen(layout->previewValue109->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	ConfigureNumericSpinner(*layout->previewValue006);
 	ConfigureNumericSpinner(*layout->previewValue005);
 	ConfigureNumericSpinner(*layout->previewValue086);
@@ -774,9 +779,15 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"previewValue103", layout->previewValue103},
 		{"previewValue104", layout->previewValue104},
 		{"previewValue105", layout->previewValue105},
-		{"previewValue106", layout->previewValue106},
-		{"previewValue107", layout->previewValue107},
-		{"previewValue108", layout->previewValue108},
+		{"previewValue106", layout->previewValue106->GetTextEditor()},
+		{"previewValue106Up", layout->previewValue106->GetIncreaseButton()},
+		{"previewValue106Down", layout->previewValue106->GetDecreaseButton()},
+		{"previewValue107", layout->previewValue107->GetTextEditor()},
+		{"previewValue107Up", layout->previewValue107->GetIncreaseButton()},
+		{"previewValue107Down", layout->previewValue107->GetDecreaseButton()},
+		{"previewValue108", layout->previewValue108->GetTextEditor()},
+		{"previewValue108Up", layout->previewValue108->GetIncreaseButton()},
+		{"previewValue108Down", layout->previewValue108->GetDecreaseButton()},
 		{"previewValue109", layout->previewValue109},
 		{"previewValue110", layout->previewValue110},
 		{"previewValue111", layout->previewValue111},
@@ -953,6 +964,8 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 			return {};
 	if (!layout->previewValue024->GetValid() || !layout->previewValue025->GetValid() || !layout->previewValue026->GetValid())
 		return {};
+	if (!layout->previewValue106->GetValid() || !layout->previewValue107->GetValid() || !layout->previewValue108->GetValid())
+		return {};
 	auto size = layout->fontSize->GetParsedValue();
 	auto history = layout->findHistory->GetParsedValue();
 	if (!layout->fontSize->GetValid() || !layout->gridFontSize->GetValid() || !layout->findHistory->GetValid() || !layout->previewValue006->GetValid() || !layout->previewValue005->GetValid() || !layout->previewValue086->GetValid() || !layout->previewValue057->GetValid() || !layout->previewValue060->GetValid() || !layout->previewValue061->GetValid())
@@ -1055,6 +1068,10 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.grid_focus_on_click = layout->previewValue112->GetSelected(),
 		.grid_frame_highlight = layout->previewValue113->GetSelected(),
 		.grid_colors = grid_colors,
+		.character_limit = static_cast<std::int64_t>(layout->previewValue106->GetParsedValue().Value()),
+		.cps_warning_threshold = static_cast<std::int64_t>(layout->previewValue107->GetParsedValue().Value()),
+		.cps_error_threshold = static_cast<std::int64_t>(layout->previewValue108->GetParsedValue().Value()),
+		.show_decimal_cps = layout->previewValue109->GetSelected(),
 		.translation_skip_whitespace = layout->previewValue117->GetSelected(),
 		.time_edit_overwrite = layout->previewValue080->GetSelected(),
 		.linked_file_policy = layout->previewValue004->GetSelectedIndex(),
@@ -1380,6 +1397,10 @@ void PreferencesDialog::Load() {
 	layout->SetCompact(baseline.flags[3]);
 	layout->SetIgnoreWhitespace(baseline.flags[4]);
 	layout->SetIgnorePunctuation(baseline.flags[5]);
+	layout->SetCharacterLimit(itow(baseline.character_limit));
+	layout->SetCpsWarningThreshold(itow(baseline.cps_warning_threshold));
+	layout->SetCpsErrorThreshold(itow(baseline.cps_error_threshold));
+	layout->SetShowDecimalCps(baseline.show_decimal_cps);
 	layout->SetWheelZoom(baseline.media_flags[0]);
 	layout->SetSnapMarkers(baseline.media_flags[1]);
 	layout->SetAudioFocus(baseline.media_flags[2]);
@@ -1565,6 +1586,10 @@ void PreferencesDialog::Refresh() {
 	layout->SetCompact(layout->compact->GetSelected());
 	layout->SetIgnoreWhitespace(layout->ignoreWhitespace->GetSelected());
 	layout->SetIgnorePunctuation(layout->ignorePunctuation->GetSelected());
+	layout->SetCharacterLimit(layout->previewValue106->GetText());
+	layout->SetCpsWarningThreshold(layout->previewValue107->GetText());
+	layout->SetCpsErrorThreshold(layout->previewValue108->GetText());
+	layout->SetShowDecimalCps(layout->previewValue109->GetSelected());
 	layout->SetWheelZoom(layout->previewValue018->GetSelected());
 	layout->SetSnapMarkers(layout->previewValue020->GetSelected());
 	layout->SetAudioFocus(layout->previewValue021->GetSelected());
@@ -1668,7 +1693,7 @@ void PreferencesDialog::Refresh() {
 		layout->validation->SetText(L"Enter a non-zero decimal Discord Application ID.");
 	else
 #endif
-		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, markers, script resolution and cache memory; select a video action and zoom.");
+		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, character counters, markers, script resolution and cache memory; select a video action and zoom.");
 	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {

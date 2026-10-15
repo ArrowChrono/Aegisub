@@ -36,6 +36,10 @@ prop Expand : bool = false {}
 prop Compact : bool = false {}
 prop IgnoreWhitespace : bool = false {}
 prop IgnorePunctuation : bool = false {}
+prop CharacterLimit : string = "" {}
+prop CpsWarningThreshold : string = "" {}
+prop CpsErrorThreshold : string = "" {}
+prop ShowDecimalCps : bool = false {}
 prop FontFace : string = "" {}
 prop FontSize : string = "" {}
 prop GridFontFace : string = "" {}
@@ -1859,57 +1863,45 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel106" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Maximum characters per line">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue106" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 106 ? self.PreviewValues[106] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue106" Text-bind="self.CharacterLimit" Minimum="0" Maximum="1000" DefaultValue="40" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel107" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Characters Per Second Warning Threshold">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue107" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 107 ? self.PreviewValues[107] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue107" Text-bind="self.CpsWarningThreshold" Minimum="0" Maximum="1000" DefaultValue="15" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel108" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Characters Per Second Error Threshold">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue108" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 108 ? self.PreviewValues[108] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue108" Text-bind="self.CpsErrorThreshold" Minimum="0" Maximum="1000" DefaultValue="30" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel109" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show CPS with one decimal place">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue109" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 109 ? self.PreviewValues[109] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue109" Selected-bind="self.ShowDecimalCps">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

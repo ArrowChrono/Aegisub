@@ -650,7 +650,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
 		for (auto const *option : {"Subtitle/Character Counter/CPS Warning Threshold", "Subtitle/Character Counter/CPS Error Threshold"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshGridFrameHighlight, this));
-		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation"})
+		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation", "Subtitle/Character Limit", "Colour/Subtitle/Syntax/Background/Error"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
 		for (auto const *option : {"Subtitle/Edit Box/Command Buttons/Commands", "Subtitle/Edit Box/Command Buttons/Enabled"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshCommandButtons(); }));
@@ -752,6 +752,9 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		margin_editors[1] = make_text_field(420, 52, 116);
 		margin_editors[2] = make_text_field(476, 52, 116);
 	}
+
+	char_count_background = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
+	char_count_label->GetBoundsComposition()->SetOwnedElement(char_count_background);
 
 	// wx keeps the style toggles in a button bar beside the middle-left row. The
 	// pane has no width for a bar beside two numeric rows, so they take a row of
@@ -1134,7 +1137,15 @@ void EditorWindow::RefreshCharacterCount() {
 		ignore |= agi::IGNORE_WHITESPACE;
 	if (config::GetBoolOptionOrDefault("Subtitle/Character Counter/Ignore Punctuation", false))
 		ignore |= agi::IGNORE_PUNCTUATION;
-	char_count_label->SetText(vl::itow(static_cast<vl::vint>(agi::MaxLineLength(text, ignore))));
+	auto const length = agi::MaxLineLength(text, ignore);
+	char_count_label->SetText(vl::itow(static_cast<vl::vint>(length)));
+	auto const limit = config::GetIntOptionOrDefault("Subtitle/Character Limit", 0);
+	Color background(0, 0, 0, 0);
+	if (limit > 0 && std::cmp_greater(length, limit) && config::opt != nullptr) {
+		auto const error = OPT_GET("Colour/Subtitle/Syntax/Background/Error")->GetColor();
+		background = Color(error.r, error.g, error.b);
+	}
+	char_count_background->SetColor(background);
 }
 
 void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {

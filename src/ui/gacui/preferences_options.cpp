@@ -107,6 +107,10 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
 	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
 		result.grid_colors[index] = OPT_GET(grid_color_options[index])->GetColor();
+	result.character_limit = OPT_GET("Subtitle/Character Limit")->GetInt();
+	result.cps_warning_threshold = OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt();
+	result.cps_error_threshold = OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt();
+	result.show_decimal_cps = OPT_GET("Subtitle/Character Counter/Show Decimal CPS")->GetBool();
 	result.translation_skip_whitespace = OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool();
 	result.time_edit_overwrite = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
 	result.linked_file_policy = OPT_GET("App/Auto/Load Linked Files")->GetInt();
@@ -235,6 +239,8 @@ void ResetPreferencesOptions() {
 	OPT_SET("Path/Automation/Autoload")->Reset();
 	OPT_SET("Automation/Trace Level")->Reset();
 
+	for (auto const *option : {"Subtitle/Character Limit", "Subtitle/Character Counter/CPS Warning Threshold", "Subtitle/Character Counter/CPS Error Threshold", "Subtitle/Character Counter/Show Decimal CPS"})
+		OPT_SET(option)->Reset();
 	for (auto const *option : flag_options)
 		OPT_SET(option)->Reset();
 	for (auto const *option : media_flag_options)
@@ -447,6 +453,14 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 			OPT_SET(grid_color_options[index])->SetColor(options.grid_colors[index]);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
+	if (OPT_GET("Subtitle/Character Limit")->GetInt() != options.character_limit)
+		OPT_SET("Subtitle/Character Limit")->SetInt(options.character_limit);
+	if (OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt() != options.cps_warning_threshold)
+		OPT_SET("Subtitle/Character Counter/CPS Warning Threshold")->SetInt(options.cps_warning_threshold);
+	if (OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt() != options.cps_error_threshold)
+		OPT_SET("Subtitle/Character Counter/CPS Error Threshold")->SetInt(options.cps_error_threshold);
+	if (OPT_GET("Subtitle/Character Counter/Show Decimal CPS")->GetBool() != options.show_decimal_cps)
+		OPT_SET("Subtitle/Character Counter/Show Decimal CPS")->SetBool(options.show_decimal_cps);
 	if (OPT_GET("Tool/Translation Assistant/Skip Whitespace")->GetBool() != options.translation_skip_whitespace)
 		OPT_SET("Tool/Translation Assistant/Skip Whitespace")->SetBool(options.translation_skip_whitespace);
 	if (OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool() != options.time_edit_overwrite)
