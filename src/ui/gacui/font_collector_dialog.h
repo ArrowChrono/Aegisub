@@ -1,5 +1,6 @@
 #pragma once
 
+#include "event_connections.h"
 #include "font_collector_core.h"
 #include "ui_dispatch.h"
 #include <GacUI.h>
@@ -25,18 +26,13 @@ class FontCollectorDialog {
 	std::shared_ptr<AssFile const> snapshot;
 	agi::fs::path script_path;
 	std::function<void()> completed;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	FontCollectionMode mode = FontCollectionMode::CheckFontsOnly;
 	FontCollectorMatcher matcher = FontCollectorMatcher::Platform;
 	std::vector<std::pair<std::string, int>> messages;
 	std::string log_text;
 	bool open = false, pending = false, running = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Refresh(bool normalize = false);
 	void Start();
 	void Browse();

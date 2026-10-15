@@ -1,5 +1,6 @@
 #pragma once
 
+#include "event_connections.h"
 #include "ui_dispatch.h"
 #include "ui_services.h"
 
@@ -8,7 +9,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <vector>
 
 namespace aegisub::gacui {
 
@@ -19,7 +19,7 @@ class SingleChoiceDialog {
 	vl::presentation::controls::GuiTextList *choices = nullptr;
 	vl::presentation::controls::GuiButton *accept = nullptr;
 	vl::presentation::controls::GuiButton *cancel = nullptr;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	std::function<void(std::optional<int>)> completed;
 	agi::ui::UiActivationScope activation;
 	std::optional<int> result;
@@ -29,11 +29,6 @@ class SingleChoiceDialog {
 	bool closing = false;
 	bool pending = false;
 
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void SyncSelection();
 	void QueueSelectionSync();
 	void Accept();

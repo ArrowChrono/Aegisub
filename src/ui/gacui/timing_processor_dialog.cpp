@@ -102,11 +102,11 @@ TimingProcessorDialog::TimingProcessorDialog(std::vector<std::string> const& sty
 											 preferences.adjacent_enabled, preferences.keyframes_enabled, preferences.only_selection};
 	for (std::size_t i = 0; i < numbers.size(); ++i) {
 		numbers[i]->SetText(itow(initial_numbers[i]));
-		Listen(numbers[i]->TextChanged, [this](auto *, auto&) { Refresh(); });
+		connections.Listen(numbers[i]->TextChanged, [this](auto *, auto&) { Refresh(); });
 	}
 	for (std::size_t i = 0; i < checks.size(); ++i) {
 		checks[i]->SetSelected(initial_checks[i]);
-		Listen(checks[i]->SelectedChanged, [this](auto *, auto&) { Refresh(); });
+		connections.Listen(checks[i]->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	}
 	if (!this->reference.KeysAvailable()) {
 		checks[3]->SetSelected(false);
@@ -117,13 +117,13 @@ TimingProcessorDialog::TimingProcessorDialog(std::vector<std::string> const& sty
 		item->SetChecked(true);
 		styles->GetItems().Add(item);
 	}
-	Listen(styles->ItemChecked, [this](auto *, auto&) { Refresh(); });
-	Listen(bias->PositionChanged, [this](auto *, auto&) { Refresh(); });
-	Listen(layout->all->Clicked, [this](auto *, auto&) { CheckAll(true); });
-	Listen(layout->none->Clicked, [this](auto *, auto&) { CheckAll(false); });
-	Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
-	Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
-	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Timing_Post-Processor/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(styles->ItemChecked, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(bias->PositionChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->all->Clicked, [this](auto *, auto&) { CheckAll(true); });
+	connections.Listen(layout->none->Clicked, [this](auto *, auto&) { CheckAll(false); });
+	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Accept(); });
+	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Cancel(); });
+	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Timing_Post-Processor/", nullptr, nullptr, SW_SHOWNORMAL); });
 	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& info) {
 		if (!open || closing || info.ctrl || info.alt || info.shift || info.osSuper)
 			return false;
@@ -248,7 +248,6 @@ TimingProcessorDialog::~TimingProcessorDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 }

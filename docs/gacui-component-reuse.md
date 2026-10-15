@@ -1242,3 +1242,27 @@ compatible across rows in one grid, and use an ordinary Bounds payload when a
 nested control needs a compact fixed width inside a growing column. This keeps
 layout ownership in XML without duplicating numeric behavior or adding widget
 logic to the periodic adapter.
+
+## Remaining dialog event ownership
+
+Attachment Manager, Timing Processor, Font Collector and Single Choice now use
+the existing Gac-local `EventConnections` collection. Their callbacks and
+registration order remain unchanged. Each destructor explicitly disconnects at
+its former detach-loop position, after its own close/focus handling. The
+Attachment Manager's document signal remains a separate scoped connection.
+
+Font Collector owns its window before registering the first event. This keeps
+the event source alive until collection cleanup even when construction throws;
+the other three dialogs already had this ownership order. No activation scope,
+modal-window framework or shared signal abstraction was changed.
+
+The 2026-10-15 validation used MSVC RelWithDebInfo with both hosts and the Gac
+automation trial enabled. `gacui_workspace_smoke`, `gacui_style_manager_smoke`,
+`gacui_attachment_manager_http_smoke`, `gacui_timing_processor_http_smoke` and
+`gacui_font_collector_http` passed. The existing scenarios exercise track/FPS
+choices, cancellation and focus restoration, attachment edits, timing edits and
+font collection through their real owners. Fresh original captures were
+inspected; no layout change is intended or claimed. The four changed C++ files
+completed clang-tidy with no new modernize/performance diagnostic on changed
+lines. Runtime logs, captures and supervision results are retained under the
+validation build's `artifacts/component-reuse` and normal smoke artifact roots.

@@ -62,19 +62,19 @@ SingleChoiceDialog::SingleChoiceDialog(agi::SingleChoiceInteractionRequest const
 	bounds->ForceCalculateSizeImmediately();
 	window->SetClientSize(bounds->GetCachedMinSize());
 
-	Listen(choices->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueSelectionSync(); });
+	connections.Listen(choices->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueSelectionSync(); });
 	if (!scrollable)
-		Listen(choices->ItemChecked, [this](GuiGraphicsComposition *, GuiItemEventArgs& args) {
+		connections.Listen(choices->ItemChecked, [this](GuiGraphicsComposition *, GuiItemEventArgs& args) {
 			if (syncing)
 				return;
 			choices->SetSelected(args.itemIndex, true);
 			QueueSelectionSync();
 		});
 	else
-		Listen(choices->ItemLeftButtonDoubleClick, [this](GuiGraphicsComposition *, GuiItemMouseEventArgs&) { Accept(); });
-	Listen(accept->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
-	Listen(cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
+		connections.Listen(choices->ItemLeftButtonDoubleClick, [this](GuiGraphicsComposition *, GuiItemMouseEventArgs&) { Accept(); });
+	connections.Listen(accept->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Accept(); });
+	connections.Listen(cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Cancel(); });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.shift || args.alt || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE) {
@@ -99,8 +99,7 @@ SingleChoiceDialog::~SingleChoiceDialog() {
 	}
 	if (restore_focus && previous_focus)
 		modal_owner->GetGraphicsHost()->SetFocus(previous_focus);
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 
 void SingleChoiceDialog::QueueSelectionSync() {

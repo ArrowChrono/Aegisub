@@ -1,4 +1,5 @@
 #pragma once
+#include "event_connections.h"
 #include "ui_dispatch.h"
 #include "ui_services.h"
 #include <GacUI.h>
@@ -21,15 +22,10 @@ class AttachmentManagerDialog {
 	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::function<void()> completed;
 	std::function<void(bool)> restore_history;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	agi::signal::Connection content_connection;
 	bool open = false, pending = false, closing = false;
-	template <typename Event, typename Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	void Run(std::function<void()> const& action);
 	void Attach(bool font);
 	void Extract();

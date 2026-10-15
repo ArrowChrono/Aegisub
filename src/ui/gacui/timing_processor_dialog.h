@@ -1,4 +1,5 @@
 #pragma once
+#include "event_connections.h"
 #include "timing_processor_settings.h"
 #include "ui_dispatch.h"
 #include <GacUI.h>
@@ -28,14 +29,9 @@ class TimingProcessorDialog {
 	std::function<void(TimingProcessorSettings const&)> apply;
 	std::function<void()> completed;
 	std::shared_ptr<agi::NotificationSink> error_notifications;
-	std::vector<std::function<void()>> disconnect;
+	EventConnections connections;
 	agi::ui::UiActivationScope activation;
 	bool open = false, pending = false, closing = false;
-	template <class Event, class Callback>
-	void Listen(Event& event, Callback callback) {
-		auto handler = event.AttachLambda(callback);
-		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
-	}
 	bool ReadNumbers();
 	void Refresh();
 	void CheckAll(bool checked);

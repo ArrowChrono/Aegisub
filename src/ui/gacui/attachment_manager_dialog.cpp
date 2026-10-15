@@ -61,13 +61,13 @@ AttachmentManagerDialog::AttachmentManagerDialog(SubtitleDocument& document, std
 	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(L"Attachment name", 300)));
 	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(L"Size", 100)));
 	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(L"Group", 100)));
-	Listen(list->SelectionChanged, [this](auto *, auto&) { UpdateButtons(); });
-	Listen(buttons.at("attachFont")->Clicked, [this](auto *, auto&) { Run([this] { Attach(true); }); });
-	Listen(buttons.at("attachGraphics")->Clicked, [this](auto *, auto&) { Run([this] { Attach(false); }); });
-	Listen(buttons.at("extract")->Clicked, [this](auto *, auto&) { Run([this] { Extract(); }); });
-	Listen(buttons.at("delete")->Clicked, [this](auto *, auto&) { Run([this] { Delete(); }); });
-	Listen(buttons.at("close")->Clicked, [this](auto *, auto&) { Close(); });
-	Listen(buttons.at("help")->Clicked, [this](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/attachment_manager/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(list->SelectionChanged, [this](auto *, auto&) { UpdateButtons(); });
+	connections.Listen(buttons.at("attachFont")->Clicked, [this](auto *, auto&) { Run([this] { Attach(true); }); });
+	connections.Listen(buttons.at("attachGraphics")->Clicked, [this](auto *, auto&) { Run([this] { Attach(false); }); });
+	connections.Listen(buttons.at("extract")->Clicked, [this](auto *, auto&) { Run([this] { Extract(); }); });
+	connections.Listen(buttons.at("delete")->Clicked, [this](auto *, auto&) { Run([this] { Delete(); }); });
+	connections.Listen(buttons.at("close")->Clicked, [this](auto *, auto&) { Close(); });
+	connections.Listen(buttons.at("help")->Clicked, [this](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/attachment_manager/", nullptr, nullptr, SW_SHOWNORMAL); });
 	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& info) {
 		if (!open || closing || !window->GetEnabled() || info.alt || info.shift || info.osSuper)
 			return false;
@@ -97,8 +97,7 @@ AttachmentManagerDialog::~AttachmentManagerDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 void AttachmentManagerDialog::Run(std::function<void()> const& action) {
 	if (!open || closing)

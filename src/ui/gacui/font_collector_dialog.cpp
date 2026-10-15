@@ -185,7 +185,8 @@ std::string FormatEvent(FontCollectorEvent const& event) {
 FontCollectorDialog::FontCollectorDialog(std::shared_ptr<AssFile const> snapshot, agi::fs::path script_path,
 										 std::function<void()> completed)
 	: snapshot(std::move(snapshot)), script_path(std::move(script_path)), completed(std::move(completed)) {
-	auto layout = std::make_unique<CollectorWindow>();
+	window = std::make_unique<CollectorWindow>();
+	auto *layout = static_cast<CollectorWindow *>(window.get());
 	modes = {layout->mode0, layout->mode1, layout->mode2, layout->mode3};
 	matchers = {layout->matcher0, layout->matcher1};
 	destination = layout->destination;
@@ -200,7 +201,7 @@ FontCollectorDialog::FontCollectorDialog(std::shared_ptr<AssFile const> snapshot
 	for (std::size_t i = 0; i < modes.size(); ++i) {
 		controls.emplace("mode" + std::to_string(i), modes[i]);
 		modes[i]->SetAutoSelection(false);
-		Listen(modes[i]->Clicked, [this, i](auto *, auto&) {
+		connections.Listen(modes[i]->Clicked, [this, i](auto *, auto&) {
 			if (running || i == 3 || (i == 2 && this->script_path.empty()))
 				return;
 			mode = static_cast<FontCollectionMode>(i);
@@ -211,7 +212,7 @@ FontCollectorDialog::FontCollectorDialog(std::shared_ptr<AssFile const> snapshot
 	for (std::size_t i = 0; i < matchers.size(); ++i) {
 		controls.emplace("matcher" + std::to_string(i), matchers[i]);
 		matchers[i]->SetAutoSelection(false);
-		Listen(matchers[i]->Clicked, [this, i](auto *, auto&) {
+		connections.Listen(matchers[i]->Clicked, [this, i](auto *, auto&) {
 			if (running)
 				return;
 			matcher = static_cast<FontCollectorMatcher>(i);
@@ -219,13 +220,12 @@ FontCollectorDialog::FontCollectorDialog(std::shared_ptr<AssFile const> snapshot
 			Refresh();
 		});
 	}
-	Listen(layout->start->Clicked, [this](auto *, auto&) { Start(); });
-	Listen(layout->browse->Clicked, [this](auto *, auto&) { Browse(); });
-	Listen(layout->close->Clicked, [this](auto *, auto&) { if (!running) window->Close(); });
-	Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/fonts_collector/", nullptr, nullptr, SW_SHOWNORMAL); });
-	window = std::move(layout);
-	Listen(window->WindowClosing, [this](auto *, GuiRequestEventArgs& args) { if (running && activation.IsActive()) args.cancel = true; });
-	Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
+	connections.Listen(layout->start->Clicked, [this](auto *, auto&) { Start(); });
+	connections.Listen(layout->browse->Clicked, [this](auto *, auto&) { Browse(); });
+	connections.Listen(layout->close->Clicked, [this](auto *, auto&) { if (!running) window->Close(); });
+	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/fonts_collector/", nullptr, nullptr, SW_SHOWNORMAL); });
+	connections.Listen(window->WindowClosing, [this](auto *, GuiRequestEventArgs& args) { if (running && activation.IsActive()) args.cancel = true; });
+	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->keyDown, [this](auto *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.alt || args.shift || args.osSuper)
 			return;
 		if (args.code == VKEY::KEY_ESCAPE) {
@@ -401,7 +401,6 @@ FontCollectorDialog::~FontCollectorDialog() {
 		auto *form = windows::GetWindowsForm(window->GetNativeWindow());
 		SendMessageW(form->GetWindowHandle(), WM_CLOSE, 0, 0);
 	}
-	for (auto& detach : disconnect)
-		detach();
+	connections.DisconnectAll();
 }
 }
