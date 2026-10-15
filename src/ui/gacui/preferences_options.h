@@ -51,6 +51,7 @@ struct PreferencesOptions {
 	bool video_open_audio = true;
 	std::int64_t find_history = 16;
 	std::int64_t mru_limit = 16;
+	std::int64_t undo_levels = 50;
 	std::int64_t spectrum_cache_memory = 128;
 	std::string audio_provider;
 	std::string audio_player;

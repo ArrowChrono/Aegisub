@@ -60,3 +60,50 @@ The original real-entry persistence CTest passed all 27 assertions in 35.49
 seconds (36.92 seconds including its supervisor), with two normal process exits
 and eight native captures. Its 13 expected command-line rejection cases also
 returned the required errors without a visible fallback window.
+
+## Undo Levels
+
+General Undo Levels now edits the existing `Limits/Undo Levels` option with its
+original inclusive 2..10000 range and bundled default of 50. All Gac document
+history recording paths, including Automation commits, use the shared option
+through the existing `SubtitleHistory` service. The legacy headless fallback
+remains 100 when the configuration service is unavailable.
+
+The capacity includes the current state: three states allow two Undo actions.
+Apply does not eagerly prune existing history; the next new record applies the
+new capacity. Shared amendment and Redo behavior are unchanged. The setting is
+persistent, but document Undo history itself is not persisted across launches.
+
+The fixed 100-state adapter originated in `dbec38f8c`; `c08da79bb` reused that
+constant for Automation records. Reading the same configured limit at all three
+record sites closes that runtime gap without duplicating history logic.
+
+The dedicated two-process real-entry scene can be reproduced with:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-entry-trial/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/general-undo `
+  -Port 8936 -GeneralUndo
+```
+
+It retains finite 110/120/130-second worker/supervisor/CTest bounds and isolated
+profiles. The oracle saves after native structural edits, Undo and Redo, checking
+the complete ordered Dialogue/Comment sequence, styles and fixed script metadata
+rather than inferring history from a configuration value or an enabled button.
+
+The accepted Undo run passed seven named behavior assertions in 23.12 seconds,
+with two normal process exits, five native captures and exact saved ASS/event
+artifacts at each edit/Undo/Redo checkpoint. The directly affected MRU scene
+passed eight assertions again in 33.07 seconds. Complete generic Preferences
+passed thirteen groups in 85.68 seconds; original real-entry persistence passed
+27 assertions in 33.47 seconds. All original deadlines remain unchanged.
+The complete C++ target again passed 2843 cases, skipped 23 and failed none.
+All four changed C++ files completed clang-tidy successfully after resource
+generation; existing findings outside the changed lines remain.
+
+The first diagnostic Undo attempt sent Open while startup Automation discovery
+still owned a modal window and correctly failed to observe a picker. The scene
+now observes the live private main window enabled and Automation modal absent
+before any input; it does not retry the lost key or relax picker ownership.
+That failed run remains separate from the accepted result.

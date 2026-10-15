@@ -475,13 +475,17 @@ void SubtitleDocument::SetTextSelection(SubtitleTextSelection const& selection) 
 		text_selection_changed();
 }
 
+int SubtitleDocument::HistoryLimit() const {
+	return std::clamp(config::GetIntOptionOrDefault("Limits/Undo Levels", 100), 2, 10000);
+}
+
 void SubtitleDocument::EnsureHistory() {
 	if (history)
 		return;
 	auto prepared = std::make_unique<SubtitleHistory>();
 	file->Commit("", AssFile::COMMIT_NEW);
 	int commit = -1;
-	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve, SubtitleHistory::EmptyStylePolicy::Preserve);
+	prepared->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [this] { return CaptureBookmark(); }, HistoryLimit(), SubtitleHistory::EmptyDialoguePolicy::Preserve, SubtitleHistory::EmptyStylePolicy::Preserve);
 	prepared->MarkSaved(prepared->CurrentRevision());
 	history = std::move(prepared);
 }
@@ -620,7 +624,7 @@ void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& chan
 	// a saved checkpoint after an amended run is restored by Undo. Keep this
 	// host adapter correct without changing shared history in the UI probe.
 	AssDialogueCommitSpan history_lines = amend_id ? AssDialogueCommitSpan{} : AssDialogueCommitSpan{changed};
-	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = history_lines}, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+	history->Record(*file, {.message = description, .commit_id = &commit, .single_line = single, .type = type, .changed_lines = history_lines}, [this] { return CaptureBookmark(); }, HistoryLimit(), SubtitleHistory::EmptyDialoguePolicy::Preserve);
 	if (amend_id)
 		*amend_id = commit;
 	++revision;

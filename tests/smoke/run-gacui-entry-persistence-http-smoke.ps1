@@ -1,12 +1,13 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($GeneralMru){110}else{300});$supervisorTimeout=$(if($GeneralMru){120}else{310})
+$workerTimeout=$(if($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralMru -or $GeneralUndo){120}else{310})
+if($GeneralMru -and $GeneralUndo) {throw 'Select one bounded General scenario.'}
 if(!$Worker) {
     $RunDirectory=Join-Path $artifactsPath ('gacui-entry-persistence-'+[Guid]::NewGuid().ToString('N')+'-profile Ω space')
     foreach($part in @('','profile/user','profile/local','profile/artifacts','os-profile','os-profile/Documents','os-profile/Desktop','os-profile/AppData/Roaming','os-profile/AppData/Local','temp')) {$null=New-Item -ItemType Directory -Path (Join-Path $RunDirectory $part) -Force}
@@ -15,6 +16,7 @@ if(!$Worker) {
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     foreach($arg in @('-NoLogo','-NoProfile','-NonInteractive','-File',$PSCommandPath,'-Executable',$executablePath,'-ArtifactsRoot',$artifactsPath,'-Port',[string]$Port,'-RunDirectory',$RunDirectory,'-Worker')) {$start.ArgumentList.Add($arg)}
     if($GeneralMru) {$start.ArgumentList.Add('-GeneralMru')}
+    if($GeneralUndo) {$start.ArgumentList.Add('-GeneralUndo')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -198,6 +200,10 @@ $result=[ordered]@{status='failed';scenario='real-entry-persistence';assertions=
 if($GeneralMru) {
     . (Join-Path $repo 'tests/smoke/gacui_general_mru_http_scenario.ps1')
     $result.scenario='real-entry-general-mru'
+}
+if($GeneralUndo) {
+    . (Join-Path $repo 'tests/smoke/gacui_general_undo_http_scenario.ps1')
+    $result.scenario='real-entry-general-undo'
 }
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {

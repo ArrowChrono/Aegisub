@@ -180,6 +180,7 @@ class SubtitleDocument {
 	[[nodiscard]] SubtitleHistoryBookmark CaptureBookmark() const;
 	void UpdateHistoryBookmark();
 	void EnsureHistory();
+	[[nodiscard]] int HistoryLimit() const;
 	void RebuildRows();
 	void RestoreBookmark(SubtitleHistoryBookmark const& bookmark);
 	bool RestoreHistory(bool redo);
@@ -190,7 +191,6 @@ class SubtitleDocument {
 	public:
 	static constexpr int MaxWindowRows = 512;
 	static constexpr std::size_t MaxFieldBytes = 4096;
-	static constexpr int MaxHistoryEntries = 100;
 
 	SubtitleDocument();
 	~SubtitleDocument();

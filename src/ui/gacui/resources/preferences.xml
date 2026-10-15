@@ -48,6 +48,7 @@ prop LinkedFilePolicy : int = 2 {}
 prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
 prop MruLimit : string = "" {}
+prop UndoLevels : string = "" {}
 
 prop WheelZoom : bool = false {}
 prop SnapMarkers : bool = false {}
@@ -256,16 +257,12 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel005" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Undo Levels">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel005" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Undo Levels" />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue005" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 5 ? self.PreviewValues[5] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue005" Text-bind="self.UndoLevels" Minimum="2" Maximum="10000" DefaultValue="50" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

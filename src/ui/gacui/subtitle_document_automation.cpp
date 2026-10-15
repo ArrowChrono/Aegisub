@@ -26,7 +26,7 @@ bool SubtitleDocument::RunAutomation(presentation::Revision expected_revision, s
 		auto const previous_selected = selected_rows;
 		auto const previous_active = bookmark.active_line_id;
 		RestoreBookmark(bookmark);
-		history->Record(*file, commit, [this] { return CaptureBookmark(); }, MaxHistoryEntries, SubtitleHistory::EmptyDialoguePolicy::Preserve);
+		history->Record(*file, commit, [this] { return CaptureBookmark(); }, HistoryLimit(), SubtitleHistory::EmptyDialoguePolicy::Preserve);
 		bookmark = CaptureBookmark();
 		changed = true;
 		++revision;

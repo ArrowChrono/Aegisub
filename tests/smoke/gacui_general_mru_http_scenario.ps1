@@ -40,38 +40,6 @@ function Mru-DocumentFence {
     }
     return $tree
 }
-function Mru-Restore([ValidateSet('Yes','No')][string]$Answer) {
-    $tree=Entry-Tree;$window=Entry-Window $tree 'Preferences'
-    $mainHandle=$session.ValidateEntryWindow($window.windowId)
-    $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
-    $owners=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Text -ceq 'Preferences' -and $_.Visible -and $_.Enabled -and $_.Owner -eq $mainHandle})
-    if($owners.Count -ne 1) {throw 'Restore requires one actual enabled Preferences window owned by the current main window.'}
-    $owner=$owners[0];$id=$(if($Answer -ceq 'Yes'){6}else{7})
-    Entry-Click 'Restore Defaults' 'Preferences'
-    $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
-    do {
-        Check-Process
-        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
-        $dialogs=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Text -ceq 'Restore defaults?' -and $_.Visible -and $_.Enabled -and $_.Owner -eq $owner.Handle})
-        $parents=@($tops | Where-Object {$_.Handle -eq $owner.Handle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Text -ceq 'Preferences' -and $_.Visible -and !$_.Enabled -and $_.Owner -eq $mainHandle})
-        if($dialogs.Count -eq 1 -and $parents.Count -eq 1) {
-            $buttons=@([AttachmentShellInput]::Children($dialogs[0].Handle) | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'Button' -and $_.Visible -and $_.Enabled -and $_.Id -eq $id})
-            if($buttons.Count -eq 1) {$shell=@{dialog=$dialogs[0];owner=$parents[0];button=$buttons[0]};break}
-        }
-        Start-Sleep -Milliseconds 40
-    } while($deadline.Elapsed.TotalSeconds -lt 5)
-    if(!$shell) {throw 'Exact owned native Restore confirmation and standard answer button did not appear within five seconds.'}
-    [ordered]@{answer=$Answer;button_id=$id;process_id=$session.Process.Id;main_hwnd=$mainHandle;native=$shell;inventory=$tops;readiness_elapsed_ms=$deadline.ElapsedMilliseconds} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath ('mru-restore-'+$Answer+'.json')) -Encoding utf8NoBOM
-    [AttachmentShellInput]::Click($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.button.Handle,$id)
-    $deadline.Restart()
-    do {
-        Check-Process
-        if(!@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle) | Where-Object {$_.Handle -eq $shell.dialog.Handle -and $_.Visible}).Count) {break}
-        Start-Sleep -Milliseconds 40
-    } while($deadline.Elapsed.TotalSeconds -lt 5)
-    if(@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle) | Where-Object {$_.Handle -eq $shell.dialog.Handle -and $_.Visible}).Count) {throw 'Owned native Restore confirmation did not close within five seconds.'}
-    $null=Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1 -and @($t.SubWindows).Count -eq 1}
-}
 function Entry-Scenario {
     $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false}};Discord=@{Enabled=$false};Limits=@{MRU=3};Path=@{Last=@{Subtitles=$outputPath;Timecodes=$outputPath}};Player=@{Audio=@{OSS=@{Device='mru-unported-sentinel'}}};Video=@{Dummy=@{Last=@{Width=640;Height=480;Length=300};FPS=25.0}}}
     $config | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
@@ -118,9 +86,9 @@ function Entry-Scenario {
     Entry-Picker (Join-Path $outputPath 'alpha.txt') -Timecodes;Mru-Wait @()
     $tree=Entry-TimecodeConsumer 700;Entry-Evidence 'EntryMruZeroClearsHistoryOnNewAcceptedLoadWithoutDisablingTimecodes' $tree -Image
     $null=Entry-Preferences;Entry-Page 'General';$bytes=Mru-ConfigBytes;Entry-Form 'Files' '7'
-    Mru-Restore 'No';Mru-Text '7'
+    Entry-RestoreDefaults 'No';Mru-Text '7'
     if((Mru-ConfigBytes) -cne $bytes) {throw 'Declined Restore changed complete persisted config.'}
-    Mru-Restore 'Yes';Entry-Page 'General';Mru-Text '16'
+    Entry-RestoreDefaults 'Yes';Entry-Page 'General';Mru-Text '16'
     if((Entry-Config).Limits.MRU -ne 16 -or (Entry-Config).Player.Audio.OSS.Device -cne 'mru-unported-sentinel') {throw 'Immediate Restore did not reset MRU default while preserving an unported sentinel.'}
     Entry-CaptureImage 'EntryMruRestoredDefault' (Entry-Tree) 'Preferences'
     $null=Entry-ClosePreferences
