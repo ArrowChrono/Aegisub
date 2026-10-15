@@ -292,6 +292,10 @@ function Entry-Start([string]$Phase) {
     $script:phase=$Phase
     $executableHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $executablePath).Hash
     $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port),$outputPath)
+    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds))
+    $startup | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath ('startup-'+$phase+'-native.json')) -Encoding utf8NoBOM
+    if($startup.error) {throw $startup.error}
+    Check-Process
     $script:base="http://localhost:$Port/Automation/AegisubGac-$($session.Process.Id)"
     $spawn=[ordered]@{phase=$phase;process_id=$session.Process.Id;executable=[IO.Path]::GetRelativePath($repo,$executablePath);executable_sha256=$executableHash;http_base=$base;profile_directory=[IO.Path]::GetRelativePath($repo,(Join-Path $outputPath 'profile'));arguments=@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port);native_inventory_status='not_requested'}
     $spawnPath=Join-Path $outputPath ('spawn-'+$phase+'.json')

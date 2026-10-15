@@ -1373,3 +1373,28 @@ changed-line diagnostics are retained under the validation build's
 `artifacts/component-reuse-integration`. The short `artifacts/reuse-advanced`
 root retains the final advanced-media runs. The previously documented native
 SRT input/save limitation remains outside this integration.
+
+### Real-entry startup readiness
+
+The entry scenarios now call the existing bounded native startup observer
+immediately after process creation, before HTTP discovery or native diagnostic
+inventory. A visible main window alone is insufficient: two successive script
+loading modals can still block both the old-shortcut rejection check and the
+new-shortcut command. The observer retains its five-second limit and the
+worker's remaining total budget, and writes per-launch native evidence before
+propagating an error.
+
+The integrated real-entry persistence scenario passed all 29 assertions and
+both launches exited normally. Its first and second native observations saw
+two owned modals close and a unique enabled main window after 713 and 699 ms.
+The General MRU, Undo and Save UI consumers passed eight, seven and six
+assertions respectively with normal exits.
+
+The initial General runs used an excessively deep validation artifact root.
+Two valid BMPs failed path-based decoding at 264-character paths while stream
+decoding succeeded; periodic autosave wrote the correct 122-event snapshots
+but could not rename them to 263-character final paths. Each scenario was run
+once more with the shorter build-relative `artifacts/reuse-entry` root, without
+changing source, assertions or timeouts. Those runs passed. Both the original
+failures and the bounded short-path comparisons remain available. This does
+not claim that general Windows long-path support has been fixed.
