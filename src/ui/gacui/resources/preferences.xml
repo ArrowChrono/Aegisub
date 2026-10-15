@@ -2529,15 +2529,12 @@ prop PreviewValues : string[] = {} {}
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel149" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="In frame background">
-                                          <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
-                                          </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue149" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 147 ? self.PreviewValues[147] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue149">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

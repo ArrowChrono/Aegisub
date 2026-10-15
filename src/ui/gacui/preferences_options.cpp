@@ -80,6 +80,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_override_replacement = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
 	result.grid_focus_on_click = OPT_GET("Subtitle/Grid/Focus Allow")->GetBool();
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
+	result.grid_inframe_background = OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor();
 	result.time_edit_overwrite = OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool();
 	result.linked_file_policy = OPT_GET("App/Auto/Load Linked Files")->GetInt();
 	result.video_open_audio = OPT_GET("Video/Open Audio")->GetBool();
@@ -216,7 +217,7 @@ void ResetPreferencesOptions() {
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
+	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State", "Colour/Subtitle Grid/Background/Inframe"})
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const *option : audio_color_options)
@@ -387,6 +388,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Subtitle/Grid/Hide Overrides Char")->SetString(options.grid_override_replacement);
 	if (OPT_GET("Subtitle/Grid/Focus Allow")->GetBool() != options.grid_focus_on_click)
 		OPT_SET("Subtitle/Grid/Focus Allow")->SetBool(options.grid_focus_on_click);
+	if (OPT_GET("Colour/Subtitle Grid/Background/Inframe")->GetColor() != options.grid_inframe_background)
+		OPT_SET("Colour/Subtitle Grid/Background/Inframe")->SetColor(options.grid_inframe_background);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
 	if (OPT_GET("Subtitle/Time Edit/Insert Mode")->GetBool() != options.time_edit_overwrite)

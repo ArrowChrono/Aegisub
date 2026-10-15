@@ -653,7 +653,7 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"reload_external_changes":)" << options.reload_external_changes << R"(,"autosave_on_every_change":)" << options.autosave_on_every_change << R"(,"autosave_enabled":)" << options.autosave_enabled << R"(,"autosave_interval":)" << options.autosave_interval << R"(,"autosave_path":)" << Json(options.autosave_path)
 			   << R"(,"backup_enabled":)" << options.backup_enabled << R"(,"backup_path":)" << Json(options.backup_path);
 		auto sentinel_color = OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_inframe_background.r) << ',' << static_cast<int>(options.grid_inframe_background.g) << ',' << static_cast<int>(options.grid_inframe_background.b) << ']' << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
 			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
@@ -815,7 +815,7 @@ class Fixture final : public INativeControllerListener {
 				auto row_bounds = style->GetGlobalBounds();
 				auto const& font = style->GetFont();
 				output << R"({"row":)" << row << R"(,"height":)" << style->GetCachedBounds().Height() << R"(,"face":)" << Json(Narrow(font.fontFamily))
-					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << R"(,"comment":)" << background->GetComment() << R"(,"overlay":)" << overlay->GetVisible()
+					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"native_id":)" << reinterpret_cast<std::uintptr_t>(style) << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << R"(,"comment":)" << background->GetComment() << R"(,"overlay":)" << overlay->GetVisible()
 					   << R"(,"theme_selected":)" << native_theme->GetSelected() << R"(,"theme_focused":)" << native_theme->GetFocused() << R"(,"background_focused":)" << background->GetFocused() << R"(,"theme_state":)" << static_cast<int>(native_theme->GetState()) << R"(,"background_state":)" << static_cast<int>(background->GetState())
 					   << R"(,"tint":[)" << static_cast<int>(tint_color.r) << ',' << static_cast<int>(tint_color.g) << ',' << static_cast<int>(tint_color.b) << ',' << static_cast<int>(tint_color.a)
 					   << R"(],"foreground":[)" << static_cast<int>(foreground.r) << ',' << static_cast<int>(foreground.g) << ',' << static_cast<int>(foreground.b) << ',' << static_cast<int>(foreground.a)
@@ -2073,7 +2073,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
 			}
 		}
-		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt")) {
+		if (std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
 			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810), Size(150, 32)));
@@ -2121,7 +2121,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
-		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt")) {
+		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("grid-color-mode.txt")) {
 			struct NumericSample {
 				char const *name;
 				double minimum, maximum, default_value, step;

@@ -1353,7 +1353,8 @@ Interface → Colors now edits the four existing audio marker colors and the
 spectrum/waveform schemes, with the existing color picker and Skia consumers.
 See [Audio Colors preferences](gacui-audio-colors-preferences.md) for the exact
 six-option boundary, pending transaction, alpha behavior and capability guard.
-Other Colors categories and Visual Tools remain unported in this scope.
+Other Colors categories remain unported except for the Grid in-frame background
+covered below. Visual Tools remain outside this scope.
 
 ## Interface margin spin step
 
@@ -1362,3 +1363,19 @@ editor Up/Down reads it at input time rather than retaining a startup value.
 See [Margin spin step preferences](gacui-margin-spin-preferences.md) for the
 exact Apply/Cancel/Restore, runtime, preservation and isolated E2E boundaries.
 Visual Tools remain outside this scope.
+
+## Grid in-frame background
+
+The native RGB picker now writes the existing Grid in-frame background option.
+Apply uses the existing C++ row-refresh subscription without replacing realized
+rows or changing selected/comment suppression and alpha-64 composition. See
+[Grid color preferences](gacui-grid-color-preferences.md) for the precise scope,
+complete preservation and final-composition pixel oracles. Other Grid colors
+and Visual Tools are not included.
+
+The final Margin/Grid closure retains the original isolation and timeouts. Both
+new specialties, complete existing GridFrame, all 13 generic Preferences groups
+and all 27 real-entry assertions passed on the final version. Full C++ tests
+passed 2843 cases with 23 explicitly skipped and no failures. The topic pages
+record exact scope, failures, runtime oracles and reproducible commands; no
+Visual Tools acceptance is implied.

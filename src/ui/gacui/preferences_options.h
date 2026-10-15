@@ -51,6 +51,7 @@ struct PreferencesOptions {
 	std::string grid_override_replacement;
 	bool grid_focus_on_click = true;
 	bool grid_frame_highlight = true;
+	agi::Color grid_inframe_background{255, 253, 234};
 	bool time_edit_overwrite = true;
 	std::int64_t linked_file_policy = 2;
 	bool video_open_audio = true;
