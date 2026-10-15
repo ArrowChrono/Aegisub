@@ -1436,3 +1436,26 @@ records. The complete C++ target ran 2866 tests from 287 suites: 2843 passed,
 RelWithDebInfo configurations; six changed C++ sources completed independent
 clang-tidy without owned modernize/performance findings. Original deadlines,
 complete config/document assertions and isolated-profile boundaries remain intact.
+
+
+## Video Script Resolution
+
+The real video-open completion path now consumes shared video-property policy,
+resolution/LayoutRes choice requests and the existing resampler, publishing through
+Gac's transactional document/history chain. Auto and default width/height affect
+subsequent New documents; mismatch policy affects subsequent video opens. Applying
+these options never rewrites the current script or reprocesses an existing video.
+
+Native numeric controls retain 0..INT_MAX validation and remembered dimensions
+while Auto disables editing. The displayed Always set/Always resample choices map
+explicitly to shared stored values 3/2. Delayed opens cannot rewrite a document
+which replaced/changed the initiating document. See [Script Resolution behavior,
+reproduction and evidence](gacui-script-resolution-preferences.md) for detailed
+policy semantics, complete-owner protection, real-video content oracles and final
+bounded verification. No Visual Tools work is included.
+
+Final Script Resolution acceptance passed 32 specialized cases, all 13 generic
+Preferences groups and all 29 real-entry assertions. The reused manual Resample
+workflow passed all six groups; the full C++ suite completed 2866 tests with
+2843 passed, 23 skipped and no failures. All existing timeouts were retained,
+with native captures, complete states and hashes in the focused closure manifest.

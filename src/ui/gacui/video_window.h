@@ -240,6 +240,7 @@ class VideoWindow {
 	[[nodiscard]] SceneChangeProgressDialog *GetSceneChangeProgressDialog() const { return scenechange_dialog.get(); }
 	void ShowDetails(vl::presentation::controls::GuiWindow& owner);
 	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
+	[[nodiscard]] std::optional<VideoPropertyUpdateInput> PropertyUpdateInput(AssFile const *file, VideoResolutionMismatchMode mode) const;
 	[[nodiscard]] VideoDetailsDialog *GetDetailsDialog() const { return details_dialog.get(); }
 	void Close();
 	void CancelOpen();

@@ -9,6 +9,7 @@
 #include "subtitle_properties_dialog.h"
 #include "export_dialog.h"
 #include "resample_dialog.h"
+#include "video_property_update.h"
 #include "font_collector_dialog.h"
 #include "font_portability_audit_dialog.h"
 #include "shift_times_dialog.h"
@@ -2408,6 +2409,13 @@ void EditorWindow::ShowShiftTimes() {
 	shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
 	shift_times_dialog->Show(window);
 }
+void EditorWindow::ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision) {
+	if (loader.IsLoading() || (plan.resample_mode && HasPendingEdits()))
+		throw agi::InvalidInputException("Commit or discard pending subtitle edits before resampling to the video resolution");
+	if (document.ApplyVideoProperties(input, plan, expected_revision) && plan.resample_mode)
+		RefreshRows(true);
+}
+
 void EditorWindow::ShowResample() {
 	if (loader.IsLoading() || !document.HasDocument() || CommandsBlocked() || HasUncommittableInput())
 		return;
@@ -2940,7 +2948,11 @@ bool EditorWindow::ReadyForExternalFilePrompt() const {
 }
 
 bool EditorWindow::HasExternalReloadEdits() const {
-	if (document.IsModified() || HasDraft() || HasUncommittableInput())
+	return document.IsModified() || HasPendingEdits();
+}
+
+bool EditorWindow::HasPendingEdits() const {
+	if (HasDraft() || HasUncommittableInput())
 		return true;
 	auto const *line = document.ActiveLine();
 	if (!line)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "video_property_update.h"
+
 #include "media_open_contract.h"
 #include "async_video_provider.h"
 #include "ui_services.h"
@@ -155,6 +157,7 @@ class VideoSession {
 	void Shutdown();
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
+	[[nodiscard]] std::optional<VideoPropertyUpdateInput> PropertyUpdateInput(AssFile const *file, VideoResolutionMismatchMode mode) const;
 	// Sampling a colour out of the video needs the geometry that maps a displayed
 	// point onto storage pixels, and the unsubtitled frame the provider decoded so
 	// a pick never reads a baked-in subtitle. The frame time is taken from the

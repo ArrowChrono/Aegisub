@@ -66,6 +66,24 @@ class WorkspaceWindow {
 		std::uint64_t audio_revision;
 	};
 	std::optional<PostOpenAudio> post_open_audio;
+	AssFile const *video_open_document = nullptr;
+	presentation::Revision video_open_document_revision = 0;
+	std::uint64_t video_properties_open_revision = 0;
+	struct VideoPropertiesUpdate {
+		VideoPropertyUpdateInput input;
+		VideoPropertyUpdatePlan plan;
+		presentation::Revision document_revision;
+		AssFile const *file;
+		std::uint64_t video_generation;
+		std::uint64_t open_revision;
+	};
+	std::optional<VideoPropertiesUpdate> video_properties;
+	std::unique_ptr<SingleChoiceDialog> video_property_choice;
+	bool video_properties_queued = false;
+	void ScheduleVideoProperties();
+	void QueueVideoProperties();
+	void ContinueVideoProperties();
+	bool VideoPropertiesCurrent() const;
 	bool automatic_scenechange_enabled = true;
 	bool automatic_scenechange_pending = false;
 	bool automatic_scenechange_queued = false;
@@ -183,6 +201,7 @@ class WorkspaceWindow {
 	[[nodiscard]] PlaybackController& Playback() const { return *playback; }
 	[[nodiscard]] WorkspaceMediaCommands& MediaCommands() const { return *media_commands; }
 	[[nodiscard]] AlignToVideoDialog *GetAlignToVideoDialog() const { return align_dialog.get(); }
+	[[nodiscard]] SingleChoiceDialog *GetVideoPropertyChoiceDialog() const { return video_property_choice.get(); }
 	bool ExecuteAutomationCommand(std::string const& name, bool repeat = false);
 	[[nodiscard]] AutomationSession *GetAutomationSession() const { return automation.get(); }
 	[[nodiscard]] bool IsAutomationInitialized() const { return automation_initialized; }

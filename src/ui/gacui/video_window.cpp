@@ -1484,6 +1484,10 @@ void VideoWindow::RefreshTimeFields() {
 		panel.relative_time->SetText(L"");
 }
 
+std::optional<VideoPropertyUpdateInput> VideoWindow::PropertyUpdateInput(AssFile const *file, VideoResolutionMismatchMode mode) const {
+	return session->PropertyUpdateInput(file, mode);
+}
+
 void VideoWindow::SetOpenedCallback(std::function<void()> callback) { on_opened = std::move(callback); }
 void VideoWindow::SetStateChangedCallback(std::function<void()> callback) { on_state_changed = std::move(callback); }
 void VideoWindow::SetSeekCallback(std::function<void(int)> callback) { on_seek = std::move(callback); }

@@ -4,6 +4,7 @@
 #include "ass_info.h"
 #include "ass_style.h"
 #include "resolution_resampler.h"
+#include "video_property_update.h"
 
 #include <libaegisub/exception.h>
 #include <algorithm>
@@ -53,13 +54,31 @@ bool SubtitleDocument::ResampleResolution(ResampleSettings const& settings, pres
 	ValidateSettings(settings);
 	RetireFontPreview();
 	AssFile prepared(*file);
+	::ResampleResolution(&prepared, settings);
+	return PublishResolutionChange(prepared, AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL, "resolution resampling");
+}
+
+bool SubtitleDocument::ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision) {
+	if (!file || revision != expected_revision)
+		throw agi::InvalidInputException("Subtitle state changed while choosing video properties; no subtitles were changed");
+	if (!plan.ShouldCommit())
+		return false;
+	if (plan.resample_mode)
+		ValidateSettings({.margin = {0, 0, 0, 0}, .source_x = input.script_width, .source_y = input.script_height, .dest_x = input.video_width, .dest_y = input.video_height, .ar_mode = *plan.resample_mode, .source_matrix = YCbCrMatrix::rgb, .dest_matrix = YCbCrMatrix::rgb});
+	RetireFontPreview();
+	AssFile prepared(*file);
+	ApplyVideoPropertyUpdatePlan(&prepared, input, plan);
+	int const type = AssFile::COMMIT_SCRIPTINFO | (plan.resample_mode ? AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL : 0);
+	return PublishResolutionChange(prepared, type, "change script resolution");
+}
+
+bool SubtitleDocument::PublishResolutionChange(AssFile& prepared, int type, std::string const& description) {
 	auto original = file->Events.begin();
 	for (auto& line : prepared.Events) {
 		line.Id = original->Id;
 		line.Row = original->Row;
 		++original;
 	}
-	::ResampleResolution(&prepared, settings);
 	auto const same_entries = [](auto const& a, auto const& b) {
 		return std::ranges::equal(a, b, [](auto const& first, auto const& second) { return first.GetEntryData() == second.GetEntryData(); });
 	};
@@ -75,7 +94,7 @@ bool SubtitleDocument::ResampleResolution(ResampleSettings const& settings, pres
 		std::swap(static_cast<AssDialogueBase&>(*original), static_cast<AssDialogueBase&>(line));
 		++original;
 	}
-	RecordChange({}, AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL, "resolution resampling");
+	RecordChange({}, type, description);
 	return true;
 }
 }

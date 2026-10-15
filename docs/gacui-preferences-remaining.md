@@ -35,7 +35,7 @@ oracles, complete-owner preservation and bounded isolated-profile evidence.
 
 | Group | Existing evidence | Why it is not enabled by this closure |
 | --- | --- | --- |
-| Video script resolution: Auto, width, height, mismatch policy | `SubtitleDocument::New` calls `LoadDefaultAssFileWithAppOptions`; `ass_file_app.cpp` reads the default dimensions. wx `dialog_video_properties.cpp` handles mismatch decisions. | GacUI `VideoSession::AcceptOpen` and `WorkspaceWindow` open callbacks do not implement first-video resolution adoption/mismatch handling. New-document defaults alone do not satisfy the group’s opening-video promise. |
+| Video script resolution — now closed | Existing default-ASS creation plus shared video-property policy, request builders and resampler. | The real accepted-video workflow now binds to the initiating document and commits through the existing Gac document/history chain before enabling Auto, width/height and mismatch Preferences. Apply only changes options; see [Script Resolution closure](gacui-script-resolution-preferences.md). The missing-entry description was the inventory baseline, not the current state. |
 | Video fast-jump step — now closed | Shared relative-frame helper plus the existing GacUI Seek/playback chain. | Native GacUI large-jump menu/dispatcher entries and the Preferences spinner now complete this chain. See [Fast jump closure](gacui-fast-jump-preferences.md); the missing-entry finding above describes the original inventory baseline, not the current implementation. |
 | Remaining Grid palette | wx `BaseGrid` reads and subscribes to the palette. GacUI `SubtitleGrid` consumes the already-ported in-frame highlight. | Other background/text/border/line keys have no corresponding GacUI grid drawing consumer in the inspected chain. Merely saving a color would not prove visible application. |
 | Interface STC markers, call tips, styling and related edit controls | wx `subs_edit_ctrl_stc.cpp` consumes marker/error-highlighting settings; descriptors identify wx/STC capability conditions. | GacUI’s editor is not the wx STC control. A matching GacUI behavior/rendering consumer is absent from the inspected chain. Margin spin, Grid font and already-projected options are not remaining candidates. |
@@ -50,9 +50,11 @@ transition. Do not substitute config persistence for that acceptance criterion.
 The subsequent [Fast jump closure](gacui-fast-jump-preferences.md) adds the formerly
 missing GacUI operation before exposing its control. The baseline counts above
 remain historical; Translation and Fast jump each remove one literal-disabled
-Preferences control. Resolution, remaining palette/STC settings and Visual Tools
-retain their documented boundaries.
+Preferences control. Remaining palette/STC settings and Visual Tools retain their documented boundaries.
+The subsequent [Script Resolution closure](gacui-script-resolution-preferences.md)
+adds the real video-open workflow and enables its four controls.
 
-After both closures, the same descriptor-mapped preview-control scan finds 118 literal-disabled
-controls in the current Preferences XML. This remains a control count, not an option
+After Translation and Fast jump the count was 118. After Script Resolution, the
+same descriptor-mapped preview-control scan finds 114 literal-disabled controls
+in the current Preferences XML. This remains a control count, not an option
 completion percentage.

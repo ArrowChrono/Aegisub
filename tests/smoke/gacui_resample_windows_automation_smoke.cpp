@@ -475,6 +475,7 @@ class Fixture final : public INativeControllerListener {
 		options.install_png_handler = false;
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
 		OPT_SET("Path/Last/Video")->SetString(agi::fs::PathToString(std::filesystem::current_path()));
 		std::ofstream video("resample.y4m", std::ios::binary);
 		video << "YUV4MPEG2 W320 H180 F25:1 Ip A1:1 C420jpeg\n";

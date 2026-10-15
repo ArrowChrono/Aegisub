@@ -32,6 +32,8 @@ class AssDialogueBlock;
 class AssFile;
 class AssStyle;
 struct ResampleSettings;
+struct VideoPropertyUpdateInput;
+struct VideoPropertyUpdatePlan;
 struct SearchReplaceSettings;
 namespace agi::vfr {
 class Framerate;
@@ -185,6 +187,7 @@ class SubtitleDocument {
 	void RestoreBookmark(SubtitleHistoryBookmark const& bookmark);
 	bool RestoreHistory(bool redo);
 	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id = nullptr);
+	bool PublishResolutionChange(AssFile& prepared, int type, std::string const& description);
 	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
 	bool ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references);
 
@@ -302,6 +305,7 @@ class SubtitleDocument {
 	ShiftTimesResult ShiftTimes(ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps);
 	bool ProcessTiming(TimingProcessorSettings const& settings, TimingProcessorReference const& reference, presentation::Revision expected_revision);
 	bool ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision);
+	bool ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision);
 	FontPortabilityAuditApplyResult ApplyFontPortabilityAudit(FontPortabilityAuditPlan const& plan, std::span<std::size_t const> names, std::span<std::size_t const> variants, FontPortabilityAuditOptions options, FontVariantAuditProfileProvider const& profile_provider, presentation::Revision expected_revision);
 	bool ApplyKaraokeCopier(std::vector<std::pair<int, std::string>> const& edits, presentation::Revision expected_revision);
 	[[nodiscard]] std::string StyleManagerCleanPreview() const;

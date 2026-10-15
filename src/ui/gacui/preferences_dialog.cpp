@@ -16,6 +16,7 @@
 #include "audio_provider_factory.h"
 #include "include/aegisub/audio_player.h"
 #include "video_provider_manager.h"
+#include "video_property_update.h"
 #include "include/aegisub/toolbar.h"
 #include "ass_style_storage.h"
 #include "preferences_placeholders.h"
@@ -340,6 +341,9 @@ std::string Narrow(WString const& text) {
 std::vector<std::pair<std::string, std::string>> const ffms_audio_error_choices{{"Ignore", "ignore"}, {"Clear", "clear"}, {"Stop", "stop"}, {"Abort", "abort"}};
 std::vector<std::pair<std::string, std::string>> const ffms_log_choices{{"Quiet", "quiet"}, {"Panic", "panic"}, {"Fatal", "fatal"}, {"Error", "error"}, {"Warning", "warning"}, {"Info", "info"}, {"Verbose", "verbose"}, {"Debug", "debug"}};
 std::vector<std::pair<std::string, std::string>> const scenechange_backend_choices{{"auto", "auto"}, {"scxvid", "scxvid"}, {"wwxd", "wwxd"}};
+constexpr std::array script_resolution_modes{
+	VideoResolutionMismatchMode::Ignore, VideoResolutionMismatchMode::Prompt,
+	VideoResolutionMismatchMode::Set, VideoResolutionMismatchMode::Resample};
 void LoadIntegerChoice(GuiComboBoxListControl *control, std::initializer_list<wchar_t const *> labels, std::int64_t stored) {
 	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
 	items->GetItems().Clear();
@@ -354,6 +358,12 @@ std::int64_t ReadIntegerChoice(GuiComboBoxListControl *control, std::int64_t sto
 	auto selected = control->GetSelectedIndex();
 	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
 	return selected >= 0 && selected < items->GetItems().Count() ? selected : stored;
+}
+std::int64_t ReadScriptResolutionMismatch(GuiComboBoxListControl *control, std::int64_t stored) {
+	auto selected = control->GetSelectedIndex();
+	return selected >= 0 && static_cast<std::size_t>(selected) < script_resolution_modes.size()
+			   ? static_cast<std::int64_t>(script_resolution_modes[selected])
+			   : stored;
 }
 void LoadProviderChoices(GuiComboBoxListControl *control, std::vector<std::pair<std::string, std::string>> const& choices, std::string const& stored) {
 	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
@@ -390,6 +400,8 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->previewValue005);
 	ConfigureNumericSpinner(*layout->previewValue086);
 	ConfigureNumericSpinner(*layout->previewValue057);
+	ConfigureNumericSpinner(*layout->previewValue060);
+	ConfigureNumericSpinner(*layout->previewValue061);
 	ConfigureNumericSpinner(*layout->previewValue193);
 	ConfigureNumericSpinner(*layout->previewValue169);
 	ConfigureNumericSpinner(*layout->previewValue031);
@@ -407,9 +419,9 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
-	for (auto *check : {layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051})
+	for (auto *check : {layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *text : {layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
+	for (auto *text : {layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *choice : {layout->previewValue042, layout->previewValue043, layout->previewValue044, layout->previewValue045, layout->previewValue046, layout->previewValue047, layout->previewValue191, layout->previewValue196, layout->previewValue211, layout->previewValue215, layout->previewValue189, layout->previewValue190, layout->previewValue204, layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
 		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
@@ -427,6 +439,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	connections.Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue055->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue056->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue062->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->chooseAudioCachePath->Clicked, [this, layout](auto *, auto&) { PickDirectory(*layout->previewValue192, "Select audio cache folder"); });
 	connections.Listen(layout->chooseBackupPath->Clicked, [this, layout](auto *, auto&) {
 		if (layout->previewValue172->GetSelected())
@@ -728,6 +741,14 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"fastJumpStep", layout->previewValue057->GetTextEditor()},
 		{"fastJumpUp", layout->previewValue057->GetIncreaseButton()},
 		{"fastJumpDown", layout->previewValue057->GetDecreaseButton()},
+		{"scriptResolutionAuto", layout->previewValue059},
+		{"scriptResolutionWidth", layout->previewValue060->GetTextEditor()},
+		{"scriptResolutionWidthUp", layout->previewValue060->GetIncreaseButton()},
+		{"scriptResolutionWidthDown", layout->previewValue060->GetDecreaseButton()},
+		{"scriptResolutionHeight", layout->previewValue061->GetTextEditor()},
+		{"scriptResolutionHeightUp", layout->previewValue061->GetIncreaseButton()},
+		{"scriptResolutionHeightDown", layout->previewValue061->GetDecreaseButton()},
+		{"scriptResolutionMismatch", layout->previewValue062},
 		{"marginSpinStepUp", layout->previewValue086->GetIncreaseButton()},
 		{"marginSpinStepDown", layout->previewValue086->GetDecreaseButton()},
 		{"previewValue087", layout->previewValue087},
@@ -930,7 +951,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		return {};
 	auto size = layout->fontSize->GetParsedValue();
 	auto history = layout->findHistory->GetParsedValue();
-	if (!layout->fontSize->GetValid() || !layout->gridFontSize->GetValid() || !layout->findHistory->GetValid() || !layout->previewValue006->GetValid() || !layout->previewValue005->GetValid() || !layout->previewValue086->GetValid() || !layout->previewValue057->GetValid())
+	if (!layout->fontSize->GetValid() || !layout->gridFontSize->GetValid() || !layout->findHistory->GetValid() || !layout->previewValue006->GetValid() || !layout->previewValue005->GetValid() || !layout->previewValue086->GetValid() || !layout->previewValue057->GetValid() || !layout->previewValue060->GetValid() || !layout->previewValue061->GetValid())
 		return {};
 	if (!layout->previewValue169->GetValid())
 		return {};
@@ -1015,6 +1036,10 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.font_size = static_cast<int>(size.Value()),
 		.margin_spin_step = static_cast<std::int64_t>(layout->previewValue086->GetParsedValue().Value()),
 		.fast_jump_step = static_cast<std::int64_t>(layout->previewValue057->GetParsedValue().Value()),
+		.script_resolution_auto = layout->previewValue059->GetSelected(),
+		.script_resolution_width = static_cast<std::int64_t>(layout->previewValue060->GetParsedValue().Value()),
+		.script_resolution_height = static_cast<std::int64_t>(layout->previewValue061->GetParsedValue().Value()),
+		.script_resolution_mismatch = ReadScriptResolutionMismatch(layout->previewValue062, baseline.script_resolution_mismatch),
 		.grid_font_face = Narrow(layout->gridFontFace->GetText()),
 		.grid_font_size = static_cast<int>(layout->gridFontSize->GetParsedValue().Value()),
 		.grid_override_replacement = Narrow(layout->previewValue114->GetText()),
@@ -1431,6 +1456,17 @@ void PreferencesDialog::Load() {
 	layout->SetUndoLevels(itow(baseline.undo_levels));
 	layout->SetMarginSpinStep(itow(baseline.margin_spin_step));
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
+	layout->SetScriptResolutionAuto(baseline.script_resolution_auto);
+	layout->SetScriptResolutionWidth(itow(baseline.script_resolution_width));
+	layout->SetScriptResolutionHeight(itow(baseline.script_resolution_height));
+	auto mismatch = std::ranges::find_if(script_resolution_modes, [this](auto mode) {
+		return static_cast<std::int64_t>(mode) == baseline.script_resolution_mismatch;
+	});
+	LoadIntegerChoice(layout->previewValue062, {L"Never", L"Ask", L"Always set", L"Always resample"},
+					  mismatch == script_resolution_modes.end() ? -1 : std::distance(script_resolution_modes.begin(), mismatch));
+	layout->SetScriptResolutionMismatchIndex(layout->previewValue062->GetSelectedIndex());
+	if (mismatch == script_resolution_modes.end())
+		layout->previewValue062->SetText(itow(baseline.script_resolution_mismatch));
 	layout->SetSaveUiState(baseline.save_ui_state);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	layout->SetSpectrumCacheAvailable(true);
@@ -1582,6 +1618,10 @@ void PreferencesDialog::Refresh() {
 	layout->SetUndoLevels(layout->previewValue005->GetText());
 	layout->SetMarginSpinStep(layout->previewValue086->GetText());
 	layout->SetFastJumpStep(layout->previewValue057->GetText());
+	layout->SetScriptResolutionAuto(layout->previewValue059->GetSelected());
+	layout->SetScriptResolutionWidth(layout->previewValue060->GetText());
+	layout->SetScriptResolutionHeight(layout->previewValue061->GetText());
+	layout->SetScriptResolutionMismatchIndex(layout->previewValue062->GetSelectedIndex());
 	layout->SetSaveUiState(layout->previewValue002->GetSelected());
 	layout->SetSpectrumCacheMemory(layout->previewValue193->GetText());
 
@@ -1613,7 +1653,7 @@ void PreferencesDialog::Refresh() {
 		layout->validation->SetText(L"Enter a non-zero decimal Discord Application ID.");
 	else
 #endif
-		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, markers and cache memory; select a video action and zoom.");
+		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, markers, script resolution and cache memory; select a video action and zoom.");
 	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {
