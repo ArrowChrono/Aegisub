@@ -215,7 +215,7 @@ class EditorWindow {
 	vl::presentation::compositions::GuiFlowComposition *main_toolbar_flow = nullptr;
 	vl::presentation::compositions::GuiTableComposition *workspace_table = nullptr;
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 29> main_toolbar_images{};
-	void ApplyMainToolbarOptions();
+	void ApplyMainToolbarOptions(bool force_layout = true);
 	vl::presentation::compositions::GuiFlowComposition *command_buttons_row = nullptr;
 	vl::presentation::compositions::GuiCellComposition *command_buttons_cell = nullptr;
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> command_buttons;

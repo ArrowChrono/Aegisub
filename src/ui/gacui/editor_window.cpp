@@ -671,7 +671,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	}));
 	if (config::opt) {
 		for (auto const *option : {"App/Show Toolbar", "App/Toolbar Icon Size"})
-			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyMainToolbarOptions, this));
+			option_connections.emplace_back(OPT_SUB(option, [this] { ApplyMainToolbarOptions(); }));
 		for (auto const *option : {"Subtitle/Grid/Hide Overrides", "Subtitle/Grid/Hide Overrides Char"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
@@ -1343,10 +1343,10 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 	main_toolbar_flow = mounts.toolbar_flow;
 	workspace_table = mounts.workspace_table;
 	main_toolbar_images = mounts.toolbar_images;
-	ApplyMainToolbarOptions();
+	ApplyMainToolbarOptions(false);
 }
 
-void EditorWindow::ApplyMainToolbarOptions() {
+void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 	if (!main_toolbar_mount || !main_toolbar_flow || !workspace_table)
 		return;
 	// Match wx's integer spinner contract; invalid external config is displayed
@@ -1386,9 +1386,11 @@ void EditorWindow::ApplyMainToolbarOptions() {
 	}
 	main_toolbar_mount->SetVisible(show);
 	workspace_table->SetRowOption(1, show ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
-	// Rendering uses cached bounds before its normal layout pass. In
-	// particular, re-shown images must leave their old zero-size bounds first.
-	workspace_table->ForceCalculateSizeImmediately();
+	// Initial mounting waits for host layout so intermediate widths cannot
+	// clamp the media splits. Live changes still refresh cached bounds before
+	// rendering, including images re-shown after their zero-size state.
+	if (force_layout)
+		workspace_table->ForceCalculateSizeImmediately();
 }
 
 EditorWindow::~EditorWindow() {
