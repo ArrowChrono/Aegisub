@@ -598,17 +598,17 @@ function Wait-State([scriptblock] $Predicate) {
     } while ($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Observed fixture state did not reach the required condition within five seconds.'
 }
-function Request([string] $Operation, [string] $WindowId = '', [string] $Command = '') {
+function Request([string] $Operation, [string] $WindowId = '', [string] $Command = '', [Threading.CancellationToken] $CancellationToken = [Threading.CancellationToken]::None) {
     Check-Process
     $script:requestNumber++
     $number = $script:requestNumber
     $deadline = [Diagnostics.Stopwatch]::StartNew()
-    if ($Operation -eq 'Controls') { $response = $client.GetAsync("$base/Controls").GetAwaiter().GetResult() }
+    if ($Operation -eq 'Controls') { $response = $client.GetAsync("$base/Controls",$CancellationToken).GetAwaiter().GetResult() }
     else {
         $suffix = $(if ($WindowId) { "/$WindowId" } else { '' })
         $content = [Net.Http.ByteArrayContent]::new([Text.Encoding]::UTF8.GetBytes($Command))
         $content.Headers.TryAddWithoutValidation('Content-Type', 'application/json; charset=utf8') | Out-Null
-        try { $response = $client.PostAsync("$base/IO$suffix", $content).GetAwaiter().GetResult() }
+        try { $response = $client.PostAsync("$base/IO$suffix", $content,$CancellationToken).GetAwaiter().GetResult() }
         finally { $content.Dispose() }
     }
     try {
@@ -978,6 +978,8 @@ function Check-Readonly($State) {
     $editable += 'previewValue191','previewValue192','previewValue207'
     if ($State.discord_available) { $editable += 'previewValue012','previewValue013','previewValue014','previewValue015' }
     $editable += 'previewValue164','previewValue166'
+    $editable += 'previewValue180','previewValue181'
+    if (@($State.previews | Where-Object name -ceq 'previewValue181')[0].value -ceq 'true') { $editable += 'previewValue182' }
     if ($State.hotkey_ui.capture_enabled) { $editable += 'previewValue167' }
     $editable=@($editable | Sort-Object)
     $status=@($State.previews | Where-Object role -ceq 'status')

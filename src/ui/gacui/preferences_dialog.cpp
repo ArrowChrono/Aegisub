@@ -421,10 +421,14 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->previewValue028);
 	ConfigureNumericSpinner(*layout->previewValue029);
 	ConfigureNumericSpinner(*layout->previewValue030);
+	ConfigureNumericSpinner(*layout->previewValue180);
 
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
+	connections.Listen(layout->previewValue180->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue181->SelectedChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue182->TextChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue048, layout->previewValue049->GetTextEditor(), layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
@@ -992,6 +996,8 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		return {};
 	if (layout->previewValue178->GetSelectedIndex() < 0 || layout->previewValue179->GetSelectedIndex() < 0)
 		return {};
+	if (!layout->previewValue180->GetValid())
+		return {};
 	if (layout->previewValue004->GetSelectedIndex() < 0)
 		return {};
 	if (layout->previewValue053->GetSelectedIndex() < 0)
@@ -1049,6 +1055,9 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.automation_autoload_path = Narrow(layout->previewValue177->GetText()),
 		.automation_trace_level = layout->previewValue178->GetSelectedIndex(),
 		.automation_autoreload_mode = layout->previewValue179->GetSelectedIndex(),
+		.debug_listen_port = static_cast<std::int64_t>(layout->previewValue180->GetParsedValue().Value()),
+		.debug_require_token = layout->previewValue181->GetSelected(),
+		.debug_token = Narrow(layout->previewValue182->GetText()),
 		.autosave_interval = static_cast<std::int64_t>(layout->previewValue169->GetParsedValue().Value()),
 		.autosave_path = Narrow(layout->previewValue170->GetText()),
 		.backup_enabled = layout->previewValue172->GetSelected(),
@@ -1466,6 +1475,9 @@ void PreferencesDialog::Load() {
 	layout->SetAutomationAutoloadPath(Wide(baseline.automation_autoload_path));
 	layout->SetAutomationTraceLevel(baseline.automation_trace_level);
 	layout->SetAutomationAutoreloadMode(baseline.automation_autoreload_mode);
+	layout->SetDebugListenPort(itow(baseline.debug_listen_port));
+	layout->SetDebugRequireToken(baseline.debug_require_token);
+	layout->SetDebugToken(Wide(baseline.debug_token));
 	layout->SetAutosaveInterval(itow(baseline.autosave_interval));
 	layout->SetAutosavePath(Wide(baseline.autosave_path));
 	layout->SetBackupEnabled(baseline.backup_enabled);
@@ -1635,6 +1647,9 @@ void PreferencesDialog::Refresh() {
 	layout->SetAutomationAutoloadPath(layout->previewValue177->GetText());
 	layout->SetAutomationTraceLevel(layout->previewValue178->GetSelectedIndex());
 	layout->SetAutomationAutoreloadMode(layout->previewValue179->GetSelectedIndex());
+	layout->SetDebugListenPort(layout->previewValue180->GetText());
+	layout->SetDebugRequireToken(layout->previewValue181->GetSelected());
+	layout->SetDebugToken(layout->previewValue182->GetText());
 	layout->SetAutosaveInterval(layout->previewValue169->GetText());
 	layout->SetAutosavePath(layout->previewValue170->GetText());
 	layout->SetBackupEnabled(layout->previewValue172->GetSelected());
@@ -1693,7 +1708,7 @@ void PreferencesDialog::Refresh() {
 		layout->validation->SetText(L"Enter a non-zero decimal Discord Application ID.");
 	else
 #endif
-		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, character counters, markers, script resolution and cache memory; select a video action and zoom.");
+		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
 	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {

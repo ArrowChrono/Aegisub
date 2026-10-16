@@ -287,15 +287,21 @@ function Entry-CaptureImage([string]$Id,$Tree,[string]$Title='') {
     $colors=[ResizeProbeDesktop]::CaptureColorLowerBound($bmp)
     if($colors -lt 8) {throw 'Actual native GPU capture lacks a rendered composition; black pixels are not visual evidence.'}
     Add-Type -AssemblyName System.Drawing
-    $bitmap=[Drawing.Bitmap]::new($bmp)
+    # GDI+ filename overloads reject long artifact paths even when managed file
+    # IO and native capture support them. Keep the input alive through decoding
+    # and use a managed output stream too, without changing captured pixels.
+    $inputStream=[IO.File]::OpenRead($bmp)
+    $bitmap=$null
     try {
+        $bitmap=[Drawing.Bitmap]::new([IO.Stream]$inputStream)
         $physicalWidth=$bitmap.Width;$physicalHeight=$bitmap.Height
         $dpi=$session.OwnedWindowDpi([long]$metadata.hwnd)
         $logicalWidth=[long][Math]::Floor(([long]$physicalWidth*96)/$dpi)
         $logicalHeight=[long][Math]::Floor(([long]$physicalHeight*96)/$dpi)
         if($metadata.client_width -le 0 -or $metadata.client_height -le 0 -or $physicalWidth -ne $metadata.client_width -or $physicalHeight -ne $metadata.client_height -or $logicalWidth -ne ($window.bounds.x2-$window.bounds.x1) -or $logicalHeight -ne ($window.bounds.y2-$window.bounds.y1)) {throw 'Actual GPU/native physical dimensions or exact owned-window DPI conversion differ from Controls logical bounds.'}
-        $bitmap.Save((Join-Path $outputPath ($Id+'.png')),[Drawing.Imaging.ImageFormat]::Png)
-    } finally {$bitmap.Dispose()}
+        $outputStream=[IO.File]::Open((Join-Path $outputPath ($Id+'.png')),[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try {$bitmap.Save([IO.Stream]$outputStream,[Drawing.Imaging.ImageFormat]::Png)} finally {$outputStream.Dispose()}
+    } finally {if($bitmap){$bitmap.Dispose()};$inputStream.Dispose()}
     $result['capture_method']='direct2d-final-composition-gpu-readback'
     if(!$result.Contains('captures')) {$result['captures']=@()}
     $result.captures+= [ordered]@{id=$Id;sequence=$expectedSequence;process_id=$metadata.process_id;hwnd=$metadata.hwnd;window_id=$metadata.window_id;width=$metadata.client_width;height=$metadata.client_height;physical_width=$physicalWidth;physical_height=$physicalHeight;dpi=$dpi;logical_width=$logicalWidth;logical_height=$logicalHeight;distinct_colors_lower_bound=$colors;metadata_file=($Id+'-capture.json')}

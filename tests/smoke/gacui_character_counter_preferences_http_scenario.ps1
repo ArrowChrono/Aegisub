@@ -209,7 +209,43 @@ function CharacterCounter-Prove($State,[string] $Id,[int] $Limit,[int] $Warning,
     return $s
 }
 function CharacterCounter-OpenInput {
-    Click 'load';$null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
+    # ResizeCommandsBarOwner queues SetWindowPos. A closed Preferences dialog's
+    # geometry_ready does not fence that owner resize, especially after restart.
+    # Readiness, the single native click and dialog opening share the original
+    # five-second wait; never dispatch against the previous client geometry.
+    $loadDispatch=@{clicked=$false}
+    $inputDeadline=[Threading.CancellationTokenSource]::new(5000)
+    try {
+    $null=Wait-State {
+        param($s)
+        $inputDeadline.Token.ThrowIfCancellationRequested()
+        if($s.fixture_pid -ne $session.Process.Id) {return $false}
+        if($loadDispatch.clicked) {return ($s.file_open -and !$s.file_loading -and $s.targets.fileName)}
+        if($s.logical_client_size.Count -ne 2 -or $s.logical_client_size[0] -ne 1360 -or $s.logical_client_size[1] -ne 1040 -or !$s.targets.load) {return $false}
+        $tree=(Request 'Controls' -CancellationToken $inputDeadline.Token) | ConvertFrom-Json
+        if($tree.WindowManagement -cne 'MultiWindow') {throw 'Character Counter load requires the native multi-window tree.'}
+        $target=$s.targets.load
+        $windows=@(@($tree.MainWindow)+@($tree.SubWindows)+@($tree.Popups) | Where-Object {$_.title -ceq $target.window_title})
+        if($windows.Count -eq 0) {return $false}
+        if($windows.Count -ne 1 -or !$windows[0].windowId -or !$windows[0].composition) {throw 'Character Counter load window identity is ambiguous or missing.'}
+        $window=$windows[0]
+        if(($window.bounds.x2-$window.bounds.x1) -ne 1360 -or ($window.bounds.y2-$window.bounds.y1) -ne 1040) {return $false}
+        $pending=[Collections.Generic.Stack[object]]::new();$pending.Push($window.composition)
+        $found=$false
+        while($pending.Count) {
+            $node=$pending.Pop();$b=$node.bounds
+            if($b.x1 -eq $target.bounds.x1 -and $b.y1 -eq $target.bounds.y1 -and $b.x2 -eq $target.bounds.x2 -and $b.y2 -eq $target.bounds.y2) {$found=$true;break}
+            foreach($child in $node.children) {$pending.Push($child)}
+        }
+        if(!$found) {return $false}
+        if($target.bounds.x2 -le $target.bounds.x1 -or $target.bounds.y2 -le $target.bounds.y1 -or $target.center[0] -lt 0 -or $target.center[0] -ge 1360 -or $target.center[1] -lt 0 -or $target.center[1] -ge 1040) {throw 'Character Counter load target has invalid client geometry.'}
+        [ordered]@{fixture_pid=$s.fixture_pid;window_id=$window.windowId;logical_client=$s.logical_client_size;controls_bounds=$window.bounds;target=$target;single_click_attempt=$true} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath ('character-counter-load-readiness-'+$s.fixture_pid+'.json')) -Encoding utf8NoBOM
+        $loadDispatch.clicked=$true
+        $inputDeadline.Token.ThrowIfCancellationRequested()
+        $null=Request 'IO' ([string]$window.windowId) "!LeftClick:$($target.center[0]),$($target.center[1])" -CancellationToken $inputDeadline.Token
+        return $false
+    }
+    } finally {$inputDeadline.Dispose()}
     Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath));Click 'fileAccept'
     $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open -and $s.events.Count -eq 180 -and $s.active -eq 0 -and $s.counter -ceq '3' -and $s.grid.rows.Count -ge 8}
     if(($s.events -join "`n") -cne ($script:characterCounterEvents -join "`n")) {throw 'Native File-Open did not load all 180 independent ASS corpus events.'}
