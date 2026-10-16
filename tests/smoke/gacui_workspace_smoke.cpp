@@ -1751,7 +1751,7 @@ class WorkspaceSmoke {
 		std::ofstream trace("main-toolbar-tag-display.tsv");
 		trace << "mode\trow-zero-rendered-text\n";
 		for (int expected = 0; expected < 3; ++expected) {
-			auto const rendered = cells->GetSubItem(0, 5);
+			auto const rendered = cells->GetSubItem(0, 6);
 			auto const expected_text = expected == 0 ? ToGac(InitialText) : expected == 1 ? ToGac(OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() + "MMMM")
 																						  : vl::WString(L"MMMM");
 			Require(rendered == expected_text && editor.GetGrid()->GetItemProvider()->GetTextValue(0) == expected_text,
