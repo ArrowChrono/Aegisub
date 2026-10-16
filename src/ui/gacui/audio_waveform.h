@@ -71,6 +71,12 @@ struct AudioWaveformSnapshot {
 	std::array<float, 4> cursor_label_bounds{};
 	std::array<float, 4> ruler_label_bounds{};
 	bool cursor_time_drawn = false;
+	bool seconds_enabled = false;
+	std::vector<int> seconds_markers;
+	std::uint32_t seconds_color = 0;
+	float seconds_scale_x = 1;
+	float seconds_body_top = 0;
+	float seconds_body_bottom = 0;
 };
 
 // UI-only view over immutable, already computed columns. The parent owns the

@@ -17,6 +17,8 @@ struct PreferencesOptions {
 	std::int64_t audio_inactive_lines_display_mode = 3;
 	bool audio_inactive_comments = false;
 	bool audio_cursor_time = true;
+	bool audio_seconds = true;
+	agi::Color audio_seconds_color{0, 100, 255};
 	std::string audio_overlay_font_face;
 	std::int64_t audio_overlay_font_size = 9;
 	std::int64_t audio_default_duration = 3000;

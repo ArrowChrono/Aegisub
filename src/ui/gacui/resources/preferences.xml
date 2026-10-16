@@ -83,6 +83,7 @@ prop SpectrumMonoMixMode : int = -1 {}
 prop SpectrumFreqCurve : int = -1 {}
 prop AudioRenderingAvailable : bool = false {}
 prop AudioCursorTime : bool = true {}
+prop AudioSeconds : bool = true {}
 prop AudioOverlayFontFace : string = "" {}
 prop AudioOverlayFontSize : string = "" {}
 prop AudioPlayBefore : string = "" {}
@@ -791,14 +792,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel041" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Seconds boundaries">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Draw dotted lines at whole-second positions in the audio display." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue041" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 41 ? self.PreviewValues[41] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue041" Selected-bind="self.AudioSeconds">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -2133,14 +2134,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel123" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Seconds boundaries">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Opaque RGB color used for whole-second lines in the audio display." />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue123" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 121 ? self.PreviewValues[121] : 'Unavailable'">
+                                        <common:ColorSwatchButton ref.Name="previewValue123">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

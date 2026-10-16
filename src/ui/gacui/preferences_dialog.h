@@ -29,6 +29,7 @@ class PreferencesDialog {
 	std::unique_ptr<FontPickerDialog> font_picker;
 	std::unique_ptr<ColorPickerDialog> color_picker;
 	std::array<agi::Color, 4> audio_colors;
+	agi::Color audio_seconds_color;
 	std::array<agi::Color, 13> grid_colors;
 	std::vector<std::pair<std::string, std::string>> audio_scheme_choices;
 	std::shared_ptr<agi::NotificationSink> notifications;
@@ -88,6 +89,7 @@ class PreferencesDialog {
 	void Apply(bool close);
 	void PickFont(bool grid);
 	void PickAudioColor(std::size_t slot);
+	void PickAudioSecondsColor();
 	void PickGridColor(std::size_t slot);
 	void RefreshAudioColorSwatches();
 	void RefreshGridColorSwatches();

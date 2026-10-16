@@ -65,6 +65,30 @@ void Require(bool value, std::string_view reason) {
 	if (!value)
 		throw std::runtime_error(std::string(reason));
 }
+std::vector<MarkerFrame> TimingMarkersWithExactSeconds(ContentFrame const& frame, AudioWaveformSnapshot const& view, std::size_t timing_count) {
+	Require(OPT_GET("Audio/Display/Draw/Seconds")->GetBool(), "Default enabled seconds were unexpectedly disabled in the native panel fixture");
+	std::vector<int> expected;
+	for (auto ms = static_cast<std::int64_t>(std::ceil(view.viewport_start_ms / 1000.0L)) * 1000;
+		 ms < view.viewport_end_ms; ms += 1000) {
+		auto const x = static_cast<int>(std::floor(static_cast<long double>(ms - view.viewport_start_ms) * frame.width / (view.viewport_end_ms - view.viewport_start_ms)));
+		if (expected.empty() || expected.back() != x)
+			expected.push_back(x);
+	}
+	std::vector<MarkerFrame> timing;
+	std::vector<int> seconds;
+	for (auto const& marker : frame.markers) {
+		if (marker.line_style == MarkerLineStyle::Dotted) {
+			Require(marker.width == 1 && marker.x == std::floor(marker.x) && marker.color == 0xFF0064FFu,
+					"Default seconds must remain one-device-pixel dotted columns with their independent blue RGB");
+			seconds.push_back(static_cast<int>(marker.x));
+		}
+		else
+			timing.push_back(marker);
+	}
+	Require(seconds == expected, "Native panel seconds differ from independently enumerated whole seconds in the half-open viewport");
+	Require(timing.size() == timing_count && frame.markers.size() == timing_count + expected.size(), "Native panel timing/video/keyframe or seconds marker counts differ");
+	return timing;
+}
 std::string Describe(std::exception_ptr const& error) {
 	try {
 		std::rethrow_exception(error);
@@ -905,9 +929,10 @@ void PanelSmoke::DraftInput() {
 	auto parent = Draw(audio, window);
 	CompareParent(audio, parent);
 	auto frame = audio.SkiaView()->DebugSnapshot().frame;
-	Require(frame->markers.size() == 2 && !frame->styles.empty(), "Panel selection marker fixture is malformed");
+	auto const timing_markers = TimingMarkersWithExactSeconds(*frame, wave.Snapshot(), 2);
+	Require(timing_markers.size() == 2 && !frame->styles.empty(), "Panel selection marker fixture is malformed");
 	auto const& viewport = audio.SkiaView()->DebugSnapshot().viewport;
-	Require(std::abs(frame->markers[0].x - expected_start / viewport.milliseconds_per_column) < .01 && std::abs(frame->markers[1].x - expected_end / viewport.milliseconds_per_column) < .01 && audio.ContentData().request_id == content_id, "Timing draft moved analysis instead of only style/markers");
+	Require(std::abs(timing_markers[0].x - expected_start / viewport.milliseconds_per_column) < .01 && std::abs(timing_markers[1].x - expected_end / viewport.milliseconds_per_column) < .01 && audio.ContentData().request_id == content_id, "Timing draft moved analysis instead of only style/markers");
 	auto selection_pixels = [&](std::int64_t first, std::int64_t last, int viewport_start, int viewport_end) {
 		auto state = audio.SkiaView()->DebugSnapshot();
 		auto pixels = audio.SkiaView()->CaptureRgba();
@@ -1155,14 +1180,15 @@ void PanelSmoke::Playback() {
 	audio.SetKeyframes({350, 750});
 	Draw(audio, panel.window);
 	auto markers = audio.SkiaView()->DebugSnapshot();
-	Require(markers.frame->cursor && markers.frame->cursor->position_ms == 500 && markers.frame->markers.size() == 5,
+	auto const timing_and_video_markers = TimingMarkersWithExactSeconds(*markers.frame, audio.Waveform().Snapshot(), 5);
+	Require(markers.frame->cursor && markers.frame->cursor->position_ms == 500 && timing_and_video_markers.size() == 5,
 			"Video/keyframe markers replaced the independently acknowledged audio playback cursor");
 	auto const expected_video_x = 125 / markers.viewport.milliseconds_per_column;
-	Require(std::abs(markers.frame->markers[2].x - expected_video_x) < .01 && audio.ContentData().request_id == content.request_id && panel.player->created == 1,
+	Require(std::abs(timing_and_video_markers[2].x - expected_video_x) < .01 && audio.ContentData().request_id == content.request_id && panel.player->created == 1,
 			"Video-position overlay changed source analysis or used the wrong frame timestamp");
 	auto marker_pixels = audio.SkiaView()->CaptureRgba();
 	Pixel(marker_pixels, markers.surface.width, markers.surface.height, static_cast<int>(expected_video_x), y,
-		  markers.frame->markers[2].color, "Accepted video-position marker was not rendered over waveform");
+		  timing_and_video_markers[2].color, "Accepted video-position marker was not rendered over waveform");
 	audio.SetVideoPosition({});
 	audio.SetKeyframes({});
 

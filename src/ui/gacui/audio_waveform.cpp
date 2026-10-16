@@ -1,4 +1,5 @@
 #include "audio_waveform.h"
+#include "audio_seconds_markers.h"
 
 #include "ui_dispatch.h"
 #include "options.h"
@@ -14,6 +15,7 @@
 
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/ass/time.h>
+#include <libaegisub/color.h>
 #include <libaegisub/signal.h>
 #include <wrl/client.h>
 
@@ -80,6 +82,7 @@ class AudioWaveform::Impl {
 	bool pointer_shift = false;
 	ComPtr<ID2D1SolidColorBrush> brush;
 	ComPtr<IDWriteTextFormat> text_format;
+	ComPtr<ID2D1StrokeStyle> seconds_style;
 	std::string text_face;
 	float text_size = 0;
 	ID2D1RenderTarget *brush_target = nullptr;
@@ -507,6 +510,7 @@ class AudioWaveform::Impl {
 		}
 		float dpi_x = 96, dpi_y = 96;
 		args.rt->GetDpi(&dpi_x, &dpi_y);
+		auto const scale_x = std::max(1.f, dpi_x / 96.f);
 		auto const scale_y = std::max(1.f, dpi_y / 96.f);
 		auto face = OPT_GET("Audio/Karaoke/Font Face")->GetString();
 		if (face.empty())
@@ -586,15 +590,49 @@ class AudioWaveform::Impl {
 			auto const end = left + XAt(static_cast<long double>(context.range.second));
 			Color(0.30f, 0.48f, 0.90f, context.selected ? 0.18f : 0.08f);
 			args.rt->FillRectangle(D2D1::RectF(start, body_top, end, bottom), brush.Get());
-			Color(0.55f, 0.57f, 0.60f);
-			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
-			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
 		}
 		if (snapshot.range) {
 			auto start = left + XAt(static_cast<long double>(snapshot.range->first));
 			auto end = left + XAt(static_cast<long double>(snapshot.range->second));
 			Color(0.30f, 0.48f, 0.90f, 0.23f);
 			args.rt->FillRectangle(D2D1::RectF(start, body_top, end, bottom), brush.Get());
+		}
+		snapshot.seconds_enabled = snapshot.enabled && snapshot.duration_ms > 0 && OPT_GET("Audio/Display/Draw/Seconds")->GetBool();
+		snapshot.seconds_markers = snapshot.seconds_enabled ? BuildAudioSecondsColumns(snapshot.viewport_start_ms, snapshot.viewport_end_ms, static_cast<int>(std::lround((right - left) * scale_x))) : std::vector<int>{};
+		auto const seconds_color = OPT_GET("Colour/Audio Display/Seconds Line")->GetColor();
+		snapshot.seconds_color = 0xFF000000u | (static_cast<std::uint32_t>(seconds_color.r) << 16) | (static_cast<std::uint32_t>(seconds_color.g) << 8) | seconds_color.b;
+		snapshot.seconds_scale_x = scale_x;
+		snapshot.seconds_body_top = (body_top - top) * scale_y;
+		snapshot.seconds_body_bottom = (bottom - top) * scale_y;
+		if (!snapshot.seconds_markers.empty()) {
+			// Dots are one device-pixel strokes, independent of timing-boundary
+			// thickness. Reuse the body clip and the existing native paint pass.
+			if (!seconds_style) {
+				float const dots[]{1.f, 1.f};
+				Check(args.factoryD2D->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
+																					 D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM),
+														 dots, 2, seconds_style.GetAddressOf()));
+			}
+			Color(seconds_color.r / 255.f, seconds_color.g / 255.f, seconds_color.b / 255.f);
+			auto const old_antialias = args.rt->GetAntialiasMode();
+			args.rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+			for (auto const pixel : snapshot.seconds_markers) {
+				auto const x = (std::round(left * scale_x) + pixel + 0.5f) / scale_x;
+				args.rt->DrawLine(D2D1::Point2F(x, body_top), D2D1::Point2F(x, bottom), brush.Get(), 1.f / scale_x, seconds_style.Get());
+			}
+			args.rt->SetAntialiasMode(old_antialias);
+		}
+		// Timing and cursor strokes retain priority at coincident columns.
+		Color(0.55f, 0.57f, 0.60f);
+		for (auto const& context : snapshot.context_ranges) {
+			auto const start = left + XAt(static_cast<long double>(context.range.first));
+			auto const end = left + XAt(static_cast<long double>(context.range.second));
+			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
+			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
+		}
+		if (snapshot.range) {
+			auto const start = left + XAt(static_cast<long double>(snapshot.range->first));
+			auto const end = left + XAt(static_cast<long double>(snapshot.range->second));
 			Color(0.86f, 0.61f, 0.31f);
 			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
 			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
@@ -658,7 +696,7 @@ class AudioWaveform::Impl {
 		 std::function<void(std::exception_ptr)> report_error, bool external_rendering, std::shared_ptr<UiTimerHost> timers)
 		: control(new GuiCustomControl(theme::ThemeName::CustomControl)),
 		  composition(control->GetBoundsComposition()), callbacks(std::move(callbacks)), report_error(std::move(report_error)) {
-		for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size", "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time"})
+		for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size", "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Display/Draw/Seconds", "Colour/Audio Display/Seconds Line"})
 			option_connections.emplace_back(OPT_SUB(name, &Impl::RequestRender, this));
 		snapshot.zoom_level = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Horizontal")->GetInt(), -30, 50));
 		if (!timers)

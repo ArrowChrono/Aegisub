@@ -5,6 +5,7 @@
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/audio_window.h"
 #include "ui/gacui/audio_waveform.h"
+#include "ui/gacui/audio_seconds_markers.h"
 #include "include/aegisub/audio_player.h"
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 #include "ui/gacui/audio_skia_view.h"
@@ -549,6 +550,26 @@ class Fixture final : public INativeControllerListener {
 		output << R"({"visible":)" << composition->GetEventuallyVisible() << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
 	}
+	std::map<std::string, GuiToolstripButton *> AudioSecondsMenuControls() {
+		std::map<std::string, GuiToolstripButton *> controls;
+		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 4>{{{"secondsZoomIn", "gacui/audio/zoom-in"}, {"secondsZoomOut", "gacui/audio/zoom-out"}, {"secondsPlay", "audio/play/selection"}, {"secondsStop", "audio/stop"}}}) {
+			auto *item = workspace->MediaCommands().GetMenuItem(command);
+			Require(item, "Seconds menu command must have its real native item");
+			controls.emplace(name, item);
+		}
+		auto *audition = controls.at("secondsPlay")->GetRelatedControlHost();
+		std::vector<GuiGraphicsComposition *> pending{workspace->MediaCommands().GetMenuButton(true)->GetToolstripSubMenu()->GetContainerComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (auto *button = dynamic_cast<GuiToolstripButton *>(node->GetAssociatedControl()); button && button->GetToolstripSubMenu() == audition)
+				controls.emplace("secondsAudition", button);
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		Require(controls.contains("secondsAudition"), "Seconds selection playback must expose its actual Audition popup owner");
+		return controls;
+	}
 	std::string PreviewName(std::size_t index) {
 		auto number = std::to_string(index < 115 ? index : index < 163 ? index + 2
 																	   : index + 3);
@@ -719,6 +740,10 @@ class Fixture final : public INativeControllerListener {
 		output << R"(,"audio_when_video_stepping":)" << options.audio_when_video_stepping;
 		output << R"(,"video_slider_keyframes":)" << options.video_slider_keyframes;
 		output << R"(,"audio_overlay_font_face":)" << Json(options.audio_overlay_font_face) << R"(,"audio_overlay_font_size":)" << options.audio_overlay_font_size;
+		auto const seconds_enabled = OPT_GET("Audio/Display/Draw/Seconds")->GetBool();
+		auto const seconds_rgb = OPT_GET("Colour/Audio Display/Seconds Line")->GetColor();
+		output << R"(,"audio_seconds":)" << seconds_enabled << R"(,"audio_seconds_color":[)"
+			   << static_cast<int>(seconds_rgb.r) << ',' << static_cast<int>(seconds_rgb.g) << ',' << static_cast<int>(seconds_rgb.b) << ']';
 		output << R"(,"audio_parameters_values":[)" << options.audio_default_duration << ',' << options.audio_lead_in << ',' << options.audio_lead_out << ',' << options.audio_dialogue_keyframes << ',' << options.audio_waveform_style << ',' << options.spectrum_quality << ',' << options.spectrum_input_format << ',' << options.spectrum_computation_mode << ',' << options.spectrum_mono_mix_mode << ',' << options.spectrum_freq_curve << ']';
 		output << R"(,"discord":{"enabled":)" << options.discord_enabled << R"(,"application_id":)" << Json(options.discord_application_id)
 			   << R"(,"application_name":)" << Json(options.discord_application_name) << R"(,"large_image_key":)" << Json(options.discord_large_image_key)
@@ -1234,6 +1259,21 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			output << wave.ruler_label_bounds[i];
 		}
+		output << R"(]},"native_seconds":{"draw_count":)" << wave.draw_count << R"(,"enabled":)" << wave.seconds_enabled
+			   << R"(,"color":)" << wave.seconds_color << R"(,"scale_x":)" << wave.seconds_scale_x
+			   << R"(,"body_top":)" << wave.seconds_body_top << R"(,"body_bottom":)" << wave.seconds_body_bottom << R"(,"x":[)";
+		for (std::size_t i = 0; i < wave.seconds_markers.size(); ++i) {
+			if (i)
+				output << ',';
+			output << wave.seconds_markers[i];
+		}
+		output << R"(]},"seconds_geometry":{"native_dense_reachable":false,"native_dense_constraint":"SetViewport caps span at logical width times 1000 ms","dense":[)";
+		auto const dense_seconds = BuildAudioSecondsColumns(123, 2000123, 37);
+		for (std::size_t i = 0; i < dense_seconds.size(); ++i) {
+			if (i)
+				output << ',';
+			output << dense_seconds[i];
+		}
 		output << R"(]},"frame":)";
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 		auto *skia_view = workspace->Audio().SkiaView();
@@ -1287,7 +1327,7 @@ class Fixture final : public INativeControllerListener {
 				if (i)
 					output << ',';
 				auto const& marker = frame->markers[i];
-				output << R"({"x":)" << marker.x << R"(,"width":)" << marker.width << R"(,"color":)" << marker.color << '}';
+				output << R"({"x":)" << marker.x << R"(,"width":)" << marker.width << R"(,"color":)" << marker.color << R"(,"dotted":)" << (marker.line_style == aegisub::skia::audio::MarkerLineStyle::Dotted) << '}';
 			}
 			output << R"(],"styles":[)";
 			for (std::size_t i = 0; i < frame->styles.size(); ++i) {
@@ -1709,6 +1749,39 @@ class Fixture final : public INativeControllerListener {
 			for (auto name : {"commandButtonsEnabled", "commandButtonNew", "commandButtonSeparator", "commandButtonEdit", "commandButtonDelete", "commandButtonUp", "commandButtonDown", "commandButtonDisplayName", "commandButtonCommand"})
 				output << ',' << Json(name) << ":{\"value\":" << Json(ControlValue(preferences->GetControl(name))) << ",\"enabled\":" << preferences->GetControl(name)->GetEnabled() << '}';
 		}
+		output << R"(},"fixture_client":)";
+		Geometry(output, owner.GetContainerComposition());
+		output << R"(,"fixture_controls":{)";
+		comma = false;
+		for (auto const& [name, control] : commands) {
+			if (comma)
+				output << ',';
+			comma = true;
+			auto *composition = control->GetBoundsComposition();
+			output << Json(name) << R"(:{"enabled":)" << control->GetEnabled()
+				   << R"(,"visually_enabled":)" << control->GetVisuallyEnabled()
+				   << R"(,"same_layer":)" << (composition->GetParent() == owner.GetContainerComposition())
+				   << R"(,"geometry":)";
+			Geometry(output, composition);
+			output << '}';
+		}
+		output << R"(},"seconds_menu_controls":{)";
+		comma = false;
+		if (std::filesystem::exists("audio-seconds-mode.txt")) {
+			for (auto const& [name, control] : AudioSecondsMenuControls()) {
+				if (comma)
+					output << ',';
+				comma = true;
+				auto *host = control->GetRelatedControlHost();
+				auto *native = host ? host->GetNativeWindow() : nullptr;
+				output << Json(name) << R"(:{"enabled":)" << control->GetEnabled()
+					   << R"(,"visually_enabled":)" << control->GetVisuallyEnabled()
+					   << R"(,"popup_visible":)" << (native && native->IsVisible())
+					   << R"(,"submenu_open":)" << control->GetSubMenuOpening() << R"(,"geometry":)";
+				Geometry(output, control->GetBoundsComposition());
+				output << '}';
+			}
+		}
 		output << R"(},"targets":{)";
 		comma = false;
 		for (auto const& [name, control] : commands) {
@@ -1716,6 +1789,15 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			comma = true;
 			Target(output, name.c_str(), owner, control);
+		}
+		if (std::filesystem::exists("audio-seconds-mode.txt")) {
+			for (auto const& [name, control] : AudioSecondsMenuControls()) {
+				auto *host = dynamic_cast<GuiWindow *>(control->GetRelatedControlHost());
+				if (host && host->GetNativeWindow() && host->GetNativeWindow()->IsVisible() && control->GetBoundsComposition()->GetEventuallyVisible()) {
+					output << ',';
+					Target(output, name.c_str(), *host, control);
+				}
+			}
 		}
 
 		if (translation_open) {
@@ -2136,6 +2218,19 @@ class Fixture final : public INativeControllerListener {
 		}
 	}
 	void Run() {
+		if (std::filesystem::exists("audio-seconds-mode.txt")) {
+			// Public view clamping makes same-pixel dense seconds unreachable at
+			// ordinary device scales. Exercise the shared projection contract here,
+			// without falsifying provider duration or weakening the native clamp.
+			auto const dense = BuildAudioSecondsColumns(123, 2000123, 37);
+			Require(dense.size() == 37, "Dense seconds must deduplicate to every one of 37 device columns");
+			for (int x = 0; x < 37; ++x)
+				Require(dense[static_cast<std::size_t>(x)] == x, "Dense seconds contain a missing, duplicate or unordered device column");
+			Require(BuildAudioSecondsColumns(1000, 4000, 12) == std::vector<int>({0, 4, 8}), "Seconds must include exact start and exclude exact end");
+			Require(BuildAudioSecondsColumns(123, 3123, 12) == std::vector<int>({3, 7, 11}), "Noninteger seconds start must use absolute whole-second positions");
+			Require(BuildAudioSecondsColumns(990, 1010, 12) == std::vector<int>({6}), "Short viewport must retain the single visible whole second");
+			Require(BuildAudioSecondsColumns(1001, 1999, 12).empty(), "Subsecond viewport without a boundary must remain empty");
+		}
 		owner_keys.on_key_down = [this](NativeWindowKeyInfo const& info) {
 			if (std::filesystem::exists("audio-display-mode.txt") && info.ctrl && info.shift && !info.alt &&
 				(info.code == VKEY::KEY_F4 || info.code == VKEY::KEY_F5 || info.code == VKEY::KEY_F6 || info.code == VKEY::KEY_F7)) {
@@ -2339,6 +2434,18 @@ class Fixture final : public INativeControllerListener {
 		});
 		commands["load"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/open"); });
 		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { if (document.HasDocument()) document.SaveAs("final.ass"); owner.Close(); });
+		if (std::filesystem::exists("audio-seconds-mode.txt")) {
+			std::array<int, 4> const seconds_x{10, 770, 960, 1150};
+			std::size_t seconds_index = 0;
+			for (auto const& [name, viewport] : std::array<std::pair<char const *, std::pair<std::int64_t, std::int64_t>>, 4>{{{"audioSecondsOffset", {123, 10123}}, {"audioSecondsEndpoints", {1000, 4000}}, {"audioSecondsShort", {990, 1010}}, {"audioSecondsEmpty", {1001, 1999}}}}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(seconds_x[seconds_index++], 810 + fixture_offset), Size(180, 32)));
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([this, viewport](auto *, auto&) { workspace->Audio().Waveform().SetViewport(viewport.first, viewport.second); });
+			}
+		}
 		for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
 				 {"discardDraft", [this] { editor->ExecuteCommand("gacui/edit/discard"); }},
 				 {"hotkeyForeignContext", [this] { auto map = hotkeys->GetHotkeyMap(); map.emplace("foreign/preserved", agi::hotkey::Combo("Later foreign context", "foreign/preserved", "Ctrl-F24")); hotkeys->SetHotkeyMap(std::move(map)); }},
@@ -2433,7 +2540,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
 			}
 		}
-		if (std::filesystem::exists("video-slider-keyframes-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("character-counter-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
+		if (std::filesystem::exists("video-slider-keyframes-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("audio-seconds-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("character-counter-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
 			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810 + fixture_offset), Size(150, 32)));

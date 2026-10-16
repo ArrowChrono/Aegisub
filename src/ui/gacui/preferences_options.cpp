@@ -58,6 +58,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.audio_inactive_lines_display_mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
 	result.audio_inactive_comments = OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool();
 	result.audio_cursor_time = OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool();
+	result.audio_seconds = OPT_GET("Audio/Display/Draw/Seconds")->GetBool();
+	result.audio_seconds_color = OPT_GET("Colour/Audio Display/Seconds Line")->GetColor();
 	result.audio_overlay_font_face = OPT_GET("Audio/Karaoke/Font Face")->GetString();
 	result.audio_overlay_font_size = OPT_GET("Audio/Karaoke/Font Size")->GetInt();
 	result.audio_default_duration = OPT_GET("Timing/Default Duration")->GetInt();
@@ -220,6 +222,8 @@ void ResetPreferencesOptions() {
 	OPT_SET("Audio/Inactive Lines Display Mode")->Reset();
 	OPT_SET("Audio/Display/Draw/Inactive Comments")->Reset();
 	OPT_SET("Audio/Display/Draw/Cursor Time")->Reset();
+	OPT_SET("Audio/Display/Draw/Seconds")->Reset();
+	OPT_SET("Colour/Audio Display/Seconds Line")->Reset();
 	OPT_SET("Timing/Default Duration")->Reset();
 	OPT_SET("Audio/Lead/IN")->Reset();
 	OPT_SET("Audio/Lead/OUT")->Reset();
@@ -358,6 +362,10 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Audio/Display/Draw/Inactive Comments")->SetBool(options.audio_inactive_comments);
 	if (OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool() != options.audio_cursor_time)
 		OPT_SET("Audio/Display/Draw/Cursor Time")->SetBool(options.audio_cursor_time);
+	if (OPT_GET("Audio/Display/Draw/Seconds")->GetBool() != options.audio_seconds)
+		OPT_SET("Audio/Display/Draw/Seconds")->SetBool(options.audio_seconds);
+	if (OPT_GET("Colour/Audio Display/Seconds Line")->GetColor() != options.audio_seconds_color)
+		OPT_SET("Colour/Audio Display/Seconds Line")->SetColor(options.audio_seconds_color);
 	if (OPT_GET("Timing/Default Duration")->GetInt() != options.audio_default_duration)
 		OPT_SET("Timing/Default Duration")->SetInt(options.audio_default_duration);
 	if (OPT_GET("Audio/Lead/IN")->GetInt() != options.audio_lead_in)

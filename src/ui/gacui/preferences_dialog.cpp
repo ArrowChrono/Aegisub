@@ -429,7 +429,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	connections.Listen(layout->previewValue180->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue181->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue182->TextChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue051, layout->previewValue059})
+	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue041, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue048, layout->previewValue049->GetTextEditor(), layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
@@ -441,6 +441,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	std::array swatches{layout->previewValue118, layout->previewValue119, layout->previewValue120, layout->previewValue121};
 	for (std::size_t slot = 0; slot < swatches.size(); ++slot)
 		connections.Listen(swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickAudioColor(slot); });
+	connections.Listen(layout->previewValue123->GetButton()->Clicked, [this](auto *, auto&) { PickAudioSecondsColor(); });
 	for (auto *choice : {layout->previewValue142, layout->previewValue143})
 		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue035->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
@@ -705,6 +706,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"previewValue039", layout->previewValue039},
 		{"previewValue040", layout->previewValue040},
 		{"previewValue041", layout->previewValue041},
+		{"audio_seconds", layout->previewValue041},
 		{"previewValue042", layout->previewValue042},
 		{"previewValue043", layout->previewValue043},
 		{"previewValue044", layout->previewValue044},
@@ -808,7 +810,8 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"previewValue121", layout->previewValue121->GetButton()},
 		{"audioBoundaryInactiveColor", layout->previewValue121->GetButton()},
 		{"previewValue122", layout->previewValue122},
-		{"previewValue123", layout->previewValue123},
+		{"previewValue123", layout->previewValue123->GetButton()},
+		{"audio_seconds_color", layout->previewValue123->GetButton()},
 		{"previewValue124", layout->previewValue124},
 		{"previewValue125", layout->previewValue125},
 		{"previewValue126", layout->previewValue126},
@@ -1031,6 +1034,8 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.audio_inactive_lines_display_mode = layout->previewValue035->GetSelectedIndex(),
 		.audio_inactive_comments = layout->previewValue036->GetSelected(),
 		.audio_cursor_time = layout->previewValue039->GetSelected(),
+		.audio_seconds = layout->previewValue041->GetSelected(),
+		.audio_seconds_color = audio_seconds_color,
 		.audio_overlay_font_face = Narrow(layout->previewValue048->GetText()),
 		.audio_overlay_font_size = static_cast<std::int64_t>(layout->previewValue049->GetParsedValue().Value()),
 		.audio_default_duration = static_cast<std::int64_t>(layout->previewValue024->GetParsedValue().Value()),
@@ -1419,6 +1424,7 @@ void PreferencesDialog::Load() {
 	layout->SetAudioInactiveLinesDisplayMode(baseline.audio_inactive_lines_display_mode);
 	layout->SetAudioInactiveComments(baseline.audio_inactive_comments);
 	layout->SetAudioCursorTime(baseline.audio_cursor_time);
+	layout->SetAudioSeconds(baseline.audio_seconds);
 	layout->SetAudioOverlayFontFace(Wide(baseline.audio_overlay_font_face));
 	layout->SetAudioOverlayFontSize(itow(baseline.audio_overlay_font_size));
 	layout->SetAudioDefaultDuration(itow(baseline.audio_default_duration));
@@ -1433,6 +1439,8 @@ void PreferencesDialog::Load() {
 #endif
 	audio_colors = baseline.audio_colors;
 	RefreshAudioColorSwatches();
+	audio_seconds_color = baseline.audio_seconds_color;
+	layout->previewValue123->SetSwatchColor(Color(audio_seconds_color.r, audio_seconds_color.g, audio_seconds_color.b));
 	audio_scheme_choices.clear();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const& scheme : OPT_GET("Audio/Colour Schemes")->GetListString())
@@ -1611,6 +1619,7 @@ void PreferencesDialog::Refresh() {
 	layout->SetAudioInactiveLinesDisplayMode(layout->previewValue035->GetSelectedIndex());
 	layout->SetAudioInactiveComments(layout->previewValue036->GetSelected());
 	layout->SetAudioCursorTime(layout->previewValue039->GetSelected());
+	layout->SetAudioSeconds(layout->previewValue041->GetSelected());
 	layout->SetAudioDefaultDuration(layout->previewValue024->GetText());
 	layout->SetAudioLeadIn(layout->previewValue025->GetText());
 	layout->SetAudioLeadOut(layout->previewValue026->GetText());
@@ -1752,6 +1761,23 @@ void PreferencesDialog::PickAudioColor(std::size_t slot) {
 		if (open && show_generation == generation && color) {
 			audio_colors[slot] = *color;
 			RefreshAudioColorSwatches();
+			Refresh();
+		}
+	});
+	color_picker->SetAlphaEnabled(false);
+	color_picker->Show(*window);
+}
+void PreferencesDialog::PickAudioSecondsColor() {
+	if (!open || (color_picker && color_picker->IsOpen()))
+		return;
+	auto const generation = show_generation;
+	color_picker = std::make_unique<ColorPickerDialog>(L"Select Color", audio_seconds_color, [this, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+		if (weak.expired())
+			return;
+		if (open && show_generation == generation && color) {
+			audio_seconds_color = *color;
+			auto *layout = static_cast<PreferencesWindow *>(window.get());
+			layout->previewValue123->SetSwatchColor(Color(color->r, color->g, color->b));
 			Refresh();
 		}
 	});

@@ -1,4 +1,5 @@
 #include "audio_skia_view.h"
+#include "audio_seconds_markers.h"
 
 #include "audio_color_palette.h"
 #include "audio_rendering_style.h"
@@ -364,6 +365,11 @@ class AudioSkiaView::Impl final {
 			}
 		};
 		auto const width = static_cast<int>(std::clamp(std::round(marker_width * layout.scale_x), 1.0, static_cast<double>(std::numeric_limits<int>::max())));
+		if (loaded && view.enabled && OPT_GET("Audio/Display/Draw/Seconds")->GetBool()) {
+			auto const color = Argb(OPT_GET("Colour/Audio Display/Seconds Line")->GetColor());
+			for (auto const pixel : BuildAudioSecondsColumns(view.viewport_start_ms, view.viewport_end_ms, viewport.content.width))
+				frame.markers.push_back({.x = static_cast<float>(pixel), .color = color, .line_style = audio::MarkerLineStyle::Dotted});
+		}
 		for (auto const& context : view.context_ranges) {
 			add_range(context.range, context.selected ? AudioStyle_Selected : AudioStyle_Inactive);
 			auto const color = Argb(OPT_GET("Colour/Audio Display/Line Boundary Inactive Line")->GetColor());
@@ -420,7 +426,7 @@ class AudioSkiaView::Impl final {
 								 "Audio/Renderer/Spectrum/Mono Mix Mode", "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve",
 								 "Audio/Renderer/Spectrum/Memory Max", "Audio/Display/Waveform Style", "Colour/Audio Display/Spectrum",
 								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End", "Colour/Audio Display/Line Boundary Inactive Line",
-								 "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
+								 "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Display/Draw/Seconds", "Colour/Audio Display/Seconds Line", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
 								 "Audio/Display/Draw/Video Position", "Audio/Display/Draw/Keyframes in Dialogue Mode", "Colour/Audio Display/Keyframe"})
 			connections.emplace_back(OPT_SUB(name, &Impl::RefreshSettings, this));
 	}
