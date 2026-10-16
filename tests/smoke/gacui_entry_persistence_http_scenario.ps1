@@ -181,9 +181,11 @@ function Entry-Field([string]$Caption,[string]$Title='Preferences',[string]$Kind
                     $_.node.bounds.x1 -ge $b.x2 -and $_.node.bounds.y1 -le ($b.y1+$b.y2)/2 -and $_.node.bounds.y2 -ge ($b.y1+$b.y2)/2
                 } | Sort-Object {$_.node.bounds.x1})
             }
-            $geometry=[ordered]@{window=$window.bounds;label=$b;field=$(if($fields.Count){$fields[0].node.bounds}else{$null});viewports=@($label.ancestors | Where-Object {$_.control -ceq 'ScrollView'} | ForEach-Object {$_.bounds})} | ConvertTo-Json -Depth 4 -Compress
-            if($geometry -cne $previousGeometry) {$previousGeometry=$geometry;continue}
-            if($fields.Count) {return $fields[0]}
+            if($fields.Count) {
+                $geometry=[ordered]@{window=$window.bounds;label=$b;field=$fields[0].node.bounds;viewports=@($label.ancestors | Where-Object {$_.control -ceq 'ScrollView'} | ForEach-Object {$_.bounds})} | ConvertTo-Json -Depth 4 -Compress
+                if($geometry -cne $previousGeometry) {$previousGeometry=$geometry;continue}
+                return $fields[0]
+            }
             $pendingScrollBounds=$labelBounds;$previousGeometry=$null
             $x=[int]($window.bounds.x2-35);$y=[int]($window.bounds.y2-120)
             $null=Entry-Request 'IO' $window.windowId "!MouseMove:$x,$y"
