@@ -300,9 +300,11 @@ class CompositedSmoke {
 		context2d->SetTransform(D2D1::Matrix3x2F::Identity());
 		context2d->BeginDraw();
 		context2d->Clear(D2D1::ColorF(17.0f / 255, 31.0f / 255, 47.0f / 255, 1));
+		// The real GacUI parent uses this clip mode. Fractional edge coverage
+		// is distinct from resampling the fully covered interior texels.
 		context2d->PushAxisAlignedClip(D2D1::RectF(static_cast<float>(clip_bounds.x1), static_cast<float>(clip_bounds.y1),
 												   static_cast<float>(clip_bounds.x2), static_cast<float>(clip_bounds.y2)),
-									   D2D1_ANTIALIAS_MODE_ALIASED);
+									   D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 		auto element = pane->GetOwnedElement().Cast<elements::GuiDirect2DElement>();
 		Require(element != nullptr, "Composited pane did not own the expected D2D element");
 		elements::GuiDirect2DElementEventArgs args(element.Obj(), context2d.Get(), provider2d->GetDirectWriteFactory(),
@@ -342,6 +344,59 @@ class CompositedSmoke {
 			}
 		}
 		return pixels;
+	}
+
+	void CompareOneToOneComposition(std::vector<unsigned char> const& pixels, Rect bounds, Rect clip_bounds, float dpi) {
+		auto state = surface->DebugSnapshot();
+		auto source = surface->CaptureRgba();
+		int left = static_cast<int>(bounds.x1 * dpi / 96.0), top = static_cast<int>(bounds.y1 * dpi / 96.0);
+		int right = static_cast<int>(bounds.x2 * dpi / 96.0), bottom = static_cast<int>(bounds.y2 * dpi / 96.0);
+		double clip_left = clip_bounds.x1 * dpi / 96.0, clip_top = clip_bounds.y1 * dpi / 96.0;
+		double clip_right = clip_bounds.x2 * dpi / 96.0, clip_bottom = clip_bounds.y2 * dpi / 96.0;
+		Require(state.width == right - left && state.height == bottom - top &&
+					source.size() == static_cast<std::size_t>(state.width) * state.height * 4,
+				"Video source and one-to-one parent destination have different physical edges");
+		Require(pixels.size() == 192 * 144 * 4, "Video parent readback has unexpected dimensions");
+		constexpr std::array<unsigned char, 4> background{17, 31, 47, 255};
+		int compared = 0;
+		for (int y = 0; y < 144; ++y) {
+			for (int x = 0; x < 192; ++x) {
+				auto target = (static_cast<std::size_t>(y) * 192 + x) * 4;
+				bool outside = x < left || x >= right || y < top || y >= bottom ||
+							   x + 1 <= clip_left || x >= clip_right || y + 1 <= clip_top || y >= clip_bottom;
+				if (outside) {
+					for (int channel = 0; channel < 4; ++channel)
+						Require(pixels[target + channel] == background[channel], "Video composition altered a pixel outside its destination or inherited clip");
+				}
+				else if (x > left && x < right - 1 && y > top && y < bottom - 1 &&
+						 x >= std::ceil(clip_left) && x < std::floor(clip_right) && y >= std::ceil(clip_top) && y < std::floor(clip_bottom)) {
+					auto texel = (static_cast<std::size_t>(y - top) * state.width + x - left) * 4;
+					for (int channel = 0; channel < 3; ++channel)
+						Require(pixels[target + channel] == source[texel + channel],
+								"One-to-one video parent composition changed a fully covered source texel: x=" + std::to_string(x) + " y=" + std::to_string(y) + " channel=" + std::to_string(channel));
+					Require(pixels[target + 3] == 255, "One-to-one video parent composition became transparent");
+					++compared;
+				}
+			}
+		}
+		Require(compared > 4000, "Fractional composition did not compare a representative fully covered video region");
+		// A fractional inherited clip legitimately blends its boundary pixel.
+		// Check that coverage independently instead of allowing its tolerance
+		// to mask any mismatch in the byte-exact interior comparison above.
+		int edge_x = static_cast<int>(std::floor(clip_left));
+		int edge_y = static_cast<int>((std::ceil(clip_top) + std::floor(clip_bottom)) / 2);
+		Require(edge_x > left && edge_x < right - 1 && edge_y > top && edge_y < bottom - 1 && clip_left != edge_x,
+				"Fractional video clip fixture has no partially covered interior boundary");
+		auto texel = (static_cast<std::size_t>(edge_y - top) * state.width + edge_x - left) * 4;
+		double coverage = edge_x + 1 - clip_left;
+		Rgb expected{};
+		bool distinct = false;
+		for (int channel = 0; channel < 3; ++channel) {
+			expected[channel] = static_cast<int>(std::lround(source[texel + channel] * coverage + background[channel] * (1 - coverage)));
+			distinct = distinct || (std::abs(expected[channel] - source[texel + channel]) > 8 && std::abs(expected[channel] - background[channel]) > 8);
+		}
+		Require(distinct, "Fractional video clip boundary is indistinguishable from its source or background");
+		Pixel(pixels, 192, 144, edge_x, edge_y, expected, "PER_PRIMITIVE inherited clip coverage");
 	}
 
 	void CheckCompositionPixels(bool cleared) {
@@ -571,14 +626,68 @@ class CompositedSmoke {
 	}
 
 	void FractionalDpi() {
-		// Absolute edges have different fractional residues: scaling width alone
-		// gives 163, whereas the actual independently truncated edges span 164.
-		ComposeIntoIndependentTarget(Rect(1, 3, 132, 98), Rect(1, 3, 132, 98), 120);
-		auto state = surface->DebugSnapshot();
-		Require(state.width == 164 && state.height == 119,
-				"Fractional DPI did not size the shared texture from absolute physical edges");
-		CheckGlFrame(0);
+		for (float dpi : {120.f, 144.f}) {
+			Rect bounds = dpi == 120.f ? Rect(1, 3, 132, 98) : Rect(3, 5, 124, 91);
+			Rect clip_bounds(9, 11, 113, 83);
+			auto pixels = ComposeIntoIndependentTarget(bounds, clip_bounds, dpi);
+			if (dpi == 120.f) {
+				// Absolute edges have different fractional residues: scaling width
+				// alone gives 163, but independently truncated edges span 164.
+				auto state = surface->DebugSnapshot();
+				Require(state.width == 164 && state.height == 119,
+						"Fractional DPI did not size the shared texture from absolute physical edges");
+				CheckGlFrame(0);
+			}
+			auto name = "video-dpi-" + std::to_string(dpi) + "-parent.ppm";
+			std::ofstream artifact(name, std::ios::binary);
+			artifact << "P6\n192 144\n255\n";
+			for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
+				artifact.write(reinterpret_cast<char const *>(pixels.data() + offset), 3);
+			Require(static_cast<bool>(artifact), "Could not write fractional-DPI video composition artifact");
+			CompareOneToOneComposition(pixels, bounds, clip_bounds, dpi);
+		}
+		{
+			// A synthetic target isolates the minimum-one-texel contract. This
+			// is neither an actual Windows DPI nor a live-parent clip assertion.
+			auto pixels = ComposeIntoIndependentTarget(Rect(0, 0, 1, 1), Rect(0, 0, 2, 2), 48);
+			auto state = surface->DebugSnapshot();
+			auto source = surface->CaptureRgba();
+			std::ofstream artifact("video-minimum-span-parent.ppm", std::ios::binary);
+			artifact << "P6\n192 144\n255\n";
+			for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
+				artifact.write(reinterpret_cast<char const *>(pixels.data() + offset), 3);
+			Require(static_cast<bool>(artifact), "Could not write minimum-span video composition pixels");
+			std::ofstream geometry("video-minimum-span.json");
+			geometry << R"({"synthetic_target":true,"dpi":48,"bounds":[0,0,1,1],"clip":[0,0,2,2],)"
+					 << R"("source_width":)" << state.width << R"(,"source_height":)" << state.height
+					 << R"(,"source_bytes":)" << source.size() << R"(,"parent_width":192,"parent_height":144,"source_rgba":)";
+			if (source.size() >= 4)
+				geometry << '[' << static_cast<int>(source[0]) << ',' << static_cast<int>(source[1]) << ',' << static_cast<int>(source[2]) << ',' << static_cast<int>(source[3]) << ']';
+			else
+				geometry << "null";
+			geometry << ",\"parent_origin_rgba\":[" << static_cast<int>(pixels[0]) << ',' << static_cast<int>(pixels[1]) << ',' << static_cast<int>(pixels[2]) << ',' << static_cast<int>(pixels[3]) << "]}\n";
+			Require(static_cast<bool>(geometry), "Could not write minimum-span video composition geometry");
+			Require(state.width == 1 && state.height == 1 && source.size() == 4,
+					"Subpixel DIP bounds did not retain a one-by-one physical source");
+			constexpr std::array<unsigned char, 4> background{17, 31, 47, 255};
+			// The decoded provider's fourth byte is unused. The compositor uses
+			// ALPHA_MODE_IGNORE, so require exact RGB and an opaque parent alpha.
+			Require(!std::equal(source.begin(), source.begin() + 3, background.begin()),
+					"Minimum-span source RGB is indistinguishable from the parent background");
+			for (int y = 0; y < 144; ++y)
+				for (int x = 0; x < 192; ++x)
+					for (int channel = 0; channel < 4; ++channel) {
+						auto offset = (static_cast<std::size_t>(y) * 192 + x) * 4 + channel;
+						auto expected = x == 0 && y == 0 && channel < 3 ? source[channel] : background[channel];
+						Require(pixels[offset] == expected, "Minimum-span composition did not transfer exactly one source texel at the origin");
+					}
+		}
+		auto const previous_parent_renders = parent_renders;
+		auto const previous_gl_renders = surface->DebugInteropRenderCount();
+		window->GetGraphicsHost()->RequestRender();
 		Tick();
+		Require(parent_renders > previous_parent_renders, "Synthetic composition was not followed by a real parent render");
+		Require(surface->DebugInteropRenderCount() > previous_gl_renders, "Real parent render retained the synthetic one-pixel GL target");
 		CheckGlFrame(0);
 		Pass("CompositedSurfaceSizesFractionalDpiFromAbsoluteEdges");
 	}

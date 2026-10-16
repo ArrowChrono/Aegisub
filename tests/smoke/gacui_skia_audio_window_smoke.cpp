@@ -277,7 +277,7 @@ struct Panel {
 struct Composed {
 	Pixels pixels;
 	int width = 0, height = 0;
-	double left = 0, top = 0, right = 0, bottom = 0;
+	int left = 0, top = 0, right = 0, bottom = 0;
 };
 Composed Compose(AudioWindow& audio, GuiWindow& window, Rect bounds, float dpi) {
 	auto *provider2d = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
@@ -299,10 +299,10 @@ Composed Compose(AudioWindow& audio, GuiWindow& window, Rect bounds, float dpi) 
 		Hr(dxgi->GetDevice(IID_PPV_ARGS(&device3d)), "Query parent D3D device");
 	}
 	Composed result;
-	result.left = bounds.x1 * dpi / 96.0;
-	result.top = bounds.y1 * dpi / 96.0;
-	result.right = bounds.x2 * dpi / 96.0;
-	result.bottom = bounds.y2 * dpi / 96.0;
+	result.left = static_cast<int>(bounds.x1 * dpi / 96.0);
+	result.top = static_cast<int>(bounds.y1 * dpi / 96.0);
+	result.right = static_cast<int>(bounds.x2 * dpi / 96.0);
+	result.bottom = static_cast<int>(bounds.y2 * dpi / 96.0);
 	result.width = static_cast<int>(std::ceil(bounds.x2 * dpi / 96.0)) + 16;
 	result.height = static_cast<int>(std::ceil(bounds.y2 * dpi / 96.0)) + 16;
 	ComPtr<ID2D1DeviceContext> context;
@@ -328,7 +328,8 @@ Composed Compose(AudioWindow& audio, GuiWindow& window, Rect bounds, float dpi) 
 	context->SetTransform(D2D1::Matrix3x2F::Identity());
 	context->BeginDraw();
 	context->Clear(D2D1::ColorF(17.f / 255, 31.f / 255, 47.f / 255, 1));
-	context->PushAxisAlignedClip(D2D1::RectF(static_cast<float>(bounds.x1), static_cast<float>(bounds.y1), static_cast<float>(bounds.x2), static_cast<float>(bounds.y2)), D2D1_ANTIALIAS_MODE_ALIASED);
+	// Match the pinned GacUI parent clip, including partial edge coverage.
+	context->PushAxisAlignedClip(D2D1::RectF(static_cast<float>(bounds.x1), static_cast<float>(bounds.y1), static_cast<float>(bounds.x2), static_cast<float>(bounds.y2)), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 	auto element = audio.Waveform().GetComposition()->GetOwnedElement().Cast<elements::GuiDirect2DElement>();
 	Require(element.Obj(), "Main audio pane did not own the Skia D2D composition element");
 	elements::GuiDirect2DElementEventArgs args(element.Obj(), context.Get(), provider2d->GetDirectWriteFactory(), provider2d->GetDirect2DFactory(), bounds);
@@ -365,6 +366,7 @@ Composed Compose(AudioWindow& audio, GuiWindow& window, Rect bounds, float dpi) 
 }
 class PanelSmoke {
 	std::ofstream report{"skia-audio-window-result.txt"};
+	std::ofstream popup_diagnostics{"skia-audio-window-popup.txt"};
 	std::vector<std::string> errors;
 	MainQueue queue{[this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }};
 	std::shared_ptr<UiTimerHost> timers = CreateUiTimerHost([this](std::exception_ptr const& error) { errors.push_back(Describe(error)); });
@@ -399,10 +401,38 @@ class PanelSmoke {
 		auto bounds = composition->GetGlobalBounds();
 		Mouse(io, composition, L"!LeftClick:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
 	}
-	void WorkspaceAudioCommand(smoke::OwnedKeyIo& io, WorkspaceWindow& workspace, char const *command) {
+	void WorkspaceAudioCommand(smoke::OwnedKeyIo& io, GuiWindow& input_window, WorkspaceWindow& workspace, char const *command) {
+		Require(static_cast<bool>(popup_diagnostics), "Could not write native workspace Audio popup diagnostics");
 		workspace.MediaCommands().RefreshState();
 		auto *owner = workspace.MediaCommands().GetMenuButton(true);
+		auto diagnose = [&](char const *phase) {
+			auto bounds = owner->GetBoundsComposition()->GetGlobalBounds();
+			auto *host = owner->GetRelatedControlHost();
+			auto *native = host ? host->GetNativeWindow() : nullptr;
+			auto *input_native = input_window.GetNativeWindow();
+			auto handle = native ? windows::GetWindowsForm(native)->GetWindowHandle() : nullptr;
+			auto input_handle = input_native ? windows::GetWindowsForm(input_native)->GetWindowHandle() : nullptr;
+			RECT client{};
+			bool const client_known = input_handle && GetClientRect(input_handle, &client);
+			popup_diagnostics << "DIAGNOSTIC audio-popup phase=" << phase << " command=" << command
+							  << " enabled=" << owner->GetEnabled() << " visually_enabled=" << owner->GetVisuallyEnabled()
+							  << " visible=" << owner->GetVisible() << " eventually_visible=" << owner->GetBoundsComposition()->GetEventuallyVisible()
+							  << " bounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+							  << " host_hwnd=" << handle << " input_hwnd=" << input_handle
+							  << " input_enabled=" << (input_handle && IsWindowEnabled(input_handle))
+							  << " input_visible=" << (input_handle && IsWindowVisible(input_handle))
+							  << " client_known=" << client_known << " client=" << client.left << ',' << client.top << ',' << client.right << ',' << client.bottom
+							  << " opening=" << owner->GetSubMenuOpening() << " popup_present=" << (owner->GetToolstripSubMenu() != nullptr);
+			if (input_native) {
+				auto point = input_native->Convert(Point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2));
+				popup_diagnostics << " mapped_center=" << point.x.value << ',' << point.y.value;
+			}
+			popup_diagnostics << '\n'
+							  << std::flush;
+		};
+		diagnose("before");
 		Click(io, owner);
+		diagnose("after");
 		Require(owner->GetSubMenuOpening(), "Native workspace Audio input did not open its popup");
 		auto *popup = owner->GetToolstripSubMenu();
 		popup->ForceCalculateSizeImmediately();
@@ -512,21 +542,21 @@ class PanelSmoke {
 		auto state = audio.SkiaView()->DebugSnapshot();
 		auto pixels = audio.SkiaView()->CaptureRgba();
 		Require(state.surface.width > 0 && state.surface.height > 0 && pixels.size() == static_cast<std::size_t>(state.surface.width) * state.surface.height * 4 && !state.surface.failed && state.surface.drawn_revision == state.surface.content_revision, "Panel has no acknowledged opaque Skia frame");
-		// The parent uses linear DrawBitmap sampling. Fractional destination
-		// edges need the independently computed source-pixel centre transform.
-		for (int y = static_cast<int>(std::ceil(composed.top)) + 1; y < static_cast<int>(composed.bottom) - 1; ++y) {
-			for (int x = static_cast<int>(std::ceil(composed.left)) + 1; x < static_cast<int>(composed.right) - 1; ++x) {
-				double sx = (x + .5 - composed.left) * state.surface.width / (composed.right - composed.left) - .5;
-				double sy = (y + .5 - composed.top) * state.surface.height / (composed.bottom - composed.top) - .5;
-				int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
-				double fx = sx - x0, fy = sy - y0;
-				auto sample = [&](int dx, int dy, int channel) {int px=std::clamp(x0+dx,0,state.surface.width-1),py=std::clamp(y0+dy,0,state.surface.height-1);auto offset=(static_cast<std::size_t>(py)*state.surface.width+px)*4;Require(pixels[offset+3]==255,"Main panel retained transparent output");return static_cast<double>(pixels[offset+channel]); };
-				std::uint32_t color = 0xFF000000u;
+		Require(state.surface.width == composed.right - composed.left && state.surface.height == composed.bottom - composed.top,
+				"Parent destination and retained source disagree on absolute physical edges");
+		// A one-to-one destination maps each fully covered parent pixel to the
+		// same source texel, even with LINEAR retained. Exclude only the outer
+		// pixel ring, where the real PER_PRIMITIVE clip may partially cover a
+		// pixel. Interior samples must be byte-exact, not bilinear predictions.
+		for (int y = composed.top + 1; y < composed.bottom - 1; ++y) {
+			for (int x = composed.left + 1; x < composed.right - 1; ++x) {
+				auto source = (static_cast<std::size_t>(y - composed.top) * state.surface.width + x - composed.left) * 4;
+				auto target = (static_cast<std::size_t>(y) * composed.width + x) * 4;
+				Require(pixels[source + 3] == 255 && composed.pixels[target + 3] == 255, "Main panel retained transparent output");
 				for (int channel = 0; channel < 3; ++channel) {
-					double value = sample(0, 0, channel) * (1 - fx) * (1 - fy) + sample(1, 0, channel) * fx * (1 - fy) + sample(0, 1, channel) * (1 - fx) * fy + sample(1, 1, channel) * fx * fy;
-					color |= static_cast<std::uint32_t>(std::lround(value)) << ((2 - channel) * 8);
+					Require(composed.pixels[target + channel] == pixels[source + channel],
+							"One-to-one parent composition changed a source texel: x=" + std::to_string(x) + " y=" + std::to_string(y) + " channel=" + std::to_string(channel) + " expected=" + std::to_string(pixels[source + channel]) + " actual=" + std::to_string(composed.pixels[target + channel]));
 				}
-				Pixel(composed.pixels, composed.width, composed.height, x, y, color, "Parent D2D differs from linearly composed main panel FBO");
 			}
 		}
 		Pixel(composed.pixels, composed.width, composed.height, 0, 0, 0xFF111F2F, "Panel altered unrelated parent pixels");
@@ -767,8 +797,10 @@ void PanelSmoke::Geometry() {
 	auto native_bounds = Rect(16, 16, 16 + logical.width, 16 + logical.height);
 	Draw(audio, panel.window, native_bounds);
 	Require(audio.ContentData().request_id != previous, "Physical resize did not request resized visible content");
-	for (float dpi : {120.f, 144.f}) {
-		Rect bounds(13, 17, 648, 260);
+	for (float dpi : {120.f, 144.f, 143.9f}) {
+		// At 143.9f DPI, x=960 truncates to 1439 with edge*dpi/96.0,
+		// but to 1438 if a rounded float scale is multiplied a second time.
+		Rect bounds = dpi == 143.9f ? Rect(960, 17, 1595, 260) : Rect(13, 17, 648, 260);
 		auto parent = Draw(audio, panel.window, bounds, dpi);
 		auto state = audio.SkiaView()->DebugSnapshot();
 		auto const& viewport = state.viewport;
@@ -777,6 +809,8 @@ void PanelSmoke::Geometry() {
 		Require(state.surface.width == width && state.surface.height == height && viewport.target_width == width && viewport.target_height == height && viewport.timeline.height == static_cast<int>(std::round(22 * dpi / 96.0)) && viewport.content.y == viewport.timeline.height && viewport.content.height == height - viewport.timeline.height && viewport.scrollbar.height == 0, "Fractional DPI did not use absolute-edge physical target/ruler/body geometry");
 		double expected_step = static_cast<double>(logical.viewport_end_ms - logical.viewport_start_ms) / width;
 		Require(std::abs(viewport.milliseconds_per_column - expected_step) < 1e-9 && std::abs(viewport.first_column_exact - logical.viewport_start_ms / expected_step) < 1e-6 && audio.ContentData().viewport.column_count == viewport.visible_column_count, "Fractional DPI changed time mapping or omitted a partial column");
+		auto name = "panel-dpi-" + std::to_string(dpi) + "-parent.ppm";
+		WritePpm(name.c_str(), parent.pixels, parent.width, parent.height);
 		CompareParent(audio, parent);
 		Require(state.frame->tiles.size() == PlanVisibleContentTiles(audio.ContentData().viewport).size(), "Fractional viewport left missing visible payloads");
 	}
@@ -811,8 +845,9 @@ void PanelSmoke::DraftInput() {
 	auto& audio = workspace.Audio();
 	auto& editor = workspace.Editor();
 	auto& wave = audio.Waveform();
+	Until([&] { return workspace.IsAutomationInitialized() && !editor.CommandsBlocked(); }, "workspace startup ready");
 	dialogs->path = "panel-waveform.wav";
-	WorkspaceAudioCommand(io, workspace, "audio/open");
+	WorkspaceAudioCommand(io, window, workspace, "audio/open");
 	Until([&] { return !audio.Snapshot().opening; }, "workspace PCM open");
 	Require(audio.Snapshot().loaded && audio.UsesSkiaAudio(), "Workspace did not use configured main Skia panel");
 	auto width = wave.Snapshot().width;
@@ -917,14 +952,14 @@ void PanelSmoke::DraftInput() {
 	Require(!wave.Snapshot().dragging && wave.Snapshot().range == WaveformRange{100, 200} && !editor.HasDraft() && document.Revision() == committed_revision, "Native Escape committed the drag preview");
 	Mouse(io, wave.GetComposition(), L"!LeftUp:", end_x, 35);
 	auto initial = wave.Snapshot();
-	WorkspaceAudioCommand(io, workspace, "gacui/audio/zoom-in");
+	WorkspaceAudioCommand(io, window, workspace, "gacui/audio/zoom-in");
 	Require(wave.Snapshot().viewport_end_ms - wave.Snapshot().viewport_start_ms < initial.viewport_end_ms - initial.viewport_start_ms, "Native Zoom+ did not narrow viewport");
 	auto zoomed = wave.Snapshot();
-	WorkspaceAudioCommand(io, workspace, "gacui/audio/pan-right");
+	WorkspaceAudioCommand(io, window, workspace, "gacui/audio/pan-right");
 	Require(wave.Snapshot().viewport_start_ms > zoomed.viewport_start_ms, "Native Pan> did not move viewport");
-	WorkspaceAudioCommand(io, workspace, "gacui/audio/pan-left");
+	WorkspaceAudioCommand(io, window, workspace, "gacui/audio/pan-left");
 	Require(wave.Snapshot().viewport_start_ms == zoomed.viewport_start_ms, "Native Pan< did not reverse pan");
-	WorkspaceAudioCommand(io, workspace, "gacui/audio/zoom-out");
+	WorkspaceAudioCommand(io, window, workspace, "gacui/audio/zoom-out");
 	Require(wave.Snapshot().viewport_end_ms - wave.Snapshot().viewport_start_ms == 1000, "Native Zoom- did not restore duration");
 	// wx endpoint clicks are not a rectangular selection gesture: left sets
 	// start, right sets end, Alt translates both while preserving duration.
@@ -1135,18 +1170,47 @@ void PanelSmoke::Playback() {
 	Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().starting && !audio.Snapshot().stopping; }, "silent playback stop");
 	Draw(audio, panel.window);
 	Require(audio.ContentData().request_id == content.request_id && audio.ContentData().tiles == content.tiles && !panel.player->playing && !panel.player->wrong_thread, "Stop replaced content or violated silent player ownership");
-	audio.SetAutoScroll(true);
+	OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(true);
 	audio.Waveform().SetViewport(0, 300);
+	auto const scroll_start_before_playback = audio.Waveform().Snapshot().viewport_start_ms;
+	auto const scroll_end_before_playback = audio.Waveform().Snapshot().viewport_end_ms;
 	Click(panel.io, audio.GetButton(AudioAction::PlaySelection));
 	Until([&] { return audio.Snapshot().playing; }, "auto-scroll playback start");
 	auto scrolling_id = audio.Snapshot().playback_id;
 	panel.player->current = SampleRate * 3 / 4;
 	Until([&] { return audio.Snapshot().current_sample == SampleRate * 3 / 4; }, "auto-scroll cursor acknowledgement");
 	auto const& followed = audio.Waveform().Snapshot();
+	{
+		auto const& state = audio.Snapshot();
+		std::ofstream diagnostic("panel-playback-scroll.json");
+		diagnostic << std::boolalpha
+				   << R"({"phase":"auto-scroll-ack","viewport_after_set":{"start_ms":)" << scroll_start_before_playback
+				   << R"(,"end_ms":)" << scroll_end_before_playback
+				   << R"(},"expected":{"cursor_ms":750,"span_ms":300,"current_sample":)" << SampleRate * 3 / 4
+				   << R"(,"sample_rate":)" << SampleRate << R"(,"playback_id":)" << scrolling_id << R"(,"source_generation":)" << generation
+				   << R"(},"actual":{"start_ms":)" << followed.viewport_start_ms << R"(,"end_ms":)" << followed.viewport_end_ms
+				   << R"(,"span_ms":)" << followed.viewport_end_ms - followed.viewport_start_ms << R"(,"cursor_ms":)";
+		if (followed.cursor_ms)
+			diagnostic << *followed.cursor_ms;
+		else
+			diagnostic << "null";
+		diagnostic << R"(,"playback_cursor":)" << followed.playback_cursor << R"(,"dragging":)" << followed.dragging
+				   << R"(,"playing":)" << state.playing << R"(,"current_sample":)" << state.current_sample << R"(,"sample_rate":)" << state.sample_rate
+				   << R"(,"playback_id":)" << state.playback_id << R"(,"source_generation":)" << state.source_generation
+				   << R"(},"options":{"lock_cursor":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool()
+				   << R"(,"auto_scroll":)" << OPT_GET("Audio/Auto/Scroll")->GetBool()
+				   << R"(},"predicates":{"start_le_750":)" << (followed.viewport_start_ms <= 750)
+				   << R"(,"end_gt_750":)" << (followed.viewport_end_ms > 750)
+				   << R"(,"span_eq_300":)" << (followed.viewport_end_ms - followed.viewport_start_ms == 300)
+				   << R"(,"same_playback":)" << (state.playback_id == scrolling_id)
+				   << R"(,"same_source":)" << (state.source_generation == generation) << "}}\n";
+		diagnostic.close();
+		Require(static_cast<bool>(diagnostic), "Could not write playback auto-scroll diagnostics");
+	}
 	Require(followed.viewport_start_ms <= 750 && followed.viewport_end_ms > 750 && followed.viewport_end_ms - followed.viewport_start_ms == 300 &&
 				audio.Snapshot().playback_id == scrolling_id && audio.Snapshot().source_generation == generation,
 			"Auto scroll failed to follow playback without changing scale, source or playback command");
-	audio.SetAutoScroll(false);
+	OPT_SET("Audio/Lock Scroll on Cursor")->SetBool(false);
 	audio.Waveform().SetViewport(0, 300);
 	panel.player->current = SampleRate * 4 / 5;
 	Until([&] { return audio.Snapshot().current_sample == SampleRate * 4 / 5; }, "disabled auto-scroll cursor");

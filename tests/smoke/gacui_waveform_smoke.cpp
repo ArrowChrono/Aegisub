@@ -389,7 +389,7 @@ void Fixtures() {
 	}
 	Require(static_cast<bool>(wave), "Could not write waveform PCM fixture");
 	std::ofstream ass("waveform.ass", std::ios::binary);
-	ass << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:00.10,0:00:00.20,Default,,0,0,0,,committed\nDialogue: 0,0:00:00.40,0:00:00.50,Default,,0,0,0,,second\n";
+	ass << "[Script Info]\nScriptType: v4.00+\n[Aegisub Project Garbage]\nAudio File: waveform.wav\n[Events]\nDialogue: 0,0:00:00.10,0:00:00.20,Default,,0,0,0,,committed\nDialogue: 0,0:00:00.40,0:00:00.50,Default,,0,0,0,,second\n";
 	Require(static_cast<bool>(ass), "Could not write waveform timing fixture");
 }
 class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
@@ -1067,7 +1067,8 @@ void WaveformSmoke::OpenWorkspace() {
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [control = source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(control); }, PlayerFactory(player), VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Legacy);
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
-	dialogs->path = "workspace.audio";
+	dialogs->path = std::filesystem::absolute("waveform.wav").lexically_normal();
+	Require(std::filesystem::is_regular_file(dialogs->path), "Waveform workspace audio fixture does not exist");
 	Click(workspace->Audio().GetButton(AudioAction::Open));
 	queue.Until([&] { return workspace->Audio().Snapshot().loaded; });
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
@@ -1088,6 +1089,8 @@ void WaveformSmoke::OpenWorkspace() {
 	dialogs->path = "waveform.ass";
 	Click(workspace->Editor().GetButton(EditorAction::Open));
 	queue.Until([&] { return !loader.IsLoading(); });
+	Require(document.GetMediaFileReferences().audio == workspace->Audio().Snapshot().path,
+			"Waveform subtitle and already-open audio fixture do not identify the same linked file");
 }
 
 void WaveformSmoke::DraftHistoryAndAudition() {

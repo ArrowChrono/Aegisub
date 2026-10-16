@@ -386,8 +386,12 @@ class CompositedGlSurface::Impl final {
 		args.rt->GetDpi(&dpi_x, &dpi_y);
 		// Match GacUI's independently truncated physical edges at fractional DPI.
 		// Scaling a width in isolation can disagree with the composed rectangle.
-		auto width = std::max(1, static_cast<int>(args.bounds.x2 * dpi_x / 96.0) - static_cast<int>(args.bounds.x1 * dpi_x / 96.0));
-		auto height = std::max(1, static_cast<int>(args.bounds.y2 * dpi_y / 96.0) - static_cast<int>(args.bounds.y1 * dpi_y / 96.0));
+		auto const left = static_cast<int>(args.bounds.x1 * dpi_x / 96.0);
+		auto const top = static_cast<int>(args.bounds.y1 * dpi_y / 96.0);
+		auto const right = std::max(left + 1, static_cast<int>(args.bounds.x2 * dpi_x / 96.0));
+		auto const bottom = std::max(top + 1, static_cast<int>(args.bounds.y2 * dpi_y / 96.0));
+		auto width = right - left;
+		auto height = bottom - top;
 		CompositedGlLayout layout{.width = width, .height = height, .scale_x = dpi_x / 96.0, .scale_y = dpi_y / 96.0};
 		if (last_layout && (last_layout->scale_x != layout.scale_x || last_layout->scale_y != layout.scale_y)) {
 			InvalidateDraw();
@@ -420,13 +424,16 @@ class CompositedGlSurface::Impl final {
 		D2D1_MATRIX_3X2_F old_transform{};
 		args.rt->GetTransform(&old_transform);
 		auto restore = agi::make_scope_exit([&] { args.rt->SetTransform(old_transform); });
+		// Reuse the texture's physical edges for a one-to-one transfer. Drawing
+		// into the original fractional bounds would resample even opaque texels.
+		auto const destination = D2D1::RectF(static_cast<float>(left * 96.0 / dpi_x),
+											 static_cast<float>(top * 96.0 / dpi_y),
+											 static_cast<float>(right * 96.0 / dpi_x),
+											 static_cast<float>(bottom * 96.0 / dpi_y));
 		auto flip = D2D1::Matrix3x2F::Scale(1.0f, -1.0f,
-											D2D1::Point2F(0, static_cast<float>(args.bounds.y1 + args.bounds.y2) / 2.0f));
+											D2D1::Point2F(0, (destination.top + destination.bottom) / 2.0f));
 		args.rt->SetTransform(flip * old_transform);
-		args.rt->DrawBitmap(bitmap.Get(),
-							D2D1::RectF(static_cast<float>(args.bounds.x1), static_cast<float>(args.bounds.y1),
-										static_cast<float>(args.bounds.x2), static_cast<float>(args.bounds.y2)),
-							1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+		args.rt->DrawBitmap(bitmap.Get(), destination, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 		snapshot.visible = true;
 		snapshot.drawn_revision = snapshot.content_revision;
 		++snapshot.present_count;
