@@ -388,6 +388,7 @@ std::string ReadProviderChoice(GuiComboBoxListControl *control, std::vector<std:
 PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_ptr<agi::hotkey::Hotkey> hotkeys, std::map<std::string, std::string> commands) : hotkeys(std::move(hotkeys)), hotkey_commands(std::move(commands)), changed(std::move(changed)) {
 	window = std::make_unique<PreferencesWindow>();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	ConfigureNumericSpinner(*layout->previewValue003);
 	ConfigureNumericSpinner(*layout->previewValue207);
 	ConfigureNumericSpinner(*layout->previewValue212);
 	ConfigureNumericSpinner(*layout->previewValue214);
@@ -429,6 +430,8 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	connections.Listen(layout->previewValue180->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue181->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue182->TextChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue001->SelectedChanged, [this](auto *, auto&) { Refresh(); });
+	connections.Listen(layout->previewValue003->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue041, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue048, layout->previewValue049->GetTextEditor(), layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
@@ -659,9 +662,13 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 		{"pages", layout->pages},
 		{"previewValue000", layout->previewValue000},
 		{"previewValue001", layout->previewValue001},
+		{"showToolbar", layout->previewValue001},
 		{"previewValue002", layout->previewValue002},
 		{"saveUiState", layout->previewValue002},
-		{"previewValue003", layout->previewValue003},
+		{"previewValue003", layout->previewValue003->GetTextEditor()},
+		{"toolbarIconSize", layout->previewValue003->GetTextEditor()},
+		{"toolbarIconSizeUp", layout->previewValue003->GetIncreaseButton()},
+		{"toolbarIconSizeDown", layout->previewValue003->GetDecreaseButton()},
 		{"previewValue004", layout->previewValue004},
 		{"previewValue005", layout->previewValue005->GetTextEditor()},
 		{"undoLevels", layout->previewValue005->GetTextEditor()},
@@ -966,6 +973,8 @@ GuiGraphicsComposition *PreferencesDialog::GetComposition(std::string const& nam
 }
 std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	if (!layout->previewValue003->GetValid())
+		return {};
 	for (auto *choice : {layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
 		if (choice->GetSelectedIndex() < 0)
 			return {};
@@ -1118,7 +1127,9 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.discord_application_name = layout->GetDiscordAvailable() ? Narrow(layout->previewValue014->GetText()) : baseline.discord_application_name,
 		.discord_large_image_key = layout->GetDiscordAvailable() ? Narrow(layout->previewValue015->GetText()) : baseline.discord_large_image_key,
 		.command_buttons_enabled = layout->previewValue164->GetSelected(),
-		.command_buttons = command_buttons};
+		.command_buttons = command_buttons,
+		.show_toolbar = layout->previewValue001->GetSelected(),
+		.toolbar_icon_size = static_cast<std::int64_t>(layout->previewValue003->GetParsedValue().Value())};
 }
 void PreferencesDialog::RefreshCommandButtons(int selected) {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -1521,6 +1532,8 @@ void PreferencesDialog::Load() {
 	if (mismatch == script_resolution_modes.end())
 		layout->previewValue062->SetText(itow(baseline.script_resolution_mismatch));
 	layout->SetSaveUiState(baseline.save_ui_state);
+	layout->SetShowToolbar(baseline.show_toolbar);
+	layout->SetToolbarIconSize(itow(baseline.toolbar_icon_size));
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	layout->SetSpectrumCacheAvailable(true);
 #else
@@ -1687,6 +1700,8 @@ void PreferencesDialog::Refresh() {
 	layout->SetScriptResolutionHeight(layout->previewValue061->GetText());
 	layout->SetScriptResolutionMismatchIndex(layout->previewValue062->GetSelectedIndex());
 	layout->SetSaveUiState(layout->previewValue002->GetSelected());
+	layout->SetShowToolbar(layout->previewValue001->GetSelected());
+	layout->SetToolbarIconSize(layout->previewValue003->GetText());
 	layout->SetSpectrumCacheMemory(layout->previewValue193->GetText());
 
 	layout->SetAudioProviderIndex(layout->previewValue189->GetSelectedIndex());
@@ -1717,7 +1732,7 @@ void PreferencesDialog::Refresh() {
 		layout->validation->SetText(L"Enter a non-zero decimal Discord Application ID.");
 	else
 #endif
-		layout->validation->SetText(L"Enter valid integers for font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
+		layout->validation->SetText(L"Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
 	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {

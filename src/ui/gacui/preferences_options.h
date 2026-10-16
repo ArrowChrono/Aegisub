@@ -101,6 +101,8 @@ struct PreferencesOptions {
 	std::string discord_large_image_key = "aegisub";
 	bool command_buttons_enabled = false;
 	std::vector<std::string> command_buttons;
+	bool show_toolbar = true;
+	std::int64_t toolbar_icon_size = 16;
 	bool operator==(PreferencesOptions const&) const = default;
 };
 std::array<char const *, 13> const& GridColorKeys();

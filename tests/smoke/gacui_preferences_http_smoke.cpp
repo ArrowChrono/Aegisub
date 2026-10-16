@@ -45,6 +45,8 @@
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/preferences_placeholders.h"
 #include "ui/gacui/numeric_spinner.h"
+#include "ui/gacui/native_bitmaps.h"
+#include "libresrc/bitmap.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/ui_services.h"
 #include <libaegisub/fs.h>
@@ -68,6 +70,7 @@
 #include <exception>
 #include <iomanip>
 #include <limits>
+#include <wincodec.h>
 namespace {
 using namespace vl;
 using namespace vl::presentation;
@@ -512,6 +515,12 @@ class Fixture final : public INativeControllerListener {
 	PreferencesDialog *preferences = nullptr;
 	GuiButton *preferences_toolbar = nullptr;
 	int preferences_toolbar_before = 0, preferences_toolbar_clicked = 0;
+	std::array<int, 29> toolbar_before{}, toolbar_clicked{};
+	int toolbar_blank_down = 0, toolbar_blank_up = 0, toolbar_blank_before = 0, toolbar_blank_clicked = 0;
+	std::uint64_t toolbar_blank_sequence = 0, toolbar_blank_events_dropped = 0;
+	std::vector<std::string> toolbar_blank_events;
+	std::uint64_t toolbar_waveform_down = 0;
+	std::string toolbar_waveform_observation = "null";
 	int preferences_open_before = 0, preferences_open_clicked = 0;
 	std::map<std::string, GuiButton *> commands;
 	std::map<std::string, generated::NumericSpinner *> parameter_spinners;
@@ -550,6 +559,106 @@ class Fixture final : public INativeControllerListener {
 		output << R"({"visible":)" << composition->GetEventuallyVisible() << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
 	}
+	void ToolbarBlankState(std::ostream& output, GuiButton *button) {
+		auto const media = workspace->MediaCommands().QueryCommand("audio/open/blank");
+		auto const& audio = workspace->Audio().Snapshot();
+		output << R"("enabled":)" << button->GetEnabled() << R"(,"visually_enabled":)" << button->GetVisuallyEnabled()
+			   << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"commands_ready":)" << !editor->CommandsBlocked()
+			   << R"(,"media_exists":)" << media.exists << R"(,"media_enabled":)" << media.enabled
+			   << R"(,"down_count":)" << toolbar_blank_down << R"(,"up_count":)" << toolbar_blank_up
+			   << R"(,"before_clicked":)" << toolbar_blank_before << R"(,"clicked":)" << toolbar_blank_clicked
+			   << R"(,"open_revision":)" << audio.open_revision << R"(,"source_generation":)" << audio.source_generation
+			   << R"(,"source_path":)" << Json(agi::fs::PathToString(audio.path)) << R"(,"loaded":)" << audio.loaded << R"(,"opening":)" << audio.opening;
+	}
+	void ObserveToolbarBlank(char const *phase, GuiButton *button, GuiEventArgs const& args, GuiMouseEventArgs const *mouse = nullptr) {
+		auto *composition = button->GetBoundsComposition();
+		auto const bounds = composition->GetGlobalBounds();
+		std::ostringstream event;
+		event << std::boolalpha << R"({"sequence":)" << ++toolbar_blank_sequence << R"(,"phase":)" << Json(phase)
+			  << R"(,"origin":)" << Json(mouse ? "composition-mouse" : "control-notify")
+			  << R"(,"observer_phase":)" << Json(mouse ? "after-button-handler" : "before-fixture-action") << ',';
+		ToolbarBlankState(event, button);
+		event << R"(,"event_source_direct":)";
+		if (args.eventSource)
+			event << (args.eventSource == composition);
+		else
+			event << "null";
+		event << R"(,"composition_source_direct":)";
+		if (args.compositionSource)
+			event << (args.compositionSource == composition);
+		else
+			event << "null";
+		event << R"(,"handled":)" << args.handled << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1
+			  << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << R"(},"position":)";
+		if (mouse)
+			event << R"({"space":"button-local","x":)" << mouse->x << R"(,"y":)" << mouse->y << '}';
+		else
+			event << "null";
+		event << '}';
+		if (toolbar_blank_events.size() == 64) {
+			toolbar_blank_events.erase(toolbar_blank_events.begin());
+			++toolbar_blank_events_dropped;
+		}
+		toolbar_blank_events.push_back(event.str());
+	}
+	void ObserveToolbarWaveform(GuiMouseEventArgs const& args) {
+		// Preserve the post-handler snapshot before querying layout.
+		auto const& wave = workspace->Audio().Waveform().Snapshot();
+		auto const start = wave.viewport_start_ms, end = wave.viewport_end_ms, duration = wave.duration_ms;
+		auto const width = wave.width, height = wave.height;
+		auto const dragging = wave.dragging;
+		auto const contexts = wave.context_ranges;
+		auto const keyframes = wave.keyframes;
+		auto const video_position = wave.video_position_ms;
+		auto const& audio = workspace->Audio().Snapshot();
+		auto const source_generation = audio.source_generation;
+		auto const source_path = audio.path;
+		auto const rate = audio.sample_rate;
+		auto const samples = audio.total_samples;
+		auto *composition = workspace->Audio().Waveform().GetComposition();
+		auto const bounds = composition->GetGlobalBounds();
+		auto const logical_client = owner.GetClientSize();
+		auto const native_client = owner.GetNativeWindow()->GetClientSize();
+		std::ostringstream observation;
+		observation << std::boolalpha << R"({"down_count":)" << ++toolbar_waveform_down << R"(,"sequence":)" << toolbar_waveform_down
+					<< R"(,"observer_phase":"after-waveform-handler","x":)" << args.x << R"(,"y":)" << args.y
+					<< R"(,"left":)" << args.left << R"(,"ctrl":)" << args.ctrl << R"(,"shift":)" << args.shift << R"(,"alt":)" << args.alt
+					<< R"(,"event_source_direct":)";
+		if (args.eventSource)
+			observation << (args.eventSource == composition);
+		else
+			observation << "null";
+		observation << R"(,"composition_source_direct":)";
+		if (args.compositionSource)
+			observation << (args.compositionSource == composition);
+		else
+			observation << "null";
+		observation << R"(,"handled":)" << args.handled << R"(,"start":)" << start << R"(,"end":)" << end
+					<< R"(,"width":)" << width << R"(,"height":)" << height << R"(,"duration":)" << duration << R"(,"dragging":)" << dragging
+					<< R"(,"contexts":[)";
+		for (std::size_t i = 0; i < contexts.size(); ++i) {
+			if (i)
+				observation << ',';
+			auto const& context = contexts[i];
+			observation << '[' << context.range.first << ',' << context.range.second << ',' << context.selected << ']';
+		}
+		observation << R"(],"keyframes":[)";
+		for (std::size_t i = 0; i < keyframes.size(); ++i) {
+			if (i)
+				observation << ',';
+			observation << keyframes[i];
+		}
+		observation << R"(],"video_position":)";
+		if (video_position)
+			observation << *video_position;
+		else
+			observation << "null";
+		observation << R"(,"source_generation":)" << source_generation << R"(,"source_path":)" << Json(agi::fs::PathToString(source_path))
+					<< R"(,"rate":)" << rate << R"(,"samples":)" << samples << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1
+					<< R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << R"(},"logical_client":[)" << logical_client.x << ',' << logical_client.y
+					<< R"(],"native_client":[)" << native_client.x.value << ',' << native_client.y.value << "]}";
+		toolbar_waveform_observation = observation.str();
+	}
 	std::map<std::string, GuiToolstripButton *> AudioSecondsMenuControls() {
 		std::map<std::string, GuiToolstripButton *> controls;
 		for (auto const& [name, command] : std::array<std::pair<char const *, char const *>, 4>{{{"secondsZoomIn", "gacui/audio/zoom-in"}, {"secondsZoomOut", "gacui/audio/zoom-out"}, {"secondsPlay", "audio/play/selection"}, {"secondsStop", "audio/stop"}}}) {
@@ -569,6 +678,150 @@ class Fixture final : public INativeControllerListener {
 		}
 		Require(controls.contains("secondsAudition"), "Seconds selection playback must expose its actual Audition popup owner");
 		return controls;
+	}
+	void ToolbarSnapshot(std::ostream& output) {
+		static const std::array expected_bitmaps{
+			AEGISUB_NATIVE_BITMAP(new_toolbutton), AEGISUB_NATIVE_BITMAP(open_toolbutton), AEGISUB_NATIVE_BITMAP(save_toolbutton),
+			AEGISUB_NATIVE_BITMAP(jumpto_button), AEGISUB_NATIVE_BITMAP(zoom_in_button), AEGISUB_NATIVE_BITMAP(zoom_out_button),
+			AEGISUB_NATIVE_BITMAP(video_to_substart), AEGISUB_NATIVE_BITMAP(video_to_subend), AEGISUB_NATIVE_BITMAP(substart_to_video),
+			AEGISUB_NATIVE_BITMAP(subend_to_video), AEGISUB_NATIVE_BITMAP(select_visible_button), AEGISUB_NATIVE_BITMAP(snap_subs_to_scene),
+			AEGISUB_NATIVE_BITMAP(shift_to_frame), AEGISUB_NATIVE_BITMAP(button_align), AEGISUB_NATIVE_BITMAP(style_toolbutton),
+			AEGISUB_NATIVE_BITMAP(properties_toolbutton), AEGISUB_NATIVE_BITMAP(attach_button), AEGISUB_NATIVE_BITMAP(font_collector_button),
+			AEGISUB_NATIVE_BITMAP(automation_toolbutton), AEGISUB_NATIVE_BITMAP(assdraw), AEGISUB_NATIVE_BITMAP(shift_times_toolbutton),
+			AEGISUB_NATIVE_BITMAP(styling_toolbutton), AEGISUB_NATIVE_BITMAP(translation_toolbutton), AEGISUB_NATIVE_BITMAP(resample_toolbutton),
+			AEGISUB_NATIVE_BITMAP(timing_processor_toolbutton), AEGISUB_NATIVE_BITMAP(kara_timing_copier), AEGISUB_NATIVE_BITMAP(spellcheck_toolbutton),
+			AEGISUB_NATIVE_BITMAP(options_button), AEGISUB_NATIVE_BITMAP(toggle_tag_hiding)};
+		static std::map<unsigned char const *, std::uint64_t> expected_digests;
+		static std::map<INativeImage *, std::uint64_t> observed_digests;
+		auto digest = [](INativeImageFrame *frame) {
+			auto *bitmap = windows::GetWICBitmap(frame);
+			Require(bitmap, "Toolbar image has no independently readable WIC pixels");
+			Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+			Require(SUCCEEDED(windows::GetWICImagingFactory()->CreateFormatConverter(&converter)) &&
+						SUCCEEDED(converter->Initialize(bitmap, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)),
+					"Could not convert toolbar native pixels");
+			UINT width = 0, height = 0;
+			Require(SUCCEEDED(converter->GetSize(&width, &height)) && width && height, "Toolbar native bitmap dimensions are empty");
+			std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+			Require(SUCCEEDED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data())), "Could not read toolbar native pixels");
+			std::uint64_t hash = 14695981039346656037ULL;
+			for (auto value : pixels) {
+				hash ^= value;
+				hash *= 1099511628211ULL;
+			}
+			return hash;
+		};
+		auto const logical_size = std::max<std::int64_t>(0, OPT_GET("App/Toolbar Icon Size")->GetInt());
+		auto const device_size = std::max<std::int64_t>(1, static_cast<std::int64_t>(logical_size * static_cast<double>(::GetDpiForSystem()) / 96.0));
+		std::size_t slot = 4;
+		constexpr int widths[]{16, 24, 32, 48, 64};
+		for (std::size_t i = 0; i < 5; ++i)
+			if (widths[i] >= device_size) {
+				slot = i;
+				break;
+			}
+		auto const& buttons = editor->GetMainToolbarButtons();
+		Require(buttons.size() == 29, "Toolbar observation requires all actual mounted buttons");
+		GuiFlowComposition *flow = nullptr;
+		for (auto *node = buttons.front().second->GetBoundsComposition()->GetParent(); node && !flow; node = node->GetParent())
+			flow = dynamic_cast<GuiFlowComposition *>(node);
+		Require(flow, "Actual toolbar has no Flow composition");
+		GuiTableComposition *table = nullptr;
+		for (auto *node = flow->GetParent(); node && !table; node = node->GetParent())
+			table = dynamic_cast<GuiTableComposition *>(node);
+		Require(table, "Actual toolbar has no workspace table");
+		auto row = table->GetRowOption(1);
+		output << R"(,"toolbar":{"show":)" << OPT_GET("App/Show Toolbar")->GetBool()
+			   << R"(,"size":)" << OPT_GET("App/Toolbar Icon Size")->GetInt()
+			   << R"(,"system_dpi":)" << ::GetDpiForSystem() << R"(,"flow":)";
+		Geometry(output, flow);
+		output << R"(,"row_type":)" << static_cast<int>(row.composeType) << R"(,"row_absolute":)" << row.absolute << R"(,"cell":)";
+		Geometry(output, table->GetSitedCell(1, 0));
+		output << R"(,"work_cell":)";
+		Geometry(output, table->GetSitedCell(2, 0));
+		output << R"(,"items":[)";
+		for (vint i = 0; i < flow->Children().Count(); ++i) {
+			if (i)
+				output << ',';
+			auto *item = flow->Children()[i];
+			bool button_item = false;
+			for (auto const& entry : buttons)
+				button_item = button_item || entry.second->GetBoundsComposition()->GetParent() == item;
+			output << R"({"button":)" << button_item << R"(,"geometry":)";
+			Geometry(output, item);
+			output << '}';
+		}
+		output << R"(],"buttons":[)";
+		auto *root = owner.GetBoundsComposition();
+		auto const root_bounds = root->GetGlobalBounds();
+		for (std::size_t i = 0; i < buttons.size(); ++i) {
+			if (i)
+				output << ',';
+			auto const& [command, button] = buttons[i];
+			auto *bounds = button->GetBoundsComposition();
+			auto rect = bounds->GetGlobalBounds();
+			auto *hit = root->FindVisibleComposition(Point((rect.x1 + rect.x2) / 2 - root_bounds.x1, (rect.y1 + rect.y2) / 2 - root_bounds.y1), true);
+			bool hit_button = false;
+			for (auto *node = hit; node; node = node->GetParent())
+				hit_button = hit_button || node == bounds;
+			elements::GuiImageFrameElement *image = nullptr;
+			GuiGraphicsComposition *image_node = nullptr;
+			std::vector<GuiGraphicsComposition *> pending{bounds};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (auto *element = dynamic_cast<elements::GuiImageFrameElement *>(node->GetOwnedElement().Obj())) {
+					Require(!image, "Toolbar button contains more than one actual image frame");
+					image = element;
+					image_node = node;
+				}
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			Require(image && image->GetImage(), "Toolbar button has no decoded native image");
+			auto frame = image->GetFrameIndex();
+			auto pixels = image->GetImage()->GetFrame(frame)->GetSize();
+			auto resource = expected_bitmaps[i].data[slot];
+			if (!expected_digests.contains(resource)) {
+				auto expected = GetCurrentController()->ImageService()->CreateImageFromMemory(const_cast<unsigned char *>(resource), static_cast<vint>(expected_bitmaps[i].length[slot]));
+				Require(expected && expected->GetFrameCount() == 1, "Toolbar resource oracle failed to decode");
+				expected_digests[resource] = digest(expected->GetFrame(0));
+			}
+			auto native = image->GetImage();
+			if (!observed_digests.contains(native.Obj()))
+				observed_digests[native.Obj()] = digest(native->GetFrame(frame));
+			output << R"({"command":)" << Json(command) << R"(,"enabled":)" << button->GetEnabled()
+				   << R"(,"hit":)" << hit_button << R"(,"before":)" << toolbar_before[i] << R"(,"clicked":)" << toolbar_clicked[i]
+				   << R"(,"frame":)" << frame << R"(,"pixels":[)" << pixels.x << ',' << pixels.y
+				   << R"(],"native_digest":)" << Json(std::to_string(observed_digests.at(native.Obj()))) << R"(,"expected_resource_digest":)" << Json(std::to_string(expected_digests.at(resource))) << R"(,"geometry":)";
+			Geometry(output, bounds);
+			output << R"(,"image":)";
+			Geometry(output, image_node);
+			output << '}';
+		}
+		auto *focus = owner.GetGraphicsHost()->GetFocusedComposition();
+		std::string focus_role = focus ? "other" : "none";
+		for (auto *node = focus; node; node = node->GetParent()) {
+			for (std::size_t i = 0; i < buttons.size(); ++i)
+				if (node == buttons[i].second->GetBoundsComposition())
+					focus_role = "toolbar" + std::to_string(i);
+			for (auto const& [role, control] : std::array<std::pair<char const *, GuiControl *>, 8>{{{"body", editor->GetTextEditor()}, {"start", editor->GetStartEditor()}, {"end", editor->GetEndEditor()}, {"actor", editor->GetActorEditor()}, {"effect", editor->GetEffectEditor()}, {"layer", editor->GetLayerEditor()}, {"margin", editor->GetMarginEditor(0)}, {"grid", editor->GetGrid()}}})
+				if (node == control->GetBoundsComposition())
+					focus_role = role;
+		}
+		output << R"(],"focus":{"role":)" << Json(focus_role) << R"(,"visible":)" << (focus && focus->GetEventuallyVisible()) << R"(},"ui":)";
+		if (preferences && preferences->GetWindow()->GetOpening()) {
+			auto *control = preferences->GetControl("previewValue003");
+			generated::NumericSpinner *spinner = nullptr;
+			for (auto *parent = control; parent && !spinner; parent = parent->GetParent())
+				spinner = dynamic_cast<generated::NumericSpinner *>(parent);
+			Require(spinner && spinner->GetTextEditor() == control, "Toolbar icon size must resolve its actual native spinner editor");
+			output << R"({"valid":)" << spinner->GetValid() << R"(,"minimum":)" << spinner->GetMinimum() << R"(,"maximum":)" << spinner->GetMaximum()
+				   << R"(,"up":)" << spinner->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << spinner->GetDecreaseButton()->GetEnabled() << '}';
+		}
+		else
+			output << "null";
+		output << '}';
 	}
 	std::string PreviewName(std::size_t index) {
 		auto number = std::to_string(index < 115 ? index : index < 163 ? index + 2
@@ -599,6 +852,10 @@ class Fixture final : public INativeControllerListener {
 			if (std::filesystem::exists("external-changes-mode.txt") && args.code == VKEY::KEY_F11 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
 				OPT_SET("App/Auto/Reload External Changes")->SetBool(true);
+			}
+			if (&host == &owner && std::filesystem::exists("toolbar-mode.txt") && args.code == VKEY::KEY_F12 && args.ctrl && args.shift && !args.alt && !args.osSuper) {
+				args.handled = true;
+				OPT_SET("App/Show Toolbar")->SetBool(!OPT_GET("App/Show Toolbar")->GetBool());
 			}
 			if (!std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("character-counter-mode.txt") && !std::filesystem::exists("script-resolution-mode.txt") && !(&host == &owner && std::filesystem::exists("fast-jump-mode.txt")) && args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
@@ -1713,7 +1970,23 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"kind":)" << Json(kind) << R"(,"input_capable":)" << input_capable << R"(,"role":)" << Json(PreviewName(index) == "previewValue016" ? "status" : "option") << '}';
 			}
 		}
-		output << R"(],"command_bar":{"enabled":)" << options.command_buttons_enabled << R"(,"entries":[)";
+		output << ']';
+		if (std::filesystem::exists("toolbar-mode.txt")) {
+			ToolbarSnapshot(output);
+			output << R"(,"toolbar_blank":{)";
+			ToolbarBlankState(output, commands.at("hotkeyAudioBlank"));
+			output << R"(,"sequence":)" << toolbar_blank_sequence << R"(,"events_dropped":)" << toolbar_blank_events_dropped << R"(,"events":[)";
+			for (std::size_t i = 0; i < toolbar_blank_events.size(); ++i) {
+				if (i)
+					output << ',';
+				output << toolbar_blank_events[i];
+			}
+			output << "]}";
+			output << R"(,"toolbar_waveform":{"down_count":)" << toolbar_waveform_down
+				   << R"(,"current_dragging":)" << workspace->Audio().Waveform().Snapshot().dragging
+				   << R"(,"observation":)" << toolbar_waveform_observation << '}';
+		}
+		output << R"(,"command_bar":{"enabled":)" << options.command_buttons_enabled << R"(,"entries":[)";
 		for (std::size_t i = 0; i < options.command_buttons.size(); ++i) {
 			if (i)
 				output << ',';
@@ -1813,6 +2086,12 @@ class Fixture final : public INativeControllerListener {
 		for (std::size_t i = 0; i < editor->GetCommandButtons().size(); ++i) {
 			output << ',';
 			Target(output, ("commandBar" + std::to_string(i)).c_str(), owner, editor->GetCommandButtons()[i].second);
+		}
+		if (std::filesystem::exists("toolbar-mode.txt")) {
+			for (std::size_t i = 0; i < editor->GetMainToolbarButtons().size(); ++i) {
+				output << ',';
+				Target(output, ("toolbar" + std::to_string(i)).c_str(), owner, editor->GetMainToolbarButtons()[i].second);
+			}
 		}
 		output << ',';
 		Target(output, "grid", owner, grid);
@@ -2034,7 +2313,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"previewValue106Up", "previewValue106Down", "previewValue107Up", "previewValue107Down", "previewValue108Up", "previewValue108Down", "scriptResolutionAuto", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "scriptResolutionMismatch", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
+			for (auto name : {"toolbarIconSize", "toolbarIconSizeUp", "toolbarIconSizeDown", "previewValue106Up", "previewValue106Down", "previewValue107Up", "previewValue107Down", "previewValue108Up", "previewValue108Down", "scriptResolutionAuto", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "scriptResolutionMismatch", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -2387,6 +2666,17 @@ class Fixture final : public INativeControllerListener {
 			else
 				error = FixtureFailureText(failure); }, std::move(observed_source), std::move(observed_player), std::move(observed_video), PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, hotkeys, std::shared_ptr<agi::BackgroundRunnerFactory>{}, std::filesystem::exists("audio-overlay-native-mode.txt") ? AudioDisplayBackend::Legacy : AudioDisplayBackend::Configured, discord_endpoint);
 		editor = &workspace->Editor();
+		if (std::filesystem::exists("toolbar-mode.txt")) {
+			workspace->Audio().Waveform().GetComposition()->GetEventReceiver()->mouseDown.AttachLambda([this](auto *, GuiMouseEventArgs& args) {
+				if (args.button == NativeMouseButton::Left)
+					ObserveToolbarWaveform(args);
+			});
+			for (std::size_t i = 0; i < editor->GetMainToolbarButtons().size(); ++i) {
+				auto *button = editor->GetMainToolbarButtons()[i].second;
+				button->BeforeClicked.AttachLambda([this, i](auto *, auto&) { ++toolbar_before[i]; });
+				button->Clicked.AttachLambda([this, i](auto *, auto&) { ++toolbar_clicked[i]; });
+			}
+		}
 		for (auto const& [command, button] : editor->GetMainToolbarButtons())
 			if (command == "app/options") {
 				preferences_toolbar = button;
@@ -2457,6 +2747,29 @@ class Fixture final : public INativeControllerListener {
 																   Size(170, 32)));
 			owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
 			commands[name] = button;
+			if (std::filesystem::exists("toolbar-mode.txt") && name == std::string_view{"hotkeyAudioBlank"}) {
+				auto *events = button->GetBoundsComposition()->GetEventReceiver();
+				events->mouseDown.AttachLambda([this, button](auto *, GuiMouseEventArgs& args) {
+					if (args.button == NativeMouseButton::Left) {
+						++toolbar_blank_down;
+						ObserveToolbarBlank("down", button, args, &args);
+					}
+				});
+				events->mouseUp.AttachLambda([this, button](auto *, GuiMouseEventArgs& args) {
+					if (args.button == NativeMouseButton::Left) {
+						++toolbar_blank_up;
+						ObserveToolbarBlank("up", button, args, &args);
+					}
+				});
+				button->BeforeClicked.AttachLambda([this, button](auto *, GuiEventArgs& args) {
+					++toolbar_blank_before;
+					ObserveToolbarBlank("before_clicked", button, args);
+				});
+				button->Clicked.AttachLambda([this, button](auto *, GuiEventArgs& args) {
+					++toolbar_blank_clicked;
+					ObserveToolbarBlank("clicked", button, args);
+				});
+			}
 			button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 		}
 

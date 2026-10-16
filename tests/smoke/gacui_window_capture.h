@@ -11,6 +11,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
@@ -28,9 +29,13 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 		window.GetBoundsComposition()->ForceCalculateSizeImmediately();
 		FlushOwnedWindowTasks(window);
 	}
-	auto check = [](HRESULT result) {
-		if (FAILED(result))
-			throw std::runtime_error("Could not capture the owned window's Direct2D composition");
+	auto check = [](HRESULT result, char const *stage) {
+		if (FAILED(result)) {
+			std::ostringstream message;
+			message << "Could not capture the owned window's Direct2D composition (" << stage
+					<< ", HRESULT=0x" << std::hex << static_cast<unsigned long>(result) << ')';
+			throw std::runtime_error(message.str());
+		}
 	};
 	vl::Ptr<elements::GuiDirect2DElement> element(elements::GuiDirect2DElement::Create());
 	auto *observer = new GuiBoundsComposition;
@@ -47,16 +52,16 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 			return;
 		try {
 			ComPtr<ID2D1DeviceContext> context2d;
-			check(args.rt->QueryInterface(IID_PPV_ARGS(&context2d)));
-			check(context2d->Flush());
+			check(args.rt->QueryInterface(IID_PPV_ARGS(&context2d)), "QueryInterface ID2D1DeviceContext");
+			check(context2d->Flush(), "ID2D1DeviceContext::Flush");
 			ComPtr<ID2D1Image> target;
 			context2d->GetTarget(&target);
 			ComPtr<ID2D1Bitmap1> bitmap;
-			check(target.As(&bitmap));
+			check(target.As(&bitmap), "QueryInterface ID2D1Bitmap1 target");
 			ComPtr<IDXGISurface> surface;
-			check(bitmap->GetSurface(&surface));
+			check(bitmap->GetSurface(&surface), "ID2D1Bitmap1::GetSurface");
 			ComPtr<ID3D11Texture2D> texture;
-			check(surface.As(&texture));
+			check(surface.As(&texture), "QueryInterface ID3D11Texture2D surface");
 			ComPtr<ID3D11Device> device;
 			texture->GetDevice(&device);
 			texture->GetDesc(&description);
@@ -66,7 +71,7 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 			description.BindFlags = 0;
 			description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 			description.MiscFlags = 0;
-			check(device->CreateTexture2D(&description, nullptr, &staging));
+			check(device->CreateTexture2D(&description, nullptr, &staging), "ID3D11Device::CreateTexture2D staging");
 			device->GetImmediateContext(&context3d);
 			context3d->CopyResource(staging.Get(), texture.Get());
 			copied = true;
@@ -96,7 +101,7 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 			throw std::runtime_error("Timed out waiting for owned-window GPU readback");
 		HRESULT const result = context3d->Map(staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
 		if (result != DXGI_ERROR_WAS_STILL_DRAWING) {
-			check(result);
+			check(result, "ID3D11DeviceContext::Map staging");
 			break;
 		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));

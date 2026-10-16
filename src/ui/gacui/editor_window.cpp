@@ -211,6 +211,39 @@ void MoveEditorControl(GuiControl *control, GuiGraphicsComposition *parent) {
 	parent->AddChild(bounds);
 }
 
+auto const& MainToolbarCommands() {
+	static const std::array toolbar_commands{
+		std::pair{"subtitle/new", AEGISUB_NATIVE_BITMAP(new_toolbutton)},
+		std::pair{"subtitle/open", AEGISUB_NATIVE_BITMAP(open_toolbutton)},
+		std::pair{"subtitle/save", AEGISUB_NATIVE_BITMAP(save_toolbutton)},
+		std::pair{"video/jump", AEGISUB_NATIVE_BITMAP(jumpto_button)},
+		std::pair{"video/zoom/in", AEGISUB_NATIVE_BITMAP(zoom_in_button)},
+		std::pair{"video/zoom/out", AEGISUB_NATIVE_BITMAP(zoom_out_button)},
+		std::pair{"video/jump/start", AEGISUB_NATIVE_BITMAP(video_to_substart)},
+		std::pair{"video/jump/end", AEGISUB_NATIVE_BITMAP(video_to_subend)},
+		std::pair{"time/snap/start_video", AEGISUB_NATIVE_BITMAP(substart_to_video)},
+		std::pair{"time/snap/end_video", AEGISUB_NATIVE_BITMAP(subend_to_video)},
+		std::pair{"subtitle/select/visible", AEGISUB_NATIVE_BITMAP(select_visible_button)},
+		std::pair{"time/snap/scene", AEGISUB_NATIVE_BITMAP(snap_subs_to_scene)},
+		std::pair{"time/frame/current", AEGISUB_NATIVE_BITMAP(shift_to_frame)},
+		std::pair{"time/align", AEGISUB_NATIVE_BITMAP(button_align)},
+		std::pair{"tool/style/manager", AEGISUB_NATIVE_BITMAP(style_toolbutton)},
+		std::pair{"subtitle/properties", AEGISUB_NATIVE_BITMAP(properties_toolbutton)},
+		std::pair{"subtitle/attachment", AEGISUB_NATIVE_BITMAP(attach_button)},
+		std::pair{"tool/font_collector", AEGISUB_NATIVE_BITMAP(font_collector_button)},
+		std::pair{"am/meta", AEGISUB_NATIVE_BITMAP(automation_toolbutton)},
+		std::pair{"tool/assdraw", AEGISUB_NATIVE_BITMAP(assdraw)},
+		std::pair{"time/shift", AEGISUB_NATIVE_BITMAP(shift_times_toolbutton)},
+		std::pair{"tool/style/assistant", AEGISUB_NATIVE_BITMAP(styling_toolbutton)},
+		std::pair{"tool/translation_assistant", AEGISUB_NATIVE_BITMAP(translation_toolbutton)},
+		std::pair{"tool/resampleres", AEGISUB_NATIVE_BITMAP(resample_toolbutton)},
+		std::pair{"tool/time/postprocess", AEGISUB_NATIVE_BITMAP(timing_processor_toolbutton)},
+		std::pair{"tool/time/kanji", AEGISUB_NATIVE_BITMAP(kara_timing_copier)},
+		std::pair{"subtitle/spellcheck", AEGISUB_NATIVE_BITMAP(spellcheck_toolbutton)},
+		std::pair{"app/options", AEGISUB_NATIVE_BITMAP(options_button)},
+		std::pair{"grid/tag/cycle_hiding", AEGISUB_NATIVE_BITMAP(toggle_tag_hiding)}};
+	return toolbar_commands;
+}
 }
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
@@ -637,6 +670,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			RefreshRows(true);
 	}));
 	if (config::opt) {
+		for (auto const *option : {"App/Show Toolbar", "App/Toolbar Icon Size"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyMainToolbarOptions, this));
 		for (auto const *option : {"Subtitle/Grid/Hide Overrides", "Subtitle/Grid/Hide Overrides Char"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
@@ -1283,45 +1318,77 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		MoveEditorControl(summary, AddEditorCell(grid_table, grid_row + 2, 0));
 	}
 
-	static const std::array toolbar_commands{
-		std::pair{"subtitle/new", AEGISUB_NATIVE_BITMAP(new_toolbutton)},
-		std::pair{"subtitle/open", AEGISUB_NATIVE_BITMAP(open_toolbutton)},
-		std::pair{"subtitle/save", AEGISUB_NATIVE_BITMAP(save_toolbutton)},
-		std::pair{"video/jump", AEGISUB_NATIVE_BITMAP(jumpto_button)},
-		std::pair{"video/zoom/in", AEGISUB_NATIVE_BITMAP(zoom_in_button)},
-		std::pair{"video/zoom/out", AEGISUB_NATIVE_BITMAP(zoom_out_button)},
-		std::pair{"video/jump/start", AEGISUB_NATIVE_BITMAP(video_to_substart)},
-		std::pair{"video/jump/end", AEGISUB_NATIVE_BITMAP(video_to_subend)},
-		std::pair{"time/snap/start_video", AEGISUB_NATIVE_BITMAP(substart_to_video)},
-		std::pair{"time/snap/end_video", AEGISUB_NATIVE_BITMAP(subend_to_video)},
-		std::pair{"subtitle/select/visible", AEGISUB_NATIVE_BITMAP(select_visible_button)},
-		std::pair{"time/snap/scene", AEGISUB_NATIVE_BITMAP(snap_subs_to_scene)},
-		std::pair{"time/frame/current", AEGISUB_NATIVE_BITMAP(shift_to_frame)},
-		std::pair{"time/align", AEGISUB_NATIVE_BITMAP(button_align)},
-		std::pair{"tool/style/manager", AEGISUB_NATIVE_BITMAP(style_toolbutton)},
-		std::pair{"subtitle/properties", AEGISUB_NATIVE_BITMAP(properties_toolbutton)},
-		std::pair{"subtitle/attachment", AEGISUB_NATIVE_BITMAP(attach_button)},
-		std::pair{"tool/font_collector", AEGISUB_NATIVE_BITMAP(font_collector_button)},
-		std::pair{"am/meta", AEGISUB_NATIVE_BITMAP(automation_toolbutton)},
-		std::pair{"tool/assdraw", AEGISUB_NATIVE_BITMAP(assdraw)},
-		std::pair{"time/shift", AEGISUB_NATIVE_BITMAP(shift_times_toolbutton)},
-		std::pair{"tool/style/assistant", AEGISUB_NATIVE_BITMAP(styling_toolbutton)},
-		std::pair{"tool/translation_assistant", AEGISUB_NATIVE_BITMAP(translation_toolbutton)},
-		std::pair{"tool/resampleres", AEGISUB_NATIVE_BITMAP(resample_toolbutton)},
-		std::pair{"tool/time/postprocess", AEGISUB_NATIVE_BITMAP(timing_processor_toolbutton)},
-		std::pair{"tool/time/kanji", AEGISUB_NATIVE_BITMAP(kara_timing_copier)},
-		std::pair{"subtitle/spellcheck", AEGISUB_NATIVE_BITMAP(spellcheck_toolbutton)},
-		std::pair{"app/options", AEGISUB_NATIVE_BITMAP(options_button)},
-		std::pair{"grid/tag/cycle_hiding", AEGISUB_NATIVE_BITMAP(toggle_tag_hiding)}};
+	auto const& toolbar_commands = MainToolbarCommands();
 	for (std::size_t index = 0; index < toolbar_commands.size(); ++index) {
-		auto const& [command, bitmap] = toolbar_commands[index];
+		auto const& command = toolbar_commands[index].first;
 		auto *button = mounts.toolbar_buttons[index];
 		if (!button || !mounts.toolbar_images[index])
 			throw std::logic_error("The workspace XML must supply the complete main toolbar");
-		SetBitmapImage(*mounts.toolbar_images[index], bitmap, 16);
+		// The button's themed container already has padding. Put the existing
+		// four-DIP image inset directly inside its hit bounds, as native bitmap
+		// controls do, rather than applying the theme's padding a second time.
+		auto *image_bounds = mounts.toolbar_images[index]->GetOwnerComposition();
+		auto *button_bounds = button->GetBoundsComposition();
+		// Icon-only buttons must also shrink below the theme's text-button
+		// minimum at small sizes, including the valid zero-icon boundary.
+		button_bounds->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+		if (image_bounds->GetParent() != button_bounds) {
+			image_bounds->GetParent()->RemoveChild(image_bounds);
+			button_bounds->AddChild(image_bounds);
+		}
 		InstallTooltip(button, button->GetTooltipControl());
 		main_toolbar_buttons.emplace_back(command, button);
 	}
+	main_toolbar_mount = mounts.toolbar;
+	main_toolbar_flow = mounts.toolbar_flow;
+	workspace_table = mounts.workspace_table;
+	main_toolbar_images = mounts.toolbar_images;
+	ApplyMainToolbarOptions();
+}
+
+void EditorWindow::ApplyMainToolbarOptions() {
+	if (!main_toolbar_mount || !main_toolbar_flow || !workspace_table)
+		return;
+	// Match wx's integer spinner contract; invalid external config is displayed
+	// safely without rewriting the user's stored value. Images retain the exact
+	// requested logical size, not just one of the resource pack's five widths.
+	auto const icon_size = static_cast<vl::vint>(std::clamp<std::int64_t>((config::opt ? OPT_GET("App/Toolbar Icon Size")->GetInt() : 16), 0, std::numeric_limits<int>::max()));
+	auto const button_size = icon_size + 8;
+	auto const& commands = MainToolbarCommands();
+	for (std::size_t index = 0; index < main_toolbar_buttons.size(); ++index) {
+		auto *bounds = main_toolbar_buttons[index].second->GetBoundsComposition();
+		bounds->SetPreferredMinSize(Size(button_size, button_size));
+		bounds->GetParent()->SetPreferredMinSize(Size(button_size, button_size));
+		// Zero is a valid icon size, but there is no image area to draw. Keep
+		// the button target while avoiding a zero-destination Direct2D draw.
+		main_toolbar_images[index]->GetOwnerComposition()->SetVisible(icon_size > 0);
+		SetBitmapImage(*main_toolbar_images[index], commands[index].second, icon_size);
+	}
+	// Separators participate in the same flow measurement as buttons, including
+	// wrapped rows after resize. Their original horizontal width is unchanged.
+	for (auto *item : main_toolbar_flow->GetFlowItems()) {
+		auto size = item->GetPreferredMinSize();
+		size.y = button_size;
+		item->SetPreferredMinSize(size);
+	}
+	auto const show = config::GetBoolOptionOrDefault("App/Show Toolbar", true);
+	if (!show) {
+		// A modal dialog does not clear its owner's logical focus in GacUI.
+		// Keep Enter/Space from dispatching a now-invisible toolbar button;
+		// leave all non-toolbar (editor, grid, media) focus exactly as it was.
+		auto *bounds = main_toolbar_mount->GetBoundsComposition();
+		if (auto *host = bounds->GetRelatedGraphicsHost())
+			for (auto *focus = host->GetFocusedComposition(); focus; focus = focus->GetParent())
+				if (focus == bounds) {
+					FocusBody();
+					break;
+				}
+	}
+	main_toolbar_mount->SetVisible(show);
+	workspace_table->SetRowOption(1, show ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
+	// Rendering uses cached bounds before its normal layout pass. In
+	// particular, re-shown images must leave their old zero-size bounds first.
+	workspace_table->ForceCalculateSizeImmediately();
 }
 
 EditorWindow::~EditorWindow() {
@@ -1577,6 +1644,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	else
 		status->SetText(activity);
 	if (status_panel.table) {
+		// Loading is cancellable even when the optional main toolbar is hidden.
+		if (status_panel.table->GetColumns() > 4)
+			status_panel.table->SetColumnOption(4, GuiCellOption::AbsoluteOption(loading ? 100 : 0));
 		status_panel.labels[0]->SetText({});
 		auto const selected = static_cast<vl::vint>(document.SelectedRows().size());
 		summary->SetText(selected > 1 ? vl::itow(selected) + L" lines selected" : vl::WString());

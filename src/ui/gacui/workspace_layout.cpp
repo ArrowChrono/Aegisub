@@ -89,7 +89,7 @@ EditorStatusView WorkspaceLayout::GetStatusView() const {
 }
 
 EditorMounts WorkspaceLayout::GetEditorMounts() const {
-	EditorMounts mounts{.grid = gridMount, .toolbar = toolbarMount, .status = statusMount};
+	EditorMounts mounts{.grid = gridMount, .toolbar = toolbarMount, .toolbar_flow = mainToolbar, .workspace_table = table, .status = statusMount};
 	mounts.status_panel = GetStatusView();
 	mounts.buttons[static_cast<std::size_t>(EditorAction::New)] = mainButton0;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Open)] = mainButton1;

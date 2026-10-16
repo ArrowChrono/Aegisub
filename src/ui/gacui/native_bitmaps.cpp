@@ -26,7 +26,7 @@ constexpr int FrameWidths[] = {16, 24, 32, 48, 64};
 // are built on the UI thread, so the cache needs no lock.
 std::map<unsigned char const *, vl::Ptr<INativeImage>> Decoded;
 
-vl::Ptr<INativeImage> DecodeFrame(NativeBitmapFrames const& frames, int device_width) {
+vl::Ptr<INativeImage> DecodeFrame(NativeBitmapFrames const& frames, vl::vint device_width) {
 	auto slot = 4;
 	for (auto i = 0; i < 5; i++) {
 		if (FrameWidths[i] >= device_width) {
@@ -43,7 +43,6 @@ vl::Ptr<INativeImage> DecodeFrame(NativeBitmapFrames const& frames, int device_w
 	}
 	return entry->second;
 }
-
 }
 
 void SetBitmapImage(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames, vl::vint logical_width) {

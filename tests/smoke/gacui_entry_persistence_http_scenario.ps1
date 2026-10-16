@@ -384,12 +384,17 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
     } while($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Real file picker did not close within five seconds.'
 }
-function Entry-Body([string]$Body,[string]$FileName='') {
+function Entry-Body([string]$Body,[string]$FileName='',[switch]$RequireGridRow) {
     return Entry-Wait {
         param($tree)
         $main=Entry-Window $tree
         if($FileName -and $main.title -cne ('AegisubGac | '+$FileName)) {return $false}
-        return @(Entry-Nodes $main | Where-Object {(Entry-NodeText $_.node) -ceq $Body}).Count -gt 0
+        $matches=@(Entry-Nodes $main | Where-Object {(Entry-NodeText $_.node) -ceq $Body})
+        if(!$RequireGridRow) {return $matches.Count -gt 0}
+        return @($matches | Where-Object {
+            $_.node.elementText -and $_.node.element -clike 'Label:*' -and
+            @($_.ancestors | Where-Object {$_.control -ceq 'ListView'}).Count -gt 0
+        }).Count -gt 0
     }
 }
 function Entry-Menu([string]$Menu,[string]$Item) {
@@ -737,7 +742,7 @@ function Entry-Scenario {
     Entry-GridBackgroundConfiguration (Entry-Config)
     Entry-Evidence 'EntryCancelPreservesCommittedOptionsAndShortcutConsumer' $tree
     Entry-Picker (Join-Path $outputPath 'document.ass')
-    $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass';Entry-Fonts $tree 25 'Entry document first Ω'
+    $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass' -RequireGridRow;Entry-Fonts $tree 25 'Entry document first Ω'
     Entry-Evidence 'EntryRealDocumentGridConsumesCommittedFont' $tree -Image
     Entry-DurationConsumer
     Entry-Evidence 'EntryCommittedAudioDurationConsumedByLineInsertionAndNativeSave' (Entry-Tree)
@@ -802,7 +807,7 @@ function Entry-Scenario {
     Entry-Hotkey 'Ctrl-Shift-P';Entry-Mru @('beta.txt','gamma.txt')
     Entry-Evidence 'EntryFreshProcessReadsOptionsAndUsesReplacedShortcut' $tree
     Entry-Picker (Join-Path $outputPath 'document.ass')
-    $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass';Entry-Fonts $tree 25 'Entry document first Ω'
+    $tree=Entry-Body 'Entry document first Ω' -FileName 'document.ass' -RequireGridRow;Entry-Fonts $tree 25 'Entry document first Ω'
     Entry-Evidence 'EntryFreshProcessGridConsumesPersistedFont' $tree -Image
     Entry-DurationConsumer
     Entry-Evidence 'EntryFreshProcessLineInsertionConsumesPersistedDurationAndUndoRestoresEvents' (Entry-Tree)

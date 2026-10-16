@@ -898,11 +898,6 @@
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
-                  <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:0 y:24" Visible-bind="cancelButton.Visible">
-                    <Button ref.Name="cancelButton" Text="Cancel load" Visible="false">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                    </Button>
-                  </FlowItem>
                 </Flow>
               </CustomControl>
             </Cell>
@@ -1988,6 +1983,7 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                     <CellOption>composeType:Percentage percentage:0.3</CellOption>
                     <CellOption>composeType:Percentage percentage:0.3</CellOption>
                     <CellOption>composeType:Absolute absolute:140</CellOption>
+                    <CellOption>composeType:Absolute absolute:0</CellOption>
                   </att.Columns>
                   <Cell Site="row:0 column:0" MinSizeLimitation="NoLimit">
                     <Label ref.Name="statusAnchor">
@@ -2008,6 +2004,11 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                     <Label ref.Name="statusSelection">
                       <att.BoundsComposition-set AlignmentToParent="left:4 top:2 right:4 bottom:2" MinSizeLimitation="NoLimit"/>
                     </Label>
+                  </Cell>
+                  <Cell Site="row:0 column:4" MinSizeLimitation="NoLimit">
+                    <Button ref.Name="cancelButton" Text="Cancel load" Visible="false">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:100 y:22"/>
+                    </Button>
                   </Cell>
                 </Table>
               </CustomControl>

@@ -61,6 +61,8 @@ prop ScriptResolutionWidth : string = "" {}
 prop ScriptResolutionHeight : string = "" {}
 prop ScriptResolutionMismatchIndex : int = -1 {}
 prop SaveUiState : bool = true {}
+prop ShowToolbar : bool = true {}
+prop ToolbarIconSize : string = "" {}
 
 prop WheelZoom : bool = false {}
 prop SnapMarkers : bool = false {}
@@ -213,14 +215,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel001" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show main toolbar">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Show or hide the main toolbar" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue001" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 1 ? self.PreviewValues[1] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue001" Selected-bind="self.ShowToolbar">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -237,14 +239,14 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel003" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Toolbar Icon Size">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text="Main toolbar icon size in pixels" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue003" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 3 ? self.PreviewValues[3] : 'Unavailable'">
+                                        <common:NumericSpinner ref.Name="previewValue003" Text-bind="self.ToolbarIconSize" Minimum="0" Maximum="2147483647" DefaultValue="16" StepValue="1">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

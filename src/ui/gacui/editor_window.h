@@ -162,6 +162,8 @@ struct EditorMounts {
 	EditorStatusView status_panel;
 	vl::presentation::controls::GuiControl *grid = nullptr;
 	vl::presentation::controls::GuiControl *toolbar = nullptr;
+	vl::presentation::compositions::GuiFlowComposition *toolbar_flow = nullptr;
+	vl::presentation::compositions::GuiTableComposition *workspace_table = nullptr;
 	vl::presentation::controls::GuiControl *status = nullptr;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::array<vl::presentation::controls::GuiButton *, 29> toolbar_buttons{};
@@ -209,6 +211,11 @@ class EditorWindow {
 	std::vector<agi::signal::Connection> option_connections;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> main_toolbar_buttons;
+	vl::presentation::controls::GuiControl *main_toolbar_mount = nullptr;
+	vl::presentation::compositions::GuiFlowComposition *main_toolbar_flow = nullptr;
+	vl::presentation::compositions::GuiTableComposition *workspace_table = nullptr;
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 29> main_toolbar_images{};
+	void ApplyMainToolbarOptions();
 	vl::presentation::compositions::GuiFlowComposition *command_buttons_row = nullptr;
 	vl::presentation::compositions::GuiCellComposition *command_buttons_cell = nullptr;
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> command_buttons;
