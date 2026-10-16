@@ -193,6 +193,42 @@ class ObservedDialogs final : public FakeDialogService {
 		file_name = nullptr;
 		file_accept = nullptr;
 		file = FakeDialogService::CreateOpenFileDialog(model, initial);
+		if (std::filesystem::exists("backup-mode.txt")) {
+			auto *dialog = file;
+			file->WindowReadyToClose.AttachLambda([this, dialog](auto *, auto&) {
+				if (!std::filesystem::exists("notification-close-boundary.txt"))
+					return;
+				std::filesystem::remove("notification-close-boundary.txt");
+				auto *owner = GetApplication()->GetWindowFromNative(dialog->GetNativeWindow()->GetParent());
+				Require(owner && !owner->GetEnabled() && owner->GetBlockedByModalWindow() && dialog->GetOpening() && dialog->GetEnabled() && !dialog->GetBlockedByModalWindow(),
+						"Notification close-boundary fixture must run before SDK modal restoration");
+				auto temporary = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+				auto retained = CreateNotificationSink(*temporary, notification_lifetime);
+				temporary.reset();
+				auto const before = message_generation;
+				retained->ShowError("Disposed owner", "This must not open a message box");
+				Require(message_generation == before, "Destroyed notification owner must not show with a still-live token");
+				++disposed_notification_attempts;
+				CreateNotificationSink(*owner, notification_lifetime)->ShowError("Close boundary", "Original close-boundary error retained");
+				auto hidden = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+				Require(hidden->GetNativeWindow() && !hidden->GetOpening() && !hidden->GetDisposedFlag()->IsDisposed(),
+						"Deferred destruction fixture requires a real native-alive hidden owner");
+				auto pending = CreateNotificationSink(*hidden, notification_lifetime);
+				auto const pending_before = message_generation;
+				pending->ShowError("Hidden deferred owner", "This deferred message must never open");
+				Require(message_generation == pending_before, "Hidden owner notification must actually wait for readiness");
+				++hidden_deferred_started;
+				hidden->WindowDestroying.AttachLambda([this](auto *, auto&) { ++hidden_deferred_destroying; });
+				GetCurrentController()->WindowService()->DestroyNativeWindow(hidden->GetNativeWindow());
+				hidden.reset();
+				GetApplication()->InvokeInMainThread(nullptr, [this, pending_before] {
+					Require(hidden_deferred_destroying == 1 && message_generation == pending_before,
+							"Destroyed hidden owner must cancel its pending notification before the completion probe");
+					++hidden_deferred_completed;
+				});
+			});
+		}
+
 		file->WindowClosed.AttachLambda([this](auto *, auto&) { file = nullptr; file_name = nullptr; file_accept = nullptr; });
 		return file;
 	}
@@ -243,7 +279,11 @@ class ObservedDialogs final : public FakeDialogService {
 	int file_accept_before = 0, file_accept_after = 0;
 	Ptr<IFileDialogViewModel> file_model;
 	bool file_active = false, file_accepted = false;
+	agi::ui::Lifetime notification_lifetime = agi::ui::MakeLifetime();
 	int file_returned = 0;
+	int disposed_notification_attempts = 0;
+	int open_transition_attempts = 0;
+	int hidden_deferred_started = 0, hidden_deferred_destroying = 0, hidden_deferred_completed = 0;
 	std::vector<std::string> file_names, file_full_paths;
 	bool ShowFileDialog(INativeWindow *window, collections::List<WString>& selections, vint& filter_index, FileDialogTypes type,
 						WString const& title, WString const& initial_name, WString const& initial_directory,
@@ -627,6 +667,16 @@ class Fixture final : public INativeControllerListener {
 #endif
 			   << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
+			   << R"(,"hidden_deferred_started":)" << observed.hidden_deferred_started
+			   << R"(,"hidden_deferred_destroying":)" << observed.hidden_deferred_destroying
+			   << R"(,"hidden_deferred_completed":)" << observed.hidden_deferred_completed
+			   << R"(,"open_transition_attempts":)" << observed.open_transition_attempts
+			   << R"(,"disposed_notification_attempts":)" << observed.disposed_notification_attempts
+			   << R"(,"notification_owner_is_file":)" << (observed.message && observed.file && observed.message->GetNativeWindow()->GetParent() == observed.file->GetNativeWindow())
+			   << R"(,"notification_owner_is_main":)" << (observed.message && observed.message->GetNativeWindow()->GetParent() == owner.GetNativeWindow())
+			   << R"(,"owner_blocked":)" << owner.GetBlockedByModalWindow()
+			   << R"(,"file_enabled":)" << (file_open && observed.file->GetEnabled())
+			   << R"(,"file_blocked":)" << (file_open && observed.file->GetBlockedByModalWindow())
 			   << R"(,"file_text":)" << Json(file_open && observed.file_name ? Narrow(observed.file_name->GetText()) : "") << R"(,"file_open":)" << file_open << R"(,"file_active":)" << observed.file_active << R"(,"file_accepted":)" << observed.file_accepted << R"(,"file_returned":)" << observed.file_returned << R"(,"file_loading":)" << (file_open && observed.file_model->GetIsLoadingFiles()) << R"(,"loading":)" << loader.IsLoading() << R"(,"cancel_load_enabled":)" << editor->GetButton(EditorAction::CancelLoad)->GetEnabled() << R"(,"srt_expected_errors":)" << srt_expected_errors
 			   << R"(,"modified":)" << document.IsModified() << R"(,"can_undo":)" << document.CanUndo() << R"(,"can_redo":)" << document.CanRedo()
 			   << R"(,"draft":)" << editor->HasDraft() << R"(,"counter":)" << Json(Narrow(editor->GetCharCountLabel()->GetText()))
@@ -2208,6 +2258,20 @@ class Fixture final : public INativeControllerListener {
 						std::all_of(discord_endpoint.begin() + prefix.size(), discord_endpoint.end(), [](char value) { return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'); }),
 					"Discord fixture endpoint must be a private GUID pipe");
 		}
+		owner.EnabledChanged.AttachLambda([this](auto *, auto&) {
+			if (!std::filesystem::exists("backup-mode.txt") || !std::filesystem::exists("notification-open-transition.txt") || owner.GetEnabled())
+				return;
+			std::filesystem::remove("notification-open-transition.txt");
+			auto& observed = PreferencesDialogsPlugin::instance->dialogs;
+			Require(owner.GetBlockedByModalWindow(), "Notification opening transition requires actual SDK modal blocking");
+			for (auto *candidate : GetApplication()->GetWindows())
+				Require(candidate == &owner || !candidate->GetModal() || !candidate->GetOpening() || candidate->GetNativeWindow()->GetParent() != owner.GetNativeWindow(),
+						"Notification opening transition must precede native child attachment and visibility");
+			auto const before = observed.message_generation;
+			CreateNotificationSink(owner, activation.GetLifetime())->ShowError("Opening transition", "Original opening-transition error retained");
+			Require(observed.message_generation == before, "Disabled opening-transition owner must defer notification");
+			++observed.open_transition_attempts;
+		});
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
 			if (std::filesystem::exists("srt-mode.txt")) {
 				auto const text = BackupFailureText(failure);

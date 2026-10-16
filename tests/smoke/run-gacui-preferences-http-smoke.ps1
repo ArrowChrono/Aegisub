@@ -20,6 +20,7 @@ param(
     [switch] $LinkedMedia,
     [switch] $FontCatalog,
     [switch] $Backup,
+    [switch] $NotificationOwner,
     [switch] $Autosave,
     [switch] $AutosaveEveryChange,
     [switch] $ExternalChanges,
@@ -48,9 +49,10 @@ $ErrorActionPreference = 'Stop'
 if ($AudioOverlayNative -and !$AudioOverlayFont) { throw 'AudioOverlayNative requires AudioOverlayFont.' }
 if ($CommandsBarLegacy -and !$CommandsBar) { throw 'CommandsBarLegacy requires CommandsBar.' }
 if ($DiscordLifecycle -and !$Discord) { throw 'DiscordLifecycle requires Discord.' }
+if ($NotificationOwner -and !$Backup) { throw 'NotificationOwner requires Backup and runs only its focused notification lifecycle subset.' }
 $Transport = 'http'
 
-$Scenario = $(if ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+$Scenario = $(if ($NotificationOwner) {'notification-owner-lifecycle'} elseif ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
 if ([int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$GridColor.IsPresent + [int]$CharacterCounter.IsPresent + [int]$MarginSpin.IsPresent + [int]$TranslationPreferences.IsPresent + [int]$VideoSliderKeyframes.IsPresent + [int]$FastJump.IsPresent + [int]$ScriptResolution.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioOverlayFont.IsPresent + [int]$AudioDisplay.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
@@ -91,6 +93,7 @@ if (!$Worker) {
     if ($LinkedMedia) { $start.ArgumentList.Add('-LinkedMedia') }
     if ($FontCatalog) { $start.ArgumentList.Add('-FontCatalog') }
     if ($Backup) { $start.ArgumentList.Add('-Backup') }
+    if ($NotificationOwner) { $start.ArgumentList.Add('-NotificationOwner') }
     if ($Autosave) { $start.ArgumentList.Add('-Autosave') }
     if ($AutosaveEveryChange) { $start.ArgumentList.Add('-AutosaveEveryChange') }
     if ($ExternalChanges) { $start.ArgumentList.Add('-ExternalChanges') }
@@ -157,6 +160,21 @@ if (!$Worker) {
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
+    }
+    if ($NotificationOwner -and !$timedOut -and $exitCode -eq 0) {
+        $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
+        $focused=[IO.File]::ReadAllText((Join-Path $RunDirectory 'notification-owner-results.json')) | ConvertFrom-Json
+        $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
+        $expected=@('NotificationOpeningTransitionDefersUntilOwnerRestored','NotificationLivePickerOwnerPreservesOriginalError','NotificationCloseCallbackUsesCurrentModalOwner','NotificationInitiallyDisposedOwnerDoesNotDispatch','NotificationHiddenDeferredOwnerDestroyedDoesNotDispatch')
+        if ($parsed.status -cne 'passed' -or !$parsed.normal_exit -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or
+            $focused.status -cne 'passed' -or $focused.scope -cne 'notification-owner-only' -or $focused.remaining_backup_workflow -cne 'not-run' -or
+            ($focused.groups -join ',') -cne ($expected -join ',') -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or
+            $supervisor.timeout_seconds -ne 180 -or $supervisor.request_timeout_seconds -ne 5) {
+            throw 'NotificationOwner requires exactly five lifecycle cases, focused scope, normal native exit and unchanged Backup deadlines.'
+        }
+        foreach ($artifact in $focused.artifacts) {
+            if (!(Test-Path -LiteralPath (Join-Path $RunDirectory $artifact) -PathType Leaf)) { throw "Missing notification lifecycle evidence: $artifact" }
+        }
     }
     if ($GridColor -and !$timedOut -and $exitCode -eq 0) {
         $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
@@ -2101,6 +2119,65 @@ function Run-Backup {
         $ssa="[Script Info]`r`nScriptType: v4.00`r`n; Raw SSA source Ω`r`n[V4 Styles]`r`nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding`r`nStyle: Default,Arial,20,16777215,255,0,0,0,0,1,2,0,2,10,10,10,0,1`r`n[Events]`r`nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`r`nDialogue: Marked=0,0:00:01.00,0:00:04.00,Default,SSAActor,0,0,0,,Raw SSA Ω😀`r`n"
         [IO.File]::WriteAllBytes((Join-Path $outputPath 'candidate-empty.ssa'),[Text.Encoding]::UTF8.GetBytes($ssa))
         [IO.File]::WriteAllText((Join-Path $outputPath 'candidate-invalid.ass'),"[Events]`r`nDialogue: invalid numeric malformed line`r`n")
+        # Exercise the actual workspace error sink while its stock picker still
+        # blocks the main window. This invalid selection must not become a
+        # basename-only substitute for fully-qualified user input.
+        Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
+        $illegal=[IO.Path]::GetPathRoot($outputPath)+('x'*280)+'.ass'
+        Text 'fileName' $illegal; Click 'fileAccept'
+        $nested=Wait-State {param($s) $s.confirm -and $s.targets.notificationOk -and $s.file_open}
+        if (!$nested.notification_text.Contains('The path is illegal') -or !$nested.notification_owner_is_file -or
+            $nested.('owner_'+'enabled') -or !$nested.owner_blocked -or $nested.file_enabled -or !$nested.file_blocked) {
+            throw 'Original illegal selection must report unchanged through an owned picker-modal notification, not disabled main owner.'
+        }
+        $nested | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'notification-live-modal-state.json') -Encoding utf8NoBOM
+        Click 'notificationOk'; $null=Wait-State {param($s) !$s.confirm -and $s.file_open -and $s.file_enabled -and !$s.file_blocked}
+        Click 'fileCancel'; $null=Wait-State {param($s) !$s.file_open -and !$s.file_active -and $s.('owner_'+'enabled') -and !$s.owner_blocked}
+
+        # The SDK disables its owner before attaching/showing the new picker.
+        # The actual owner event queues the error; no test-side enable mutation.
+        [IO.File]::WriteAllText((Join-Path $outputPath 'notification-open-transition.txt'),'one-shot opening callback')
+        Click 'load'; $opening=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileCancel -and $s.open_transition_attempts -eq 1}
+        if ($opening.confirm) { throw 'Notification must remain deferred while the opening picker owns the disabled main window.' }
+        Click 'fileCancel'; $deferred=Wait-State {param($s) $s.confirm -and !$s.file_open -and $s.targets.notificationOk}
+        if (!$deferred.notification_owner_is_main -or !$deferred.notification_text.Contains('Original opening-transition error retained') -or
+            $deferred.message_generation -ne ($opening.message_generation+1) -or !$deferred.owner_blocked -or $deferred.('owner_'+'enabled')) {
+            throw 'Event-deferred opening error must survive picker closure and then own the restored main window.'
+        }
+        $deferred | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'notification-deferred-opening-state.json') -Encoding utf8NoBOM
+        Click 'notificationOk'; $null=Wait-State {param($s) !$s.confirm -and $s.('owner_'+'enabled') -and !$s.owner_blocked}
+        $script:backupResults.groups += 'NotificationOpeningTransitionDefersUntilOwnerRestored'
+
+        # The real pre-SDK close callback still has an open enabled picker.
+        # Safely nest there; do not fabricate a hidden-window ordering.
+        Click 'load'; $beforeClose=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileCancel}
+        [IO.File]::WriteAllText((Join-Path $outputPath 'notification-close-boundary.txt'),'one-shot close callback')
+        Click 'fileCancel'
+        $closed=Wait-State {param($s) $s.confirm -and $s.targets.notificationOk -and $s.file_open}
+        if (!$closed.notification_text.Contains('Original close-boundary error retained') -or !$closed.notification_owner_is_file -or
+            $closed.('owner_'+'enabled') -or !$closed.owner_blocked -or !$closed.file_blocked -or $closed.file_enabled -or
+            $closed.disposed_notification_attempts -ne 1 -or $closed.message_generation -ne ($beforeClose.message_generation+1)) {
+            throw 'Close callback must use its still-open picker, and disposed owner dispatch must create no extra message.'
+        }
+        $closed | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'notification-close-boundary-state.json') -Encoding utf8NoBOM
+        Click 'notificationOk'; $restored=Wait-State {param($s) !$s.confirm -and !$s.file_open -and !$s.file_active -and $s.('owner_'+'enabled') -and !$s.owner_blocked -and $s.hidden_deferred_started -eq 1 -and $s.hidden_deferred_destroying -eq 1 -and $s.hidden_deferred_completed -eq 1}
+        $restored | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'notification-main-after-dismiss-state.json') -Encoding utf8NoBOM
+        $script:backupResults.groups += 'NotificationLivePickerOwnerPreservesOriginalError','NotificationCloseCallbackUsesCurrentModalOwner','NotificationInitiallyDisposedOwnerDoesNotDispatch','NotificationHiddenDeferredOwnerDestroyedDoesNotDispatch'
+        if ($NotificationOwner) {
+            $script:backupResults.scope='notification-owner-only'
+            $script:backupResults.remaining_backup_workflow='not-run'
+            Click 'finish'
+            if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) {
+                throw 'Focused notification fixture did not exit normally passed.'
+            }
+            $script:backupResults.status='passed'
+            [ordered]@{status='passed';scope='notification-owner-only';remaining_backup_workflow='not-run';groups=$script:backupResults.groups;
+                artifacts=@('notification-live-modal-state.json','notification-deferred-opening-state.json','notification-close-boundary-state.json','notification-main-after-dismiss-state.json','workspace-native-errors.jsonl','fixture-result.txt')} |
+                ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $outputPath 'notification-owner-results.json') -Encoding utf8NoBOM
+            $result.assertions += $script:backupResults.groups
+            $result.status='passed'; $result.normal_exit=$true
+            return
+        }
         $state=Backup-Open 'input.ass'
         Backup-Bytes 'input.ass' (Join-Path $outputPath 'profile/user/autoback/input.ORIGINAL.ass')
         $baseline=Backup-DirtyDraft; $snapshot=Backup-Snapshot $baseline
@@ -2154,8 +2231,18 @@ function Run-Backup {
         Backup-Bytes 'candidate.ass' $custom
         $null=Backup-Capture 'custom-copy-before-adoption' 'body'
         [IO.File]::WriteAllText($custom,'stale existing backup bytes')
+        # Keep validation legal until the external watcher has acknowledged the
+        # source rewrite; invalid draft fields intentionally defer that prompt.
+        $null=Wait-State {param($s) !$s.confirm -and !$s.modified -and !$s.draft}
+        Text 'body' 'Legal dirty body before external source rewrite Ω😀'
+        $beforeRewrite=Wait-State {param($s) !$s.confirm -and $s.modified -and $s.can_undo}
+        $rewriteSnapshot=Backup-Snapshot $beforeRewrite
         $candidate=Join-Path $outputPath 'candidate.ass'
         [IO.File]::WriteAllBytes($candidate,([byte[]](239,187,191)+[Text.Encoding]::UTF8.GetBytes($template.Replace('ScriptType: v4.00+',"ScriptType: v4.00+`r`n; SECOND independent raw source Ω"))))
+        $external=External-Prompt 'reload' $true
+        $external | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $outputPath 'backup-external-reload-declined-state.json') -Encoding utf8NoBOM
+        Click 'confirmNo'; $declined=Wait-State {param($s) !$s.confirm -and !$s.loading -and $s.('owner_'+'enabled') -and !$s.owner_blocked}
+        Backup-Unchanged $declined $rewriteSnapshot
         $null=Backup-DirtyDraft; $state=Backup-Open 'candidate.ass'; Backup-Bytes 'candidate.ass' $custom
         $script:backupResults.groups += 'BackupDisabledOpenCreatesNothing','BackupCustomMacroDirectoryExactRawBytes','BackupOverwriteSameOriginalNameIgnoresDirtyDocument'
         $null=Backup-Apply $true '?script/backups'

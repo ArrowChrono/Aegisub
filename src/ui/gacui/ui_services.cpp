@@ -67,23 +67,121 @@ agi::InteractionResult Result(Dialog::MessageBoxButtonsOutput result) {
 	}
 }
 
+// Native dialog callbacks can run either inside a live modal or before its
+// owner is re-enabled. Resolve within this window's modal family, never against
+// an unrelated application window (or a disabled, fixed main-window owner).
+GuiWindow *NotificationOwner(GuiWindow& bound, bool ready) {
+	auto *selected = &bound;
+	vl::vint selected_depth = -1;
+	for (auto *candidate : vl::presentation::controls::GetApplication()->GetWindows()) {
+		if ((ready && !candidate->GetOpening()) || (candidate != &bound && !candidate->GetModal()))
+			continue;
+		if (ready && (!candidate->GetEnabled() || candidate->GetBlockedByModalWindow()))
+			continue;
+		vl::vint depth = 0;
+		for (auto *native = candidate->GetNativeWindow(); native; native = native->GetParent(), ++depth) {
+			if (native == bound.GetNativeWindow() && depth > selected_depth) {
+				selected = candidate;
+				selected_depth = depth;
+				break;
+			}
+		}
+	}
+	return selected_depth >= 0 || !ready ? selected : nullptr;
+}
+
+struct DeferredNotification final : std::enable_shared_from_this<DeferredNotification> {
+	GuiWindow *bound;
+	agi::ui::WeakLifetime lifetime;
+	vl::Ptr<vl::presentation::controls::GuiDisposedFlag> disposed;
+	std::string title, message;
+	Dialog::MessageBoxIcons icon;
+	GuiWindow *waiting = nullptr;
+	bool scheduled = false, bound_destroying_now = false, waiting_destroying_now = false;
+	vl::Ptr<vl::presentation::controls::GuiDisposedFlag> waiting_disposed;
+	vl::Ptr<vl::presentation::compositions::IGuiGraphicsEventHandler> enabled, opened, closed, destroying, bound_destroying;
+
+	DeferredNotification(GuiWindow *bound, agi::ui::WeakLifetime lifetime,
+						 std::string title, std::string message, Dialog::MessageBoxIcons icon)
+		: bound(bound), lifetime(std::move(lifetime)), disposed(bound->GetDisposedFlag()),
+		  title(std::move(title)), message(std::move(message)), icon(icon) {}
+
+	void Detach() {
+		if (waiting && !waiting_destroying_now && !waiting_disposed->IsDisposed()) {
+			waiting->EnabledChanged.Detach(enabled);
+			waiting->WindowOpened.Detach(opened);
+			waiting->WindowClosed.Detach(closed);
+			waiting->WindowDestroying.Detach(destroying);
+		}
+		if (bound_destroying && !bound_destroying_now && !disposed->IsDisposed())
+			bound->WindowDestroying.Detach(bound_destroying);
+		waiting = nullptr;
+		enabled = opened = closed = destroying = bound_destroying = nullptr;
+	}
+
+	void Show() {
+		if (lifetime.expired() || disposed->IsDisposed())
+			return;
+		if (auto *owner = NotificationOwner(*bound, true)) {
+			GetCurrentController()->DialogService()->ShowMessageBox(
+				owner->GetNativeWindow(), ToGac(message), ToGac(title),
+				Dialog::DisplayOK, Dialog::DefaultFirst, icon);
+			return;
+		}
+
+		waiting = NotificationOwner(*bound, false);
+		waiting_disposed = waiting->GetDisposedFlag();
+		auto self = shared_from_this();
+		auto wake = [self](auto *, auto&) {
+			if (self->scheduled)
+				return;
+			self->scheduled = true;
+			// GuiNotifyEvent cannot detach its current node during dispatch.
+			// Post cleanup with delivery instead of mutating the active list.
+			vl::presentation::controls::GetApplication()->InvokeInMainThread(nullptr, [self] {
+				self->Detach();
+				self->scheduled = false;
+				self->waiting_destroying_now = false;
+				if (!self->bound_destroying_now)
+					self->Show();
+			});
+		};
+		enabled = waiting->EnabledChanged.AttachLambda([self, wake](auto *sender, auto& arguments) {
+			if (self->waiting && self->waiting->GetEnabled())
+				wake(sender, arguments);
+		});
+		opened = waiting->WindowOpened.AttachLambda(wake);
+		closed = waiting->WindowClosed.AttachLambda(wake);
+		destroying = waiting->WindowDestroying.AttachLambda([self, wake](auto *sender, auto& arguments) {
+			self->waiting_destroying_now = true;
+			if (self->waiting == self->bound)
+				self->bound_destroying_now = true;
+			wake(sender, arguments);
+		});
+		if (waiting != bound)
+			bound_destroying = bound->WindowDestroying.AttachLambda([self, wake](auto *sender, auto& arguments) {
+				self->bound_destroying_now = true;
+				wake(sender, arguments);
+			});
+	}
+};
+
 class NotificationSink final : public agi::NotificationSink {
 	GuiWindow *window;
 	agi::ui::WeakLifetime lifetime;
+	vl::Ptr<vl::presentation::controls::GuiDisposedFlag> disposed;
 
 	void Show(std::string const& title, std::string const& message, Dialog::MessageBoxIcons icon) {
-		Invoke([window = window, lifetime = lifetime, title, message, icon] {
-			if (lifetime.expired())
+		Invoke([window = window, lifetime = lifetime, disposed = disposed, title, message, icon] {
+			if (lifetime.expired() || disposed->IsDisposed())
 				return;
-			GetCurrentController()->DialogService()->ShowMessageBox(
-				window->GetNativeWindow(), ToGac(message), ToGac(title),
-				Dialog::DisplayOK, Dialog::DefaultFirst, icon);
+			std::make_shared<DeferredNotification>(window, lifetime, title, message, icon)->Show();
 		});
 	}
 
 	public:
 	NotificationSink(GuiWindow& window, agi::ui::WeakLifetime lifetime)
-		: window(&window), lifetime(std::move(lifetime)) {}
+		: window(&window), lifetime(std::move(lifetime)), disposed(window.GetDisposedFlag()) {}
 
 	void ShowInfo(std::string const& title, std::string const& message) override {
 		Show(title, message, Dialog::IconInformation);

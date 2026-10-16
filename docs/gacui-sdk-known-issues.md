@@ -185,3 +185,64 @@ checks the SDK's actual returned full path against the root file. The native
 working directory and independently observed drive-relative probe must differ
 from the selected root. No persistent file is placed in a real volume root;
 the drive mapping is removed and its backing files remain as build artifacts.
+
+## Notification owner and lifetime adaptation
+
+The Gac host's notification sink now resolves an open, enabled, unblocked
+window in the bound window's actual native modal-parent chain. It never chooses
+an unrelated application window or forcibly enables a disabled owner. A
+notification during the SDK opening transition (after owner disable but before
+child parenting/show) waits for actual window lifecycle events, then rechecks
+readiness before display. A still-open picker in its close callback is a valid
+nested owner; this is not treated as a fictitious hidden-window phase.
+
+Pending delivery owns one set of event subscriptions per actual notification,
+not a timer/retry loop. Wake and destruction callbacks only coalesce a queued
+cleanup/delivery task. They do not synchronously detach a currently executing
+`GuiGraphicsEvent` node: the pinned event dispatcher reads that node's `next`
+after callback return. Destruction flags prevent touching native event hosts
+which are already tearing down, independently of the later SDK disposed flag.
+The notification sink captures its bound window's disposed flag at construction,
+so even a caller-supplied lifetime which outlives that window cannot dispatch
+through a stale window pointer.
+
+This does not change the SDK global event dispatcher or modal-close ordering,
+and does not claim that posting escapes every possible foreign observer's
+nested event loop. The scoped native scenarios cover the existing host path:
+
+- `NotificationOpeningTransitionDefersUntilOwnerRestored`
+- `NotificationLivePickerOwnerPreservesOriginalError`
+- `NotificationCloseCallbackUsesCurrentModalOwner`
+- `NotificationInitiallyDisposedOwnerDoesNotDispatch`
+- `NotificationHiddenDeferredOwnerDestroyedDoesNotDispatch`
+
+Run the focused real native fixture (using the normal resource locks):
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 `
+  -Executable build-gacui/RelWithDebInfo/gacui-preferences-http-smoke.exe `
+  -ArtifactsRoot build-gacui/artifacts/notification-owner `
+  -Backup -NotificationOwner -Port 8995
+```
+
+The focused result records `scope=notification-owner-only` and
+`remaining_backup_workflow=not-run`; it is not a full Backup pass. It retains the
+original workspace exception before dispatch, actual native-parent ownership,
+blocking/restoration state and normal process exit. The destruction case starts
+with a native-alive hidden owner, enters deferred delivery, destroys that native
+window, and checks cancellation after queued cleanup. It is not a claim that a
+disabled modal owner was destroyed while its child was still active. Disabled
+owner deferral/restoration is separately covered by the real opening transition.
+
+The normal `-Backup` run retains its subsequent workflow and deadlines. Two
+initial full runs failed around an external-reload prompt during the driver's
+source rewrite; both failed artifacts are retained. Source review established
+that the original invalid layer/margin draft deliberately defers external-change
+prompts. The driver now makes a legal body-only dirty edit, writes the same
+SECOND source, verifies the existing exact dirty-reload prompt, declines it and
+checks the complete dirty snapshot before establishing the original invalid
+draft and continuing the original reopen/backup assertions. Declining records
+that exact external snapshot, preventing a duplicate prompt from racing the
+invalid draft. No external-change production code, deadline or subsequent
+assertion was changed. A single strict full rerun passed all 19 groups with
+normal process exit; the focused five-case report remains separately scoped.
