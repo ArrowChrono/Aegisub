@@ -244,7 +244,7 @@ class ObservedDialogs final : public FakeDialogService {
 	Ptr<IFileDialogViewModel> file_model;
 	bool file_active = false, file_accepted = false;
 	int file_returned = 0;
-	std::vector<std::string> file_names;
+	std::vector<std::string> file_names, file_full_paths;
 	bool ShowFileDialog(INativeWindow *window, collections::List<WString>& selections, vint& filter_index, FileDialogTypes type,
 						WString const& title, WString const& initial_name, WString const& initial_directory,
 						WString const& extension, WString const& wildcard, FileDialogOptions options) override {
@@ -252,8 +252,11 @@ class ObservedDialogs final : public FakeDialogService {
 		auto finish = agi::make_scope_exit([this] { file_active = false; });
 		file_accepted = FakeDialogService::ShowFileDialog(window, selections, filter_index, type, title, initial_name, initial_directory, extension, wildcard, options);
 		file_names.clear();
-		for (auto const& name : selections)
+		file_full_paths.clear();
+		for (auto const& name : selections) {
 			file_names.push_back(std::filesystem::path(name.Buffer()).filename().string());
+			file_full_paths.push_back(Narrow(name));
+		}
 		++file_returned;
 		return file_accepted;
 	}
@@ -799,6 +802,14 @@ class Fixture final : public INativeControllerListener {
 			if (i)
 				output << ',';
 			output << Json(parsed_file_names[i]);
+		}
+		output << R"(],"process_directory":)" << Json(agi::fs::PathToString(std::filesystem::current_path()))
+			   << R"(,"drive_relative_probe":)" << Json(agi::fs::PathToString(std::filesystem::absolute(std::filesystem::current_path().root_name() / L"root-fixture.mkv")))
+			   << R"(,"file_full_paths":[)";
+		for (std::size_t i = 0; i < observed.file_full_paths.size(); ++i) {
+			if (i)
+				output << ',';
+			output << Json(observed.file_full_paths[i]);
 		}
 		output << R"(],"file_names":[)";
 		for (std::size_t i = 0; i < observed.file_names.size(); ++i) {

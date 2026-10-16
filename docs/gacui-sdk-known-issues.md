@@ -149,9 +149,39 @@ Reproduction evidence is retained under
 `fixture-result.txt`. CDB logs and diagnostic-only runner copies remain under
 `build-gacui/artifacts/advanced-media-debug`.
 
-The provider acceptance scene supplies `media.mkv` when that directory is
-already selected. It independently verifies the folder/name resolution reaches
-the exact generated media before one native Open click. The original reopen,
-provider generation, buffer telemetry, and editor draft checks remain intact.
-This validates the normal filename workflow; absolute filename input with a
-remembered directory remains an unresolved SDK issue.
+The project-local `GacuiAsyncDelay.cmake` adaptation now resolves FileDialog
+selection input with the Windows `std::filesystem::path` root-name and
+root-directory rules before constructing an SDK `FilePath`. Fully-qualified
+input replaces the remembered directory; ordinary relative input remains based
+on it. The SDK represents a drive-root directory as `C:` after trimming its
+separator, so the adapter first restores only that already-resolved left-hand
+directory to `C:\`. It does not rewrite drive-relative user input on the right.
+This does not change the SDK's global relative-only `operator/` or modify
+the pinned/generated vendor source. The source fingerprint and exact-once
+snippet checks still guard the build-local patched copy.
+
+The advanced-media acceptance scene deliberately supplies absolute filenames on
+first open and on the audio reopen after observing the remembered non-root
+media directory. The video reopen retains a relative filename. It independently
+checks the raw input/folder resolution against the generated media, records it
+in `AdvancedMediaNativePickerReady<n>.json`, and keeps the real provider
+replacement, buffer telemetry, editor draft and restart checks. This is the
+regression scenario, not a basename workaround.
+
+The adaptation only repairs selection resolution. It does not extend the pinned
+`VlppOS.Windows.cpp` path initializer's `MAX_PATH` buffer or its handling of UNC
+and device paths: that initializer still prepends the process directory to
+non-drive-letter paths. UNC/device-share opening is therefore not claimed as
+supported by this fix. The notification owner/lifecycle failure is a separate
+host issue and must be verified independently of successful media opening.
+
+The fixture retains basename observations for existing callers and separately
+records `file_full_paths`, `process_directory` and `drive_relative_probe` for
+path-resolution acceptance. The optional advanced-media drive-root scene uses
+`AEGISUB_GACUI_DRIVE_ROOT_FIXTURE` only with an explicitly isolated temporary
+`subst` drive. Its native process works in a nested directory of that drive,
+navigates the real picker to the drive root, enters `root-fixture.mkv`, and
+checks the SDK's actual returned full path against the root file. The native
+working directory and independently observed drive-relative probe must differ
+from the selected root. No persistent file is placed in a real volume root;
+the drive mapping is removed and its backing files remain as build artifacts.

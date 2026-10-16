@@ -69,33 +69,46 @@ function AdvancedMedia-Play([int] $Latency,[string] $Case,[int] $FirstMs=1000,[i
     if($queue.Count -eq 0 -or @($queue | Where-Object {$_.payload.queued_buffers -lt 0 -or $_.payload.queued_buffers -gt $ExpectedLength}).Count -gt 0 -or @($queue | Where-Object {$_.payload.queued_buffers -eq $ExpectedLength}).Count -eq 0) {throw 'Real XAudio2 queue did not reach and obey the configured buffer-slot length.'}
     $rows | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath ($Case+'Output.json')) -Encoding utf8NoBOM
 }
-function AdvancedMedia-OpenMedia([string] $Menu,[string] $Item) {
+function AdvancedMedia-OpenMedia([string] $Menu,[string] $Item,[switch] $DriveRoot) {
     $case=$null
     $s=Wait-State {param($s) !$s.open -and !$s.confirm -and $s.commands_ready}
     $oldGeneration=if($Menu -ceq 'audioMenu') {$s.advanced_media_runtime.audio_generation} else {$s.advanced_media_runtime.video_generation}
     AudioPlayback-Menu $Menu $Item
     $picker=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
     $file=[IO.Path]::GetFullPath((Join-Path $outputPath 'media.mkv'))
+    if($DriveRoot) {
+        $root=[IO.Path]::GetPathRoot($outputPath)
+        if($env:AEGISUB_GACUI_DRIVE_ROOT_FIXTURE -cne $root -or !(Test-Path -LiteralPath (Join-Path $root 'isolated-subst-fixture.txt') -PathType Leaf)) {throw 'Drive-root picker trial requires the explicit isolated temporary mount.'}
+        $file=Join-Path $root 'root-fixture.mkv'
+        Copy-Item -LiteralPath (Join-Path $outputPath 'media.mkv') -Destination $file
+        Text 'fileName' $root; Click 'fileAccept'
+        $picker=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.file_folder -ceq $root.TrimEnd('\')}
+    }
     $mediaDirectory=[IO.Path]::GetDirectoryName($file)
     if($null -eq $picker.file_folder -or $picker.file_folder -isnot [string]) {throw 'Stock picker folder must be an observed string, including its explicit empty SDK root.'}
     $rawFolder=[string]$picker.file_folder
     $sdkRoot=$rawFolder -ceq ''
-    $folder=if($sdkRoot) {''} else {[IO.Path]::GetFullPath($rawFolder)}
-    if($sdkRoot) {
-        $inputName=$file
-    } elseif([string]::Equals($folder.TrimEnd('\','/'),$mediaDirectory.TrimEnd('\','/'),[StringComparison]::OrdinalIgnoreCase)) {
+    $folder=if($sdkRoot) {''} elseif($DriveRoot) {$root} else {[IO.Path]::GetFullPath($rawFolder)}
+    # First opens and the audio reopen deliberately use fully-qualified input,
+    # including after the picker remembers a non-root directory. Keep the video
+    # reopen relative so this same real-media workflow covers both contracts.
+    $relativeReopen=$script:advancedMediaOpenCount -eq 3
+    if($DriveRoot) {
+        $inputName=[IO.Path]::GetFileName($file)
+    } elseif($relativeReopen) {
+        if($sdkRoot -or ![string]::Equals($folder.TrimEnd('\','/'),$mediaDirectory.TrimEnd('\','/'),[StringComparison]::OrdinalIgnoreCase)) {throw 'Relative reopen must start in the observed real media directory.'}
         $inputName='media.mkv'
-    } elseif([string]::Equals($folder,[IO.Path]::GetPathRoot($folder),[StringComparison]::OrdinalIgnoreCase) -and [string]::Equals($folder,[IO.Path]::GetPathRoot($file),[StringComparison]::OrdinalIgnoreCase)) {
+    } else {
+        if($script:advancedMediaOpenCount -eq 2 -and ($sdkRoot -or ![string]::Equals($folder.TrimEnd('\','/'),$mediaDirectory.TrimEnd('\','/'),[StringComparison]::OrdinalIgnoreCase))) {throw 'Absolute audio reopen must retain the observed non-root media directory.'}
         $inputName=$file
-    } else {throw 'The stock picker initial folder does not support the expected rooted first input or basename reopen input.'}
+    }
     Text 'fileName' $inputName; Key 'fileName' 'F12'
     $s=Wait-State {param($s) $s.file_open -and $s.file_active -and !$s.file_loading -and $s.file_text -ceq $inputName -and $s.file_parsed_names.Count -eq 1 -and $s.file_parsed_names[0] -ceq $inputName -and $s.file_accept_enabled -and $s.file_accept_visually_enabled}
     if($null -eq $s.file_folder -or $s.file_folder -isnot [string]) {throw 'Stock picker folder observation lost its string value.'}
     $finalRawFolder=[string]$s.file_folder
-    $finalFolder=if($finalRawFolder -ceq '') {''} else {[IO.Path]::GetFullPath($finalRawFolder)}
+    $finalFolder=if($finalRawFolder -ceq '') {''} elseif($DriveRoot -and $finalRawFolder -ceq $root.TrimEnd('\')) {$root} else {[IO.Path]::GetFullPath($finalRawFolder)}
     if(($sdkRoot -ne ($finalRawFolder -ceq '')) -or ![string]::Equals($folder,$finalFolder,[StringComparison]::OrdinalIgnoreCase)) {throw 'Stock picker folder changed during filename preparation.'}
     $resolved=if([IO.Path]::IsPathRooted($s.file_parsed_names[0])) {
-        if(!$sdkRoot -and ![string]::Equals($finalFolder,[IO.Path]::GetPathRoot($finalFolder),[StringComparison]::OrdinalIgnoreCase)) {throw 'SDK rooted filename input requires its root folder.'}
         [IO.Path]::GetFullPath([string]$s.file_parsed_names[0])
     } else {
         if($sdkRoot) {throw 'An explicit SDK root must use the rooted generated media input.'}
@@ -104,9 +117,12 @@ function AdvancedMedia-OpenMedia([string] $Menu,[string] $Item) {
     if(![string]::Equals($resolved,$file,[StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath $resolved -PathType Leaf)) {throw 'Independent picker folder/raw-name resolution does not reach the generated real media.'}
     $script:advancedMediaOpenCount++
     [ordered]@{raw_input=$inputName;picker_folder=$finalRawFolder;folder_is_sdk_root=$sdkRoot;resolved_media=$resolved;expected_media=$file;state=$s} | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath ('AdvancedMediaNativePickerReady'+$script:advancedMediaOpenCount+'.json')) -Encoding utf8NoBOM
+    if($DriveRoot -and ([string]::Equals($s.drive_relative_probe,$file,[StringComparison]::OrdinalIgnoreCase) -or !$s.process_directory.StartsWith($root,[StringComparison]::OrdinalIgnoreCase))) {throw 'Drive-root trial must distinguish the actual nested per-drive working directory from the selected root.'}
     $acceptBefore=$s.file_accept_before; $acceptAfter=$s.file_accept_after
     Click 'fileAccept'
     $s=Wait-State {param($s) $s.file_accept_before -eq ($acceptBefore+1) -and $s.file_accept_after -eq ($acceptAfter+1) -and !$s.file_open -and !$s.audio_playback.opening -and !$s.video.opening -and $(if($Menu -ceq 'audioMenu') {$s.audio_playback.loaded -and $s.advanced_media_runtime.audio_generation -gt $oldGeneration} else {$s.video.loaded -and $s.video.drawn -and $s.advanced_media_runtime.video_generation -gt $oldGeneration})}
+    if($s.file_full_paths.Count -ne 1 -or ![string]::Equals([string]$s.file_full_paths[0],$file,[StringComparison]::OrdinalIgnoreCase)) {throw 'Actual stock picker result differs from the independently resolved real media path.'}
+    if($DriveRoot) {Preferences-Evidence 'FilePickerDriveRootBasenameIgnoresPerDriveWorkingDirectory' $s}
     if($Menu -ceq 'videoMenu' -and $s.video.scene_available) {
         $s=Wait-State {param($s) $s.confirm -or (!$s.video.scene_pending -and $s.video.scene_outcome -ne 0)}
         if($s.video.scene_outcome -eq 2) {throw ('Automatic SceneChange failed while opening advanced media: '+$s.video.scene_error)}
@@ -254,6 +270,7 @@ function Run-AdvancedMedia {
     $s=AdvancedMedia-OpenMedia 'videoMenu' 'videoOpen'
     AdvancedMedia-Runtime $s 'lsmasnative' 'ffmpegsource';AdvancedMedia-DraftUnchanged $s $draft $events
     AdvancedMedia-Play 29 'AdvancedMediaNextOpenUsesNewProviderPreferencesAndBufferLatency' 1370 4
+    if($env:AEGISUB_GACUI_DRIVE_ROOT_FIXTURE) {$s=AdvancedMedia-OpenMedia 'audioMenu' 'audioOpen' -DriveRoot;AdvancedMedia-DraftUnchanged $s $draft $events}
     $null=AdvancedMedia-Edit $first 17 2;$s=Wait-State {param($s) $s.fields.apply_enabled};$generation=$s.generation
     $pending=@($s.previews | Where-Object {$_.name -in @('previewValue189','previewValue190','previewValue202','previewValue203','previewValue204')} | Select-Object name,value) | ConvertTo-Json -Compress
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'

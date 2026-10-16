@@ -36,6 +36,37 @@ function(aegisub_prepare_gacui_async_delay source output)
             "The pinned GacUI source fingerprint changed; review GacuiAsyncDelay.cmake before updating the runtime")
     endif()
 
+    # FileDialog selections are user input, not operator/'s relativePath.
+    # Use the Windows filesystem root-name/root-directory rules at this boundary
+    # (including drive-relative and rooted paths), never a colon heuristic.
+    set(before [=[
+#include "GacUI.h"
+]=])
+    set(after [=[
+#include <filesystem>
+#include "GacUI.h"
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+					selectedPaths.Select([this, wd](auto path) { return wd / path; })
+]=])
+    set(after [=[
+					selectedPaths.Select([wd](auto path)
+					{
+						auto directory = std::filesystem::path(wd.GetFullPath().Buffer());
+						// FilePath trims the separator from drive roots. This is an
+						// already-resolved directory, not drive-relative user input.
+						if (directory.has_root_name() && !directory.has_root_directory() && directory.relative_path().empty())
+						{
+							directory /= L"\\";
+						}
+						auto resolved = directory / std::filesystem::path(path.Buffer());
+						return filesystem::FilePath(resolved.c_str());
+					})
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
     set(before [=[
 						item->status=INativeDelay::Executing;
 						executableDelayItems.Add(item);
