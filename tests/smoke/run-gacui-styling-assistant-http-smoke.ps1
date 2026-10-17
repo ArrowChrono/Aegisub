@@ -301,6 +301,21 @@ try {
   Click ($kind+'Load');$null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName -and $s.targets.fileOpen }
   Text 'fileName' $(if($kind -eq 'video'){'video.y4m'}else{'audio.wav'})
   Click 'fileOpen';$null=Wait-State {param($s) !$s.file_open -and $(if($kind -eq 'video'){$s.video_loaded}else{$s.audio_loaded}) }
+  if($kind -eq 'video') {
+   $s=Wait-State {param($s) $s.resolution_choice.open -and $s.geometry_ready -and $s.targets.resolutionChoiceList -and $s.targets.resolutionChoiceAccept }
+   $s | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath 'video-layout-resolution-prompt.json') -Encoding utf8NoBOM
+   if($s.owner_enabled -or $s.resolution_choice.title -cne 'LayoutRes not set' -or ($s.resolution_choice.items -join "`n") -cne "Set to video resolution`nNot now" -or $s.resolution_choice.selected -ne 0 -or !$s.resolution_choice.accept_enabled) {throw 'Real video LayoutRes prompt choices, default selection or modal owner disabling differ.'}
+   if($s.script_info.LayoutResX.present -or $s.script_info.LayoutResY.present -or !$s.script_info.PlayResX.present -or !$s.script_info.PlayResY.present -or $s.script_info.PlayResX.value -cne '1280' -or $s.script_info.PlayResY.value -cne '720') {throw 'Video prompt unexpectedly changed the script resolution headers.'}
+   Click 'resolutionChoiceList';Key 'resolutionChoiceList' 'End'
+   $s=Wait-State {param($s) $s.resolution_choice.open -and $s.resolution_choice.selected -eq 1 -and $s.resolution_choice.accept_enabled }
+   $captures=$s.captureDone
+   Key 'resolutionChoiceList' 'F10';$s=Wait-State {param($s) $s.captureDone -eq ($captures+1) }
+   $s | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath 'video-layout-resolution-not-now-selected.json') -Encoding utf8NoBOM
+   Click 'resolutionChoiceAccept'
+   $s=Wait-State {param($s) !$s.resolution_choice.open -and $s.owner_enabled -and $s.video_loaded }
+   if($s.script_info.LayoutResX.present -or $s.script_info.LayoutResY.present -or !$s.script_info.PlayResX.present -or !$s.script_info.PlayResY.present -or $s.script_info.PlayResX.value -cne '1280' -or $s.script_info.PlayResY.value -cne '720') {throw 'Choosing Not now must retain missing LayoutRes and the original PlayRes headers.'}
+   $s | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath 'video-layout-resolution-not-now-completed.json') -Encoding utf8NoBOM
+  }
  }
  $s=Wait-State {param($s) $s.audio_loaded -and $s.video_loaded }
  if($s.video_provider -cne 'YUV4MPEG' -or $s.audio_provider -cne 'PCM') {throw 'Production real provider selection differs.'}
@@ -343,7 +358,15 @@ try {
  Key 'styleName' 'PageDown';$s=Wait-State {param($s) $s.active -eq 4 -and $s.owner_body -ceq 'Tail' -and $s.grid_active -eq 4 }
  if(($s.events -join "`n") -cne ($expected -join "`n")) {throw 'Owner stale draft overwrote the next row after Undo/navigation.'}
  Key 'styleName' 'Esc';$null=Wait-State {param($s) !$s.open }
- Click 'reload';$s=Wait-State {param($s) !$s.modified -and !$s.can_undo }
+ $beforeReload=Wait-State {param($s) !$s.open -and $s.owner_enabled }
+ Click 'reload';$s=Wait-State {param($s) $s.message_open -and $s.message_request_active -and $s.geometry_ready -and $s.targets.messageNo }
+ $s | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath 'reload-associated-files-question.json') -Encoding utf8NoBOM
+ if($s.owner_enabled -or $s.message_title -cne '(Un)Load files?' -or $s.message_text -cne "Do you want to load/unload the associated files?`n`nUnload audio`nUnload video" -or $s.message_created -ne ($beforeReload.message_created+1) -or $s.message_returned -ne $beforeReload.message_returned) {throw 'Reload did not present the real associated media unload question with modal owner disabling.'}
+ $captures=$s.captureDone
+ Key 'messageNo' 'F10';$null=Wait-State {param($s) $s.captureDone -eq ($captures+1) }
+ Click 'messageNo';$s=Wait-State {param($s) !$s.message_open -and !$s.message_request_active -and $s.owner_enabled -and !$s.modified -and !$s.can_undo }
+ if(!$s.audio_loaded -or !$s.video_loaded -or !$s.message_result_no -or $s.message_created -ne ($beforeReload.message_created+1) -or $s.message_returned -ne ($beforeReload.message_returned+1)) {throw 'Declining associated media unloading must restore the owner and preserve loaded audio and video.'}
+ $s | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath 'reload-associated-files-no-completed.json') -Encoding utf8NoBOM
  Assert-Events $s @('Default','Default','Default','Default','Default')
  Click 'open';$s=Wait-State {param($s) $s.open -and $s.generation -eq 2 -and $s.style -ceq 'Default' }
  Key 'styleName' 'Esc';$null=Wait-State {param($s) !$s.open }
@@ -352,6 +375,8 @@ try {
  $saved=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
  if(($saved -join "`n") -cne ($literalRows -join "`n")) { throw 'Final ASS differs from independent complete literal oracle.' }
  $result.assertions=@('Modeless singleton and unloaded controls','Active-only metadata transaction with discontiguous selection, Unicode/tags/comments/drawing preservation','Case-insensitive prefix; actual pink/black invalid input and restored baseline background/foreground/caret; no-match refusal; preview/commit/advance and native-key printable suppression including Shift-A, nonsticky F8/PageUp/Return, suffix Backspace and three valid-invalid cycles','Undo/Redo, readonly current-line input and reload/reopen','Production workspace media factories, audio player, video seek and transport wiring','Native owner body/timing draft preservation; invalid timing visible/runtime gates; Next/Previous/Accept actual owner/grid projection and Undo authority','Native capture and complete independent saved ASS oracle')
+ $result.assertions += 'VideoLayoutResPromptNativeNotNowRestoresOwnerAndPreservesHeaders'
+ $result.assertions += 'ReloadAssociatedFilesNativeNoPreservesMediaAndCleanDocument'
  $result.status='passed';$result.normal_exit=$true
 } catch { $result.error=$_.Exception.ToString();throw }
 finally {

@@ -3,12 +3,14 @@
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_info.h"
 #include "ass_style_storage.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/styling_assistant_dialog.h"
+#include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/ui_services.h"
 #include "options.h"
 
@@ -58,6 +60,14 @@ std::string Json(std::string_view value) {
 }
 
 class ObservedFiles final : public FakeDialogService {
+	GuiWindow *CreateMessageBoxDialog(Ptr<IMessageBoxDialogViewModel> model) override {
+		message_model = model;
+		message = FakeDialogService::CreateMessageBoxDialog(model);
+		++message_created;
+		auto *created = message;
+		message->WindowClosed.AttachLambda([this, created](auto *, auto&) { if(message==created) message=nullptr; });
+		return message;
+	}
 	GuiWindow *CreateOpenFileDialog(Ptr<IFileDialogViewModel> model, WString const& initial_name) override {
 		file_model = model;
 		file_window = FakeDialogService::CreateOpenFileDialog(model, initial_name);
@@ -69,6 +79,18 @@ class ObservedFiles final : public FakeDialogService {
 	public:
 	GuiWindow *file_window = nullptr;
 	Ptr<IFileDialogViewModel> file_model;
+	GuiWindow *message = nullptr;
+	Ptr<IMessageBoxDialogViewModel> message_model;
+	bool message_request_active = false;
+	int message_created = 0, message_returned = 0;
+	MessageBoxButtonsOutput last_message_result = SelectOK;
+	MessageBoxButtonsOutput ShowMessageBox(INativeWindow *window, WString const& text, WString const& title,
+										   MessageBoxButtonsInput buttons, MessageBoxDefaultButton default_button, MessageBoxIcons icon, MessageBoxModalOptions modal) override {
+		message_request_active = true;
+		auto finish = agi::make_scope_exit([this] { message_request_active = false; ++message_returned; });
+		last_message_result = FakeDialogService::ShowMessageBox(window, text, title, buttons, default_button, icon, modal);
+		return last_message_result;
+	}
 };
 class StylingFilesPlugin : public Object, public IGuiPlugin {
 	public:
@@ -93,6 +115,8 @@ class Fixture final : public INativeControllerListener {
 	GuiWindow owner{theme::ThemeName::Window};
 	std::unique_ptr<WorkspaceWindow> workspace;
 	EditorWindow *editor = nullptr;
+	SingleChoiceDialog *observed_resolution_choice = nullptr;
+	GuiWindow *observed_message = nullptr;
 	bool running = false;
 	int sequence = 0, generations = 0, captures = 0, key_releases = 0;
 
@@ -139,6 +163,21 @@ class Fixture final : public INativeControllerListener {
 		bool open = dialog && dialog->IsOpen();
 		auto& files = StylingFilesPlugin::instance->dialogs;
 		bool file_open = files.file_window && files.file_window->GetOpening();
+		bool const message_open = files.message && files.message->GetOpening();
+		if (message_open && observed_message != files.message) {
+			CaptureKey(*files.message);
+			observed_message = files.message;
+		}
+		if (!message_open)
+			observed_message = nullptr;
+		auto *resolution_choice = workspace->GetVideoPropertyChoiceDialog();
+		bool const resolution_choice_open = resolution_choice && resolution_choice->IsOpen();
+		if (resolution_choice_open && observed_resolution_choice != resolution_choice) {
+			CaptureKey(*resolution_choice->GetWindow());
+			observed_resolution_choice = resolution_choice;
+		}
+		if (!resolution_choice_open)
+			observed_resolution_choice = nullptr;
 		auto const grid_state = editor->GetGrid()->DebugSnapshot();
 		std::vector<std::string> grid_text;
 		std::vector<GuiGraphicsComposition *> grid_nodes{editor->GetGrid()->GetBoundsComposition()};
@@ -155,6 +194,11 @@ class Fixture final : public INativeControllerListener {
 		std::ostringstream out;
 		out << R"({"open":)" << (open ? "true" : "false") << R"(,"file_open":)" << (file_open ? "true" : "false") << R"(,"file_loading":)" << (file_open && files.file_model->GetIsLoadingFiles() ? "true" : "false") << R"(,"generation":)" << generations
 			<< R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false") << R"(,"revision":)" << document.Revision()
+			<< R"(,"message_open":)" << (message_open ? "true" : "false") << R"(,"message_request_active":)" << (files.message_request_active ? "true" : "false")
+			<< R"(,"message_title":)" << Json(files.message_model ? Narrow(files.message_model->GetTitle()) : "")
+			<< R"(,"message_text":)" << Json(files.message_model ? Narrow(files.message_model->GetText()) : "")
+			<< R"(,"message_created":)" << files.message_created << R"(,"message_returned":)" << files.message_returned
+			<< R"(,"message_result_no":)" << (files.last_message_result == INativeDialogService::SelectNo ? "true" : "false")
 			<< R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false") << R"(,"can_redo":)" << (document.CanRedo() ? "true" : "false")
 			<< R"(,"modified":)" << (document.IsModified() ? "true" : "false") << R"(,"captureDone":)" << captures << R"(,"key_releases":)" << key_releases
 			<< R"(,"audio_loaded":)" << (workspace->Audio().Snapshot().loaded ? "true" : "false")
@@ -199,7 +243,28 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"current":)" << Json(open ? Narrow(dialog->GetCurrentLine()->GetText()) : "")
 			<< R"(,"audio_enabled":)" << (open && dialog->GetPlayAudio()->GetEnabled() ? "true" : "false")
 			<< R"(,"video_enabled":)" << (open && dialog->GetPlayVideo()->GetEnabled() ? "true" : "false")
-			<< R"(,"targets":{)";
+			<< R"(,"script_info":{)";
+		bool first_header = true;
+		for (auto key : {"LayoutResX", "LayoutResY", "PlayResX", "PlayResY"}) {
+			if (!first_header)
+				out << ',';
+			first_header = false;
+			bool present = false;
+			for (auto const& entry : document.ReadOnlyFile()->Info)
+				present = present || entry.Key() == key;
+			out << Json(key) << R"(:{"present":)" << (present ? "true" : "false") << R"(,"value":)" << Json(document.ReadOnlyFile()->GetScriptInfo(key)) << '}';
+		}
+		out << R"(},"resolution_choice":{"open":)" << (resolution_choice_open ? "true" : "false");
+		if (resolution_choice_open) {
+			auto *list = resolution_choice->GetChoices();
+			std::vector<std::string> items;
+			for (vint index = 0; index < list->GetItems().Count(); ++index)
+				items.push_back(Narrow(list->GetItems()[index]->GetText()));
+			out << R"(,"title":)" << Json(Narrow(resolution_choice->GetWindow()->GetText())) << R"(,"selected":)" << list->GetSelectedItemIndex()
+				<< R"(,"accept_enabled":)" << (resolution_choice->GetAcceptButton()->GetEnabled() ? "true" : "false") << R"(,"items":)";
+			Strings(out, items);
+		}
+		out << R"(},"targets":{)";
 		bool first = true;
 		auto emit = [&](char const *name, GuiWindow& w, GuiControl *control) {
 			auto *node = control->GetBoundsComposition();
@@ -223,6 +288,24 @@ class Fixture final : public INativeControllerListener {
 		}
 		for (auto const& [name, button] : commands)
 			emit(name.c_str(), owner, button);
+		if (resolution_choice_open) {
+			emit("resolutionChoiceList", *resolution_choice->GetWindow(), resolution_choice->GetChoices());
+			emit("resolutionChoiceAccept", *resolution_choice->GetWindow(), resolution_choice->GetAcceptButton());
+		}
+		if (message_open) {
+			std::set<GuiButton *> no_buttons;
+			std::vector<GuiGraphicsComposition *> pending{files.message->GetBoundsComposition()};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (auto *button = dynamic_cast<GuiButton *>(node->GetAssociatedControl()); button && button->GetRelatedControlHost() == files.message && (button->GetText() == L"No" || button->GetText() == L"&No"))
+					no_buttons.insert(button);
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			Require(no_buttons.size() == 1, "Associated files question must expose one hosted No button");
+			emit("messageNo", *files.message, *no_buttons.begin());
+		}
 		if (file_open && !files.file_model->GetIsLoadingFiles()) {
 			auto hosted = [](GuiControl *control, GuiWindow *w) {
 				if (!control->GetVisible() || control->GetRelatedControlHost() != w)
