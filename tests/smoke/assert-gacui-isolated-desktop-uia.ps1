@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string] $DesktopName,
     [Parameter(Mandatory=$true)][string] $OutputPath,
     [ValidateNotNullOrEmpty()][string] $ExpectedWindowName='Preferences',
-    [ValidateSet('Read','Invoke','Toggle','SetValue','Select','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
+    [ValidateSet('Read','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
     [string] $Name,
     [string] $Value,
     [string] $Label,
@@ -73,6 +73,9 @@ public static class IsolatedDesktopUia {
         public string ToggleState;
         public bool SelectionItemPatternAvailable;
         public bool? Selected;
+        public bool InvokePatternAvailable;
+        public bool ExpandCollapsePatternAvailable;
+        public string ExpandCollapseState;
     }
     public sealed class ActionObservation {
         public string Action;
@@ -96,6 +99,9 @@ public static class IsolatedDesktopUia {
         if (state.TogglePatternAvailable) state.ToggleState=((TogglePattern)pattern).Current.ToggleState.ToString();
         state.SelectionItemPatternAvailable = element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern);
         if (state.SelectionItemPatternAvailable) state.Selected=((SelectionItemPattern)pattern).Current.IsSelected;
+        state.InvokePatternAvailable = element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern);
+        state.ExpandCollapsePatternAvailable = element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern);
+        if (state.ExpandCollapsePatternAvailable) state.ExpandCollapseState=((ExpandCollapsePattern)pattern).Current.ExpandCollapseState.ToString();
         return state;
     }
     static AutomationElement Unique(AutomationElement root, ControlType type, string name) {
@@ -128,6 +134,8 @@ public static class IsolatedDesktopUia {
         if (action == "SetValue" || action == "AssertValue") target=LabeledEdit(scope, label);
         else if (action == "Toggle" || action == "AssertToggle") target=Unique(scope, ControlType.CheckBox, name);
         else if (action == "Select") target=Unique(scope, ControlType.TreeItem, name);
+        else if (action == "ExpandMenu") target=Unique(scope, ControlType.MenuItem, name);
+        else if (action == "InvokeMenu") target=Unique(Unique(scope, ControlType.MenuItem, label), ControlType.MenuItem, name);
         else target=Unique(scope, ControlType.Button, name);
         ElementState before = State(target);
         ActionObservation operation = new ActionObservation { Action=action, TargetName=before.Name, TargetControlType=before.ControlType, RuntimeId=target.GetRuntimeId(), Label=label, Group=group, Before=before };
@@ -144,7 +152,13 @@ public static class IsolatedDesktopUia {
             if (before.Enabled != (value == "True")) throw new InvalidOperationException("Actual UIA enabled state differs from the expected state");
         } else {
             if (!before.Enabled) throw new InvalidOperationException("The accessible action target is disabled");
-            if (action == "Invoke") ((InvokePattern)RequiredPattern(target, InvokePattern.Pattern)).Invoke();
+            if (action == "Invoke" || action == "InvokeMenu") ((InvokePattern)RequiredPattern(target, InvokePattern.Pattern)).Invoke();
+            else if (action == "ExpandMenu") {
+                ExpandCollapsePattern pattern=(ExpandCollapsePattern)RequiredPattern(target, ExpandCollapsePattern.Pattern);
+                if (pattern.Current.ExpandCollapseState != ExpandCollapseState.Collapsed) throw new InvalidOperationException("The application menu must start collapsed");
+                pattern.Expand();
+                if (pattern.Current.ExpandCollapseState != ExpandCollapseState.Expanded) throw new InvalidOperationException("The application menu did not expand");
+            }
             else if (action == "Toggle") ((TogglePattern)RequiredPattern(target, TogglePattern.Pattern)).Toggle();
             else if (action == "Select") ((SelectionItemPattern)RequiredPattern(target, SelectionItemPattern.Pattern)).Select();
             else if (action == "SetValue") {
@@ -154,7 +168,7 @@ public static class IsolatedDesktopUia {
             } else throw new ArgumentException("Unsupported UIA action");
         }
         operation.Completed=true;
-        if (action != "Invoke") operation.After=State(target);
+        if (action != "Invoke" && action != "InvokeMenu") operation.After=State(target);
     }
     static string DesktopName(uint threadId) {
         IntPtr borrowed = GetThreadDesktop(threadId);

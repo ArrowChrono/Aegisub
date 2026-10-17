@@ -32,11 +32,26 @@ function Invoke-PreferencesUia([string] $Action, [string] $Name='', [string] $Va
     $window=if($Owner){$script:uiaOwner}else{$script:uiaPreferences}
     $report=Invoke-IsolatedDesktopUia $window.Handle $window.Text $script:uiaDesktop ("uia-step-{0:D2}-$Action" -f $script:uiaSequence) $Action $Name $Value $Label $Group
     if($Action -cne 'Read' -and !$report.observation.Action.Completed) {throw 'UIA action did not report pattern completion.'}
+    if(!$Owner -and (!$report.observation.WindowPatternAvailable -or !$report.observation.IsModal)) {throw 'Preferences UIA root is not an actual modal window.'}
     return $report
 }
 function Open-UiaPreferences {
-    $null=Invoke-PreferencesUia 'Invoke' 'open' -Owner
+    $before=Wait-State {param($s) !$s.open -and $s.owner_enabled -and $s.commands_ready}
+    $bytes=Uia-StoreBytes
+    $null=Invoke-PreferencesUia 'ExpandMenu' 'View' -Owner
+    $menu=Wait-State {param($s) !$s.open -and $s.owner_enabled -and $s.targets.optionsMenu}
+    Assert-UiaOwner $menu $before;Assert-UiaOptions $menu $before.options $bytes
+    if($menu.applied -ne $before.applied -or $menu.generation -ne $before.generation) {throw 'Expanding View changed the Preferences transaction or generation.'}
+    $menu | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath ("uia-menu-{0:D2}.json" -f $script:uiaMenuOpenings)) -Encoding utf8NoBOM
+    $null=Invoke-PreferencesUia 'InvokeMenu' 'Options...' -Label 'View' -Owner
     $s=Wait-State {param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled}
+    Assert-UiaOwner $s $before;Assert-UiaOptions $s $before.options $bytes
+    if($s.applied -ne $before.applied -or $s.generation -ne ($before.generation+1)) {throw 'UIA menu entry did not open exactly one unchanged Preferences transaction.'}
+    foreach($key in @('fixture_before','fixture_clicked','toolbar_before','toolbar_clicked')) {
+        if(!$before.preferences_entry.PSObject.Properties[$key] -or !$s.preferences_entry.PSObject.Properties[$key]) {throw "Preferences entry observation lacks $key."}
+        if($menu.preferences_entry.$key -ne $before.preferences_entry.$key -or $s.preferences_entry.$key -ne $before.preferences_entry.$key) {throw 'UIA menu navigation used a fixture or toolbar entry.'}
+    }
+    $script:uiaMenuOpenings++
     $session.SelectPreferences();$script:uiaPreferences=$session.Windows()[0]
     return $s
 }
@@ -70,7 +85,7 @@ function Run-UiaWorkflow {
     $baseline=Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:00:01.37' -and $s.owner_fields.end -ceq '0:00:04.29' -and $s.owner_fields.actor -ceq 'UIA Actor Ω' -and $s.owner_fields.effect -ceq 'UIA Effect café' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops'}
     if($baseline.modified -or $baseline.can_undo -or $baseline.can_redo -or ($baseline.body_caret -join ',') -cne '0,0,0,3' -or ($baseline.selection -join ',') -cne '3,0,3') {throw 'Representative owner draft preparation changed committed document/history or missed its native selection.'}
     $inputBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'input.ass')))
-    $script:uiaSequence=0;$script:uiaDesktop=$session.OwnedFixtureDesktopName
+    $script:uiaSequence=0;$script:uiaMenuOpenings=0;$script:uiaDesktop=$session.OwnedFixtureDesktopName
     if(!$session.FindMainWindow()) {throw 'Owned fixture window was not found.'}
     $script:uiaOwner=$session.OwnedFixtureWindow()
     $initialBytes=Uia-StoreBytes;$initialOptions=$baseline.options;$applied=$baseline.applied
@@ -141,6 +156,8 @@ function Run-UiaWorkflow {
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'input.ass'))) -cne $inputBytes) {throw 'UIA Preferences changed the source ASS file.'}
     $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-final-owner.json') -Encoding utf8NoBOM
     $result.assertions+='UIACancelAfterApplyDiscardsOnlyNewDraftAndReopenRetainsAppliedValuesWithOwnerAndStoreUnchanged'
+    if($script:uiaMenuOpenings -ne 3) {throw 'The full workflow did not complete all three actual View/Options UIA openings.'}
+    $result.assertions+='UIAViewOptionsMenuOpensAndReopensThreeModalDialogsWithoutFixtureOrToolbarEntryOrOwnerConfigChanges'
     Click 'discardDraft'
     $null=Wait-State {param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.layer -ceq '0'}
     $resolved=Resolve-Target 'finish';$null=Request 'IO' $resolved.id "!LeftClick:$($resolved.target.center[0]),$($resolved.target.center[1])"
