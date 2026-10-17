@@ -33,7 +33,7 @@ if [ -d ../src/ui/gacui/resources ]; then
   for resource in ../src/ui/gacui/resources/*.xml; do
     {
       printf '#line 1 "%s"\n' "$resource"
-      xmlstarlet sel -t -m '//@*[contains(., "self.Localize(")]' -v . -n "$resource"
+      xmlstarlet sel -T -t -m '//@*[contains(., "self.Localize(")]' -v . -n "$resource"
     } | xgettext --from-code=UTF-8 --language=C++ -kLocalize --join-existing -o aegisub.pot -
   done
 fi
