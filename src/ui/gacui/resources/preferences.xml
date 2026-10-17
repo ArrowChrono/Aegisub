@@ -9,6 +9,40 @@
     </Folder>
   </Folder>
   <Folder name="Dialogs">
+    <LocalizedStrings name="BackendPreferenceStringsResource">
+      <LocalizedStrings ref.Class="aegisub::gacui::generated::BackendPreferenceStrings" DefaultLocale="en-US">
+        <Strings Locales="en-US">
+          <String Name="AudioBackendCaption" Text="Use Skia Audio Display (restart required)" />
+          <String Name="AudioBackendHelp" Text="Select Skia or the Direct2D mono waveform on the next application start. Apply does not replace the current display or audio session. Requires a GacUI Skia-audio build." />
+          <String Name="SkiaGridHelp" Text="Unavailable in GacUI: the subtitle grid uses GacUI list-view compositions; no GacUI Skia-grid consumer is implemented. The saved wx setting is preserved." />
+          <String Name="SkiaGridClearTypeHelp" Text="Unavailable in GacUI: this grid uses the GacUI text renderer, not the wx Skia grid. The saved wx ClearType setting is preserved." />
+          <String Name="AvisynthDownMixerHelp" Text="Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx down-mixer setting is preserved." />
+          <String Name="AvisynthSampleRateHelp" Text="Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx sample-rate setting is preserved." />
+          <String Name="PortAudioDeviceHelp" Text="Unavailable in this Windows GacUI target: PortAudio player and device enumeration are not linked. The saved wx device setting is preserved." />
+          <String Name="OssDeviceHelp" Text="Unavailable in this Windows GacUI target: OSS is not a registered audio player. The saved platform-specific device setting is preserved." />
+          <String Name="VideoRendererHelp" Text="Unavailable as a selector: GacUI parent-composited video directly uses OpenGL renderers. It does not consume the wx renderer-backend option." />
+          <String Name="SubtitleProviderHelp" Text="Unavailable as a selector: GacUI subtitle overlays require the libass premultiplied-overlay contract. Other subtitle providers are not wired to this lifetime." />
+          <String Name="AvisynthCompatibilityHelp" Text="Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx compatibility setting is preserved." />
+          <String Name="AvisynthLibraryHelp" Text="Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx runtime-library setting is preserved." />
+          <String Name="AvisynthMemoryHelp" Text="Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx memory-limit setting is preserved." />
+        </Strings>
+        <Strings Locales="zh-CN">
+          <String Name="AudioBackendCaption" Text="使用 Skia 音频显示（需要重启）" />
+          <String Name="AudioBackendHelp" Text="下次启动应用时选择 Skia 或 Direct2D 单声道波形。应用设置不会替换当前显示或音频会话。需要启用 GacUI Skia 音频支持的构建。" />
+          <String Name="SkiaGridHelp" Text="GacUI 中不可用：字幕网格使用 GacUI 列表视图组合，尚未实现 GacUI Skia 网格。保留已保存的 wx 设置。" />
+          <String Name="SkiaGridClearTypeHelp" Text="GacUI 中不可用：此网格使用 GacUI 文本渲染器，而非 wx Skia 网格。保留已保存的 wx ClearType 设置。" />
+          <String Name="AvisynthDownMixerHelp" Text="此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 混音器设置。" />
+          <String Name="AvisynthSampleRateHelp" Text="此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 采样率设置。" />
+          <String Name="PortAudioDeviceHelp" Text="此 Windows GacUI 目标中不可用：未链接 PortAudio 播放器及设备枚举。保留已保存的 wx 设备设置。" />
+          <String Name="OssDeviceHelp" Text="此 Windows GacUI 目标中不可用：OSS 不是已注册的音频播放器。保留已保存的平台专用设备设置。" />
+          <String Name="VideoRendererHelp" Text="不可作为选择器使用：GacUI 父级组合视频直接使用 OpenGL 渲染器，不使用 wx 渲染后端选项。" />
+          <String Name="SubtitleProviderHelp" Text="不可作为选择器使用：GacUI 字幕叠加要求 libass 预乘叠加契约，其他字幕提供器未接入此生命周期。" />
+          <String Name="AvisynthCompatibilityHelp" Text="此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 兼容性设置。" />
+          <String Name="AvisynthLibraryHelp" Text="此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 运行库设置。" />
+          <String Name="AvisynthMemoryHelp" Text="此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 内存限制设置。" />
+        </Strings>
+      </LocalizedStrings>
+    </LocalizedStrings>
     <Instance name="WrappingLabelTemplateResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WrappingLabelTemplate">
         <ref.Members><![CDATA[
@@ -23,6 +57,7 @@ prop ThemeTextColor : Color {GetThemeTextColor}
     </Instance>
     <Instance name="PreferencesResource">
       <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::PreferencesWindow">
+        <ref.LocalizedStrings Name="BackendStrings" Class="aegisub::gacui::generated::BackendPreferenceStrings" Default="true" />
         <ref.Members><![CDATA[
 prop SelectedPage : int = 0 {}
 
@@ -64,6 +99,7 @@ prop SaveUiState : bool = true {}
 prop ShowToolbar : bool = true {}
 prop ToolbarIconSize : string = "" {}
 
+prop AudioSkiaEnabled : bool = false {}
 prop WheelZoom : bool = false {}
 prop SnapMarkers : bool = false {}
 prop AudioFocus : bool = false {}
@@ -525,16 +561,16 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel017" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use Skia Audio Display (restart required)">
+                                        <Label ref.Name="previewLabel017" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-str="AudioBackendCaption()">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(AEGISUB_WITH_SKIA_AUDIO_DISPLAY))" />
+                                            <Label Text-str="AudioBackendHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue017" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 17 ? self.PreviewValues[17] : 'Unavailable'">
+                                        <CheckBox ref.Name="previewValue017" Enabled-bind="self.AudioRenderingAvailable" Selected-bind="self.AudioSkiaEnabled">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
@@ -1937,7 +1973,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel110" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use Skia subtitle grid (restart required)">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(AEGISUB_WITH_SKIA_SUBTITLE_GRID))" />
+                                            <Label Text-str="SkiaGridHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -1951,7 +1987,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel111" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use ClearType in Skia subtitle grid">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(AEGISUB_WITH_SKIA_SUBTITLE_GRID)) &amp;&amp; (defined(__WXMSW__))" />
+                                            <Label Text-str="SkiaGridClearTypeHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3195,7 +3231,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel194" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Avisynth down-mixer">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_AVISYNTH))" />
+                                            <Label Text-str="AvisynthDownMixerHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3209,7 +3245,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel195" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Force sample rate">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_AVISYNTH))" />
+                                            <Label Text-str="AvisynthSampleRateHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3309,7 +3345,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel200" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Portaudio device">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_PORTAUDIO))" />
+                                            <Label Text-str="PortAudioDeviceHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3332,7 +3368,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel201" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="OSS Device">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_OSS))" />
+                                            <Label Text-str="OssDeviceHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3414,7 +3450,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel205" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Video renderer">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text-str="VideoRendererHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3428,7 +3464,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel206" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Subtitles provider">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here" />
+                                            <Label Text-str="SubtitleProviderHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3474,7 +3510,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel208" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Allow pre-2.56a Avisynth">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_AVISYNTH))" />
+                                            <Label Text-str="AvisynthCompatibilityHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3488,7 +3524,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel209" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Avisynth runtime library path">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_AVISYNTH))" />
+                                            <Label Text-str="AvisynthLibraryHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
@@ -3502,7 +3538,7 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel210" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Avisynth memory limit">
                                           <att.TooltipControl>
-                                            <Label Text="Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_AVISYNTH))" />
+                                            <Label Text-str="AvisynthMemoryHelp()" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>

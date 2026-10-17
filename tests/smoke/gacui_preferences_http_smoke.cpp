@@ -401,6 +401,10 @@ class ColorsSilentPlayer final : public AudioPlayer {
 };
 class Fixture final : public INativeControllerListener {
 	std::string error, last_observation, last_layout;
+	bool const backend_locale_mode = std::filesystem::exists("backend-locale-mode.txt");
+	Locale backend_locale_saved = Locale::UserDefault();
+	int backend_locale_sequence = 0;
+	std::string backend_locale_chord;
 	MainQueue queue{[this](auto const& failure) { error = FixtureFailureText(failure); }};
 	AppRuntime runtime;
 	std::shared_ptr<GatedFontCatalogSource> font_catalog_source;
@@ -481,6 +485,22 @@ class Fixture final : public INativeControllerListener {
 		native = current;
 		observer.key_up = [this, &host](NativeWindowKeyInfo const& info) {
 			++capture_native_key_ups;
+			if (backend_locale_mode && preferences && &host == preferences->GetWindow() && info.ctrl && info.shift && !info.osSuper &&
+				(info.code == VKEY::KEY_F11 || info.code == VKEY::KEY_F12)) {
+				auto const locale = info.alt ? (info.code == VKEY::KEY_F11 ? Locale{L"fr-FR"} : backend_locale_saved)
+											 : Locale{info.code == VKEY::KEY_F11 ? L"en-US" : L"zh-CN"};
+				GetApplication()->SetLocale(locale);
+				backend_locale_chord = KeyChord(info);
+				++backend_locale_sequence;
+			}
+			if (backend_locale_mode && preferences && &host == preferences->GetWindow() && info.code == VKEY::KEY_F9 && !info.ctrl && !info.alt && !info.shift && !info.osSuper) {
+				auto *caption = preferences->GetControl("backendLocale:previewLabel017");
+				Require(GetApplication()->GetTooltipOwner() == caption, "Backend locale capture requires the real hovered caption tooltip owner");
+				auto *popup = dynamic_cast<GuiWindow *>(caption->GetTooltipControl()->GetRelatedControlHost());
+				Require(popup && popup != &host && popup->GetNativeWindow() && popup->GetNativeWindow()->IsVisible(), "Backend locale tooltip requires its visible native popup host");
+				++capture_native_triggers;
+				CaptureRenderer(*popup);
+			}
 			if (&host == &owner && std::filesystem::exists("audio-display-mode.txt") && info.ctrl && info.shift && !info.alt &&
 				(info.code == VKEY::KEY_F4 || info.code == VKEY::KEY_F5 || info.code == VKEY::KEY_F6 || info.code == VKEY::KEY_F7)) {
 				auto const& view = workspace->Audio().Waveform().Snapshot();
@@ -995,6 +1015,7 @@ class Fixture final : public INativeControllerListener {
 		output << R"(],"character_limit":)" << options.character_limit << R"(,"cps_warning_threshold":)" << options.cps_warning_threshold
 			   << R"(,"cps_error_threshold":)" << options.cps_error_threshold << R"(,"show_decimal_cps":)" << options.show_decimal_cps;
 		output << R"(,"audio_when_video_stepping":)" << options.audio_when_video_stepping;
+		output << R"(,"audio_skia_enabled":)" << options.audio_skia_enabled;
 		output << R"(,"video_slider_keyframes":)" << options.video_slider_keyframes;
 		output << R"(,"audio_overlay_font_face":)" << Json(options.audio_overlay_font_face) << R"(,"audio_overlay_font_size":)" << options.audio_overlay_font_size;
 		auto const seconds_enabled = OPT_GET("Audio/Display/Draw/Seconds")->GetBool();
@@ -1479,7 +1500,26 @@ class Fixture final : public INativeControllerListener {
 		auto const& audio = workspace->Audio().Snapshot();
 		auto const& wave = workspace->Audio().Waveform().Snapshot();
 
-		output << R"(],"audio_display":{"lock":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool()
+		output << ']';
+		if (std::filesystem::exists("audio-backend-mode.txt")) {
+			auto const& content = workspace->Audio().ContentData();
+			auto const& waveform = workspace->Audio().WaveformData();
+			output << R"(,"audio_backend":{"configured_skia":)" << options.audio_skia_enabled
+				   << R"(,"actual":)" << Json(workspace->Audio().UsesSkiaAudio() ? "Skia" : "Direct2D")
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+				   << R"(,"skia_available":true)"
+				   << R"(,"renderer_error":)" << Json(workspace->Audio().SkiaView() ? workspace->Audio().SkiaView()->DebugSnapshot().error : "")
+#else
+				   << R"(,"skia_available":false)"
+				   << R"(,"renderer_error":"")"
+#endif
+				   << R"(,"content_request":)" << content.request_id << R"(,"content_source":)" << content.source_generation
+				   << R"(,"content_tiles":)" << content.tiles.size() << R"(,"content_pending":)" << content.pending << R"(,"content_error":)" << Json(content.error)
+				   << R"(,"waveform_request":)" << waveform.request_id << R"(,"waveform_source":)" << waveform.source_generation
+				   << R"(,"waveform_pending":)" << waveform.pending << R"(,"waveform_error":)" << Json(waveform.error)
+				   << R"(,"waveform_columns":)" << wave.ready_columns << R"(,"waveform_draws":)" << wave.draw_count << '}';
+		}
+		output << R"(,"audio_display":{"lock":)" << OPT_GET("Audio/Lock Scroll on Cursor")->GetBool()
 			   << R"(,"thickness":)" << OPT_GET("Audio/Line Boundaries Thickness")->GetInt()
 			   << R"(,"mode":)" << OPT_GET("Audio/Inactive Lines Display Mode")->GetInt()
 			   << R"(,"comments":)" << OPT_GET("Audio/Display/Draw/Inactive Comments")->GetBool()
@@ -1712,6 +1752,9 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
 			output << R"("show_decimal_cps":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue109"))->GetSelected() << ',';
+			auto *audio_skia = dynamic_cast<GuiSelectableButton *>(preferences->GetControl("audioSkiaEnabled"));
+			Require(audio_skia && audio_skia == preferences->GetControl("previewValue017"), "Audio Skia preference must resolve its actual checkbox");
+			output << R"("audio_skia":{"selected":)" << audio_skia->GetSelected() << R"(,"enabled":)" << audio_skia->GetEnabled() << R"(},)";
 			output << R"("translation_skip_whitespace":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue117"))->GetSelected() << ',';
 			output << R"("advanced_provider_choices":{)";
 			bool first_choice = true;
@@ -1966,11 +2009,35 @@ class Fixture final : public INativeControllerListener {
 				bool const input_capable = !label;
 				if (PreviewName(index) == "previewValue016")
 					Require(label && !textbox, "Discord status must remain a noneditable actual GuiLabel");
-				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"group":)" << Json(field.group) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetEnabled() << R"(,"value":)" << Json(ControlValue(control))
+				output << R"({"name":)" << Json(PreviewName(index)) << R"(,"page":)" << Json(field.page_id) << R"(,"group":)" << Json(field.group) << R"(,"key":)" << Json(field.option_key) << R"(,"enabled":)" << control->GetVisuallyEnabled() << R"(,"value":)" << Json(ControlValue(control))
 					   << R"(,"kind":)" << Json(kind) << R"(,"input_capable":)" << input_capable << R"(,"role":)" << Json(PreviewName(index) == "previewValue016" ? "status" : "option") << '}';
 			}
 		}
 		output << ']';
+		if (backend_locale_mode) {
+			output << R"(,"backend_locale":{"locale":)" << Json(Narrow(GetApplication()->GetLocale().GetName()))
+				   << R"(,"saved_locale":)" << Json(Narrow(backend_locale_saved.GetName())) << R"(,"sequence":)" << backend_locale_sequence
+				   << R"(,"chord":)" << Json(backend_locale_chord) << R"(,"pending_mru":)" << Json(open ? Narrow(preferences->GetControl("previewValue006")->GetText()) : "") << R"(,"texts":[)";
+			if (open) {
+				for (auto const *name : {"previewLabel017", "previewLabel110", "previewLabel111", "previewLabel194", "previewLabel195", "previewLabel200", "previewLabel201", "previewLabel205", "previewLabel206", "previewLabel208", "previewLabel209", "previewLabel210"}) {
+					auto *label = dynamic_cast<GuiLabel *>(preferences->GetControl(std::string{"backendLocale:"} + name));
+					Require(label, "Backend locale owner must be its real GuiLabel");
+					if (std::string_view{name} == "previewLabel017")
+						output << Json(Narrow(label->GetText()));
+					auto *tooltip = dynamic_cast<GuiLabel *>(label->GetTooltipControl());
+					Require(tooltip, "Backend locale help must be its real tooltip GuiLabel");
+					output << ',' << Json(Narrow(tooltip->GetText()));
+				}
+			}
+			auto *caption = open ? preferences->GetControl("backendLocale:previewLabel017") : nullptr;
+			auto *tooltip = caption ? caption->GetTooltipControl() : nullptr;
+			auto *popup = tooltip ? dynamic_cast<GuiWindow *>(tooltip->GetRelatedControlHost()) : nullptr;
+			bool const visible = popup && popup->GetNativeWindow() && popup->GetNativeWindow()->IsVisible() && GetApplication()->GetTooltipOwner() == caption;
+			auto const size = visible ? popup->GetNativeWindow()->GetClientSize() : NativeSize{};
+			output << R"(],"tooltip":{"open":)" << visible << R"(,"owner":)" << Json(visible ? "previewLabel017" : "")
+				   << R"(,"text":)" << Json(visible ? Narrow(tooltip->GetText()) : "") << R"(,"title":)" << Json(visible ? Narrow(popup->GetText()) : "")
+				   << R"(,"width":)" << size.x.value << R"(,"height":)" << size.y.value << "}}";
+		}
 		if (std::filesystem::exists("toolbar-mode.txt")) {
 			ToolbarSnapshot(output);
 			output << R"(,"toolbar_blank":{)";
@@ -2287,6 +2354,10 @@ class Fixture final : public INativeControllerListener {
 			Target(output, name.c_str(), owner, control);
 		}
 		if (open) {
+			if (backend_locale_mode && preferences->SelectedPage() == 3) {
+				output << ',';
+				Target(output, "backendLocaleCaption", *preferences->GetWindow(), preferences->GetControl("backendLocale:previewLabel017"));
+			}
 			bool general = preferences->SelectedPage() == 0;
 			auto *pages = preferences->GetPageTree();
 			output << ',';
@@ -2313,7 +2384,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"toolbarIconSize", "toolbarIconSizeUp", "toolbarIconSizeDown", "previewValue106Up", "previewValue106Down", "previewValue107Up", "previewValue107Down", "previewValue108Up", "previewValue108Down", "scriptResolutionAuto", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "scriptResolutionMismatch", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
+			for (auto name : {"audioSkiaEnabled", "toolbarIconSize", "toolbarIconSizeUp", "toolbarIconSizeDown", "previewValue106Up", "previewValue106Down", "previewValue107Up", "previewValue107Down", "previewValue108Up", "previewValue108Down", "scriptResolutionAuto", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "scriptResolutionMismatch", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';
@@ -2497,6 +2568,8 @@ class Fixture final : public INativeControllerListener {
 		}
 	}
 	void Run() {
+		if (backend_locale_mode)
+			backend_locale_saved = GetApplication()->GetLocale();
 		if (std::filesystem::exists("audio-seconds-mode.txt")) {
 			// Public view clamping makes same-pixel dense seconds unreachable at
 			// ordinary device scales. Exercise the shared projection contract here,

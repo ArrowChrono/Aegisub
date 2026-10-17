@@ -51,6 +51,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
 	result.show_toolbar = OPT_GET("App/Show Toolbar")->GetBool();
 	result.toolbar_icon_size = OPT_GET("App/Toolbar Icon Size")->GetInt();
+	result.audio_skia_enabled = OPT_GET("Audio/Display/Skia/Enabled")->GetBool();
 	for (std::size_t index = 0; index < audio_playback_options.size(); ++index)
 		result.audio_playback_lengths[index] = OPT_GET(audio_playback_options[index])->GetInt();
 	result.audio_when_video_stepping = OPT_GET(audio_playback_section::StepOption)->GetBool();
@@ -173,6 +174,9 @@ PreferencesOptions ReadPreferencesOptions() {
 void ResetPreferencesOptions() {
 	OPT_SET("App/Show Toolbar")->Reset();
 	OPT_SET("App/Toolbar Icon Size")->Reset();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	OPT_SET("Audio/Display/Skia/Enabled")->Reset();
+#endif
 	OPT_SET("Video/Slider/Fast Jump Step")->Reset();
 	OPT_SET("Subtitle/Default Resolution/Auto")->Reset();
 	OPT_SET("Subtitle/Default Resolution/Width")->Reset();
@@ -291,6 +295,10 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("App/Show Toolbar")->SetBool(options.show_toolbar);
 	if (OPT_GET("App/Toolbar Icon Size")->GetInt() != options.toolbar_icon_size)
 		OPT_SET("App/Toolbar Icon Size")->SetInt(options.toolbar_icon_size);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (OPT_GET("Audio/Display/Skia/Enabled")->GetBool() != options.audio_skia_enabled)
+		OPT_SET("Audio/Display/Skia/Enabled")->SetBool(options.audio_skia_enabled);
+#endif
 	if (OPT_GET("Video/Slider/Show Keyframes")->GetBool() != options.video_slider_keyframes)
 		OPT_SET("Video/Slider/Show Keyframes")->SetBool(options.video_slider_keyframes);
 #ifdef WITH_DISCORD_PRESENCE

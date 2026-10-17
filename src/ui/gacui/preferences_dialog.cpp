@@ -74,6 +74,18 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(apply)
 	EXPOSE(restore)
 	EXPOSE(help)
+	EXPOSE(previewLabel017)
+	EXPOSE(previewLabel110)
+	EXPOSE(previewLabel111)
+	EXPOSE(previewLabel194)
+	EXPOSE(previewLabel195)
+	EXPOSE(previewLabel200)
+	EXPOSE(previewLabel201)
+	EXPOSE(previewLabel205)
+	EXPOSE(previewLabel206)
+	EXPOSE(previewLabel208)
+	EXPOSE(previewLabel209)
+	EXPOSE(previewLabel210)
 	EXPOSE(previewValue000)
 	EXPOSE(previewValue001)
 	EXPOSE(previewValue002)
@@ -434,7 +446,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	connections.Listen(layout->previewValue182->TextChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue001->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue003->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *check : {layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue041, layout->previewValue051, layout->previewValue059})
+	for (auto *check : {layout->previewValue017, layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue041, layout->previewValue051, layout->previewValue059})
 		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
 	for (auto *text : {layout->previewValue048, layout->previewValue049->GetTextEditor(), layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
 		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
@@ -550,9 +562,27 @@ PreferencesDialog::~PreferencesDialog() {
 }
 GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	if (name.starts_with("backendLocale:")) {
+		std::map<std::string, GuiControl *> const labels{
+			{"backendLocale:previewLabel017", layout->previewLabel017},
+			{"backendLocale:previewLabel110", layout->previewLabel110},
+			{"backendLocale:previewLabel111", layout->previewLabel111},
+			{"backendLocale:previewLabel194", layout->previewLabel194},
+			{"backendLocale:previewLabel195", layout->previewLabel195},
+			{"backendLocale:previewLabel200", layout->previewLabel200},
+			{"backendLocale:previewLabel201", layout->previewLabel201},
+			{"backendLocale:previewLabel205", layout->previewLabel205},
+			{"backendLocale:previewLabel206", layout->previewLabel206},
+			{"backendLocale:previewLabel208", layout->previewLabel208},
+			{"backendLocale:previewLabel209", layout->previewLabel209},
+			{"backendLocale:previewLabel210", layout->previewLabel210},
+		};
+		return labels.at(name);
+	}
 	auto& controls = layout->controls_by_name;
 	if (controls.empty()) {
 		controls = {
+			{"audioSkiaEnabled", layout->previewValue017},
 			{"audioDefaultDuration", layout->previewValue024->GetTextEditor()},
 			{"audioDefaultDurationUp", layout->previewValue024->GetIncreaseButton()},
 			{"audioDefaultDurationDown", layout->previewValue024->GetDecreaseButton()},
@@ -1043,6 +1073,7 @@ std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
 		.media_values = {static_cast<std::int64_t>(layout->previewValue031->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue032->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue034->GetParsedValue().Value()), layout->previewValue053->GetSelectedIndex(), layout->previewValue054->GetSelectedIndex(), layout->previewValue055->GetSelectedIndex(), layout->previewValue056->GetSelectedIndex()},
 		.audio_playback_lengths = {static_cast<std::int64_t>(layout->previewValue027->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue028->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue029->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue030->GetParsedValue().Value())},
 		.audio_when_video_stepping = layout->previewValue022->GetSelected(),
+		.audio_skia_enabled = layout->GetAudioRenderingAvailable() ? layout->previewValue017->GetSelected() : baseline.audio_skia_enabled,
 		.audio_lock_scroll_on_cursor = layout->previewValue019->GetSelected(),
 		.audio_line_boundaries_thickness = static_cast<std::int64_t>(layout->previewValue033->GetParsedValue().Value()),
 		.audio_inactive_lines_display_mode = layout->previewValue035->GetSelectedIndex(),
@@ -1431,6 +1462,7 @@ void PreferencesDialog::Load() {
 	layout->SetCpsWarningThreshold(itow(baseline.cps_warning_threshold));
 	layout->SetCpsErrorThreshold(itow(baseline.cps_error_threshold));
 	layout->SetShowDecimalCps(baseline.show_decimal_cps);
+	layout->SetAudioSkiaEnabled(baseline.audio_skia_enabled);
 	layout->SetWheelZoom(baseline.media_flags[0]);
 	layout->SetSnapMarkers(baseline.media_flags[1]);
 	layout->SetAudioFocus(baseline.media_flags[2]);
@@ -1628,6 +1660,7 @@ void PreferencesDialog::Refresh() {
 	layout->SetCpsWarningThreshold(layout->previewValue107->GetText());
 	layout->SetCpsErrorThreshold(layout->previewValue108->GetText());
 	layout->SetShowDecimalCps(layout->previewValue109->GetSelected());
+	layout->SetAudioSkiaEnabled(layout->previewValue017->GetSelected());
 	layout->SetWheelZoom(layout->previewValue018->GetSelected());
 	layout->SetSnapMarkers(layout->previewValue020->GetSelected());
 	layout->SetAudioFocus(layout->previewValue021->GetSelected());

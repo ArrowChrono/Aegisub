@@ -12,6 +12,7 @@ struct PreferencesOptions {
 	std::array<std::int64_t, 7> media_values{};
 	std::array<std::int64_t, 4> audio_playback_lengths{};
 	bool audio_when_video_stepping = false;
+	bool audio_skia_enabled = false;
 	bool audio_lock_scroll_on_cursor = false;
 	std::int64_t audio_line_boundaries_thickness = 2;
 	std::int64_t audio_inactive_lines_display_mode = 3;

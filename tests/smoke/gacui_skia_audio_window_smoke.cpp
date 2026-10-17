@@ -1308,6 +1308,7 @@ void PanelSmoke::Run() {
 	options.install_png_handler = false;
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Panel runtime failed: " + error);
+	OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 	WritePcm("panel-waveform.wav", false);
 	WritePcm("panel-inverted.wav", false, true);
 	WritePcm("panel-spectrum.wav", true);

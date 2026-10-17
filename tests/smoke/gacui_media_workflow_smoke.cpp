@@ -2288,6 +2288,7 @@ void WorkflowSmoke::Run() {
 	options.install_png_handler = false;
 	std::string error;
 	Require(runtime.Initialize(std::move(options), error), "Real-media runtime failed: " + error);
+	OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 	OPT_SET("Audio/Spectrum")->SetBool(false);
 	Require(OPT_GET("Audio/Cache/Type")->GetInt() == 1, "Real workflow requires the repository's default RAM cache chain");
 	std::ofstream("broken.mkv", std::ios::binary) << "not an AV container\n";
@@ -2296,6 +2297,8 @@ void WorkflowSmoke::Run() {
 ScriptType: v4.00+
 PlayResX: 320
 PlayResY: 180
+LayoutResX: 320
+LayoutResY: 180
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding

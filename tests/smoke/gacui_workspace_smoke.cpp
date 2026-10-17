@@ -834,10 +834,15 @@ class WorkspaceSmoke {
 		for (auto action : {aegisub::gacui::AudioAction::Open, aegisub::gacui::AudioAction::Close, aegisub::gacui::AudioAction::CancelOpen,
 							aegisub::gacui::AudioAction::ZoomIn, aegisub::gacui::AudioAction::ZoomOut, aegisub::gacui::AudioAction::PanLeft, aegisub::gacui::AudioAction::PanRight})
 			Require(!audio.GetButton(action)->GetBoundsComposition()->GetEventuallyVisible(), "An extra diagnostic audio command is visible in the wx pane");
+		bool expect_skia = false;
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+		expect_skia = OPT_GET("Audio/Display/Skia/Enabled")->GetBool();
+#endif
+		Require(audio.UsesSkiaAudio() == expect_skia, "Workspace audio backend did not honor its explicit fixture selection");
 		for (auto const& [action, selected] : std::array<std::pair<aegisub::gacui::AudioAction, bool>, 6>{{{aegisub::gacui::AudioAction::ToggleAutoCommit, OPT_GET("Audio/Auto/Commit")->GetBool()},
 																										   {aegisub::gacui::AudioAction::ToggleAutoNext, OPT_GET("Audio/Next Line on Commit")->GetBool()},
 																										   {aegisub::gacui::AudioAction::ToggleAutoScroll, OPT_GET("Audio/Auto/Scroll")->GetBool()},
-																										   {aegisub::gacui::AudioAction::ToggleSpectrum, OPT_GET("Audio/Spectrum")->GetBool()},
+																										   {aegisub::gacui::AudioAction::ToggleSpectrum, expect_skia && OPT_GET("Audio/Spectrum")->GetBool()},
 																										   {aegisub::gacui::AudioAction::ToggleMedusa, OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool()},
 																										   {aegisub::gacui::AudioAction::ToggleLink, OPT_GET("Audio/Link")->GetBool()}}}) {
 			auto *toggle = dynamic_cast<GuiSelectableButton *>(audio.GetButton(action));
@@ -3543,6 +3548,7 @@ class WorkspaceSmoke {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the workspace runtime: " + error);
+		OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);

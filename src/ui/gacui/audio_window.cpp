@@ -54,7 +54,7 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	: window(&window), container(container ? *container : window), compact_layout(compact_layout), xml_panel(view.display != nullptr), files(std::move(files)), report_error(std::move(report_error)) {
 	bool use_skia = false;
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
-	use_skia = backend == AudioDisplayBackend::Configured;
+	use_skia = backend == AudioDisplayBackend::Configured && OPT_GET("Audio/Display/Skia/Enabled")->GetBool();
 #else
 	static_cast<void>(backend);
 #endif

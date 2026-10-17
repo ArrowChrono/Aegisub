@@ -22,8 +22,6 @@ class AudioWaveform;
 class AudioSkiaView;
 class AudioSpectrumOptions;
 
-// Configured selects the opt-in Skia build when available. Legacy keeps the
-// earlier mono view available for explicit comparison and OFF-build acceptance.
 enum class AudioDisplayBackend { Configured,
 								 Legacy };
 
