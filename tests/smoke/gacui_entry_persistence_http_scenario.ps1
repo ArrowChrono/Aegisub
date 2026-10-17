@@ -477,15 +477,30 @@ function Entry-SetOptionsHotkey([string]$Chord) {
     $window=Entry-Window (Entry-Tree) 'Preferences'
     $search=@(Entry-Nodes $window | Where-Object {$_.node.control -match 'TextBox'} | Sort-Object {$_.node.bounds.y1})[0]
     Entry-TypeTarget $search 'app/options'
+    $hotkeyRow={
+        param($w)
+        $rows=@(Entry-Nodes $w | Where-Object {(Entry-NodeText $_.node) -ceq 'app/options' -and @($_.ancestors | Where-Object {$_.control -ceq 'ListView'}).Count})
+        if($rows.Count -gt 1) {throw 'Filtered hotkey command must be unique in its actual ListView.'}
+        if($rows.Count -ne 1) {return $null}
+        $row=$rows[0];$b=$row.node.bounds
+        $clipped=@{x1=$b.x1;y1=$b.y1;x2=$b.x2;y2=$b.y2}
+        $viewports=@($w.bounds)+@($row.ancestors | Where-Object {$_.control -in @('ListView','ScrollView')} | ForEach-Object {$_.bounds})
+        foreach($v in $viewports) {
+            $clipped.x1=[Math]::Max($clipped.x1,$v.x1);$clipped.y1=[Math]::Max($clipped.y1,$v.y1)
+            $clipped.x2=[Math]::Min($clipped.x2,$v.x2);$clipped.y2=[Math]::Min($clipped.y2,$v.y2)
+        }
+        if($clipped.x2 -le $clipped.x1 -or $clipped.y2 -le $clipped.y1) {return $null}
+        return [pscustomobject]@{node=[pscustomobject]@{bounds=$clipped};window=$w}
+    }
     $tree=Entry-Wait {
         param($t)
         $w=Entry-Window $t 'Preferences'
-        $rows=@(Entry-Nodes $w | Where-Object {(Entry-NodeText $_.node) -ceq 'app/options' -and (Entry-Visible $_.node $w) -and @($_.ancestors | Where-Object {$_.control -ceq 'ListView'}).Count})
-        if($rows.Count -gt 1) {throw 'Filtered hotkey command must be unique in its actual ListView.'}
-        return $rows.Count -eq 1
+        return $null -ne (& $hotkeyRow $w)
     }
     $window=Entry-Window $tree 'Preferences'
-    Entry-ClickTarget (Entry-Caption $window 'app/options' 'ListView')
+    $row=& $hotkeyRow $window
+    if($null -eq $row) {throw 'Filtered hotkey command has no visible intersection with its actual list viewport.'}
+    Entry-ClickTarget $row
     Entry-Click 'Edit' 'Preferences'
     $capture=Entry-Field 'Hotkey'
     Entry-ClickTarget $capture
