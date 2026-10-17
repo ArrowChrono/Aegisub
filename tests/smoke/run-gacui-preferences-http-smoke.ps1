@@ -991,8 +991,11 @@ function Check-Layout($State, [int] $Page) {
             throw "Actual $group title, visibility, containment or group ordering differs."
         }
         $previousBottom = $l.$group.bounds.y2
+        $bounds = $l.$group.bounds
+        $interior = @{x1=$bounds.x1+6; y1=$bounds.y1+6; x2=$bounds.x2-6; y2=$bounds.y2-6}
         foreach ($control in $members[$group]) {
             if (!$l.$control.visible -or !(Contains-Bounds $l.$group.bounds $l.$control.bounds)) { throw "Actual $control is hidden or clipped outside $group." }
+            if (!(Contains-Bounds $interior $l.$control.bounds)) { throw "Actual $control does not retain the six-pixel content inset inside $group." }
         }
     }
     foreach ($group in @('recentGroup','fontNamesGroup','editGroup','counterGroup') | Where-Object {$_ -notin $groups}) {
@@ -3939,6 +3942,16 @@ try {
     $session.SelectPreferences()
     $window = $session.Windows()[0].Bounds
     $width = $window.Right - $window.Left; $height = $window.Bottom - $window.Top
+    $pageHeight = $s.layout.generalPage.bounds.y2 - $s.layout.generalPage.bounds.y1
+    $session.Resize($width, ($height+120))
+    $taller = Wait-State {param($s) $s.layout_ready -and $s.layout.client_width -eq $initialWidth -and $s.layout.client_height -gt $initialHeight}
+    Check-Layout $taller 0
+    $tallerPageHeight = $taller.layout.generalPage.bounds.y2 - $taller.layout.generalPage.bounds.y1
+    [ordered]@{before=$s.layout; taller=$taller.layout} | ConvertTo-Json -Depth 15 |
+        Set-Content -LiteralPath (Join-Path $outputPath 'preferences-content-height.json') -Encoding utf8NoBOM
+    if ($tallerPageHeight -ge ($taller.layout.viewport.bounds.y2 - $taller.layout.viewport.bounds.y1)) { throw 'Natural-height coverage requires scroll content shorter than the expanded viewport.' }
+    if ($pageHeight -ne $tallerPageHeight) { throw 'Preferences scroll content stretched vertically with its viewport instead of retaining its natural height.' }
+    $result.assertions += 'General scroll content retains its natural height when only the native viewport height increases'
     $session.Resize(($width+160), ($height+120))
     $expanded = Wait-State {param($s) $s.layout_ready -and $s.layout.client_width -gt $initialWidth -and $s.layout.client_height -gt $initialHeight}
     Check-Layout $expanded 0

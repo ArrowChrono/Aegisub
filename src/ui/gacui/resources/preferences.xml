@@ -227,12 +227,12 @@ prop PreviewValues : string[] = {} {}
                         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                         <ScrollContainer ref.Name="generalScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 0">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout ref.Name="generalPage" Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout ref.Name="generalPage" Padding="6" Border="false">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="General">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel000" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Check for updates on startup">
@@ -326,7 +326,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox ref.Name="recentGroup" Text="Recently Used Lists">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel006" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Files" />
@@ -362,7 +362,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox ref.Name="fontNamesGroup" Text="ASS Font Names">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <CheckBox ref.Name="localized" Text="Localized family names" Selected-bind="self.Localized">
@@ -406,12 +406,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="defaultStylesScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 1">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="defaultStylesPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="defaultStylesPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Default style catalogs">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel007" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="New files">
@@ -480,12 +480,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="discordScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 2">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="discordPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="discordPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Connection">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel012" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Connect to Discord"></Label>
@@ -524,7 +524,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Display">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel014" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Application display name"></Label>
@@ -553,12 +553,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="audioScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 3">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="audioPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="audioPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Options">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel017" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-str="AudioBackendCaption()">
@@ -781,7 +781,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Display Visual Options">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel037" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Keyframes in dialogue mode"></Label>
@@ -926,7 +926,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Audio overlay text">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel048" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Overlay labels and cursor font — Font Face" />
@@ -955,12 +955,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="videoScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 4">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="videoPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="videoPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Options">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel050" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show keyframes in slider"></Label>
@@ -1132,7 +1132,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Script Resolution">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel059" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use resolution of first video opened">
@@ -1200,12 +1200,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="visualToolsScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 5">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="visualToolsPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="visualToolsPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Options">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel063" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use Skia video tools (restart required)">
@@ -1256,7 +1256,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Perspective">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel066" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Fit Text">
@@ -1321,7 +1321,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Nudge">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel070" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Rotate step (degrees)">
@@ -1442,12 +1442,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="interfaceScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 6">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout ref.Name="interfacePage" Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout ref.Name="interfacePage" Padding="6" Border="false">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox ref.Name="editGroup" Text="Edit Box">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel078" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use styled edit box">
@@ -1617,7 +1617,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Character Markers">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel087" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Show normal spaces">
@@ -1710,7 +1710,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Character Error Highlights">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel093" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enable character error highlights">
@@ -1901,7 +1901,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox ref.Name="counterGroup" Text="Character Counter">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel106" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Maximum characters per line">
@@ -1968,7 +1968,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Grid">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel110" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Use Skia subtitle grid (restart required)">
@@ -2085,7 +2085,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Translation Assistant">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel117" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Skip over whitespace">
@@ -2108,12 +2108,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="colorsScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 7">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="colorsPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="colorsPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Audio Display">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel118" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Play cursor" />
@@ -2190,7 +2190,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Syntax Highlighting">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel124" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Background">
@@ -2451,7 +2451,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Audio Color Schemes">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel142" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Spectrum" />
@@ -2482,7 +2482,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Subtitle Grid">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel144" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Standard foreground">
@@ -2634,7 +2634,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Visual Typesetting Tools">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel157" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Primary Lines">
@@ -2741,7 +2741,7 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="commandsBarScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 8">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="commandsBarPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="commandsBarPage">
                             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="previewValue164" Text="Show command button row"/></ez:Column></ez:Row>
                             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ListView ref.Name="commandButtonList" View="Detail" MultiSelect="false"><att.BoundsComposition-set PreferredMinSize="x:0 y:240" AlignmentToParent="left:0 top:4 right:0 bottom:4"/><att.Columns><ListViewColumn Text="Display Name" Size="140"/><ListViewColumn Text="Command" Size="200"/><ListViewColumn Text="Description" Size="260"/></att.Columns></ListView></ez:Column></ez:Row>
                             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="0" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="commandButtonNew" Text="New"><att.BoundsComposition-set AlignmentToParent="left:2 top:0 right:2 bottom:0"/></Button></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="commandButtonSeparator" Text="Separator"><att.BoundsComposition-set AlignmentToParent="left:2 top:0 right:2 bottom:0"/></Button></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="commandButtonEdit" Text="Edit"><att.BoundsComposition-set AlignmentToParent="left:2 top:0 right:2 bottom:0"/></Button></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="commandButtonDelete" Text="Delete"><att.BoundsComposition-set AlignmentToParent="left:2 top:0 right:2 bottom:0"/></Button></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="commandButtonUp" Text="Up"><att.BoundsComposition-set AlignmentToParent="left:2 top:0 right:2 bottom:0"/></Button></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="commandButtonDown" Text="Down"><att.BoundsComposition-set AlignmentToParent="left:2 top:0 right:2 bottom:0"/></Button></ez:Column></ez:Row></ez:Layout></ez:Column></ez:Row>
@@ -2767,12 +2767,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="backupScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 10">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="backupPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="backupPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Automatic Save">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Absolute absolute:130">
                                         <Label ref.Name="previewLabel168" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enable" />
@@ -2828,7 +2828,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Automatic Backup">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Absolute absolute:72">
                                         <Label ref.Name="previewLabel172" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enable" />
@@ -2862,7 +2862,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="External Changes">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel174" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Detect external modifications to open subtitle files">
@@ -2888,12 +2888,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="automationScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 11">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="automationPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="automationPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="General">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel175" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Base path">
@@ -2952,7 +2952,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Live Debug">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel180" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Listen port (0 = auto)">
@@ -3003,7 +3003,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Lua Workspace">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel183" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enable LuaLS">
@@ -3082,12 +3082,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="advancedScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="advancedPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="advancedPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="General">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel188" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Changing these settings might result in bugs and/or crashes. Do not touch these unless you know what you are doing.">
@@ -3110,12 +3110,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="advancedAudioScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 13">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="advancedAudioPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="advancedAudioPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Expert">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel189" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Audio provider">
@@ -3158,7 +3158,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Cache">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel191" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Cache type">
@@ -3203,7 +3203,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Spectrum Cache">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel193" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Cache memory max (MB)" Enabled-bind="self.SpectrumCacheAvailable">
@@ -3226,7 +3226,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Avisynth">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel194" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Avisynth down-mixer">
@@ -3263,7 +3263,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="FFmpegSource">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel196" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Audio indexing error handling mode" Enabled-bind="self.FFMSAvailable">
@@ -3317,7 +3317,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="LsmasNative">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel199" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Downmix to 16bit mono audio" Enabled-bind="self.LsmasAvailable">
@@ -3340,7 +3340,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Portaudio">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel200" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Portaudio device">
@@ -3363,7 +3363,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="OSS">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel201" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="OSS Device">
@@ -3386,7 +3386,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="DirectSound / XAudio2">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label Enabled-bind="self.AudioBufferAvailable" ref.Name="previewLabel202" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Buffer latency">
@@ -3423,12 +3423,12 @@ prop PreviewValues : string[] = {} {}
                         </ScrollContainer>
                         <ScrollContainer ref.Name="advancedVideoScroll" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.SelectedPage == 14">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                          <ez:Layout Padding="6" Border="false" ref.Name="advancedVideoPage" AlignmentToParent="left:0 top:0 right:0 bottom:-1">
+                          <ez:Layout Padding="6" Border="false" ref.Name="advancedVideoPage">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Expert">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel204" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Video provider">
@@ -3482,7 +3482,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Video">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel207" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Frame cache memory max (MB)">
@@ -3505,7 +3505,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="Avisynth">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel208" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Allow pre-2.56a Avisynth">
@@ -3556,7 +3556,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="FFmpegSource">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel211" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Debug log verbosity" Enabled-bind="self.FFMSAvailable">
@@ -3610,7 +3610,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="LsmasNative">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel214" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Decoding threads" Enabled-bind="self.LsmasAvailable">
@@ -3633,7 +3633,7 @@ prop PreviewValues : string[] = {} {}
                               <ez:Column CellOption="composeType:Percentage percentage:1">
                                 <GroupBox Text="SceneChange">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <ez:Layout Padding="6" Border="false" AlignmentToParent="left:6 top:6 right:6 bottom:6">
+                                  <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel215" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="SceneChange backend" Enabled-bind="self.SceneChangeAvailable">
