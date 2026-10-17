@@ -51,9 +51,9 @@ function AudioDisplay-Contexts([string]$Expected,[string]$Id) {
     Preferences-Evidence $Id $s;return $s
 }
 function AudioDisplay-Frame([int]$Thickness,[string]$Id,[int]$Kind) {
-    $s=Wait-State {param($s) $s.audio_display.frame -and $s.audio_display.frame.kind -eq $Kind -and $s.audio_display.frame.markers.Count -ge 2 -and $s.audio_display.frame.styles.Count -gt 1 -and !$s.audio_display.frame.pending -and $s.audio_display.frame.tiles -gt 0 -and $s.audio_display.frame.drawn -eq $s.audio_display.frame.revision}
+    $s=Wait-State {param($s) $s.audio_display.frame -and $s.audio_display.frame.kind -eq $Kind -and @($s.audio_display.frame.markers | Where-Object {!$_.dotted}).Count -ge 2 -and $s.audio_display.frame.styles.Count -gt 1 -and !$s.audio_display.frame.pending -and $s.audio_display.frame.tiles -gt 0 -and $s.audio_display.frame.drawn -eq $s.audio_display.frame.revision}
     $expected=[Math]::Max(1,[Math]::Round($Thickness*$s.audio_display.frame.scale))
-    if(@($s.audio_display.frame.markers | Where-Object {$_.width -ne $expected}).Count) {throw 'Actual Skia boundary width differs from logical thickness times device scale.'}
+    if(@($s.audio_display.frame.markers | Where-Object {!$_.dotted -and $_.width -ne $expected}).Count) {throw 'Actual Skia boundary width differs from logical thickness times device scale.'}
     $sum=($s.audio_display.frame.styles | Measure-Object width -Sum).Sum
     if([Math]::Abs($sum-$s.audio_display.frame.width) -gt 0.1 -or @($s.audio_display.frame.styles | Where-Object {$_.width -le 0}).Count) {throw 'Actual Skia overlap style partition does not cover the frame exactly.'}
     $s=CommandsBar-Capture $Id 'body'
@@ -61,7 +61,7 @@ function AudioDisplay-Frame([int]$Thickness,[string]$Id,[int]$Kind) {
     $pixels=[IO.File]::ReadAllBytes((Join-Path $outputPath $rawName));$f=$s.audio_display.frame
     if($pixels.Length -ne [int64]$f.surface_width*$f.surface_height*4) {throw 'Actual Skia RGBA capture dimensions differ.'}
     $verified=0;$measurements=@()
-    foreach($marker in $f.markers) {
+    foreach($marker in ($f.markers | Where-Object {!$_.dotted})) {
         $x=[int][Math]::Floor($marker.x+$f.x);$y=[int]($f.y+$f.height*0.23)
         if($x -lt ($expected+3) -or $x -ge ($f.surface_width-$expected-3)) {continue}
         if(@($f.markers | Where-Object {$_.x -ne $marker.x -and [Math]::Abs($_.x-$marker.x) -lt ($expected+3)}).Count) {continue}
@@ -160,9 +160,9 @@ function Run-AudioDisplay {
     if(($s.event_times[4] -join ',') -cne '3500,6000') {throw 'AudioDisplay timing draft committed document unexpectedly.'}
     Preferences-Evidence 'AudioDisplayMultiSelectActiveTimingDraftUpdatesPrimaryWithoutCommitting' $s
     $null=AudioDisplay-Contexts '[[3100,6400,true]]' 'AudioDisplayMultiSelectTimingDraftUpdatesSelectedContext'
-    $s=Wait-State {param($s) $s.audio_display.frame -and !$s.audio_display.frame.pending -and $s.audio_display.frame.tiles -gt 0 -and $s.audio_display.frame.drawn -eq $s.audio_display.frame.revision -and $s.audio_display.frame.markers.Count -eq 4}
+    $s=Wait-State {param($s) $s.audio_display.frame -and !$s.audio_display.frame.pending -and $s.audio_display.frame.tiles -gt 0 -and $s.audio_display.frame.drawn -eq $s.audio_display.frame.revision -and @($s.audio_display.frame.markers | Where-Object {!$_.dotted}).Count -eq 4}
     $selectedWidth=[Math]::Max(1,[Math]::Round(3*$s.audio_display.frame.scale))
-    if(@($s.audio_display.frame.markers | Where-Object {$_.width -ne $selectedWidth}).Count) {throw 'Actual selected and primary timing draft markers do not share the applied thickness.'}
+    if(@($s.audio_display.frame.markers | Where-Object {!$_.dotted -and $_.width -ne $selectedWidth}).Count) {throw 'Actual selected and primary timing draft markers do not share the applied thickness.'}
     $s=CommandsBar-Capture 'AudioDisplaySelectedAndPrimaryDraftBoundaryWidths' 'body'
     Preferences-Evidence 'AudioDisplaySelectedAndPrimaryDraftBoundaryWidths' $s
     Click 'discardDraft';$null=Wait-State {param($s) !$s.draft}
