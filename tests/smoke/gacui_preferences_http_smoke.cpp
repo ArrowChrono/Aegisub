@@ -403,6 +403,7 @@ class ColorsSilentPlayer final : public AudioPlayer {
 class Fixture final : public INativeControllerListener {
 	std::string error, last_observation, last_layout;
 	bool const backend_locale_mode = std::filesystem::exists("backend-locale-mode.txt");
+	bool const layout_matrix_mode = std::filesystem::exists("layout-matrix-mode.txt");
 	Locale backend_locale_saved = Locale::UserDefault();
 	int backend_locale_sequence = 0;
 	std::string backend_locale_chord;
@@ -579,6 +580,54 @@ class Fixture final : public INativeControllerListener {
 		auto bounds = composition->GetGlobalBounds();
 		output << R"({"visible":)" << composition->GetEventuallyVisible() << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
+	}
+	bool LayoutMatrix(std::ostream& output, GuiScrollContainer *page) {
+		bool positive = true;
+		output << R"(,"matrix":{"content":)";
+		positive = Geometry(output, page->GetContainerComposition()) && positive;
+		for (auto const& [name, scroll] : {std::pair{"horizontal", page->GetHorizontalScroll()}, std::pair{"vertical", page->GetVerticalScroll()}}) {
+			Require(scroll, "Preferences scroll page must expose its actual scroll controls");
+			output << ',' << Json(name) << R"(:{"total":)" << scroll->GetTotalSize() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition()
+				   << R"(,"enabled":)" << scroll->GetEnabled() << '}';
+		}
+		output << R"(,"groups":[)";
+		std::set<GuiControl *> seen;
+		std::vector<GuiGraphicsComposition *> pending{page->GetContainerComposition()};
+		bool comma = false;
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			for (vint index = node->Children().Count(); index > 0; --index)
+				pending.push_back(node->Children()[index - 1]);
+			auto *group = node->GetAssociatedControl();
+			if (!group || group->GetControlThemeName() != theme::ThemeName::GroupBox || !seen.insert(group).second)
+				continue;
+			if (comma)
+				output << ',';
+			comma = true;
+			output << R"({"title":)" << Json(Narrow(group->GetText())) << R"(,"geometry":)";
+			positive = Geometry(output, group->GetBoundsComposition()) && positive;
+			auto *container = group->GetContainerComposition();
+			auto const parent_bounds = container->GetGlobalBounds();
+			output << R"(,"container":)";
+			positive = Geometry(output, container) && positive;
+			std::vector<eazy_layout::GuiEasyLayoutComposition *> contents;
+			for (auto *child : container->Children())
+				if (auto *content = dynamic_cast<eazy_layout::GuiEasyLayoutComposition *>(child))
+					contents.push_back(content);
+			output << R"(,"content_count":)" << contents.size() << R"(,"contents":[)";
+			for (std::size_t index = 0; index < contents.size(); ++index) {
+				if (index)
+					output << ',';
+				auto const bounds = contents[index]->GetGlobalBounds();
+				output << R"({"geometry":)";
+				positive = Geometry(output, contents[index]) && positive;
+				output << R"(,"insets":[)" << bounds.x1 - parent_bounds.x1 << ',' << bounds.y1 - parent_bounds.y1 << ',' << parent_bounds.x2 - bounds.x2 << ',' << parent_bounds.y2 - bounds.y2 << "]}";
+			}
+			output << "]}";
+		}
+		output << "]}";
+		return positive;
 	}
 	void PayloadInsets(std::ostream& output, std::initializer_list<char const *> names) {
 		output << R"(,"payload_insets":{)";
@@ -1970,6 +2019,8 @@ class Fixture final : public INativeControllerListener {
 			auto *active_page = ActivePage();
 			layout << R"(,"scroll_x":)" << active_page->GetViewPosition().x << R"(,"scroll_y":)" << active_page->GetViewPosition().y << R"(,"content_height":)" << active_page->GetContainerComposition()->GetGlobalBounds().Height() << R"(,"viewport":)";
 			layout_positive = Geometry(layout, active_page->GetContainerComposition()->GetParent()) && layout_positive;
+			if (layout_matrix_mode)
+				layout_positive = LayoutMatrix(layout, active_page) && layout_positive;
 			layout << R"(,"page_visibility":[)";
 			for (std::size_t index = 0; index < PreferencesPreviewPages().size(); ++index) {
 				if (index)
