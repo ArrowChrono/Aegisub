@@ -1,27 +1,5 @@
 function Assert-IsolatedDesktopUia($Window) {
-    $start=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
-    $start.UseShellExecute=$false;$start.CreateNoWindow=$true
-    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    foreach($arg in @('-NoProfile','-NonInteractive','-Mta','-File',
-        (Join-Path $repo 'tests/smoke/assert-gacui-isolated-desktop-uia.ps1'),
-        '-NativeWindowHandle',[string]$Window.Handle,'-ExpectedProcessId',[string]$session.Process.Id,
-        '-DesktopName',$session.PreferencesDesktopName,
-        '-OutputPath',(Join-Path $outputPath 'preferences-uia.json'))) {$start.ArgumentList.Add($arg)}
-    $client=[Diagnostics.Process]::new();$client.StartInfo=$start
-    try {
-        if(!$client.Start()) {throw 'Isolated-desktop UIA client did not start.'}
-        $stdout=$client.StandardOutput.ReadToEndAsync();$stderr=$client.StandardError.ReadToEndAsync()
-        if(!$client.WaitForExit(10000)) {
-            $client.Kill($true)
-            if(!$client.WaitForExit(2000)) {throw 'Timed-out UIA client did not terminate.'}
-            throw 'Isolated-desktop UIA client exceeded ten seconds.'
-        }
-        $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath 'preferences-uia.stdout.log') -Encoding utf8NoBOM
-        $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath 'preferences-uia.stderr.log') -Encoding utf8NoBOM
-        if($client.ExitCode -ne 0) {throw 'Isolated-desktop UIA identity/provider inspection failed.'}
-        $report=Get-Content -Raw (Join-Path $outputPath 'preferences-uia.json') | ConvertFrom-Json
-        if($report.status -cne 'passed') {throw 'UIA report did not confirm its concrete assertions.'}
-    } finally {$client.Dispose()}
+    $null=Invoke-IsolatedDesktopUia $Window.Handle $Window.Text $session.PreferencesDesktopName 'preferences-uia'
 }
 function Assert-PageLayout($State, [int] $Groups) {
     if (!$State.layout_ready -or !$State.open -or $State.owner_enabled) { throw 'Page geometry requires a stable modal Preferences window.' }

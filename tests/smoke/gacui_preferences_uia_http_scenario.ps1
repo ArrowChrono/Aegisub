@@ -1,0 +1,151 @@
+function Invoke-IsolatedDesktopUia([long] $Handle, [string] $Title, [string] $Desktop, [string] $Artifact,
+    [string] $Action='Read', [string] $Name='', [string] $Value='', [string] $Label='', [string] $Group='') {
+    $start=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
+    $start.UseShellExecute=$false;$start.CreateNoWindow=$true
+    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    foreach($arg in @('-NoProfile','-NonInteractive','-Mta','-File',
+        (Join-Path $repo 'tests/smoke/assert-gacui-isolated-desktop-uia.ps1'),
+        '-NativeWindowHandle',[string]$Handle,'-ExpectedProcessId',[string]$session.Process.Id,
+        '-DesktopName',$Desktop,'-ExpectedWindowName',$Title,'-OutputPath',(Join-Path $outputPath "$Artifact.json"),'-Action',$Action)) {$start.ArgumentList.Add($arg)}
+    foreach($pair in @(@('Name',$Name),@('Value',$Value),@('Label',$Label),@('Group',$Group))) {
+        if($pair[1].Length) {$start.ArgumentList.Add('-'+$pair[0]);$start.ArgumentList.Add($pair[1])}
+    }
+    $client=[Diagnostics.Process]::new();$client.StartInfo=$start
+    try {
+        if(!$client.Start()) {throw 'Isolated-desktop UIA client did not start.'}
+        $stdout=$client.StandardOutput.ReadToEndAsync();$stderr=$client.StandardError.ReadToEndAsync()
+        if(!$client.WaitForExit(10000)) {
+            $client.Kill($true)
+            if(!$client.WaitForExit(2000)) {throw 'Timed-out UIA client did not terminate.'}
+            throw 'Isolated-desktop UIA client exceeded ten seconds.'
+        }
+        $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath "$Artifact.stdout.log") -Encoding utf8NoBOM
+        $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath "$Artifact.stderr.log") -Encoding utf8NoBOM
+        if($client.ExitCode -ne 0) {throw "Isolated-desktop UIA $Action failed; inspect $Artifact evidence."}
+        $report=Get-Content -Raw (Join-Path $outputPath "$Artifact.json") | ConvertFrom-Json
+        if($report.status -cne 'passed') {throw 'UIA report did not confirm its concrete assertions.'}
+        return $report
+    } finally {$client.Dispose()}
+}
+function Invoke-PreferencesUia([string] $Action, [string] $Name='', [string] $Value='', [string] $Label='', [switch] $Owner, [string] $Group='') {
+    $script:uiaSequence++
+    $window=if($Owner){$script:uiaOwner}else{$script:uiaPreferences}
+    $report=Invoke-IsolatedDesktopUia $window.Handle $window.Text $script:uiaDesktop ("uia-step-{0:D2}-$Action" -f $script:uiaSequence) $Action $Name $Value $Label $Group
+    if($Action -cne 'Read' -and !$report.observation.Action.Completed) {throw 'UIA action did not report pattern completion.'}
+    return $report
+}
+function Open-UiaPreferences {
+    $null=Invoke-PreferencesUia 'Invoke' 'open' -Owner
+    $s=Wait-State {param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled}
+    $session.SelectPreferences();$script:uiaPreferences=$session.Windows()[0]
+    return $s
+}
+function Assert-UiaOwner($State, $Baseline) {
+    foreach($key in @('loaded','modified','can_undo','can_redo','draft','revision','committed_revision','events','event_times',
+        'styles','attachments','script_info','script_info_entries','project_references','source','source_events',
+        'owner_fields','body_caret','selection','active','anchor','hotkey_map')) {
+        if(!$State.PSObject.Properties[$key] -or !$Baseline.PSObject.Properties[$key]) {throw "Owner observation lacks $key."}
+        if(($State.$key | ConvertTo-Json -Depth 60 -Compress) -cne ($Baseline.$key | ConvertTo-Json -Depth 60 -Compress)) {throw "UIA Preferences changed owner $key."}
+    }
+    if(!$State.grid -or !$Baseline.grid) {throw 'Owner observation lacks grid.'}
+    foreach($key in @('ids','document_ids','selected')) {
+        if(!$State.grid.PSObject.Properties[$key] -or !$Baseline.grid.PSObject.Properties[$key]) {throw "Owner grid observation lacks $key."}
+        if(($State.grid.$key | ConvertTo-Json -Depth 20 -Compress) -cne ($Baseline.grid.$key | ConvertTo-Json -Depth 20 -Compress)) {throw "UIA Preferences changed grid $key."}
+    }
+}
+function Uia-StoreBytes { return [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))) }
+function Assert-UiaOptions($State, $Expected, [string] $Bytes) {
+    if(($State.options | ConvertTo-Json -Depth 60 -Compress) -cne ($Expected | ConvertTo-Json -Depth 60 -Compress)) {throw 'UIA action changed options outside the exact expected transaction.'}
+    if((Uia-StoreBytes) -cne $Bytes) {throw 'UIA draft or Cancel changed persistent config bytes.'}
+}
+function Run-UiaWorkflow {
+    $s=Wait-State {param($s) $s.commands_ready -and $s.targets.load}
+    Click 'load';$s=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName -and $s.targets.fileAccept}
+    Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath));Click 'fileAccept'
+    $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open -and $s.commands_ready}
+    $events=@(Get-Content 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    Same-Document $s $events
+    Click 'body';Key 'body' 'Ctrl+Home';Key 'body' 'Shift+Right';Key 'body' 'Shift+Right';Key 'body' 'Shift+Right'
+    Text 'start' '0:00:01.37';Text 'end' '0:00:04.29';Text 'actor' 'UIA Actor Ω';Text 'effect' 'UIA Effect café';Text 'layer' '-';Text 'margin' 'oops'
+    $baseline=Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:00:01.37' -and $s.owner_fields.end -ceq '0:00:04.29' -and $s.owner_fields.actor -ceq 'UIA Actor Ω' -and $s.owner_fields.effect -ceq 'UIA Effect café' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops'}
+    if($baseline.modified -or $baseline.can_undo -or $baseline.can_redo -or ($baseline.body_caret -join ',') -cne '0,0,0,3' -or ($baseline.selection -join ',') -cne '3,0,3') {throw 'Representative owner draft preparation changed committed document/history or missed its native selection.'}
+    $inputBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'input.ass')))
+    $script:uiaSequence=0;$script:uiaDesktop=$session.OwnedFixtureDesktopName
+    if(!$session.FindMainWindow()) {throw 'Owned fixture window was not found.'}
+    $script:uiaOwner=$session.OwnedFixtureWindow()
+    $initialBytes=Uia-StoreBytes;$initialOptions=$baseline.options;$applied=$baseline.applied
+    $baseline | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-initial-owner.json') -Encoding utf8NoBOM
+    [IO.File]::WriteAllBytes((Join-Path $outputPath 'uia-initial-config.json'),[Convert]::FromBase64String($initialBytes))
+    $s=Open-UiaPreferences;Assert-UiaOwner $s $baseline
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '31'
+    $s=Wait-State {param($s) $s.fields.findHistory -ceq '31' -and $s.fields.apply_enabled}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
+    $null=Invoke-PreferencesUia 'Invoke' 'Cancel'
+    $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
+    if($s.applied -ne $applied) {throw 'Cancel before Apply performed a transaction.'}
+    $result.assertions+='UIAEditAndCancelBeforeApplyPreserveAllObservedOwnerOptionsAndConfigBytes'
+    $s=Open-UiaPreferences
+    $null=Invoke-PreferencesUia 'AssertValue' -Label 'Find/Replace' -Value '16'
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '7'
+    $null=Invoke-PreferencesUia 'Toggle' 'Localized family names'
+    $null=Invoke-PreferencesUia 'Select' 'Interface'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.fields.findHistory -ceq '7' -and !$s.fields.localized -and $s.targets.fontSize}
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Face' -Value 'Consolas' -Group 'Edit Box'
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '0'
+    $s=Wait-State {param($s) $s.fields.fontSize -ceq '0' -and $s.fields.validation_visible -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+    $null=Invoke-PreferencesUia 'AssertEnabled' 'Apply' 'False'
+    $null=Invoke-PreferencesUia 'AssertEnabled' 'OK' 'False'
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
+    $result.assertions+='UIAValueToggleAndPageSelectionStageEditsAndInvalidInputDisablesActualApplyAndOK'
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '19'
+    $s=Wait-State {param($s) $s.fields.fontSize -ceq '19' -and $s.fields.fontFace -ceq 'Consolas' -and $s.fields.apply_enabled -and $s.fields.accept_enabled}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
+    $null=Invoke-PreferencesUia 'Invoke' 'Apply'
+    $s=Wait-State {param($s) $s.applied -eq ($applied+1) -and !$s.fields.apply_enabled -and $s.options.find_history -eq 7 -and $s.options.font_size -eq 19 -and $s.options.font_face -ceq 'Consolas' -and !$s.options.flags[0]}
+    $expectedOptions=$initialOptions | ConvertTo-Json -Depth 60 | ConvertFrom-Json
+    $expectedOptions.find_history=7;$expectedOptions.font_size=19;$expectedOptions.font_face='Consolas';$expectedOptions.flags[0]=$false
+    $expectedConfig=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($initialBytes)) | ConvertFrom-Json
+    $expectedConfig.Limits.'Find Replace'=7;$expectedConfig.Subtitle.'Edit Box'.'Font Size'=19;$expectedConfig.Subtitle.'Edit Box'.'Font Face'='Consolas';$expectedConfig.Subtitle.Font.'Prefer Localized Family Names'=$false
+    $actualConfig=Get-Content -Raw (Join-Path $outputPath 'profile/user/config.json') | ConvertFrom-Json
+    if(($actualConfig | ConvertTo-Json -Depth 60 -Compress) -cne ($expectedConfig | ConvertTo-Json -Depth 60 -Compress)) {throw 'UIA Apply changed config outside the four independently expected keys.'}
+    $appliedBytes=Uia-StoreBytes
+    $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-applied-owner.json') -Encoding utf8NoBOM
+    $expectedConfig | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-expected-config.json') -Encoding utf8NoBOM
+    [IO.File]::WriteAllBytes((Join-Path $outputPath 'uia-applied-config.json'),[Convert]::FromBase64String($appliedBytes))
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    $null=Invoke-PreferencesUia 'AssertEnabled' 'Apply' 'False'
+    $result.assertions+='UIAApplyCommitsExactlyFourExpectedOptionsAndConfigKeysWithoutChangingOwnerDraftHistoryOrDocument'
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '23'
+    $null=Invoke-PreferencesUia 'Select' 'General'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.targets.findHistory}
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '11'
+    $null=Invoke-PreferencesUia 'Toggle' 'Localized family names'
+    $s=Wait-State {param($s) $s.fields.findHistory -ceq '11' -and $s.fields.fontSize -ceq '23' -and $s.fields.localized -and $s.fields.apply_enabled}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    $null=Invoke-PreferencesUia 'Invoke' 'Cancel'
+    $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    $s=Open-UiaPreferences
+    $null=Invoke-PreferencesUia 'AssertValue' -Label 'Find/Replace' -Value '7'
+    $null=Invoke-PreferencesUia 'AssertToggle' 'Localized family names' 'Off'
+    $null=Invoke-PreferencesUia 'Select' 'Interface'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.targets.fontSize}
+    $null=Invoke-PreferencesUia 'AssertValue' -Label 'Font Size' -Value '19'
+    $null=Invoke-PreferencesUia 'AssertValue' -Label 'Font Face' -Value 'Consolas' -Group 'Edit Box'
+    $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.applied -eq ($applied+1)}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    $null=Invoke-PreferencesUia 'Invoke' 'Cancel'
+    $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'input.ass'))) -cne $inputBytes) {throw 'UIA Preferences changed the source ASS file.'}
+    $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-final-owner.json') -Encoding utf8NoBOM
+    $result.assertions+='UIACancelAfterApplyDiscardsOnlyNewDraftAndReopenRetainsAppliedValuesWithOwnerAndStoreUnchanged'
+    Click 'discardDraft'
+    $null=Wait-State {param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00' -and $s.owner_fields.layer -ceq '0'}
+    $resolved=Resolve-Target 'finish';$null=Request 'IO' $resolved.id "!LeftClick:$($resolved.target.center[0]),$($resolved.target.center[1])"
+    if($session.WaitForExit(5000) -ne 0 -or !(Get-Content -Raw (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) {throw 'UIA workflow fixture failed normal bounded shutdown.'}
+    if((Uia-StoreBytes) -cne $appliedBytes) {throw 'Normal fixture shutdown changed the applied configuration bytes.'}
+    $result.assertions+='NormalExitPreservesExactUIAAppliedConfigBytes'
+    $result.normal_exit=$true;$result.status='passed'
+}

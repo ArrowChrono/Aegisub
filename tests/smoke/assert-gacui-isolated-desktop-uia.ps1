@@ -2,10 +2,16 @@ param(
     [Parameter(Mandatory=$true)][long] $NativeWindowHandle,
     [Parameter(Mandatory=$true)][ValidateRange(1,2147483647)][int] $ExpectedProcessId,
     [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string] $DesktopName,
-    [Parameter(Mandatory=$true)][string] $OutputPath
+    [Parameter(Mandatory=$true)][string] $OutputPath,
+    [ValidateNotNullOrEmpty()][string] $ExpectedWindowName='Preferences',
+    [ValidateSet('Read','Invoke','Toggle','SetValue','Select','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
+    [string] $Name,
+    [string] $Value,
+    [string] $Label,
+    [string] $Group
 )
 $ErrorActionPreference='Stop'
-$result=[ordered]@{status='failed';native_window_handle=$NativeWindowHandle;expected_process_id=$ExpectedProcessId;expected_desktop_name=$DesktopName;observation=$null;error=$null}
+$result=[ordered]@{status='failed';native_window_handle=$NativeWindowHandle;expected_process_id=$ExpectedProcessId;expected_desktop_name=$DesktopName;expected_window_name=$ExpectedWindowName;action=$Action;name=$Name;value=$Value;label=$Label;group=$Group;observation=$null;error=$null}
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
@@ -55,6 +61,100 @@ public static class IsolatedDesktopUia {
         public bool? IsModal;
         public int ButtonCount;
         public ElementObservation[] Descendants;
+        public ActionObservation Action;
+    }
+    public sealed class ElementState {
+        public string Name;
+        public string ControlType;
+        public bool Enabled;
+        public bool ValuePatternAvailable;
+        public string Value;
+        public bool TogglePatternAvailable;
+        public string ToggleState;
+        public bool SelectionItemPatternAvailable;
+        public bool? Selected;
+    }
+    public sealed class ActionObservation {
+        public string Action;
+        public string TargetName;
+        public string TargetControlType;
+        public int[] RuntimeId;
+        public string Label;
+        public string Group;
+        public ElementState Before;
+        public ElementState After;
+        public bool Completed;
+    }
+    public static Observation LastObservation;
+    static ElementState State(AutomationElement element) {
+        AutomationElement.AutomationElementInformation current = element.Current;
+        ElementState state = new ElementState { Name=current.Name, ControlType=current.ControlType.ProgrammaticName, Enabled=current.IsEnabled };
+        object pattern;
+        state.ValuePatternAvailable = element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern);
+        if (state.ValuePatternAvailable) state.Value=((ValuePattern)pattern).Current.Value;
+        state.TogglePatternAvailable = element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern);
+        if (state.TogglePatternAvailable) state.ToggleState=((TogglePattern)pattern).Current.ToggleState.ToString();
+        state.SelectionItemPatternAvailable = element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern);
+        if (state.SelectionItemPatternAvailable) state.Selected=((SelectionItemPattern)pattern).Current.IsSelected;
+        return state;
+    }
+    static AutomationElement Unique(AutomationElement root, ControlType type, string name) {
+        if (String.IsNullOrEmpty(name)) throw new ArgumentException("A nonempty accessible target name is required");
+        Condition condition = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, type), new PropertyCondition(AutomationElement.NameProperty, name));
+        AutomationElementCollection matches = root.FindAll(TreeScope.Descendants, condition);
+        if (matches.Count != 1) throw new InvalidOperationException("Expected exactly one " + type.ProgrammaticName + " named '" + name + "'; actual count=" + matches.Count);
+        return matches[0];
+    }
+    static AutomationElement LabeledEdit(AutomationElement root, string label) {
+        AutomationElement caption = Unique(root, ControlType.Text, label);
+        AutomationElement sibling = TreeWalker.ControlViewWalker.GetNextSibling(caption);
+        if (sibling == null) throw new InvalidOperationException("The accessible label has no following control-view sibling");
+        List<AutomationElement> edits = new List<AutomationElement>();
+        if (sibling.Current.ControlType == ControlType.Edit) edits.Add(sibling);
+        AutomationElementCollection descendants = sibling.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+        foreach (AutomationElement edit in descendants) edits.Add(edit);
+        if (edits.Count != 1) throw new InvalidOperationException("The accessible label's following sibling must own exactly one edit; actual count=" + edits.Count);
+        return edits[0];
+    }
+    static object RequiredPattern(AutomationElement target, AutomationPattern pattern) {
+        object value;
+        if (!target.TryGetCurrentPattern(pattern, out value)) throw new InvalidOperationException("Target does not expose " + pattern.ProgrammaticName);
+        return value;
+    }
+    static void Perform(AutomationElement root, Observation observation, string action, string name, string value, string label, string group) {
+        if (action == "Read") return;
+        AutomationElement scope = String.IsNullOrEmpty(group) ? root : Unique(root, ControlType.Group, group);
+        AutomationElement target;
+        if (action == "SetValue" || action == "AssertValue") target=LabeledEdit(scope, label);
+        else if (action == "Toggle" || action == "AssertToggle") target=Unique(scope, ControlType.CheckBox, name);
+        else if (action == "Select") target=Unique(scope, ControlType.TreeItem, name);
+        else target=Unique(scope, ControlType.Button, name);
+        ElementState before = State(target);
+        ActionObservation operation = new ActionObservation { Action=action, TargetName=before.Name, TargetControlType=before.ControlType, RuntimeId=target.GetRuntimeId(), Label=label, Group=group, Before=before };
+        observation.Action=operation;
+        if (action == "AssertValue") {
+            ValuePattern pattern=(ValuePattern)RequiredPattern(target, ValuePattern.Pattern);
+            if (!String.Equals(pattern.Current.Value, value, StringComparison.Ordinal)) throw new InvalidOperationException("Actual UIA edit value differs from the literal expected value");
+        } else if (action == "AssertToggle") {
+            if (value != "On" && value != "Off") throw new ArgumentException("AssertToggle requires On or Off");
+            TogglePattern pattern=(TogglePattern)RequiredPattern(target, TogglePattern.Pattern);
+            if (pattern.Current.ToggleState.ToString() != value) throw new InvalidOperationException("Actual UIA toggle state differs from the expected state");
+        } else if (action == "AssertEnabled") {
+            if (value != "True" && value != "False") throw new ArgumentException("AssertEnabled requires True or False");
+            if (before.Enabled != (value == "True")) throw new InvalidOperationException("Actual UIA enabled state differs from the expected state");
+        } else {
+            if (!before.Enabled) throw new InvalidOperationException("The accessible action target is disabled");
+            if (action == "Invoke") ((InvokePattern)RequiredPattern(target, InvokePattern.Pattern)).Invoke();
+            else if (action == "Toggle") ((TogglePattern)RequiredPattern(target, TogglePattern.Pattern)).Toggle();
+            else if (action == "Select") ((SelectionItemPattern)RequiredPattern(target, SelectionItemPattern.Pattern)).Select();
+            else if (action == "SetValue") {
+                ValuePattern pattern=(ValuePattern)RequiredPattern(target, ValuePattern.Pattern);
+                if (pattern.Current.IsReadOnly) throw new InvalidOperationException("The accessible edit is read-only");
+                pattern.SetValue(value);
+            } else throw new ArgumentException("Unsupported UIA action");
+        }
+        operation.Completed=true;
+        if (action != "Invoke") operation.After=State(target);
     }
     static string DesktopName(uint threadId) {
         IntPtr borrowed = GetThreadDesktop(threadId);
@@ -73,7 +173,8 @@ public static class IsolatedDesktopUia {
             return name;
         } finally { Marshal.FreeHGlobal(buffer); }
     }
-    public static Observation Read(long nativeWindowHandle, int expectedProcessId, string expectedDesktopName) {
+    public static Observation Read(long nativeWindowHandle, int expectedProcessId, string expectedDesktopName, string expectedWindowName, string action, string name, string value, string label, string group) {
+        LastObservation=null;
         IntPtr window = new IntPtr(nativeWindowHandle);
         IntPtr desktop = OpenDesktopW(expectedDesktopName, 0, false, 0xff);
         if (desktop == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Opening target desktop failed");
@@ -100,8 +201,8 @@ public static class IsolatedDesktopUia {
                     throw new InvalidOperationException("UIA client thread did not attach to the owned desktop");
                 AutomationElement root = AutomationElement.FromHandle(window);
                 AutomationElement.AutomationElementInformation current = root.Current;
-                if (current.NativeWindowHandle != unchecked((int)nativeWindowHandle) || current.ProcessId != expectedProcessId || current.Name != "Preferences")
-                    throw new InvalidOperationException("UIA root identity differs from the owned Preferences HWND");
+                if (current.NativeWindowHandle != unchecked((int)nativeWindowHandle) || current.ProcessId != expectedProcessId || current.Name != expectedWindowName)
+                    throw new InvalidOperationException("UIA root identity differs from the owned window HWND, PID or expected name");
                 List<ElementObservation> descendants = new List<ElementObservation>();
                 int buttons = 0;
                 AutomationElementCollection elements = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
@@ -118,6 +219,9 @@ public static class IsolatedDesktopUia {
                     WindowPatternAvailable=hasWindowPattern, IsModal=hasWindowPattern ? (bool?)((WindowPattern)pattern).Current.IsModal : null,
                     Descendants=descendants.ToArray()
                 };
+                LastObservation=observation;
+                if (buttons <= 0) throw new InvalidOperationException("The owned UIA tree did not expose a real button element");
+                Perform(root, observation, action, name, value, label, group);
             } catch (Exception error) { failure=error; }
         });
         try {
@@ -134,10 +238,11 @@ public static class IsolatedDesktopUia {
     }
 }
 '@
-    $result.observation=[IsolatedDesktopUia]::Read($NativeWindowHandle,$ExpectedProcessId,$DesktopName)
-    if($null -eq $result.observation -or $result.observation.ButtonCount -le 0) {throw 'The owned Preferences UIA tree did not expose a real button element.'}
+    $result.observation=[IsolatedDesktopUia]::Read($NativeWindowHandle,$ExpectedProcessId,$DesktopName,$ExpectedWindowName,$Action,$Name,$Value,$Label,$Group)
+    if($null -eq $result.observation) {throw 'The owned UIA tree observation is missing.'}
     $result.status='passed'
 } catch {
+    if($null -eq $result.observation -and ('IsolatedDesktopUia' -as [type])) {$result.observation=[IsolatedDesktopUia]::LastObservation}
     $result.error=$_.Exception.ToString()
     throw
 } finally {
