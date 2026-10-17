@@ -338,7 +338,7 @@ prop PreviewValues : string[] = {} {}
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                      <ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1">
                                         <ez:Layout Padding="5" Border="false">
                                           <ez:Row CellOption="composeType:MinSize">
                                             <ez:Column CellOption="composeType:MinSize">
@@ -1572,7 +1572,7 @@ prop PreviewValues : string[] = {} {}
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                      <ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1">
                                         <ez:Layout Padding="5" Border="false">
                                           <ez:Row CellOption="composeType:MinSize">
                                             <ez:Column CellOption="composeType:MinSize">
@@ -1593,7 +1593,7 @@ prop PreviewValues : string[] = {} {}
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                      <ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1">
                                         <ez:Layout Padding="5" Border="false">
                                           <ez:Row CellOption="composeType:MinSize">
                                             <ez:Column CellOption="composeType:MinSize">
@@ -2040,7 +2040,7 @@ prop PreviewValues : string[] = {} {}
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                      <ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1">
                                         <ez:Layout Padding="5" Border="false">
                                           <ez:Row CellOption="composeType:MinSize">
                                             <ez:Column CellOption="composeType:MinSize">
@@ -2061,7 +2061,7 @@ prop PreviewValues : string[] = {} {}
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                      <ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1">
                                         <ez:Layout Padding="5" Border="false">
                                           <ez:Row CellOption="composeType:MinSize">
                                             <ez:Column CellOption="composeType:MinSize">
@@ -3665,7 +3665,7 @@ prop PreviewValues : string[] = {} {}
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <Label ref.Name="validation" Text="Enter valid integers for font size, history, audio timing and playback lengths, markers, script resolution and cache memory; select a video action and zoom." Visible-bind="not self.Valid" />
+                <Label ref.Name="validation" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text="Enter valid integers for font size, history, audio timing and playback lengths, markers, script resolution and cache memory; select a video action and zoom." Visible-bind="not self.Valid" />
               </ez:Column>
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">

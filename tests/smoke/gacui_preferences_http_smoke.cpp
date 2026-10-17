@@ -581,10 +581,80 @@ class Fixture final : public INativeControllerListener {
 		output << R"({"visible":)" << composition->GetEventuallyVisible() << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
 	}
+	bool ListLayoutMatrix(std::ostream& output, GuiListView *list) {
+		auto const *target = preferences->SelectedPage() == 8 ? "commandButtonList" : "hotkeyList";
+		output << R"({"target":)" << Json(target) << R"(,"geometry":)";
+		bool positive = Geometry(output, list->GetBoundsComposition());
+		output << R"(,"viewport":)";
+		positive = Geometry(output, list->GetContainerComposition()) && positive;
+		auto *scroll = list->GetHorizontalScroll();
+		Require(scroll, "Preferences details list must expose its actual horizontal scroll control");
+		output << R"(,"horizontal":{"total":)" << scroll->GetTotalSize() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition()
+			   << R"(,"enabled":)" << scroll->GetEnabled() << R"(},"headers":[)";
+		std::set<GuiListViewColumnHeader *> seen;
+		GuiStackComposition *header_strip = nullptr;
+		std::vector<GuiGraphicsComposition *> pending{list->GetBoundsComposition()};
+		bool comma = false;
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			for (vint index = node->Children().Count(); index > 0; --index)
+				pending.push_back(node->Children()[index - 1]);
+			auto *header = dynamic_cast<GuiListViewColumnHeader *>(node->GetAssociatedControl());
+			if (!header || !seen.insert(header).second)
+				continue;
+			auto *strip = dynamic_cast<GuiStackComposition *>(header->GetBoundsComposition()->GetParent()->GetParent());
+			Require(strip && (!header_strip || header_strip == strip), "Preferences list headers must share their actual header strip");
+			header_strip = strip;
+			if (comma)
+				output << ',';
+			comma = true;
+			output << R"({"title":)" << Json(Narrow(header->GetText())) << R"(,"geometry":)";
+			positive = Geometry(output, header->GetBoundsComposition()) && positive;
+			output << '}';
+		}
+		output << R"(],"header_strip":)";
+		if (header_strip)
+			positive = Geometry(output, header_strip) && positive;
+		else
+			output << "null";
+		output << '}';
+		return positive;
+	}
 	bool LayoutMatrix(std::ostream& output, GuiScrollContainer *page) {
 		bool positive = true;
 		output << R"(,"matrix":{"content":)";
 		positive = Geometry(output, page->GetContainerComposition()) && positive;
+		auto const window_minimum = preferences->GetWindow()->GetBoundsComposition()->GetCachedMinSize();
+		auto *validation = preferences->GetControl("validation");
+		auto const validation_minimum = validation->GetBoundsComposition()->GetCachedMinSize();
+		output << R"(,"window_minimum":{"width":)" << window_minimum.x << R"(,"height":)" << window_minimum.y << R"(},"validation":{"visible":)" << validation->GetVisible()
+			   << R"(,"text":)" << Json(Narrow(validation->GetText())) << R"(,"cached_minimum":{"width":)" << validation_minimum.x << R"(,"height":)" << validation_minimum.y << R"(},"geometry":)";
+		positive = Geometry(output, validation->GetBoundsComposition()) && positive;
+		output << R"(,"text_renderers":[)";
+		std::vector<GuiGraphicsComposition *> validation_nodes{validation->GetBoundsComposition()};
+		bool renderer_comma = false;
+		while (!validation_nodes.empty()) {
+			auto *node = validation_nodes.back();
+			validation_nodes.pop_back();
+			for (auto *child : node->Children())
+				validation_nodes.push_back(child);
+			auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>();
+			if (!label)
+				continue;
+			if (renderer_comma)
+				output << ',';
+			renderer_comma = true;
+			output << R"({"text":)" << Json(Narrow(label->GetText())) << R"(,"minimum":)";
+			if (auto *renderer = label->GetRenderer()) {
+				auto const minimum = renderer->GetMinSize();
+				output << R"({"width":)" << minimum.x << R"(,"height":)" << minimum.y << '}';
+			}
+			else
+				output << "null";
+			output << '}';
+		}
+		output << "]}";
 		for (auto const& [name, scroll] : {std::pair{"horizontal", page->GetHorizontalScroll()}, std::pair{"vertical", page->GetVerticalScroll()}}) {
 			Require(scroll, "Preferences scroll page must expose its actual scroll controls");
 			output << ',' << Json(name) << R"(:{"total":)" << scroll->GetTotalSize() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition()
@@ -626,7 +696,16 @@ class Fixture final : public INativeControllerListener {
 			}
 			output << "]}";
 		}
-		output << "]}";
+		output << R"(],"list":)";
+		if (preferences->SelectedPage() == 8 || preferences->SelectedPage() == 9) {
+			auto const *name = preferences->SelectedPage() == 8 ? "commandButtonList" : "hotkeyList";
+			auto *list = dynamic_cast<GuiListView *>(preferences->GetControl(name));
+			Require(list, "Preferences matrix page must expose its actual details list");
+			positive = ListLayoutMatrix(output, list) && positive;
+		}
+		else
+			output << "null";
+		output << '}';
 		return positive;
 	}
 	void PayloadInsets(std::ostream& output, std::initializer_list<char const *> names) {

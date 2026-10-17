@@ -300,6 +300,7 @@ $desktopCode = $definitions[0].Groups['code'].Value
 $preferencesDesktop = @'
     uint preferencesThread;
     string preferencesDesktopName;
+    public string PreferencesDesktopName { get { ValidatePreferencesMembership(); return preferencesDesktopName; } }
     [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool GetUserObjectInformationW(IntPtr handle, int index, [Out] char[] value, uint length, out uint needed);
