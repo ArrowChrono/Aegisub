@@ -2181,6 +2181,43 @@ class WorkspaceSmoke {
 		};
 		write_video("align-interior.y4m", 4);
 		write_video("align-first.y4m", 0);
+		std::ofstream geometry("main-toolbar-align-layout.tsv");
+		geometry << "phase\tcontent-width\tcontent-height\tleft\ttop\tright\tbottom\tcolumn-gap\trow-gap\tsidebar-width\tbutton-gap\tsidebar-row-gap\n";
+		auto check_layout = [&](aegisub::gacui::AlignToVideoDialog *dialog, std::string_view phase) {
+			auto& target = *dialog->GetWindow();
+			target.ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(target);
+			target.ForceCalculateSizeImmediately();
+			auto const area = target.GetContainerComposition()->GetGlobalBounds();
+			auto const preview = dialog->GetPreviewComposition()->GetGlobalBounds();
+			auto const sidebar = dialog->GetControl("detectFade")->GetBoundsComposition()->GetGlobalBounds();
+			auto const accept = dialog->GetControl("accept")->GetBoundsComposition()->GetGlobalBounds();
+			auto const cancel = dialog->GetControl("cancel")->GetBoundsComposition()->GetGlobalBounds();
+			auto const x = dialog->GetControl("x")->GetBoundsComposition()->GetGlobalBounds();
+			auto const y = dialog->GetControl("y")->GetBoundsComposition()->GetGlobalBounds();
+			geometry << phase << '\t' << area.Width() << '\t' << area.Height() << '\t'
+					 << preview.x1 - area.x1 << '\t' << preview.y1 - area.y1 << '\t'
+					 << area.x2 - sidebar.x2 << '\t' << area.y2 - cancel.y2 << '\t'
+					 << sidebar.x1 - preview.x2 << '\t' << accept.y1 - preview.y2 << '\t'
+					 << sidebar.Width() << '\t' << cancel.x1 - accept.x2 << '\t' << y.y1 - x.y2 << '\n';
+			geometry.flush();
+			Require(static_cast<bool>(geometry), "Could not publish Align layout geometry");
+			Require(preview.x1 - area.x1 == 10 && preview.y1 - area.y1 == 10 &&
+						area.x2 - sidebar.x2 == 10 && area.y2 - cancel.y2 == 10,
+					"Align layout did not retain its independent ten-pixel outer inset");
+			Require(sidebar.x1 - preview.x2 == 8 && accept.y1 - preview.y2 == 8,
+					"Align preview, sidebar and footer did not retain eight-pixel layout gaps");
+			Require(y.y1 - x.y2 == 6, "Align sidebar did not retain six-pixel input row spacing");
+			Require(preview.Width() > 0 && preview.Height() > 0 && sidebar.Width() == 280 &&
+						cancel.x2 == sidebar.x2 && accept.y1 == cancel.y1 && accept.y2 == cancel.y2 && cancel.x1 - accept.x2 == 6,
+					"Align resizing clipped its preview, changed its sidebar width or disturbed its button row");
+			for (auto name : {"x", "y", "tolerance", "color", "detectFade", "roundFadeTimes", "accept", "cancel"}) {
+				auto const bounds = dialog->GetControl(name)->GetBoundsComposition()->GetGlobalBounds();
+				Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= area.x1 + 10 && bounds.y1 >= area.y1 + 10 &&
+							bounds.x2 <= area.x2 - 10 && bounds.y2 <= area.y2 - 10,
+						"Align layout clipped an input or action outside its content inset");
+			}
+		};
 		auto open_source = [&](char const *path) {
 			video.Open(path);
 			queue.Until([&] { return video.Snapshot().loaded && !video.Snapshot().opening && video.Snapshot().path == path; });
@@ -2240,6 +2277,9 @@ class WorkspaceSmoke {
 		auto const revision_before_cancel = document.Revision();
 		auto const undo_before_cancel = document.CanUndo(), redo_before_cancel = document.CanRedo();
 		auto *dialog = open_dialog();
+		Require(dialog->GetWindow()->GetClientSize() == Size(1024, 700), "Align initial client size differs from its default size");
+		aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-layout-opened.bmp");
+		check_layout(dialog, "opened");
 		Require(field(dialog, "x")->GetText() == L"0" && field(dialog, "y")->GetText() == L"0" && field(dialog, "tolerance")->GetText() == L"0", "Align defaults did not initialize all numeric fields");
 		Require(!dialog->GetControl("roundFadeTimes")->GetEnabled(), "Round Fade Times must start disabled without Detect Fade");
 		edit(dialog, "x", L"159");
@@ -2252,6 +2292,17 @@ class WorkspaceSmoke {
 		click(*dialog->GetWindow(), dialog->GetControl("detectFade"));
 		Require(dialog->GetControl("roundFadeTimes")->GetEnabled(), "Detect Fade did not enable dependent rounding");
 		click(*dialog->GetWindow(), dialog->GetControl("roundFadeTimes"));
+		auto const initial_size = dialog->GetWindow()->GetClientSize();
+		for (auto const size : {Size(640, 400), Size(1280, 900), initial_size}) {
+			dialog->GetWindow()->SetClientSize(size);
+			check_layout(dialog, "resized");
+			Require(dialog->GetWindow()->GetClientSize() == size && field(dialog, "x")->GetText() == L"160" &&
+						field(dialog, "y")->GetText() == L"90" && field(dialog, "tolerance")->GetText() == L"3" &&
+						dynamic_cast<GuiSelectableButton *>(dialog->GetControl("detectFade"))->GetSelected() &&
+						dynamic_cast<GuiSelectableButton *>(dialog->GetControl("roundFadeTimes"))->GetSelected(),
+					"Align resize did not reach the requested client size or changed pending scan options");
+			aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-layout-" + std::to_string(size.x) + "x" + std::to_string(size.y) + ".bmp");
+		}
 		aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "main-toolbar-align-options.bmp");
 		cancel(dialog);
 		Require(OPT_GET("Tool/Align to Video/Tolerance")->GetInt() == 3 && OPT_GET("Tool/Align to Video/Detect Fade")->GetBool() && OPT_GET("Tool/Align to Video/Round Fade Times")->GetBool(), "Align Cancel did not persist user scan options");
@@ -2348,6 +2399,9 @@ class WorkspaceSmoke {
 			auto const handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
 			click(*dialog->GetWindow(), dialog->GetControl("accept"));
 			Require(video.Snapshot().keypoint_pending && !dialog->GetControl("cancel")->GetEnabled() && !dialog->GetControl("accept")->GetEnabled(), "Accepted Align did not retain physical pending ownership and disable reentry/cancel");
+			check_layout(dialog, "scanning");
+			for (auto name : {"x", "xUp", "xDown", "y", "yUp", "yDown", "tolerance", "toleranceUp", "toleranceDown", "color", "detectFade", "roundFadeTimes", "accept", "cancel"})
+				Require(!dialog->GetControl(name)->GetVisuallyEnabled(), "Align scan left an input or action interactable");
 			Require(document.Revision() == revision && CommittedTimingRows() == original && video.Snapshot().source_generation == source_generation && video.Snapshot().timing_revision == timing_revision, "Pending Align changed document or video metadata before completion publication");
 			auto *progress = dialog->GetScanProgressDialog();
 			Require(progress && progress->IsOpen() && (!progress->GetCancelButton()->GetVisible() || !progress->GetCancelButton()->GetEnabled()), "Align scan did not show a noncancelable native progress dialog");
@@ -2401,6 +2455,9 @@ class WorkspaceSmoke {
 						dialog->IsOpen() && dialog->GetControl("accept")->GetEnabled() && document.Revision() == mismatch_revision && document.CanUndo() == mismatch_undo && document.CanRedo() == mismatch_redo,
 					"Real anchor mismatch did not keep the Align dialog retryable while preserving document/history");
 			RequireTimingProjection(original);
+			check_layout(dialog, "retryable");
+			for (auto name : {"x", "y", "tolerance", "color", "detectFade", "accept", "cancel"})
+				Require(dialog->GetControl(name)->GetVisuallyEnabled(), "Align mismatch did not restore editable retry controls");
 			cancel(dialog);
 		}
 		std::ofstream gradient("align-gradient.y4m", std::ios::binary);
@@ -2484,6 +2541,7 @@ class WorkspaceSmoke {
 		Require(source_bytes == bytes_after && Capture() == initial_pixels && errors.empty() && static_cast<bool>(trace), "Align scenario changed source bytes, failed to restore actual original video or failed artifact publication");
 		Pass("WorkspaceNativeAlignToVideoCfrVfrActiveLineHistoryAndFirstFrame");
 		Pass("WorkspaceNativeAlignToVideoRealGradientRawAndRoundedFade");
+		Pass("WorkspaceAlignToVideoInsetsResizeAndScanningState");
 	}
 
 	void MainToolbarSave() {

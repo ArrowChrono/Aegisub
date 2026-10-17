@@ -12,32 +12,34 @@
       ]]></ref.Members>
       <Window ref.Name="self" Text="Align subtitle to video by key point" Font="size:12" ClientSize="x:1024 y:700" MaximizedBox="true" MinimizedBox="false" SizeBox="true">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:640 y:400"/>
-        <ez:Layout AlignmentToParent="left:10 top:10 right:10 bottom:10" Padding="8" Border="false">
-          <ez:Row CellOption="composeType:Percentage percentage:1.0">
-            <ez:Column CellOption="composeType:Percentage percentage:1.0">
-              <Bounds ref.Name="previewSite" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-                <SolidBackground Color="#000000"/>
-                <Bounds ref.Name="imageBounds"/>
-              </Bounds>
-            </ez:Column>
-            <ez:Column CellOption="composeType:Absolute absolute:280">
-              <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="6" Border="false">
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="X"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:NumericSpinner ref.Name="x" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="Y"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:NumericSpinner ref.Name="y" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="Color"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:ColorSwatchButton ref.Name="color" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:28"/></common:ColorSwatchButton></ez:Column></ez:Row>
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="Tolerance"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:NumericSpinner ref.Name="tolerance" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2"><CheckBox ref.Name="detectFade" Enabled-bind="not self.Scanning" Text="Enable fade detection"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></CheckBox></ez:Column></ez:Row>
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2"><CheckBox ref.Name="roundFadeTimes" Enabled-bind="not self.Scanning and detectFade.Selected" Text="Round fade times to 10 ms"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></CheckBox></ez:Column></ez:Row>
-                <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellSpan="2"/></ez:Row>
-              </ez:Layout>
-            </ez:Column>
-          </ez:Row>
-          <ez:Row CellOption="composeType:MinSize">
-            <ez:Column CellSpan="2"><ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="6" Border="false">
-              <ez:Row><ez:Column CellOption="composeType:Percentage percentage:1.0"/><ez:Column CellOption="composeType:MinSize"><Button ref.Name="accept" Enabled-bind="not self.Scanning and self.CanAccept" Text="OK"><att.BoundsComposition-set PreferredMinSize="x:80 y:28"/></Button></ez:Column><ez:Column CellOption="composeType:MinSize"><Button ref.Name="cancel" Enabled-bind="not self.Scanning" Text="Cancel"><att.BoundsComposition-set PreferredMinSize="x:80 y:28"/></Button></ez:Column></ez:Row>
-            </ez:Layout></ez:Column>
-          </ez:Row>
-        </ez:Layout>
+        <Bounds AlignmentToParent="left:10 top:10 right:10 bottom:10" MinSizeLimitation="LimitToElementAndChildren">
+          <ez:Layout Padding="8" Border="false">
+            <ez:Row CellOption="composeType:Percentage percentage:1.0">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <Bounds ref.Name="previewSite" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                  <SolidBackground Color="#000000"/>
+                  <Bounds ref.Name="imageBounds"/>
+                </Bounds>
+              </ez:Column>
+              <ez:Column CellOption="composeType:Absolute absolute:280">
+                <ez:Layout Padding="6" Border="false">
+                  <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="X"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:NumericSpinner ref.Name="x" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
+                  <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="Y"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:NumericSpinner ref.Name="y" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
+                  <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="Color"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:ColorSwatchButton ref.Name="color" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:28"/></common:ColorSwatchButton></ez:Column></ez:Row>
+                  <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Absolute absolute:72"><Label Text="Tolerance"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column><ez:Column CellOption="composeType:Percentage percentage:1.0"><common:NumericSpinner ref.Name="tolerance" Enabled-bind="not self.Scanning"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:112 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
+                  <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2"><CheckBox ref.Name="detectFade" Enabled-bind="not self.Scanning" Text="Enable fade detection"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></CheckBox></ez:Column></ez:Row>
+                  <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2"><CheckBox ref.Name="roundFadeTimes" Enabled-bind="not self.Scanning and detectFade.Selected" Text="Round fade times to 10 ms"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></CheckBox></ez:Column></ez:Row>
+                  <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellSpan="2"/></ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellSpan="2"><ez:Layout Padding="6" Border="false">
+                <ez:Row><ez:Column CellOption="composeType:Percentage percentage:1.0"/><ez:Column CellOption="composeType:MinSize"><Button ref.Name="accept" Enabled-bind="not self.Scanning and self.CanAccept" Text="OK"><att.BoundsComposition-set PreferredMinSize="x:80 y:28"/></Button></ez:Column><ez:Column CellOption="composeType:MinSize"><Button ref.Name="cancel" Enabled-bind="not self.Scanning" Text="Cancel"><att.BoundsComposition-set PreferredMinSize="x:80 y:28"/></Button></ez:Column></ez:Row>
+              </ez:Layout></ez:Column>
+            </ez:Row>
+          </ez:Layout>
+        </Bounds>
       </Window>
     </Instance>
   </Instance></Folder>

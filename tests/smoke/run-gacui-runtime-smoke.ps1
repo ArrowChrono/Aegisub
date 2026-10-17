@@ -261,6 +261,7 @@ try {
         'PASS WorkspaceNativeShiftTimingRetainsCfrVfrFrameOffsetsAndHistory',
         'PASS WorkspaceNativeAlignToVideoCfrVfrActiveLineHistoryAndFirstFrame',
         'PASS WorkspaceNativeAlignToVideoRealGradientRawAndRoundedFade',
+        'PASS WorkspaceAlignToVideoInsetsResizeAndScanningState',
         'PASS WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',
