@@ -706,22 +706,22 @@ function Window-Id($ExpectedBounds, [string] $WindowTitle) {
     $tree = (Request 'Controls') | ConvertFrom-Json
     if ($tree.WindowManagement -ne 'MultiWindow') { throw 'Expected the actual native multi-window control tree.' }
     $windows = @($tree.MainWindow) + @($tree.SubWindows) + @($tree.Popups)
-    $matches = @($windows | Where-Object { $_.title -ceq $WindowTitle })
-    if ($matches.Count -eq 0) { return $null }
-    if ($matches.Count -ne 1 -or !$matches[0].windowId -or !$matches[0].composition) { throw 'Actual tree did not uniquely expose the requested native window.' }
-    if ($ExpectedBounds) {
+    $matches = @($windows | Where-Object { $_.title -ceq $WindowTitle } | Where-Object {
+        if (!$_.windowId -or !$_.composition) { throw 'Actual tree did not uniquely expose the requested native window.' }
+        if (!$ExpectedBounds) { return $true }
         $pending = [Collections.Generic.Stack[object]]::new()
-        $pending.Push($matches[0].composition)
-        $found = $false
+        $pending.Push($_.composition)
         while ($pending.Count) {
             $node = $pending.Pop()
             $b = $node.bounds
             if ($b.x1 -eq $ExpectedBounds.x1 -and $b.y1 -eq $ExpectedBounds.y1 -and
-                $b.x2 -eq $ExpectedBounds.x2 -and $b.y2 -eq $ExpectedBounds.y2) { $found = $true; break }
+                $b.x2 -eq $ExpectedBounds.x2 -and $b.y2 -eq $ExpectedBounds.y2) { return $true }
             foreach ($child in $node.children) { $pending.Push($child) }
         }
-        if (!$found) { return $null }
-    }
+        return $false
+    })
+    if ($matches.Count -eq 0) { return $null }
+    if ($matches.Count -ne 1) { throw 'Actual tree did not uniquely expose the requested native window.' }
     return [string]$matches[0].windowId
 }
 function Resolve-Target([string] $Name) {
