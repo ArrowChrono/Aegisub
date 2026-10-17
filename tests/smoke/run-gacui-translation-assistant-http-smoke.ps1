@@ -83,6 +83,11 @@ $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n
 if ($definitions.Count -ne 1) { throw 'Existing private-desktop helper could not be located unambiguously.' }
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/translation-assistant.ass.in' -Destination (Join-Path $outputPath 'input.ass')
+if ($LoadedMedia) {
+    $mediaInput = Join-Path $outputPath 'input.ass'
+    $mediaText = [IO.File]::ReadAllText($mediaInput)
+    [IO.File]::WriteAllText($mediaInput, $mediaText.Replace('[Script Info]', "[Script Info]`nYCbCr Matrix: TV.601"), [Text.UTF8Encoding]::new($false))
+}
 [IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "http $Port $(if ($LoadedMedia) {'loaded-media'} else {'document'})")
 $session = $null
 $handler = [Net.Http.HttpClientHandler]::new()

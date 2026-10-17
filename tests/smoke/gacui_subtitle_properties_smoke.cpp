@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_file.h"
@@ -268,6 +269,9 @@ void Run() {
 			dialogs->open_path = "properties.y4m";
 			Click(workspace->Video().GetButton(VideoAction::Open));
 			queue.Until([&] { auto const& state = workspace->Video().Snapshot(); return state.loaded && state.subtitles_ready && !state.frame_pending && !state.subtitles_pending; });
+			auto const video_properties = smoke::CancelVideoPropertyPrompts(*workspace, window, document, "TV.601", [&] { return queue.Flush(); });
+			Require(video_properties.prompts == 1 && video_properties.matrix_committed && document.Revision() == rev + 1 && document.CanUndo() && document.IsModified(), "Video property cancellation lost the independent matrix-only commit");
+			rev += 1;
 			Require(workspace->Video().Snapshot().width == 320 && workspace->Video().Snapshot().height == 180, "Loaded provider geometry disagrees with fixture");
 			auto original_line = document.ReadOnlyFile()->Events.front().GetEntryData();
 			d = open();
@@ -283,7 +287,7 @@ void Run() {
 			Require(document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "320" && document.ReadOnlyFile()->GetScriptInfo("LayoutResY") == "180" && document.ReadOnlyFile()->GetScriptInfo("WrapStyle") == "3" && document.ReadOnlyFile()->GetScriptInfo("YCbCr Matrix") == "PC.601" && document.ReadOnlyFile()->GetScriptInfo("ScaledBorderAndShadow") == "no", "Rendering options were not committed");
 			Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.TextSelection().selection_start == 1 && document.RowCount() == 2, "Properties changed subtitle selection or dialogue count");
 			Require(document.ReadOnlyFile()->Events.front().GetEntryData() == original_line, "Properties silently resampled dialogue content");
-			Require(document.Undo() && !document.CanUndo() && document.ReadOnlyFile()->GetScriptInfo("Title") == "Seed" && document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "640", "One undo did not restore all properties");
+			Require(document.Undo() && document.CanUndo() && document.ReadOnlyFile()->GetScriptInfo("Title") == "Seed" && document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "640" && document.ReadOnlyFile()->GetScriptInfo("YCbCr Matrix") == "TV.601", "One undo did not restore all properties above the independent video matrix commit");
 			Require(document.Redo() && document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "320", "Redo did not restore resolution");
 			document.SaveAs("properties-edited.ass");
 			SubtitleDocument loaded;

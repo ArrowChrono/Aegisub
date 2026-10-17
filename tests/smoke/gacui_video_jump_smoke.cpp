@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "include/aegisub/video_provider.h"
@@ -243,6 +244,8 @@ class JumpSmoke {
 	void Open(agi::fs::path path) {
 		files->path = std::move(path);
 		Require(Commands().Execute("video/open"), "Shared Video Open unavailable in Jump scenario");
+		queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.opening && !state.frame_pending && !state.subtitles_pending; });
+		smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
 		Frame(0);
 	}
 	VideoJumpDialog& Dialog() {
@@ -413,6 +416,8 @@ void JumpSmoke::Scenarios() {
 	Video().Open();
 	DrainClose(*late_window);
 	queue.Flush();
+	queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.opening && !state.frame_pending && !state.subtitles_pending; });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
 	Frame(0);
 	Require(Video().Snapshot().source_generation != generation && !Video().GetJumpDialog() && window->GetEnabled(), "Late Jump acceptance crossed source-generation replacement boundary");
 	Show();
@@ -457,7 +462,7 @@ void JumpSmoke::Run() {
 	OPT_SET("Video/Open Audio")->SetBool(false);
 	OPT_SET("Video/Detached/Enabled")->SetBool(false);
 	OPT_SET("Video/Detached/Maximized")->SetBool(false);
-	std::ofstream("video-jump.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[Events]\nDialogue: 0,0:00:00.00,0:00:00.70,Default,,0,0,0,,{\\alpha&HFF&}Jump fixture café 日本語\n";
+	std::ofstream("video-jump.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\nYCbCr Matrix: None\n[Events]\nDialogue: 0,0:00:00.00,0:00:00.70,Default,,0,0,0,,{\\alpha&HFF&}Jump fixture café 日本語\n";
 	document.Load("video-jump.ass");
 	revision = document.Revision();
 	initial_text = document.ActiveText();

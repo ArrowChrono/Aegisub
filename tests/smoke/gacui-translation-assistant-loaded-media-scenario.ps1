@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'gacui_video_property_prompt.ps1')
+
 function Invoke-LoadedMediaScenario {
     $expected = @(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/translation-assistant.ass.in' | Where-Object { $_ -match '^(Dialogue|Comment):' })
     $s = Wait-State { param($s) !$s.open -and $s.geometry_ready }
@@ -10,6 +12,12 @@ function Invoke-LoadedMediaScenario {
         $null = Wait-State { param($s) $s.targets.fileOpen.enabled }
         Click 'fileOpen'
         $null = Wait-State { param($s) !$s.file_open -and $(if ($kind -eq 'video') {$s.video_ready} else {$s.audio_loaded}) }
+        if ($kind -eq 'video') {
+            $s = Invoke-LayoutResNotNow
+            if (!$s.video_ready) { throw 'Declining LayoutRes lost the accepted video ready state.' }
+            Assert-Events $s $expected
+            $result.assertions += 'Video load exposes its real owned LayoutRes choice; native Not now and OK restore the owner without changing ASS events or document history before loading audio'
+        }
     }
     $s = Wait-State { param($s) $s.video_ready -and $s.audio_loaded }
     if ($s.video_provider -cne 'YUV4MPEG' -or $s.audio_provider -cne 'PCM') { throw 'Production provider selection did not load the independently generated Y4M and PCM WAV.' }

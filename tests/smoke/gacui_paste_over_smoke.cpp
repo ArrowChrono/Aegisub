@@ -3,6 +3,7 @@
 #endif
 
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -272,6 +273,7 @@ ScriptType: v4.00+
 PlayResX: 320
 PlayResY: 180
 ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.601
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
@@ -407,7 +409,8 @@ class PasteOverSmoke {
 			Require(style && style->GetFont().bold == (row == document.ActiveRow()), "Paste Over lost native active-row style");
 			std::vector<std::string> labels;
 			RenderedLabels(style, labels);
-			Require(labels == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Paste Over retained stale native grid cell labels");
+			Require(labels.size() == 8, "Paste Over native row does not expose exactly eight cells");
+			Require(std::vector<std::string>{labels[0], labels[1], labels[2], labels[3], labels[4], labels[5], labels[7]} == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Paste Over retained stale native grid cell labels");
 			if (std::ranges::find(document.SelectedRows(), row) != document.SelectedRows().end())
 				painted.push_back(row);
 		}
@@ -595,6 +598,9 @@ void PasteOverSmoke::OpenWorkspace() {
 	dialogs->open_path = "paste-over.y4m";
 	Click(workspace->Video().GetButton(VideoAction::Open));
 	queue.Until([&] {auto const& state=workspace->Video().Snapshot();return state.loaded&&state.subtitles_ready&&!state.subtitles_pending&&!state.frame_pending&&state.displayed_frame==25; });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "TV.601", [&] { return queue.Flush(); });
+	if (!workspace->IsVideoDetached())
+		smoke::SettleInitialDockedVideoLayout(*workspace, *window, [&] { return queue.Flush(); });
 	Require(errors.empty() && clipboard->reads == 0 && clipboard->writes == 0, "Idle workspace accessed clipboard or reported errors");
 }
 void PasteOverSmoke::DialogPresets() {
@@ -604,6 +610,7 @@ void PasteOverSmoke::DialogPresets() {
 	auto revision = document.Revision();
 	auto pixels = Capture();
 	auto accepted = workspace->Video().DebugAcceptedFrameCount();
+	smoke::RecordVideoScrollGeometry("paste-over-scroll-geometry.txt", "presets-baseline", workspace->Video().GetDisplayComposition(), *window);
 	std::vector<bool> initial(11, false);
 	initial[1] = initial[5] = true;
 	OPT_SET("Tool/Paste Lines Over/Fields")->SetListBool(initial);
@@ -693,7 +700,19 @@ void PasteOverSmoke::DialogPresets() {
 	DrainClose(Handle(dialog->GetWindow()));
 	queue.Flush();
 	Require(!dialog->IsOpen() && window->GetEnabled(), "Escape left the owner modal-disabled");
-	Require(Lines(document) == original && document.Revision() == revision && !document.IsModified() && !document.CanUndo() && Capture() == pixels && workspace->Video().DebugAcceptedFrameCount() == accepted, "Preset/cancel/close edited rows, history or media");
+	auto const actual_lines = Lines(document);
+	auto const actual_pixels = Capture();
+	smoke::RecordVideoScrollGeometry("paste-over-scroll-geometry.txt", "presets-final", workspace->Video().GetDisplayComposition(), *window);
+	auto const actual_accepted = workspace->Video().DebugAcceptedFrameCount();
+	if (actual_lines != original || document.Revision() != revision || document.IsModified() || document.CanUndo() || actual_pixels != pixels || actual_accepted != accepted) {
+		std::ofstream diagnostic("paste-over-presets-failure.txt");
+		diagnostic << "lines_equal=" << (actual_lines == original) << " original_rows=" << original.size() << " actual_rows=" << actual_lines.size()
+				   << "\nexpected_revision=" << revision << " actual_revision=" << document.Revision()
+				   << "\nmodified=" << document.IsModified() << " can_undo=" << document.CanUndo()
+				   << "\npixels_equal=" << (actual_pixels == pixels) << " expected_pixel_bytes=" << pixels.size() << " actual_pixel_bytes=" << actual_pixels.size()
+				   << "\nexpected_accepted=" << accepted << " actual_accepted=" << actual_accepted << '\n';
+	}
+	Require(actual_lines == original && document.Revision() == revision && !document.IsModified() && !document.CanUndo() && actual_pixels == pixels && actual_accepted == accepted, "Preset/cancel/close edited rows, history or media");
 	Require(workspace->Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && workspace->Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 7) && clipboard->reads == 3 && clipboard->writes == 0, "Cancelled chooser altered caret or clipboard transport");
 	Pass("PasteOverNativeDialogPresetsCancelAndClosePreserveState");
 }

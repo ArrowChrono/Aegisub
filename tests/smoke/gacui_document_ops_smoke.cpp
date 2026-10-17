@@ -3,6 +3,7 @@
 #endif
 
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -187,6 +188,7 @@ ScriptType: v4.00+
 PlayResX: 320
 PlayResY: 180
 ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.601
 UnknownField: retained
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
@@ -490,13 +492,15 @@ class DocumentOpsSmoke {
 		for (std::size_t i = 0; i + 3 < pixels.size(); i += 4)
 			Require(pixels[i] == 0 && pixels[i + 1] == 0 && pixels[i + 2] == 0, "Accepted structural operation retained obsolete subtitle glyphs");
 	}
-	void Grid(int rows, int active, std::vector<int> const& selected, bool scrolled = false) {
+	void Grid(int rows, int active, std::vector<int> const& selected, bool scrolled = false, std::vector<std::string> const& expected_cps = {}) {
 		window->ForceCalculateSizeImmediately();
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto state = workspace->Editor().GetGrid()->DebugSnapshot();
 		Require(state.total_rows == rows && state.active_row == active && state.selected_rows == selected && state.revision == document.Revision(), "Native grid retained stale structural row count/selection/revision");
 		Require(state.visible_line_ids.size() == state.visible_row_indices.size() && !state.visible_line_ids.empty(), "Native grid exposes no realized row identity");
 		auto lines = Lines(document);
+		Require(OPT_GET("Subtitle/Character Counter/Ignore Whitespace")->GetBool() && OPT_GET("Subtitle/Character Counter/Ignore Punctuation")->GetBool() && !OPT_GET("Subtitle/Character Counter/Show Decimal CPS")->GetBool(), "Document operations CPS oracle requires exact default character-counter options");
+		Require(expected_cps.empty() || expected_cps.size() == lines.size(), "Document operations CPS oracle does not cover the document rows");
 		std::vector<int> visible_selected;
 		for (std::size_t i = 0; i < state.visible_line_ids.size(); ++i) {
 			auto row = state.visible_row_indices[i];
@@ -507,7 +511,10 @@ class DocumentOpsSmoke {
 			std::vector<std::string> actual;
 			RenderedLabels(style, actual);
 			std::vector<std::string> expected{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text};
-			Require(actual == expected, "Actual native row cells retained stale text/timing/style after a structural edit");
+			Require(actual.size() == 8, "Actual native structural row does not expose exactly eight cells");
+			Require(std::vector<std::string>{actual[0], actual[1], actual[2], actual[3], actual[4], actual[5], actual[7]} == expected, "Actual native row cells retained stale text/timing/style after a structural edit");
+			if (!expected_cps.empty())
+				Require(actual[6] == expected_cps.at(static_cast<std::size_t>(row)), "Actual native CPS disagrees with independent literal structural row expectations");
 			if (std::ranges::find(selected, row) != selected.end())
 				visible_selected.push_back(row);
 		}
@@ -685,6 +692,7 @@ void DocumentOpsSmoke::OpenWorkspace() {
 	dialogs->open_path = "document.y4m";
 	Click(workspace->Video().GetButton(VideoAction::Open));
 	queue.Until([&] {auto const& state=workspace->Video().Snapshot();return state.loaded && state.subtitles_ready && !state.subtitles_pending && !state.frame_pending && state.displayed_frame==25; });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "TV.601", [&] { return queue.Flush(); });
 	Require(Lit(Capture()) > 100, "Real subtitle renderer did not draw the structural fixture");
 	dialogs->open_path = "silent.audio";
 	Click(workspace->Audio().GetButton(AudioAction::Open));
@@ -701,14 +709,14 @@ void DocumentOpsSmoke::LiveStructural() {
 	auto before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::InsertAfter);
 	WaitFrame(before, 50);
-	Grid(4, 1, {1});
+	Grid(4, 1, {1}, false, {"4", "0", "2", "2"});
 	Black(Capture());
 	auto after = Lines(document);
 	Require(after[0] == original[0] && after[2] == original[1] && after[3] == original[2] && after[1].start == 2000 && after[1].end == 3000 && after[1].style == "StyleA", "Insert-after button did not route shared structural semantics");
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
-	Grid(3, 0, {0});
+	Grid(3, 0, {0}, false, {"4", "2", "2"});
 	auto const restored_pixels = Capture();
 	auto const after_surface = workspace->Video().DebugSurfaceSnapshot();
 	std::ofstream comparison("document-ops-undo-pixels.tsv", std::ios::app);

@@ -64,6 +64,17 @@ function AudioOpen-Choose([int] $Ordinal,[bool] $Cancel=$false) {
     for($i=0;$i -lt $Ordinal;$i++) { Export-Key 'choices' '!KeyPress:Down' }
     Export-Click 'choiceAccept'
 }
+function AudioOpen-DeclineLayoutRes {
+    $choice=Export-WaitState { param($s) $s.choice_open -and $s.choice_title -ceq 'LayoutRes not set' -and $s.video_loaded -and !$s.owner_enabled -and $s.targets.choices -and $s.targets.choiceAccept }
+    if ($choice.choice_title -cne 'LayoutRes not set' -or ($choice.choice_items -join '|') -cne 'Set to video resolution|Not now') { throw 'Video opening did not expose the exact existing LayoutRes choices.' }
+    Export-Click 'choices'
+    Export-Key 'choices' '!KeyPress:Home'
+    Export-Key 'choices' '!KeyPress:Down'
+    $null=Export-WaitState { param($s) $s.choice_open -and $s.choice_title -ceq 'LayoutRes not set' -and $s.choice_selected -eq 1 }
+    Export-Click 'choiceAccept'
+    $closed=Export-WaitState { param($s) $s.owner_enabled -and !$s.choice_open }
+    AudioOpen-Owner $closed
+}
 function AudioOpen-Scenario {
     if ($Transport -cne 'http') { throw 'Audio Open requires actual native HTTP automation.' }
     $videoPath=[IO.Path]::GetFullPath($AudioOpenVideo,$repo)
@@ -115,6 +126,7 @@ function AudioOpen-Scenario {
     Export-Type 'fileName' $videoEntry
     Export-Click 'fileOpen'
     AudioOpen-Choose 1
+    AudioOpen-DeclineLayoutRes
     $video=Export-WaitState { param($s) $s.owner_enabled -and !$s.choice_open -and $s.video_loaded -and !$s.video_opening -and $s.video_path -ceq $videoPath -and $s.video_has_audio -and $s.displayed_frame -ge 0 -and $s.surface_drawn_frame -eq $s.displayed_frame }
     AudioOpen-Owner $video
     AudioOpen-CheckEnabled $true

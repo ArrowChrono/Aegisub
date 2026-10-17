@@ -10,6 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
+. (Join-Path $PSScriptRoot 'gacui_video_property_prompt.ps1')
 $Scenario = 'automation-native-' + $Suite
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
@@ -139,6 +140,11 @@ public static class OwnedAutomationClose {
 '@
 foreach ($folder in @('profile/user','autoload','local','second')) { New-Item -ItemType Directory -Path (Join-Path $outputPath $folder) -Force | Out-Null }
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-ass.ass.in' -Destination (Join-Path $outputPath 'input.ass')
+if ($Suite -eq 'media') {
+    $mediaInput = Join-Path $outputPath 'input.ass'
+    $mediaText = [IO.File]::ReadAllText($mediaInput)
+    [IO.File]::WriteAllText($mediaInput, $mediaText.Replace('[Script Info]', "[Script Info]`nYCbCr Matrix: TV.601"), [Text.UTF8Encoding]::new($false))
+}
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-ass-no-styles.ass.in' -Destination (Join-Path $outputPath 'no-styles.ass')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-ass.ass.in' -Destination (Join-Path $outputPath 'second/input.ass')
 if ($Suite -eq 'startup') { Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/automation-failed.lua.in' -Destination (Join-Path $outputPath 'autoload/failed.lua') }
@@ -759,6 +765,9 @@ try {
   Click 'videoopen';$null=Wait-State {param($s) $s.file_open -and $null -ne $s.targets.filefilename}
   Text 'filefilename' (Join-Path $outputPath 'automation-media.y4m');Click 'fileOpen'
   $s=Wait-State {param($s) $s.video.loaded -and !$s.video.opening -and !$s.video.frame_pending -and $s.video.drawn -and !$s.video.vfr}
+  $selection=@($s.selection)
+  $s=Invoke-LayoutResNotNow
+  if(($s.selection -join ',') -cne ($selection -join ',') -or !$s.video.loaded -or $s.video.opening -or $s.video.frame_pending -or !$s.video.drawn -or $s.video.vfr){throw 'Declining LayoutRes changed selection or the accepted CFR video readiness.'}
   if($s.video.frames -ne 75 -or $s.video.width -ne 320 -or $s.video.height -ne 180){throw 'Actual Y4M native source did not publish the literal fixture dimensions/frame count.'}
   Assert-Events $s $events;Capture 'body';Case 'NativeY4mLoadedForLuaCfrMapping' $s
   $before=$s.completed;Click 'Native mappings';$s=Finish-Command $before

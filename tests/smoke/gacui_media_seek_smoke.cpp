@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "gacui_media_seek_audio.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -581,6 +582,7 @@ void SeekSmoke::Open(bool audio, Fixture const& fixture, std::string const& pref
 		for (int i = 0; i < fixture.frames; ++i)
 			Require(state.summary.timecodes.TimeAtFrame(i) == fixture.pts[i], "Actual provider changed an independently specified frame timestamp");
 		WaitFrame(0, 0);
+		smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "TV.601", [&] { return queue.Flush(); });
 		Draw(fixture, 0);
 	}
 	Require(errors.empty(), "Unexpected outer complex-media error");
@@ -787,6 +789,7 @@ void SeekSmoke::Rapid() {
 				"Source replacement accepted the held old frame or wrong provider");
 		queue.after = [&] { if (Video().DebugAcceptedFrameCount() != before) Draw(b, Video().Snapshot().displayed_frame); };
 		WaitFrame(0, before);
+		smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "TV.601", [&] { return queue.Flush(); });
 		Draw(b, 0);
 		auto accepted = Video().DebugAcceptedFrameCount();
 		auto revision = Video().Snapshot().frame_revision;
@@ -828,7 +831,7 @@ void SeekSmoke::Run() {
 	// These independent seek fixtures select audio explicitly; linked-open behavior is covered by media_workflow.
 	OPT_SET("Video/Open Audio")->SetBool(false);
 	Require(OPT_GET("Audio/Cache/Type")->GetInt() == 1, "Complex-media acceptance must retain default RAM cache");
-	std::ofstream("seek.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[Events]\n"
+	std::ofstream("seek.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\nYCbCr Matrix: TV.601\n[Events]\n"
 								 "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 								 "Dialogue: 0,0:00:00.00,0:00:03.20,Default,,0,0,0,,{\\an7\\pos(0,160)\\p1}m 0 0 l 8 0 8 8 0 8\n";
 	GuiWindow driver(theme::ThemeName::Window);

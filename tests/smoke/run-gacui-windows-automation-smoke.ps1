@@ -140,6 +140,11 @@ if ($Scenario -in @('export','scenechange')) {
 Add-Type -TypeDefinition $desktopCode
 if ($Scenario -in @('export','timeline','timeline-links','dummy-video','video-aspect','video-overscan','video-pan','media-recent','scenechange','scenechange-auto','associated-media','audio-open')) {
     Copy-Item -LiteralPath 'tests/fixtures/export/representative.ass' -Destination (Join-Path $outputPath 'export-input.ass')
+    if ($Scenario -eq 'audio-open') {
+        $audioInput = Join-Path $outputPath 'export-input.ass'
+        $audioText = [IO.File]::ReadAllText($audioInput)
+        [IO.File]::WriteAllText($audioInput, $audioText.Replace('[Script Info]', "[Script Info]`nYCbCr Matrix: TV.601"), [Text.UTF8Encoding]::new($false))
+    }
 }
 if ($Scenario -in @('timeline','timeline-links','scenechange-auto','associated-media')) {
     $pts=@(0..63 | ForEach-Object { 240*[int][Math]::Floor($_/4)+@(0,30,90,150)[$_%4] })

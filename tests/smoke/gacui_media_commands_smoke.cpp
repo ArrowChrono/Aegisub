@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -567,8 +568,11 @@ void MediaSmoke::OpenVideo() {
 	dialogs->path = "controlled.video";
 	Require(Commands().Execute("video/open"), "Video Open command unknown");
 	queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.frame_pending && !state.subtitles_pending && state.displayed_frame >= 0; });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
 	Video().Seek(0);
 	WaitFrame(0);
+	if (!workspace->IsVideoDetached())
+		smoke::SettleInitialDockedVideoLayout(*workspace, *window, [&] { return queue.Flush(); });
 	Draw(0);
 }
 void MediaSmoke::StopAudio() {
@@ -1153,6 +1157,8 @@ void MediaSmoke::RangesAndSteps() {
 	Key(L"!KeyDown:F6");
 	WaitFrame(1);
 	auto one = Draw(1);
+	auto const one_surface = Video().DebugSurfaceSnapshot();
+	smoke::RecordVideoScrollGeometry("media-step-scroll-geometry.txt", "first-draw-one", Video().GetDisplayComposition(), *window);
 	Key(L"!KeyUp:F6");
 	Require(Video().Snapshot().requested_frame == 1, "Video keyup stepped twice");
 	Require(Direct(VKEY::KEY_F6, false, false, true), "Repeatable frame-next command was not recognized");
@@ -1161,7 +1167,39 @@ void MediaSmoke::RangesAndSteps() {
 	Require(zero != one && one != two && zero != two, "Two distinct frame commands retained stale video pixels");
 	Key(L"!KeyPress:F7");
 	WaitFrame(1);
-	Require(Draw(1) == one, "Previous frame did not restore its independent source pixels");
+	auto const restored_one = Draw(1);
+	smoke::RecordVideoScrollGeometry("media-step-scroll-geometry.txt", "returned-draw-one", Video().GetDisplayComposition(), *window);
+	if (restored_one != one) {
+		auto const restored_surface = Video().DebugSurfaceSnapshot();
+		std::ofstream diagnostic("media-previous-frame-failure.txt");
+		diagnostic << "expected_dimensions=" << one_surface.width << 'x' << one_surface.height
+				   << " actual_dimensions=" << restored_surface.width << 'x' << restored_surface.height
+				   << " expected_bytes=" << one.size() << " actual_bytes=" << restored_one.size() << '\n';
+		std::size_t first = 0, differences = 0;
+		for (std::size_t i = 0; i < one.size() || i < restored_one.size(); i += 4) {
+			bool different = false;
+			for (std::size_t channel = 0; channel < 4; ++channel)
+				different = different || i + channel >= one.size() || i + channel >= restored_one.size() || one[i + channel] != restored_one[i + channel];
+			if (different) {
+				if (differences == 0)
+					first = i;
+				++differences;
+			}
+		}
+		diagnostic << "different_pixels=" << differences << " first_pixel_index=" << first / 4
+				   << " expected_xy=" << (first / 4) % one_surface.width << ',' << (first / 4) / one_surface.width
+				   << " actual_xy=" << (first / 4) % restored_surface.width << ',' << (first / 4) / restored_surface.width << '\n';
+		for (auto const *buffer : std::array<std::vector<unsigned char> const *, 2>{&one, &restored_one}) {
+			diagnostic << (buffer == &one ? "expected_rgba=" : "actual_rgba=");
+			for (std::size_t channel = 0; channel < 4; ++channel)
+				if (first + channel < buffer->size())
+					diagnostic << static_cast<int>((*buffer)[first + channel]) << ' ';
+				else
+					diagnostic << "<missing> ";
+			diagnostic << '\n';
+		}
+	}
+	Require(restored_one == one, "Previous frame did not restore its independent source pixels");
 	Video().Seek(7);
 	WaitFrame(7);
 	Draw(7);
@@ -1202,7 +1240,7 @@ void MediaSmoke::NativeMenus() {
 	Reset(false, false);
 	queue.Until([&] {
 		auto const& rows = workspace->GetAutomationMenuRows();
-		return workspace->IsAutomationInitialized() && rows.size() == 3 && rows[0].enabled && rows[1].enabled && !rows[2].enabled;
+		return workspace->IsAutomationInitialized() && rows.size() == 4 && rows[0].id == "am/manager" && rows[1].id == "am/reload" && rows[2].id == "am/debug/toggle" && rows[3].id.empty() && rows[0].enabled && rows[1].enabled && rows[2].enabled && !rows[3].enabled;
 	});
 	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
 	Require(bar && bar->GetToolstripItems().Count() == 9, "Workspace did not expose all nine wx top-level menus");
@@ -1221,8 +1259,8 @@ void MediaSmoke::NativeMenus() {
 	Require(automation->GetSubMenuOpening() && automation_popup->GetOpening() && State() == before_unimplemented,
 			"Native Automation management menu did not open without changing the document");
 	automation_popup->ForceCalculateSizeImmediately();
-	std::array automation_labels{L"Automation Manager...", L"Reload All Scripts", L"No automation macros loaded"};
-	std::array automation_enabled{true, true, false};
+	std::array automation_labels{L"Automation Manager...", L"Reload All Scripts", L"Live Debug: Disabled", L"No automation macros loaded"};
+	std::array automation_enabled{true, true, true, false};
 	std::size_t automation_index = 0;
 	smoke::OwnedKeyIo automation_io(*automation_popup);
 	std::vector<GuiToolstripButton *> automation_buttons;
@@ -1242,13 +1280,13 @@ void MediaSmoke::NativeMenus() {
 		Require(automation_index < automation_labels.size() && item->GetText() == automation_labels[automation_index] &&
 					item->GetEnabled() == automation_enabled[automation_index],
 				"Automation menu omitted, reordered or mis-enabled an empty-host operation");
-		if (automation_index == 2) {
+		if (automation_index == 3) {
 			Click(automation_io, item->GetBoundsComposition());
 			Require(State() == before_unimplemented && automation->GetSubMenuOpening(), "Disabled empty-macro item executed or dismissed its popup");
 		}
 		++automation_index;
 	}
-	Require(automation_index == automation_labels.size(), "Automation menu did not expose its exact three empty-host operations");
+	Require(automation_index == automation_labels.size(), "Automation menu did not expose its exact four empty-host operations");
 	automation->SetSubMenuOpening(false);
 	DrainClose(*automation_popup);
 	Require(!automation->GetSubMenuOpening() && !automation_popup->GetOpening(), "Automation popup remained open before native owner commands");
@@ -1298,6 +1336,7 @@ void MediaSmoke::NativeMenus() {
 	opens = dialogs->opens;
 	Leaf(false, "video/open");
 	queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.frame_pending && !state.subtitles_pending; });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
 	Require(dialogs->opens == opens + 1, "Native Video Open leaf did not execute exactly once");
 	Video().Seek(0);
 	WaitFrame(0);
@@ -2696,6 +2735,7 @@ void MediaSmoke::DetachedLifecyclePersistence() {
 		dialogs->path = path;
 		EditorLeaf("video/open");
 		queue.Until([&] { return !Video().Snapshot().opening && Video().Snapshot().loaded && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
+		smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
 		Video().Seek(0);
 		WaitFrame(0);
 		settle();
@@ -3092,11 +3132,11 @@ void MediaSmoke::Run() {
 	// Empty committed text keeps the independent solid-color video oracle clear
 	// of subtitle glyphs. Live text uses transparent ASS glyphs in these transport tests;
 	// the workspace/real-media suites independently assert visible live overlays.
-	std::ofstream("editor-menu.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n[Events]\n"
+	std::ofstream("editor-menu.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\nYCbCr Matrix: None\n[Events]\n"
 									 << "Dialogue: 2,0:00:00.24,0:00:00.28,Default,Actor A,11,12,13,late,{\\alpha&HFF&}Alpha café\n"
 									 << "Comment: 4,0:00:00.08,0:00:00.12,Default,Actor B,21,22,23,early,{\\alpha&HFF&}字幕 日本語\n"
 									 << "Dialogue: 6,0:00:00.16,0:00:00.20,Default,Actor C,31,32,33,middle,{\\alpha&HFF&}مرحبا\n";
-	std::ofstream("media-commands.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\n"
+	std::ofstream("media-commands.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\nYCbCr Matrix: None\n"
 										<< "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
 										<< "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
 										<< "Style: Review,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"

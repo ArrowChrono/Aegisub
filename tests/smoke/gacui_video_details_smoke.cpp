@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "include/aegisub/video_provider.h"
@@ -173,7 +174,10 @@ void Run() {
 	OPT_SET("Video/Open Audio")->SetBool(false);
 	OPT_SET("Video/Detached/Enabled")->SetBool(false);
 	OPT_SET("Audio/Medusa Timing Hotkeys")->SetBool(false);
-	std::ofstream("details.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,\n";
+	std::ofstream("details.ass") << "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n"
+									"[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+									"Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+									"[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,\n";
 	std::ofstream("details-hotkeys.json") << R"({"Video":{"video/details":["F6"]},"Default":{"video/details":["F6"]}})";
 	SubtitleDocument document;
 	document.Load("details.ass");
@@ -202,6 +206,7 @@ void Run() {
 			Require(video.Snapshot().opening && !item->GetEnabled(), "Details was enabled during source open");
 			Require(commands.Execute("video/details") && !video.GetDetailsDialog(), "Opening guard created details");
 			queue.Until([&] { return video.Snapshot().loaded && !video.Snapshot().opening && !video.Snapshot().frame_pending && !video.Snapshot().subtitles_pending; });
+			smoke::CancelVideoPropertyPrompts(*workspace, owner, document, "TV.709", [&] { return queue.Flush(); });
 			Require(item->GetEnabled(), "Loaded source did not enable XML details item");
 			owner.GetGraphicsHost()->SetFocus(video.GetDisplayComposition());
 			smoke::OwnedKeyIo(owner).Run(L"!KeyPress:F6");
@@ -257,6 +262,7 @@ void Run() {
 			dialogs->path = "minimal.video";
 			commands.Execute("video/open");
 			queue.Until([&] { return video.Snapshot().loaded && !video.Snapshot().opening && !video.Snapshot().frame_pending && !video.Snapshot().subtitles_pending; });
+			smoke::CancelVideoPropertyPrompts(*workspace, owner, document, "None", [&] { return queue.Flush(); });
 			commands.Execute("video/details");
 			details = video.GetDetailsDialog();
 			Require(Narrow(details->GetValue(3)->GetText()) == "1 frame" && Narrow(details->GetValue(6)->GetText()) == "Unavailable", "Minimal source details defaults differ from wx");

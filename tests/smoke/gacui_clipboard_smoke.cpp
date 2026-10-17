@@ -3,6 +3,7 @@
 #endif
 
 #include "gacui_owned_io.h"
+#include "gacui_video_property_prompt.h"
 
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -274,6 +275,7 @@ ScriptType: v4.00+
 PlayResX: 320
 PlayResY: 180
 ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.601
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
@@ -423,12 +425,14 @@ class ClipboardSmoke {
 		for (std::size_t i = 0; i + 3 < pixels.size(); i += 4)
 			Require(pixels[i] == 0 && pixels[i + 1] == 0 && pixels[i + 2] == 0, "Clipboard edit retained obsolete subtitle glyphs");
 	}
-	void Grid(int count, int active, std::vector<int> const& selected) {
+	void Grid(int count, int active, std::vector<int> const& selected, std::vector<std::string> const& expected_cps = {}) {
 		window->ForceCalculateSizeImmediately();
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto *grid = workspace->Editor().GetGrid();
 		auto state = grid->DebugSnapshot();
 		auto lines = Lines(document);
+		Require(OPT_GET("Subtitle/Character Counter/Ignore Whitespace")->GetBool() && OPT_GET("Subtitle/Character Counter/Ignore Punctuation")->GetBool() && !OPT_GET("Subtitle/Character Counter/Show Decimal CPS")->GetBool(), "Clipboard CPS oracle requires exact default character-counter options");
+		Require(expected_cps.empty() || expected_cps.size() == lines.size(), "Clipboard CPS oracle does not cover the document rows");
 		Require(state.total_rows == count && state.active_row == active && state.selected_rows == selected && !state.visible_row_indices.empty(), "Clipboard edit left wrong grid count/selection");
 		std::vector<int> painted;
 		for (int row : state.visible_row_indices) {
@@ -437,7 +441,10 @@ class ClipboardSmoke {
 			Require(style && style->GetFont().bold == (row == active), "Clipboard native row lost active style");
 			std::vector<std::string> labels;
 			RenderedLabels(style, labels);
-			Require(labels == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Clipboard native cells retained stale text/timing/style");
+			Require(labels.size() == 8, "Clipboard native row does not expose exactly eight cells");
+			Require(std::vector<std::string>{labels[0], labels[1], labels[2], labels[3], labels[4], labels[5], labels[7]} == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Clipboard native cells retained stale text/timing/style");
+			if (!expected_cps.empty())
+				Require(labels[6] == expected_cps.at(static_cast<std::size_t>(row)), "Clipboard native CPS disagrees with independent literal row expectations");
 			if (std::ranges::find(selected, row) != selected.end())
 				painted.push_back(row);
 		}
@@ -559,6 +566,7 @@ void ClipboardSmoke::OpenWorkspace() {
 	dialogs->open_path = "clipboard.y4m";
 	Click(workspace->Video().GetButton(VideoAction::Open));
 	queue.Until([&] {auto const& state=workspace->Video().Snapshot();return state.loaded && state.subtitles_ready && !state.subtitles_pending && !state.frame_pending && state.displayed_frame==25; });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "TV.601", [&] { return queue.Flush(); });
 	dialogs->open_path = "silent.audio";
 	Click(workspace->Audio().GetButton(AudioAction::Open));
 	queue.Until([&] { return workspace->Audio().Snapshot().loaded; });
@@ -596,13 +604,13 @@ void ClipboardSmoke::CutFailuresAndHistory() {
 	auto before = workspace->Video().DebugAcceptedFrameCount();
 	Menu(EditorAction::CutLines);
 	WaitFrame(before, 75);
-	Grid(2, 0, {0});
+	Grid(2, 0, {0}, {"6", "2"});
 	Black(Capture());
 	Require(Lines(document) == std::vector<LineState>{original[1], original[2]} && document.IsModified() && document.CanUndo() && clipboard->writes == 3, "Successful Cut did not delete exactly the copied row through shared history");
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
-	Grid(3, 0, {0});
+	Grid(3, 0, {0}, {"14", "6", "2"});
 	Require(Lines(document) == original && Capture() == pixels && !document.IsModified() && !document.CanUndo() && clipboard->writes == 3 && SameData(clipboard->data, copied), "Cut Undo failed to restore rows/media once or rewrote clipboard history");
 	Require(editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Cut Undo lost the prior text bookmark");
 	before = workspace->Video().DebugAcceptedFrameCount();
