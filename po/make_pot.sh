@@ -19,7 +19,7 @@ maybe_append() {
 find ../src -name \*.cpp -o -name \*.h \
   | LC_ALL=C sort \
   | TZ=UTC xgettext --files-from=- -o - --c++ --from-code=UTF-8 \
-             -k_ -kTr -kN_ -kFormatTr -kSTR_MENU -kSTR_DISP -kSTR_HELP -kfmt_tl -kfmt_plural:2,3 -kwxT -kwxTRANSLATE -kwxPLURAL:1,2 \
+             -k_ -k_n:1,2 -kTr -kN_ -kFormatTr -kSTR_MENU -kSTR_DISP -kSTR_HELP -kfmt_tl -kfmt_plural:2,3 -kwxT -kwxTRANSLATE -kwxPLURAL:1,2 \
   | sed 's/SOME DESCRIPTIVE TITLE./Aegisub 3.3+/' \
   | sed 's/YEAR/2005-2020/' \
   | sed "s/THE PACKAGE'S COPYRIGHT HOLDER/Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et. al./" \
