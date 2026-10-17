@@ -11,9 +11,9 @@ param(
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 $expected=if($UiLanguage -ceq 'zh_CN') {
-    @{owner='AegisubGac | 无文档';preferences='偏好';view='视图';options='选项...';find_replace='搜索/替换';cancel='取消'}
+    @{owner='AegisubGac | 无文档';preferences='偏好';view='视图';options='选项...';find_replace='搜索/替换';cancel='取消';automation='自动化';automation_manager='自动化管理器...'}
 } else {
-    @{owner='AegisubGac | No document';preferences='Preferences';view='View';options='Options...';find_replace='Find/Replace';cancel='Cancel'}
+    @{owner='AegisubGac | No document';preferences='Preferences';view='View';options='Options...';find_replace='Find/Replace';cancel='Cancel';automation='Automation';automation_manager='Automation Manager...'}
 }
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
@@ -53,7 +53,7 @@ if(!$Worker) {
         $stderr.Result | Set-Content (Join-Path $RunDirectory 'stderr.log') -Encoding utf8NoBOM
         if($timedOut -or $exitCode -ne 0) {throw 'Shipping UIA smoke failed; inspect retained result and action artifacts.'}
         $result=Get-Content (Join-Path $RunDirectory 'result.json') -Raw | ConvertFrom-Json
-        if($result.ui_language -cne $UiLanguage -or $result.status -cne 'passed' -or !$result.normal_exit -or $result.actions.Count -ne 9 -or !$result.profile_adopted -or !$result.cancel_preserved_config_bytes) {
+        if($result.ui_language -cne $UiLanguage -or $result.status -cne 'passed' -or !$result.normal_exit -or $result.actions.Count -ne 10 -or !$result.profile_adopted -or !$result.cancel_preserved_config_bytes) {
             throw 'Shipping UIA report lacks required workflow evidence.'
         }
         $completed=$true
@@ -214,6 +214,10 @@ try {
         Start-Sleep -Milliseconds 50
     } while($true)
     $owner=$session.Windows()[0]
+    $initialized=Invoke-ShippingUia $owner 'WaitForMenuEnabled' $expected.automation_manager -Label $expected.automation
+    if(!$initialized.observation.Action.Before.Enabled -or $initialized.observation.Action.ParentAfter.ExpandCollapseState -cne 'Collapsed') {
+        throw 'Shipping startup did not observe the enabled initialization-dependent menu item and collapsed menu.'
+    }
     $windows=@($session.ShippingWindows())
     $windows | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'startup-windows.json') -Encoding utf8NoBOM
     if($owner.Text -cne $expected.owner) {throw 'The native window is not the initialized empty shipping workspace.'}
@@ -263,7 +267,7 @@ try {
         throw 'Normal runtime shutdown did not adopt the isolated profile and persist runtime-generated settings.'
     }
     $result.profile_adopted=$true
-    $result.assertions=@('ShippingStartupLanguageExactUiContract','ShippingOwnerNativeRootAndProfileSentinel','ShippingViewOptionsUsesRealUiaMenuPatterns',
+    $result.assertions=@('ShippingInitializationSemanticUiaBarrier','ShippingStartupLanguageExactUiContract','ShippingOwnerNativeRootAndProfileSentinel','ShippingViewOptionsUsesRealUiaMenuPatterns',
         'ShippingFindReplaceNativeUiaEditAndCancelPreservesConfigBytes','ShippingModalOwnerRestoreAndNormalExit')
     $result.status='passed'
 } catch {

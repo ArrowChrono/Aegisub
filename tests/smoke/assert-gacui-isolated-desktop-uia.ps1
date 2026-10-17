@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string] $DesktopName,
     [Parameter(Mandatory=$true)][string] $OutputPath,
     [ValidateNotNullOrEmpty()][string] $ExpectedWindowName='Preferences',
-    [ValidateSet('Read','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','SelectRootTreeItem','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
+    [ValidateSet('Read','WaitForMenuEnabled','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','SelectRootTreeItem','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
     [string] $Name,
     [string] $Value,
     [string] $Label,
@@ -77,6 +77,15 @@ public static class IsolatedDesktopUia {
         public bool ExpandCollapsePatternAvailable;
         public string ExpandCollapseState;
     }
+    public sealed class ReadinessSample {
+        public double ElapsedMilliseconds;
+        public bool RootEnabled;
+        public int MenuCount=-1;
+        public int TargetCount=-1;
+        public bool? TargetEnabled;
+        public string NotReady;
+        public string ExpansionError;
+    }
     public sealed class ActionObservation {
         public string Action;
         public string TargetName;
@@ -90,6 +99,8 @@ public static class IsolatedDesktopUia {
         public int[] SelectionTreeRuntimeId;
         public ElementState Before;
         public ElementState After;
+        public ElementState ParentAfter;
+        public ReadinessSample[] ReadinessSamples;
         public bool Completed;
     }
     public static Observation LastObservation;
@@ -141,8 +152,75 @@ public static class IsolatedDesktopUia {
         if (!target.TryGetCurrentPattern(pattern, out value)) throw new InvalidOperationException("Target does not expose " + pattern.ProgrammaticName);
         return value;
     }
+    static AutomationElementCollection NamedMenuItems(AutomationElement scope, string name) {
+        if (String.IsNullOrEmpty(name)) throw new ArgumentException("A nonempty accessible menu name is required");
+        return scope.FindAll(TreeScope.Descendants, new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem), new PropertyCondition(AutomationElement.NameProperty, name)));
+    }
+    static void WaitForMenuEnabled(AutomationElement root, Observation observation, string name, string label) {
+        ActionObservation operation=new ActionObservation { Action="WaitForMenuEnabled", TargetName=name, Label=label };
+        observation.Action=operation;
+        List<ReadinessSample> samples=new List<ReadinessSample>();
+        System.Diagnostics.Stopwatch deadline=System.Diagnostics.Stopwatch.StartNew();
+        while (deadline.ElapsedMilliseconds < 3500) {
+            ReadinessSample sample=new ReadinessSample { ElapsedMilliseconds=deadline.Elapsed.TotalMilliseconds, RootEnabled=root.Current.IsEnabled };
+            samples.Add(sample);
+            operation.ReadinessSamples=samples.ToArray();
+            if (!sample.RootEnabled) sample.NotReady="root-disabled";
+            else {
+                AutomationElementCollection menus=NamedMenuItems(root,label);
+                sample.MenuCount=menus.Count;
+                if (menus.Count > 1) throw new InvalidOperationException("Initialization menu is not unique");
+                if (menus.Count == 0) sample.NotReady="menu-missing";
+                else {
+                    AutomationElement menu=menus[0];
+                    if (!menu.Current.IsEnabled) sample.NotReady="menu-disabled";
+                    else {
+                        ExpandCollapsePattern expansion=(ExpandCollapsePattern)RequiredPattern(menu,ExpandCollapsePattern.Pattern);
+                        bool expanded=true;
+                        if (expansion.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) {
+                            try { expansion.Expand(); }
+                            catch (ElementNotEnabledException error) {
+                                sample.NotReady="menu-expand-disabled";
+                                sample.ExpansionError=error.ToString();
+                                expanded=false;
+                            }
+                        }
+                        if (expanded) {
+                            if (expansion.Current.ExpandCollapseState != ExpandCollapseState.Expanded) throw new InvalidOperationException("Initialization menu did not expand");
+                            AutomationElementCollection targets=NamedMenuItems(menu,name);
+                            sample.TargetCount=targets.Count;
+                            if (targets.Count > 1) throw new InvalidOperationException("Initialization menu item is not unique");
+                            if (targets.Count == 0) sample.NotReady="item-missing";
+                            else {
+                                AutomationElement target=targets[0];
+                                sample.TargetEnabled=target.Current.IsEnabled;
+                                if (!sample.TargetEnabled.Value) sample.NotReady="item-disabled";
+                                else {
+                                    operation.TargetControlType=target.Current.ControlType.ProgrammaticName;
+                                    operation.RuntimeId=target.GetRuntimeId();
+                                    operation.ParentName=menu.Current.Name;
+                                    operation.ParentControlType=menu.Current.ControlType.ProgrammaticName;
+                                    operation.ParentRuntimeId=menu.GetRuntimeId();
+                                    operation.Before=State(target);
+                                    operation.After=State(target);
+                                    expansion.Collapse();
+                                    operation.ParentAfter=State(menu);
+                                    if (operation.ParentAfter.ExpandCollapseState != "Collapsed") throw new InvalidOperationException("Initialization menu did not collapse");
+                                    if (!root.Current.IsEnabled) sample.NotReady="root-disabled-after-collapse";
+                                    else { operation.Completed=true; return; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Thread.Sleep(25);
+        }
+        throw new TimeoutException("The initialized enabled application menu item was not observed within 3.5 seconds");
+    }
     static void Perform(AutomationElement root, Observation observation, string action, string name, string value, string label, string group) {
         if (action == "Read") return;
+        if (action == "WaitForMenuEnabled") { WaitForMenuEnabled(root,observation,name,label); return; }
         AutomationElement scope = String.IsNullOrEmpty(group) ? root : Unique(root, ControlType.Group, group);
         AutomationElement target;
         AutomationElement selectionTree=null;
