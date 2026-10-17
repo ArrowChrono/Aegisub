@@ -100,3 +100,9 @@ agi::vfr::Framerate ResolveSubtitleFpsChoiceSelection(SubtitleFpsChoiceModel con
 
 	throw agi::InternalError("Out of bounds FPS choice index.");
 }
+
+std::string FormatVideoFpsDescription(agi::vfr::Framerate const& fps) {
+	if (fps.IsVFR())
+		return agi::format(_("VFR, avg %.3f fps").c_str(), fps.FPS());
+	return fps.FPSDescription();
+}
