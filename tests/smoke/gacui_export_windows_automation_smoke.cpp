@@ -9,6 +9,8 @@
 #include <chrono>
 #include <thread>
 #include <stdexcept>
+#include <system_error>
+#include <Windows.h>
 #include <iomanip>
 #include <libaegisub/background_runner.h>
 #include "include/aegisub/video_provider.h"
@@ -583,6 +585,8 @@ class Fixture final : public INativeControllerListener {
 			choice = workspace->Audio().GetChoiceDialog();
 		if (!choice)
 			choice = workspace->Video().GetChoiceDialog();
+		if (!choice)
+			choice = workspace->GetVideoPropertyChoiceDialog();
 		bool choice_open = choice && choice->GetWindow()->GetOpening();
 		auto *ebu = dialog ? dialog->GetEbuOptionsDialog() : nullptr;
 		bool ebu_open = ebu && ebu->GetWindow()->GetOpening();
@@ -680,11 +684,21 @@ class Fixture final : public INativeControllerListener {
 		out << std::setprecision(17);
 		out << R"({"export_open":)" << (form_open ? "true" : "false") << R"(,"export_pending":)" << (dialog && dialog->IsOpen() && !form_open ? "true" : "false") << R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false") << R"(,"geometry_ready":)" << (ready ? "true" : "false") << R"(,"file_open":)" << (file_open ? "true" : "false") << R"(,"message_open":)" << (message_open ? "true" : "false") << R"(,"choice_open":)" << (choice_open ? "true" : "false") << R"(,"file_created":)" << dialogs.file_created << R"(,"file_returned":)" << dialogs.file_returned << R"(,"message_created":)" << dialogs.created << R"(,"message_returned":)" << dialogs.returned << R"(,"outcome":)" << Json(dialog ? dialog->Outcome() : "");
 		out << R"(,"message_request_active":)" << (dialogs.request_active ? "true" : "false")
+			<< R"(,"sharing_violation_message":)" << Json(std::system_category().message(ERROR_SHARING_VIOLATION))
 			<< R"(,"message_title":)" << Json(dialogs.message_model ? Narrow(dialogs.message_model->GetTitle()) : "")
 			<< R"(,"message_text":)" << Json(dialogs.message_model ? Narrow(dialogs.message_model->GetText()) : "")
 			<< R"(,"export_window_enabled":)" << (form_open && dialog->GetWindow()->GetEnabled() ? "true" : "false")
 			<< R"(,"capture_error":)" << Json(dialogs.capture_error) << R"(,"captures":)";
 		Strings(out, dialogs.captures);
+		out << R"(,"choice_title":)" << Json(choice_open ? Narrow(choice->GetWindow()->GetText()) : "") << R"(,"choice_items":[)";
+		if (choice_open)
+			for (vint index = 0; index < choice->GetChoices()->GetItems().Count(); ++index) {
+				if (index)
+					out << ',';
+				out << Json(Narrow(choice->GetChoices()->GetItems()[index]->GetText()));
+			}
+		out << R"(],"choice_selected":)" << (choice_open ? choice->GetChoices()->GetSelectedItemIndex() : -1);
+
 		if (associated_media_mode) {
 			out << R"(,"preferences_open":)" << (preferences_open ? "true" : "false")
 				<< R"(,"preferences_page":)" << (preferences_open ? preferences->SelectedPage() : -1)

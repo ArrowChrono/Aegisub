@@ -439,8 +439,10 @@ function Export-Scenario {
         $lockedError=Export-WaitState { param($s) $s.message_open -and $s.targets.message_ok }
         $newLockedTemps=@(Get-ChildItem -LiteralPath $outputPath -File | Where-Object { $_.Name -cmatch '^locked_tmp_[0-9a-f]{8}\.ass$' -and $_.FullName -cnotin $lockedTempsBefore })
         if ($newLockedTemps.Count -ne 1 -or $newLockedTemps[0].Length -eq 0) { throw 'Failed shared rename did not leave exactly one independently observed nonempty temporary ASS.' }
-        $accessDeniedText='Access denied to path: '+$newLockedTemps[0].FullName
-        Export-AssertErrorModal $lockedError $lockedBefore $accessDeniedText 1
+        $sharingViolationText=$script:exportBaseline.sharing_violation_message
+        if([string]::IsNullOrWhiteSpace($sharingViolationText)) {throw 'Native sharing-violation message oracle is missing.'}
+        [ordered]@{expected_win32_code=32;expected_message=$sharingViolationText;actual_message=$lockedError.message_text} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'locked-error-oracle.json') -Encoding utf8NoBOM
+        Export-AssertErrorModal $lockedError $lockedBefore $sharingViolationText 1
         Export-Capture 'message_ok' 'Exclusive-file writer error modal'
         Export-Click 'message_ok'
         $unwritable=Export-Closed; Export-AssertOwner $unwritable
@@ -499,6 +501,29 @@ function Export-Scenario {
     $pts=@(0..63 | ForEach-Object { 200*[Math]::Floor($_/4)+@(0,20,80,120)[$_%4] })
     if ($loaded.video_frames -ne 64 -or !$loaded.video_provider -or ($loaded.video_pts -join ',') -cne ($pts -join ',') -or [Math]::Abs($loaded.video_fps-20.1923076923077) -gt 0.0001) { throw 'Real provider published VFR table/count/average mismatch.' }
     Export-AssertOwner $loaded
+    $resolution=Export-WaitState {param($s) $s.choice_open -and $s.targets.choices -and $s.targets.choiceAccept }
+    if($resolution.owner_enabled -or $resolution.choice_title -cne 'LayoutRes not set' -or ($resolution.choice_items -join "`n") -cne "Set to video resolution`nNot now" -or $resolution.choice_selected -ne 0) {throw 'Loaded VFR video did not expose the expected modal LayoutRes choice.'}
+    Export-Click 'choices';Export-Key 'choices' '!KeyPress:End'
+    $null=Export-WaitState {param($s) $s.choice_open -and $s.choice_selected -eq 1 }
+    Export-Capture 'choiceAccept' 'Loaded VFR LayoutRes native Not now selection'
+    Export-Click 'choiceAccept'
+    $matrix=Export-WaitState {param($s) !$s.choice_open -and $s.owner_enabled -and $s.can_undo -and $s.modified }
+    $beforeVideo=$script:exportBaseline
+    $script:exportBaseline=$beforeVideo.PSObject.Copy()
+    $script:exportBaseline.info=@($beforeVideo.info)+@('YCbCr Matrix: TV.601')
+    $script:exportBaseline.revision=$beforeVideo.revision+1
+    $script:exportBaseline.can_undo=$true;$script:exportBaseline.can_redo=$false;$script:exportBaseline.modified=$true
+    Export-AssertOwner $matrix
+    $matrix | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'vfr-video-property-matrix-only.json') -Encoding utf8NoBOM
+    Export-Key 'startDraft' '!KeyPress:Ctrl+Z'
+    $restored=Export-WaitState {param($s) $s.revision -eq ($beforeVideo.revision+2) -and !$s.can_undo -and !$s.modified }
+    $script:exportBaseline=$beforeVideo.PSObject.Copy()
+    $script:exportBaseline.revision=$beforeVideo.revision+2
+    $script:exportBaseline.event_addresses=$restored.event_addresses
+    Export-AssertOwner $restored
+    if(!$restored.video_loaded -or !$restored.video_vfr) {throw 'Undoing the video matrix metadata transaction unloaded the actual VFR source.'}
+    $restored | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'vfr-video-property-undo-restores-owner.json') -Encoding utf8NoBOM
+    $result.assertions+='LoadedVfrLayoutResNativeNotNowAndMatrixUndoPreserveExportOwner'
     $null=Export-Open
     Export-Click 'all'
     $vfr=Export-WaitState { param($s) $s.targets.input -and $s.targets.fromVideo -and ($s.filters.checked -join ",") -ceq "True,True" }
