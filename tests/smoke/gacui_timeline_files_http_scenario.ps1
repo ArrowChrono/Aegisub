@@ -4,14 +4,14 @@ function Timeline-Menu([string] $Item) {
     $null=Export-WaitState { param($s) $s.targets.$Item }
     Export-Click $Item
 }
-function Timeline-Open([string] $Item,[string] $Name) {
+function Timeline-Open([string] $Item,[string] $Name,[switch] $ExpectVideoProperties) {
     Timeline-Menu $Item
     $picker=Export-WaitState { param($s) $s.file_open -and $s.targets.fileName -and $s.targets.fileOpen }
     $fullPath=[IO.Path]::GetFullPath($Name,$outputPath)
     $entry=if($picker.file_directory){[IO.Path]::GetRelativePath($picker.file_directory,$fullPath)}else{$fullPath}
     Export-Type 'fileName' $entry
     Export-Click 'fileOpen'
-    return Export-WaitState { param($s) !$s.file_open -and ($s.owner_enabled -or $s.message_open) }
+    return Export-WaitState { param($s) !$s.file_open -and ($s.owner_enabled -or $s.message_open -or ($ExpectVideoProperties -and $s.choice_open)) }
 }
 function Timeline-Save([string] $Item,[string] $Name) {
     Timeline-Menu $Item
@@ -23,15 +23,28 @@ function Timeline-Save([string] $Item,[string] $Name) {
     return Export-WaitState { param($s) !$s.file_open -and $s.owner_enabled }
 }
 function Timeline-Owner($State) {
-    if($State.revision -ne $script:timelineBaseline.revision -or $State.modified -or $State.can_undo -or
+    if($State.revision -ne $script:timelineBaseline.revision -or $State.modified -ne $script:timelineBaseline.modified -or
+        $State.can_undo -ne $script:timelineBaseline.can_undo -or $State.can_redo -ne $script:timelineBaseline.can_redo -or
         ($State.selected_rows -join ',') -cne ($script:timelineBaseline.selected_rows -join ',')) { throw 'Timeline files changed subtitle history or selection.' }
+    foreach($name in @('info','styles','events','ids')) {
+        if(($State.$name | ConvertTo-Json -Depth 8 -Compress) -cne ($script:timelineBaseline.$name | ConvertTo-Json -Depth 8 -Compress)) {throw "Timeline files changed subtitle $name."}
+    }
 }
 function Timeline-Scenario {
     $result.visual_artifacts=@()
-    $script:timelineBaseline=Export-WaitState { param($s) $s.targets.videoMenu -and $s.timeline_menu.'timecode/open' }
+    $beforeMenu=Export-WaitState { param($s) $s.owner_enabled -and $s.targets.videoMenu }
+    $beforeMenu | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'initial-before-video-menu.json') -Encoding utf8NoBOM
+    Export-Click 'videoMenu'
+    $script:timelineBaseline=Export-WaitState { param($s) $s.targets.timecodeOpen -and $s.timeline_menu.'timecode/open' }
+    $script:timelineBaseline | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'initial-open-video-menu.json') -Encoding utf8NoBOM
+    $initialOwner=$beforeMenu.PSObject.Copy()
     if($script:timelineBaseline.timeline_menu.'timecode/save' -or $script:timelineBaseline.timeline_menu.'timecode/close' -or
-        !$script:timelineBaseline.timeline_menu.'keyframe/open' -or $script:timelineBaseline.timeline_menu.'keyframe/save') { throw 'Initial no-video timeline menu enablement mismatch.' }
-    Timeline-Menu 'timecodeOpen'
+        !$script:timelineBaseline.timeline_menu.'keyframe/open' -or $script:timelineBaseline.timeline_menu.'keyframe/save' -or $script:timelineBaseline.timeline_menu.'keyframe/close') { throw 'Initial no-video timeline menu enablement mismatch.' }
+    $openedMenu=$script:timelineBaseline
+    $script:timelineBaseline=$initialOwner
+    Timeline-Owner $openedMenu
+    Export-Capture 'timecodeOpen' 'Initial no-video timeline menu enablement'
+    Export-Click 'timecodeOpen'
     $null=Export-WaitState { param($s) $s.file_open -and $s.targets.fileCancel }
     Export-Capture 'fileCancel' 'Timecodes stock Open dialog'
     Export-Click 'fileCancel'
@@ -44,7 +57,21 @@ function Timeline-Scenario {
     Export-Click 'startDraft';Export-Key 'startDraft' '!KeyPress:Ctrl+A';Export-Key 'startDraft' '!Type:4'
     $draft=Export-WaitState { param($s) $s.draft -and $s.start_text -ceq '4' -and $s.draft_range.Count -eq 2 }
     $videoPath=Join-Path $repo 'tests/fixtures/media-seek/vfr-opus.mkv'
-    $null=Timeline-Open 'videoOpen' $videoPath
+    $null=Timeline-Open 'videoOpen' $videoPath -ExpectVideoProperties
+    $resolution=Export-WaitState {param($s) $s.choice_open -and $s.targets.choices -and $s.targets.choiceAccept }
+    if($resolution.owner_enabled -or $resolution.choice_title -cne 'LayoutRes not set' -or ($resolution.choice_items -join "`n") -cne "Set to video resolution`nNot now" -or $resolution.choice_selected -ne 0) {throw 'Timeline video open did not expose the expected modal LayoutRes choice.'}
+    Timeline-Owner $resolution
+    Export-Click 'choices';Export-Key 'choices' '!KeyPress:End'
+    $null=Export-WaitState {param($s) $s.choice_open -and $s.choice_selected -eq 1 }
+    Export-Capture 'choiceAccept' 'Timeline video LayoutRes native Not now selection'
+    Export-Click 'choiceAccept'
+    $matrix=Export-WaitState {param($s) !$s.choice_open -and $s.owner_enabled -and $s.modified -and $s.can_undo }
+    $script:timelineBaseline=$initialOwner.PSObject.Copy()
+    $script:timelineBaseline.info=@($initialOwner.info)+@('YCbCr Matrix: TV.601')
+    $script:timelineBaseline.revision=$initialOwner.revision+1
+    $script:timelineBaseline.modified=$true;$script:timelineBaseline.can_undo=$true;$script:timelineBaseline.can_redo=$false
+    Timeline-Owner $matrix
+    $matrix | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'video-property-matrix-only.json') -Encoding utf8NoBOM
     $video=Export-WaitState { param($s) $s.video_loaded -and !$s.video_opening -and !$s.timecodes_file }
     if(($video.draft_range -join ',') -cne ($draft.draft_range -join ',') -or ($video.timeline_sample -join ',') -cne '0,20,80,120,200,220,280,320') { throw 'Successful video open did not clear old override or preserve the millisecond timing draft.' }
     Timeline-Owner $video
@@ -95,6 +122,18 @@ function Timeline-Scenario {
     Export-Click 'startDraft';Export-Key 'startDraft' '!KeyPress:Ctrl+A';Export-Key 'startDraft' '!Type:0:00:04.00'
     $final=Export-WaitState { param($s) $s.start_text -ceq '0:00:04.00' }
     Timeline-Owner $final
+    Export-Key 'startDraft' '!KeyPress:Ctrl+Z'
+    $restored=Export-WaitState {param($s) $s.revision -eq ($initialOwner.revision+2) -and !$s.modified -and !$s.can_undo }
+    $script:timelineBaseline=$initialOwner.PSObject.Copy()
+    $script:timelineBaseline.revision=$initialOwner.revision+2;$script:timelineBaseline.can_redo=$true
+    Timeline-Owner $restored
+    $restored | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'final-metadata-undo-restores-owner.json') -Encoding utf8NoBOM
+    Export-Key 'startDraft' '!KeyPress:Ctrl+A';Export-Key 'startDraft' '!Type:0:00:03.50'
+    $pendingExit=Export-WaitState {param($s) $s.draft -and $s.start_text -ceq '0:00:03.50' -and ($s.draft_range -join ',') -ceq '3500,5000' }
+    Timeline-Owner $pendingExit
+    $pendingExit | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outputPath 'pending-timing-owner-before-exit.json') -Encoding utf8NoBOM
+    $result.assertions+='InitialNativeVideoMenuOpenRefreshesExactTimelineEnablement'
+    $result.assertions+='NativeLayoutResNotNowMatrixOnlyTransactionAndFinalUndoWithTimelineOwnerPreservation'
     [ordered]@{timecode_header=$savedLines[0];selected_times=@($savedLines[2],$savedLines[8]);keyframe_header=$keyLines[0];selected_keyframes=@($keyLines[3],$keyLines[-1]);preserved_draft=$draft.draft_range;video_generation=$generation} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $outputPath 'timeline-critical-results.json') -Encoding utf8
     $result.assertions+='Native no-video Open/Cancel, frame draft rebasing across media/timeline changes, raw video FPS versus effective Export VFR, keyframe override and stock dialogs'
     $result.assertions+='Critical saved timecode/keyframe fields, rejected parse preserving accepted state, provider fallback restoration and external timelines retained after Video Close'
