@@ -39,7 +39,11 @@ function Undo-Checkpoint([int]$Inserted,[string]$Id) {
     $deadline=[Diagnostics.Stopwatch]::StartNew();$expected=@(Undo-ExpectedEvents $Inserted)
     do {
         Check-Process
-        $raw=[IO.File]::ReadAllText($script:undoDocumentPath)
+        $stream=[IO.File]::Open($script:undoDocumentPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {
+            $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true,1024,$true)
+            try {$raw=$reader.ReadToEnd()} finally {$reader.Dispose()}
+        } finally {$stream.Dispose()}
         $rows=@($raw -split '\r?\n' | Where-Object {$_ -match '^(Dialogue|Comment):'})
         if(($rows -join "`n") -ceq ($expected -join "`n")) {break}
         Start-Sleep -Milliseconds 40
