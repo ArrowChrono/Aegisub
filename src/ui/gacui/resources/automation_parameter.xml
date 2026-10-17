@@ -40,7 +40,7 @@
 <Window ref.Name="self" Text="Automation" Font="size:12" MaximizedBox="false" MinimizedBox="false" ShowInTaskBar="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:340 y:0"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-<ez:Layout ref.Name="formBody" Padding="8" Border="false" AlignmentToParent="left:8 top:8 right:8 bottom:8">
+<ez:Layout ref.Name="formBody" Padding="8" Border="true">
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Table ref.Name="fields" MinSizeLimitation="LimitToElementAndChildren" CellPadding="6" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label Text="Invalid numeric value" Visible-bind="self.Invalid"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Table ref.Name="footer" Visible-bind="self.HasButtons" MinSizeLimitation="LimitToElementAndChildren" CellPadding="8" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>

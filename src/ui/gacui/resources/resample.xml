@@ -25,7 +25,7 @@
                       <ez:Layout Padding="5" Border="false">
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                            <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
                                   <common:NumericSpinner ref.Name="sourceX" Font="size:12" StepValue="1">
@@ -33,7 +33,7 @@
                                   </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
-                                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                                  <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                                     <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0" /></ez:Row>
                                     <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
                                       <Label Text="x" Font="size:12"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" /></Label>
@@ -57,7 +57,7 @@
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                            <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Absolute absolute:118">
                                   <Label Text="YCbCr Matrix:" Font="size:12">
@@ -90,7 +90,7 @@
                       <ez:Layout Padding="5" Border="false">
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                            <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
                                   <common:NumericSpinner ref.Name="destX" Font="size:12" StepValue="1">
@@ -98,7 +98,7 @@
                                   </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
-                                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                                  <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                                     <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0" /></ez:Row>
                                     <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0">
                                       <Label Text="x" Font="size:12"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" /></Label>
@@ -122,7 +122,7 @@
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                            <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Absolute absolute:118">
                                   <Label Text="YCbCr Matrix:" Font="size:12">
@@ -235,7 +235,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                  <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
+                  <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellOption="composeType:MinSize">
                         <Button ref.Name="help" Text="Help" Font="size:12">

@@ -60,7 +60,7 @@ prop VideoReady : bool = false {}
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <ez:Layout Padding="5" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <ez:Layout Padding="5" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:Percentage percentage:1">
                       <GroupBox Text="Keys">
@@ -200,7 +200,7 @@ prop VideoReady : bool = false {}
             </ez:Row>
             <ez:Row CellOption="composeType:MinSize">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <ez:Layout Padding="5" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                <ez:Layout Padding="5" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:MinSize">
                       <Button ref.Name="help" Text="Help">

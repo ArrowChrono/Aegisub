@@ -238,6 +238,8 @@ function Open-Form {
  if($s.fields.label -cne 'Unicode Ω😀' -or $s.fields.single -cne 'café Ω😀' -or $s.fields.multi -cne "first`r`nsecond" -or $s.fields.integer -cne '7' -or $s.fields.decimal -cne '0.123456789012345' -or $s.fields.choice -cne 'unmatched Ω' -or $s.fields.choice_index -ne -1 -or !$s.fields.check_selected){throw 'Actual LuaDialog did not preserve representative initial typed values.'}
  $single=$s.targets.single.bounds;$multi=$s.targets.multi.bounds;$integer=$s.targets.integer.bounds;$decimal=$s.targets.decimal.bounds
  if($multi.y2-$multi.y1 -lt 2*($single.y2-$single.y1) -or $multi.x1 -gt $integer.x1 -or $multi.x2 -lt $decimal.x2){throw 'Actual multiline native geometry does not cover its two-column/two-row form span.'}
+ $s | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $outputPath ("form-insets-generation-$($s.generation).json")) -Encoding utf8NoBOM
+ if(@($s.content_insets).Count -ne 4 -or @($s.content_insets | Where-Object {$_ -ne 8}).Count) {Capture 'multi';throw 'Standalone parameter form did not retain its eight-pixel content inset on all four sides.'}
  return $s
 }
 try {
@@ -245,6 +247,7 @@ try {
  $null=Wait-State {param($s) $s.owner_enabled -and !$s.parameter_open}
  foreach($method in @('custom','escape','wm-close')) {
   $s=Open-Form;$before=$s.completed
+  if($method -eq 'custom'){Case 'OwnerOnlyStandaloneEightPixelInsets' $s}
   Capture 'multi';Text 'single' 'cancel Ω😀';$null=Wait-State {param($s) $s.fields.single -ceq 'cancel Ω😀'}
   if($method -eq 'custom'){Click 'button1'}elseif($method -eq 'escape'){Key 'single' 'ESC'}else{Close-OwnedParameter 'single'}
   $s=Wait-State {param($s) !$s.parameter_open -and $s.owner_enabled -and $s.completed -eq ($before+1)}

@@ -12,7 +12,7 @@
         <ez:Layout Padding="8" Border="true">
           <ez:Row CellOption="composeType:MinSize">
             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-              <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+              <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                 <ez:Row CellOption="composeType:MinSize">
                   <ez:Column CellOption="composeType:MinSize"><Label Text="Actor separator:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column>
                   <ez:Column CellOption="composeType:Percentage percentage:1.0"><SinglelineTextBox ref.Name="actorSeparator" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:220 y:26"/></SinglelineTextBox></ez:Column>
@@ -33,7 +33,7 @@
           </ez:Row>
           <ez:Row CellOption="composeType:MinSize">
             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-              <ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Padding="8" Border="false">
+              <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="8" Border="false">
                 <ez:Row CellOption="composeType:MinSize">
                   <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
                   <ez:Column CellOption="composeType:Absolute absolute:80"><Button ref.Name="accept" Text="OK"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28"/></Button></ez:Column>

@@ -102,6 +102,13 @@ function Run-Hotkeys {
     Hotkeys-Map $initial $expected
     $initialBytes=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
     $s=Hotkeys-Page
+    $insets=$s.hotkey_ui.payload_insets
+    $s | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath 'hotkeys-payload-insets.json') -Encoding utf8NoBOM
+    if(@($insets.PSObject.Properties).Count -ne 4 -or ($insets.hotkeyList -join ',') -cne '0,4,0,4') {throw 'Hotkeys list lost its independently positioned payload inset.'}
+    foreach($name in @('hotkeyNew','hotkeyEdit','hotkeyDelete')) {
+        if(($insets.$name -join ',') -cne '4,0,0,0') {throw "Hotkeys payload inset differs for $name."}
+    }
+    Hotkeys-Evidence 'HotkeysAllFourPayloadInsetsSurviveEazyLayout' $s
     if($s.hotkey_ui.rows[0][0] -cne 'Default' -or $s.hotkey_ui.new_enabled -or $s.hotkey_ui.edit_enabled -or $s.hotkey_ui.delete_enabled) {throw 'Context ordering or initial selection button states differ.'}
     $audioLabels=@($s.hotkey_ui.rows | Where-Object { $_.Count -ge 3 -and $_[1] -ceq 'gacui/audio/zoom-in' })
     if($audioLabels.Count -ne 1 -or $audioLabels[0][2] -cne 'Zoom in on the audio display') {throw 'A supported workspace audio command is missing its exact behavior help.'}

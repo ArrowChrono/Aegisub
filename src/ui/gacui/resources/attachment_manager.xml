@@ -8,11 +8,11 @@ prop HasSelection : bool = false {}
 <Window ref.Name="self" Text="Attachment List" Font="size:12" MaximizedBox="false" MinimizedBox="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:580 y:300"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-<ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+<ez:Layout Padding="8" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1.0"><ez:Column CellOption="composeType:Percentage percentage:1.0">
 <ListView ref.Name="attachments" View="Detail" MultiSelect="true"><att.BoundsComposition-set PreferredMinSize="x:540 y:200" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ListView>
 </ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0"><ez:Layout Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1.0"><ez:Layout Padding="6" Border="false"><ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="attachFont" Text="Attach Font"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="attachGraphics" Text="Attach Graphics"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="extract" Text="Extract" Enabled-bind="self.HasSelection"><att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>

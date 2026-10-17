@@ -16,19 +16,19 @@
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
             <Bounds AlignmentToParent="left:10 top:10 right:10 bottom:10" MinSizeLimitation="LimitToElementAndChildren">
-              <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="10" Border="false">
+              <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="10" Border="false">
                 <ez:Row CellOption="composeType:MinSize">
                   <ez:Column CellOption="composeType:Percentage percentage:1.0">
                     <GroupBox Font="size:12" Text="Font" ref.Name="fontGroup">
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                       <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
                         <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
-                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1.0">
                                 <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
                                   <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren">
-                                    <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+                                    <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                                       <ez:Row CellOption="composeType:Absolute absolute:28">
                                         <ez:Column CellOption="composeType:Percentage percentage:1.0">
                                           <ComboBox Font="size:12" ref.Name="familyCombo" IgnoreChildControlMouseEvents="true">
@@ -71,7 +71,7 @@
                             </ez:Row>
                             <ez:Row CellOption="composeType:MinSize">
                               <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+                                <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                                   <ez:Row CellOption="composeType:MinSize">
                                     <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                                     <ez:Column CellOption="composeType:MinSize">
@@ -125,7 +125,7 @@
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                       <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
                         <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
-                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                             <ez:Row CellOption="composeType:Percentage percentage:1.0">
                               <ez:Column CellOption="composeType:Percentage percentage:1.0">
                                 <MultilineTextBox Font="size:12" ref.Name="information" EditMode="Selectable" AcceptTabInput="false">
@@ -153,7 +153,7 @@
                 </ez:Row>
                 <ez:Row CellOption="composeType:MinSize">
                   <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                    <ez:Layout MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+                    <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                       <ez:Row CellOption="composeType:Absolute absolute:28">
                         <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                         <ez:Column CellOption="composeType:Absolute absolute:90">

@@ -20,7 +20,7 @@ prop StatusText : string = '' {}
 <Window ref.Name="self" Text="Automation Manager" Font="size:12" MaximizedBox="false" MinimizedBox="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:800 y:380"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-<ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+<ez:Layout Padding="8" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
 <ListView ref.Name="scripts" View="Detail" MultiSelect="false">
 <att.BoundsComposition-set PreferredMinSize="x:760 y:260" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
@@ -33,7 +33,7 @@ prop StatusText : string = '' {}
 </ListView>
 </ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label ref.Name="status" Text-bind="self.StatusText"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="6" Border="false"><ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="add" Text="Add" Enabled-bind="self.CanAdd"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="remove" Text="Remove" Enabled-bind="self.CanRemove"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="reload" Text="Reload" Enabled-bind="self.CanReload"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
@@ -47,9 +47,9 @@ prop StatusText : string = '' {}
 <Window Text="Automation Script Info" Font="size:12" MaximizedBox="false" MinimizedBox="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:600 y:430"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-<ez:Layout Padding="8" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+<ez:Layout Padding="8" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1"><MultilineTextBox ref.Name="infoTextEditor" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:560 y:350" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></MultilineTextBox></ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"><ez:Row CellOption="composeType:MinSize">
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="6" Border="false"><ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1"><Bounds/></ez:Column>
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="copy" Text="Copy"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 <ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="Close"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>

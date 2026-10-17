@@ -125,6 +125,12 @@ function Run-CommandsBar {
     $s=CommandsBar-Page
     $s=CommandsBar-Capture 'CommandsBarNativeDetailsThreeColumns' 'commandButtonList'
     Preferences-Evidence 'CommandsBarNativeDetailsThreeColumns' $s
+    $insets=$s.command_bar_ui.payload_insets
+    if(@($insets.PSObject.Properties).Count -ne 8 -or ($insets.commandButtonList -join ',') -cne '0,4,0,4' -or ($insets.commandButtonCommandChoice -join ',') -cne '110,0,0,0') {throw 'Commands Bar list or command choice lost its independently positioned payload inset.'}
+    foreach($name in @('commandButtonNew','commandButtonSeparator','commandButtonEdit','commandButtonDelete','commandButtonUp','commandButtonDown')) {
+        if(($insets.$name -join ',') -cne '2,0,2,0') {throw "Commands Bar payload inset differs for $name."}
+    }
+    Preferences-Evidence 'CommandsBarAllEightPayloadInsetsSurviveEazyLayout' $s
     if($s.command_bar_ui.rows.Count -ne 8 -or $s.command_bar_ui.rows[1][1] -cne '-' -or $s.command_bar_ui.rows[1][2] -cne 'Separator' -or $s.command_bar_ui.rows[6][2] -cne 'Unknown command' -or $s.command_bar_ui.rows[2][2] -cne 'Duplicate the selected lines' -or $s.command_bar_ui.rows[7][2] -cne 'Duplicate the selected lines' -or $s.command_bar_ui.rows[3][2] -cne 'Zoom in on the audio display') {throw 'Native details list must expose independent display/command/description values.'}
     $null=CommandsBar-Select 0
     $s=Wait-State {param($s) !$s.command_bar_ui.commandButtonUp.enabled -and $s.command_bar_ui.commandButtonDown.enabled}

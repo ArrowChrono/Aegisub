@@ -60,6 +60,7 @@
 #include <libaegisub/scope_exit.h>
 #include <map>
 #include <array>
+#include <initializer_list>
 #include <set>
 #include <string_view>
 #include <atomic>
@@ -578,6 +579,24 @@ class Fixture final : public INativeControllerListener {
 		auto bounds = composition->GetGlobalBounds();
 		output << R"({"visible":)" << composition->GetEventuallyVisible() << R"(,"bounds":{"x1":)" << bounds.x1 << R"(,"y1":)" << bounds.y1 << R"(,"x2":)" << bounds.x2 << R"(,"y2":)" << bounds.y2 << "}}";
 		return !composition->GetEventuallyVisible() || (bounds.Width() > 0 && bounds.Height() > 0);
+	}
+	void PayloadInsets(std::ostream& output, std::initializer_list<char const *> names) {
+		output << R"(,"payload_insets":{)";
+		bool comma = false;
+		for (auto name : names) {
+			auto *composition = preferences->GetControl(name)->GetBoundsComposition();
+			if (!composition->GetEventuallyVisible())
+				continue;
+			auto *parent = composition->GetParent();
+			Require(parent, "Visible preference payload must have a layout parent");
+			auto const bounds = composition->GetGlobalBounds();
+			auto const parent_bounds = parent->GetGlobalBounds();
+			if (comma)
+				output << ',';
+			comma = true;
+			output << Json(name) << ":[" << bounds.x1 - parent_bounds.x1 << ',' << bounds.y1 - parent_bounds.y1 << ',' << parent_bounds.x2 - bounds.x2 << ',' << parent_bounds.y2 - bounds.y2 << ']';
+		}
+		output << '}';
 	}
 	void ToolbarBlankState(std::ostream& output, GuiButton *button) {
 		auto const media = workspace->MediaCommands().QueryCommand("audio/open/blank");
@@ -1737,6 +1756,7 @@ class Fixture final : public INativeControllerListener {
 				output << ']';
 			}
 			output << R"(],"selected_index":)" << (list->GetSelectedItems().Count() == 1 ? list->GetSelectedItems()[0] : -1);
+			PayloadInsets(output, {"hotkeyNew", "hotkeyEdit", "hotkeyDelete", "hotkeyList"});
 		}
 		output << R"(},"fields":{)";
 		if (open) {
@@ -2088,6 +2108,7 @@ class Fixture final : public INativeControllerListener {
 			output << ']';
 			for (auto name : {"commandButtonsEnabled", "commandButtonNew", "commandButtonSeparator", "commandButtonEdit", "commandButtonDelete", "commandButtonUp", "commandButtonDown", "commandButtonDisplayName", "commandButtonCommand"})
 				output << ',' << Json(name) << ":{\"value\":" << Json(ControlValue(preferences->GetControl(name))) << ",\"enabled\":" << preferences->GetControl(name)->GetEnabled() << '}';
+			PayloadInsets(output, {"commandButtonList", "commandButtonNew", "commandButtonSeparator", "commandButtonEdit", "commandButtonDelete", "commandButtonUp", "commandButtonDown", "commandButtonCommandChoice"});
 		}
 		output << R"(},"fixture_client":)";
 		Geometry(output, owner.GetContainerComposition());

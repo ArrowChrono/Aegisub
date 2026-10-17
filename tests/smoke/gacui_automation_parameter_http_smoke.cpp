@@ -173,7 +173,20 @@ class Fixture final : public INativeControllerListener {
 		bool active = form && form->IsOpen();
 		std::ostringstream out;
 		out << std::boolalpha;
-		out << R"({"geometry_ready":true,"parameter_open":)" << active << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"generation":)" << generation << R"(,"completed":)" << completed << R"(,"captures":)" << capture_state->count << R"(,"error":)" << Json(error) << R"(,"readback":)" << readback << R"(,"serialized":)" << Json(serialized) << R"(,"fields":{)";
+		out << R"({"geometry_ready":true,"parameter_open":)" << active << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"generation":)" << generation << R"(,"completed":)" << completed << R"(,"captures":)" << capture_state->count << R"(,"error":)" << Json(error) << R"(,"readback":)" << readback << R"(,"serialized":)" << Json(serialized);
+		if (active) {
+			form->GetWindow()->ForceCalculateSizeImmediately();
+			auto *container = form->GetWindow()->GetContainerComposition();
+			auto *body = static_cast<GuiGraphicsComposition *>(form->GetControl("label")->GetBoundsComposition());
+			while (body && body->GetParent() != container)
+				body = body->GetParent();
+			Require(body != nullptr, "Parameter fields escaped their owning window content");
+			auto const outer = container->GetGlobalBounds();
+			auto const inner = body->GetGlobalBounds();
+			out << R"(,"content_insets":[)" << inner.x1 - outer.x1 << ',' << inner.y1 - outer.y1 << ','
+				<< outer.x2 - inner.x2 << ',' << outer.y2 - inner.y2 << ']';
+		}
+		out << R"(,"fields":{)";
 		bool comma = false;
 		if (active) {
 			CaptureKey(*form->GetWindow());

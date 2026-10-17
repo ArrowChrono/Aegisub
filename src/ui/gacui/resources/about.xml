@@ -10,7 +10,7 @@ prop CreditsText : string = "" {}
 ]]></ref.Members>
     <Window ref.Name="self" Text="About Aegisub" Font="size:12" ClientSize="x:640 y:680" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
       <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-      <ez:Layout Padding="6" Border="false" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+      <ez:Layout Padding="6" Border="false">
         <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><Bounds ref.Name="splashMount" PreferredMinSize="x:420 y:240" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>
         <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><DocumentViewer ref.Name="credits" Behavior="wrapLine:true pasteAsPlainText:true paragraphMode:Multiline paragraphPadding:false doubleLineBreaksBetweenParagraph:false" Text-bind="self.CreditsText" EditMode="Selectable" AcceptTabInput="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:600 y:360"/></DocumentViewer></ez:Column></ez:Row>
         <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"/><ez:Column CellOption="composeType:MinSize"><Button ref.Name="accept" Text="OK"><att.BoundsComposition-set PreferredMinSize="x:80 y:30"/></Button></ez:Column></ez:Row>

@@ -30,12 +30,12 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <Window Text="Styling Assistant" ClientSize="x:540 y:410" SizeBox="true" MaximizedBox="false" MinimizedBox="true">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <GroupBox Text="Current line">
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <MultilineTextBox ref.Name="currentLine" EditMode="Selectable" >
@@ -49,12 +49,12 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:Percentage percentage:1.0">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1.0">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <GroupBox Text="Styles available">
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1.0">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <TextList ref.Name="styles" View="Text" MultiSelect="false" >
@@ -66,12 +66,12 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </GroupBox>
 </ez:Column>
 <ez:Column CellOption="composeType:MinSize">
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <GroupBox Text="Set style">
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <SinglelineTextBox ref.Name="styleName" AcceptTabInput="false" >
@@ -88,10 +88,10 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <GroupBox Text="Keys">
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <Label ref.Name="acceptKeyCaption" Text="Accept changes" >
@@ -194,7 +194,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
 <GroupBox Text="Actions">
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
 <ez:Column CellOption="composeType:MinSize">
@@ -221,7 +221,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<ez:Layout AlignmentToParent="left:0 top:0 right:0 bottom:0" Padding="5" Border="false">
+<ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:MinSize">
 <Button ref.Name="help" Text="Help" >
