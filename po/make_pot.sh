@@ -19,7 +19,7 @@ maybe_append() {
 find ../src -name \*.cpp -o -name \*.h \
   | LC_ALL=C sort \
   | xgettext --files-from=- -o - --c++ \
-             -k_ -kSTR_MENU -kSTR_DISP -kSTR_HELP -kfmt_tl -kfmt_plural:2,3 -kwxT -kwxPLURAL:1,2 \
+             -k_ -kTr -kN_ -kFormatTr -kSTR_MENU -kSTR_DISP -kSTR_HELP -kfmt_tl -kfmt_plural:2,3 -kwxT -kwxPLURAL:1,2 \
   | sed 's/SOME DESCRIPTIVE TITLE./Aegisub 3.3+/' \
   | sed 's/YEAR/2005-2020/' \
   | sed "s/THE PACKAGE'S COPYRIGHT HOLDER/Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et. al./" \
@@ -28,6 +28,15 @@ find ../src -name \*.cpp -o -name \*.h \
   | sed 's/FIRST AUTHOR <EMAIL@ADDRESS>/Niels Martin Hansen <nielsm@aegisub.org>/' \
   | sed 's/CHARSET/UTF-8/' \
   > aegisub.pot
+
+if [ -d ../src/ui/gacui/resources ]; then
+  for resource in ../src/ui/gacui/resources/*.xml; do
+    {
+      printf '#line 1 "%s"\n' "$resource"
+      xmlstarlet sel -t -m '//@*[contains(., "self.Localize(")]' -v . -n "$resource"
+    } | xgettext --from-code=UTF-8 --language=C++ -kLocalize --join-existing -o aegisub.pot -
+  done
+fi
 
 sed '/"text"/!d;s/^.*"text" : \("[^"]\+"\).*$/default_menu.json|0|\1/' ../src/libresrc/default_menu.json \
   | maybe_append
