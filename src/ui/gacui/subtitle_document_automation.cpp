@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -11,7 +12,7 @@ namespace aegisub::gacui {
 
 bool SubtitleDocument::RunAutomation(presentation::Revision expected_revision, std::function<void(AssFile&)> const& run) {
 	if (!file || revision != expected_revision)
-		throw std::runtime_error("The subtitle document changed before Automation could run.");
+		throw std::runtime_error(_("The subtitle document changed before Automation could run."));
 	if (!run)
 		throw std::invalid_argument("Automation requires a runtime callback.");
 	RetireFontPreview();
@@ -42,9 +43,9 @@ bool SubtitleDocument::RunAutomation(presentation::Revision expected_revision, s
 
 bool SubtitleDocument::ApplyAutomationSelection(std::vector<int> selected, int active) {
 	if (!file)
-		throw std::runtime_error("No subtitle document is open.");
+		throw std::runtime_error(_("No subtitle document is open."));
 	if (active < -1 || active >= RowCount() || std::ranges::any_of(selected, [this](int row) { return row < 0 || row >= RowCount(); }))
-		throw std::invalid_argument("Automation returned an invalid subtitle selection.");
+		throw std::invalid_argument(_("Automation returned an invalid subtitle selection."));
 	std::ranges::sort(selected);
 	auto const duplicates = std::ranges::unique(selected);
 	selected.erase(duplicates.begin(), duplicates.end());
@@ -76,7 +77,7 @@ std::string SubtitleDocument::AutomationScriptReferences() const {
 
 void SubtitleDocument::SetAutomationScriptReferences(std::string references) {
 	if (!file)
-		throw std::runtime_error("No subtitle document is open.");
+		throw std::runtime_error(_("No subtitle document is open."));
 	file->Properties.automation_scripts = std::move(references);
 }
 
@@ -86,7 +87,7 @@ std::map<std::string, std::string> SubtitleDocument::AutomationSettings() const 
 
 void SubtitleDocument::SetAutomationSettings(std::map<std::string, std::string> settings) {
 	if (!file)
-		throw std::runtime_error("No subtitle document is open.");
+		throw std::runtime_error(_("No subtitle document is open."));
 	file->Properties.automation_settings = std::move(settings);
 }
 

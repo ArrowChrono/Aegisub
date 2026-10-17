@@ -7,11 +7,17 @@
   <Folder name="Dialogs"><Instance name="SceneChangeProgressResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SceneChangeProgressWindow">
       <ref.Members><![CDATA[
+        static func DefaultLocalize(text:string):string { return text; }
+        var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
         prop CanCancel : bool = true {}
         prop Cancelling : bool = false {}
-        prop WindowTitle : string = "Generating keyframes" {}
-        prop MessageText : string = "Generating keyframes..." {}
-        prop ProgressText : string = "Working..." {}
+        prop WindowTitle : string = "" {}
+        prop MessageText : string = "" {}
+        prop ProgressText : string = "" {}
         prop ProgressVisible : bool = false {}
         prop ProgressPosition : int = 0 {}
       ]]></ref.Members>
@@ -41,7 +47,7 @@
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
                     <ez:Column CellOption="composeType:Absolute absolute:96">
-                      <Button ref.Name="cancel" Text="Cancel" Visible-bind="self.CanCancel" Enabled-bind="self.CanCancel and not self.Cancelling">
+                      <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")' Visible-bind="self.CanCancel" Enabled-bind="self.CanCancel and not self.Cancelling">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" MinSizeLimitation="LimitToElementAndChildren"/>
                       </Button>
                     </ez:Column>

@@ -1,4 +1,5 @@
 #include "attachment_manager_dialog.h"
+#include "localization.h"
 #include "AegisubAttachmentManager.h"
 #include "ass_attachment.h"
 #include "ass_file.h"
@@ -53,14 +54,15 @@ std::string PrettyAttachmentSize(std::size_t bytes) {
 AttachmentManagerDialog::AttachmentManagerDialog(SubtitleDocument& document, std::function<void()> completed, std::function<void(bool)> restore_history)
 	: document(document), completed(std::move(completed)), restore_history(std::move(restore_history)) {
 	auto layout = std::make_unique<AttachmentWindow>();
+	BindLocalization(*layout);
 	list = layout->attachments;
 	buttons = {{"attachFont", layout->attachFont}, {"attachGraphics", layout->attachGraphics}, {"extract", layout->extract}, {"delete", layout->remove}, {"help", layout->help}, {"close", layout->close}};
 	window = std::move(layout);
 	files = CreateFileDialogService(*window, activation.GetLifetime());
 	notifications = CreateNotificationSink(*window, activation.GetLifetime());
-	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(L"Attachment name", 300)));
-	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(L"Size", 100)));
-	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(L"Group", 100)));
+	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(Tr("Attachment name"), 300)));
+	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(Tr("Size"), 100)));
+	list->GetColumns().Add(vl::Ptr(new list::ListViewColumn(Tr("Group"), 100)));
 	connections.Listen(list->SelectionChanged, [this](auto *, auto&) { UpdateButtons(); });
 	connections.Listen(buttons.at("attachFont")->Clicked, [this](auto *, auto&) { Run([this] { Attach(true); }); });
 	connections.Listen(buttons.at("attachGraphics")->Clicked, [this](auto *, auto&) { Run([this] { Attach(false); }); });
@@ -106,10 +108,10 @@ void AttachmentManagerDialog::Run(std::function<void()> const& action) {
 		action();
 	}
 	catch (agi::Exception const& error) {
-		notifications->ShowError("Attachment Manager", error.GetMessage());
+		notifications->ShowError(_("Attachment Manager"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		notifications->ShowError("Attachment Manager", error.what());
+		notifications->ShowError(_("Attachment Manager"), error.what());
 	}
 }
 std::vector<int> AttachmentManagerDialog::Selection() const {
@@ -136,12 +138,12 @@ void AttachmentManagerDialog::Refresh() {
 }
 void AttachmentManagerDialog::Attach(bool font) {
 	auto const revision = document.Revision();
-	auto paths = files->RequestOpenFiles({.title = "Choose file to be attached", .wildcard = font ? "Font Files (*.ttf)|*.ttf" : "Graphic Files (*.bmp, *.gif, *.jpg, *.ico, *.wmf)|*.bmp;*.gif;*.jpg;*.ico;*.wmf", .default_path = font ? Destination() : std::string{}});
+	auto paths = files->RequestOpenFiles({.title = _("Choose file to be attached"), .wildcard = font ? _("Font Files (*.ttf)|*.ttf") : _("Graphic Files (*.bmp, *.gif, *.jpg, *.ico, *.wmf)|*.bmp;*.gif;*.jpg;*.ico;*.wmf"), .default_path = font ? Destination() : std::string{}});
 	if (paths.empty())
 		return;
 	if (document.Revision() != revision)
-		throw std::runtime_error("Subtitle state changed while selecting attachments; no files were attached");
-	document.AttachFiles(paths, font ? "attach font file" : "attach graphics file");
+		throw std::runtime_error(_("Subtitle state changed while selecting attachments; no files were attached"));
+	document.AttachFiles(paths, font ? _("attach font file") : _("attach graphics file"));
 }
 void AttachmentManagerDialog::Extract() {
 	auto selected = Selection();
@@ -150,11 +152,11 @@ void AttachmentManagerDialog::Extract() {
 	auto const revision = document.Revision();
 	auto const *file = document.ReadOnlyFile();
 	auto const single = selected.size() == 1;
-	auto target = single ? files->RequestSaveFile({.title = "Select the path to save the file to:", .default_filename = file->Attachments.at(selected.front()).GetFileName(), .default_extension = ".ttf", .wildcard = "Font Files (*.ttf)|*.ttf", .default_path = Destination()}) : files->RequestSelectDirectory({.title = "Select the path to save the files to:", .default_path = Destination()});
+	auto target = single ? files->RequestSaveFile({.title = _("Select the path to save the file to:"), .default_filename = file->Attachments.at(selected.front()).GetFileName(), .default_extension = ".ttf", .wildcard = _("Font Files (*.ttf)|*.ttf"), .default_path = Destination()}) : files->RequestSelectDirectory({.title = _("Select the path to save the files to:"), .default_path = Destination()});
 	if (target.empty())
 		return;
 	if (document.Revision() != revision)
-		throw std::runtime_error("Subtitle state changed while selecting a destination; no files were extracted");
+		throw std::runtime_error(_("Subtitle state changed while selecting a destination; no files were extracted"));
 	OPT_SET("Path/Fonts Collector Destination")->SetString(config::path->Encode(single ? target.parent_path() : target));
 	for (auto index : selected) {
 		auto const& attachment = file->Attachments.at(index);

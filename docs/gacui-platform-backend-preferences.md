@@ -61,31 +61,24 @@ No shared media/backend implementation is changed.
 
 ## Localized backend messages
 
-The backend checkbox caption and twelve capability/restart tooltips use the
-SDK's `LocalizedStrings` resource and `Text-str` bindings. They provide `en-US`
-and `zh-CN` messages, with `en-US` as the unsupported-locale fallback. The
-existing GacGen resource compiler handles the messages; no custom generator
-or additional dependency is introduced. A live SDK `LocaleChanged` notification
-updates the same Preferences instance rather than rebuilding its form.
+Backend captions and capability help now use the same gettext catalog and
+`TranslationContext` as the remaining GacUI UI. The former thirteen-message
+SDK-only bilingual table has been removed; its Chinese translations are retained
+in `po/zh_CN.po`. See [GacUI localization](gacui-localization.md) for the complete
+language-selection and message-ownership contract.
 
-This is deliberately local to these thirteen messages. Other Preferences
-captions are not migrated. The SDK application locale defaults to the user's
-locale; it is not connected to the existing `App/Language` option by this topic.
-The existing Gac runtime has no initialized gettext adapter, and these resources
-are not part of the repository's gettext POT/PO extraction path. This must not
-be reported as complete GacUI language-selection support.
+`App/Language` selects the startup language. Changes apply after restart, not
+when the SDK application locale changes. The SDK locale is synchronized once at
+startup for framework behavior; changing it independently must not change the
+application's gettext text or discard a Preferences draft.
 
-The independent `-BackendLocale` HTTP scenario uses actual native key-up events
-to select English, Chinese, an unsupported French locale, and then the saved
-initial locale, all within one open Preferences instance. Its independent
-literal oracles check the real caption and twelve tooltip controls, not the
-resource table. It preserves a staged General MRU value of `15`, the current
-page and checkbox state, committed option/config bytes and the unloaded
-document/history baseline. English and Chinese each retain a Preferences
-final-composition image and the backend caption's actual native tooltip-popup
-image; the other eleven popup surfaces are not individually captured. The
-scenario keeps the original 110-second worker, 120-second supervisor and
-5-second request limits, and does not add work to Generic or Backend12.
+The `-BackendLocale -UiLanguage en_US|zh_CN|zz_ZZ` scenario starts separate
+profiles and validates exact XML and C++ captions, fallback, real UIA editing,
+Apply, Cancel, reopen, owner state, options and configuration bytes. Its native
+SDK en/zh/fr switches deliberately assert that the startup gettext language
+remains unchanged. Native Preferences and tooltip captures accompany each
+startup language; the original bounded worker, supervisor and request timeouts
+remain in effect.
 
 ## Historical root integration checkpoint (before the shared Rename fix)
 

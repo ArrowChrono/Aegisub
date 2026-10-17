@@ -1,4 +1,5 @@
 #include "automation_parameter_dialog.h"
+#include "localization.h"
 
 #include "AegisubAutomationParameter.h"
 #include "AegisubIntegerSpinner.h"
@@ -120,6 +121,7 @@ class AutomationParameterDialog::Impl {
 	int escape = -1;
 
 	Impl(AutomationDialog& model, std::function<void()> completed) : model(model), window(std::make_unique<ParameterWindow>()), completed(std::move(completed)) {
+		BindLocalization(*window);
 		model.button_pushed = -1;
 		original_body_parent = window->formBody->GetParent();
 		window->SetHasButtons(model.use_buttons);
@@ -251,14 +253,14 @@ class AutomationParameterDialog::Impl {
 			auto label = model.buttons[index].label;
 			if (label.empty()) {
 				switch (model.buttons[index].role) {
-					case AutomationDialogButtonRole::Ok: label = "OK"; break;
-					case AutomationDialogButtonRole::Yes: label = "Yes"; break;
-					case AutomationDialogButtonRole::Save: label = "Save"; break;
-					case AutomationDialogButtonRole::Apply: label = "Apply"; break;
-					case AutomationDialogButtonRole::Close: label = "Close"; break;
-					case AutomationDialogButtonRole::No: label = "No"; break;
-					case AutomationDialogButtonRole::Cancel: label = "Cancel"; break;
-					case AutomationDialogButtonRole::Help: label = "Help"; break;
+					case AutomationDialogButtonRole::Ok: label = _("OK"); break;
+					case AutomationDialogButtonRole::Yes: label = _("Yes"); break;
+					case AutomationDialogButtonRole::Save: label = _("Save"); break;
+					case AutomationDialogButtonRole::Apply: label = _("Apply"); break;
+					case AutomationDialogButtonRole::Close: label = _("Close"); break;
+					case AutomationDialogButtonRole::No: label = _("No"); break;
+					case AutomationDialogButtonRole::Cancel: label = _("Cancel"); break;
+					case AutomationDialogButtonRole::Help: label = _("Help"); break;
 					case AutomationDialogButtonRole::ContextHelp: label = "?"; break;
 					default: break;
 				}
@@ -387,7 +389,7 @@ class AutomationParameterDialog::Impl {
 		if (color_dialog && color_dialog->IsOpen())
 			return;
 		auto& value = std::get<AutomationDialogColor>(model.controls[index].value);
-		color_dialog = std::make_unique<ColorPickerDialog>(L"Color", value.value, [this, index](std::optional<agi::Color> color) {
+		color_dialog = std::make_unique<ColorPickerDialog>(Tr("Color"), value.value, [this, index](std::optional<agi::Color> color) {
 			if (!color)
 				return;
 			auto& data = std::get<AutomationDialogColor>(model.controls[index].value);

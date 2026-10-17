@@ -1,4 +1,6 @@
 #include "subtitle_properties_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubSubtitleProperties.h"
 #include "ass_file.h"
 #include "resolution_resampler.h"
@@ -80,6 +82,7 @@ SubtitlePropertiesDialog::SubtitlePropertiesDialog(AssFile const& file, std::opt
 												   std::function<void(std::optional<SubtitleScriptProperties>)> completed)
 	: video_resolution(video_resolution), completed(std::move(completed)) {
 	auto layout = std::make_unique<PropertiesWindow>();
+	BindLocalization(*layout);
 	auto *native_layout = layout.get();
 	fields = {layout->title, layout->originalScript, layout->translation, layout->editing, layout->timing, layout->synchPoint, layout->updatedBy, layout->updateDetails, layout->playX, layout->playY, layout->layoutX, layout->layoutY};
 	for (std::size_t i = 0; i < fields.size(); ++i)
@@ -91,7 +94,7 @@ SubtitlePropertiesDialog::SubtitlePropertiesDialog(AssFile const& file, std::opt
 	cancel = layout->cancel;
 	help = layout->help;
 	from_video = {layout->playVideo, layout->layoutVideo};
-	std::array wrap_names{L"0: Smart wrapping, top line is wider", L"1: End-of-line word wrapping, only \\N breaks", L"2: No word wrapping, both \\n and \\N break", L"3: Smart wrapping, bottom line is wider"};
+	std::array wrap_names{Tr("0: Smart wrapping, top line is wider"), Tr("1: End-of-line word wrapping, only \\N breaks"), Tr("2: No word wrapping, both \\n and \\N break"), Tr("3: Smart wrapping, bottom line is wider")};
 	for (auto name : wrap_names)
 		layout->wrapItems->GetItems().Add(vl::Ptr(new list::TextItem(name)));
 	wrap->SetSelectedIndex(file.GetScriptInfoAsInt("WrapStyle"));
@@ -106,9 +109,9 @@ SubtitlePropertiesDialog::SubtitlePropertiesDialog(AssFile const& file, std::opt
 	scale_border->SetSelected(agi::util::strings::iequals(file.GetScriptInfo("ScaledBorderAndShadow"), "yes"));
 	int width, height;
 	auto type = file.GetResolutionType(ScriptResolutionType::PlayRes, width, height);
-	layout->effective->SetText(L"Current effective resolution: " + vl::WString(type == ScriptResolutionType::PlayRes ? L"PlayRes" : type == ScriptResolutionType::LayoutRes ? L"LayoutRes"
-																																											: L"Fallback") +
-							   L" " + vl::itow(width) + L" x " + vl::itow(height));
+	layout->effective->SetText(ToWide(FormatTr("Current effective resolution: {} {} x {}", type == ScriptResolutionType::PlayRes ? "PlayRes" : type == ScriptResolutionType::LayoutRes ? "LayoutRes"
+																																													   : _("Fallback"),
+											   width, height)));
 	for (std::size_t i = 0; i < from_video.size(); ++i) {
 		from_video[i]->SetEnabled(video_resolution.has_value());
 		Listen(from_video[i]->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {

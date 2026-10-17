@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string] $DesktopName,
     [Parameter(Mandatory=$true)][string] $OutputPath,
     [ValidateNotNullOrEmpty()][string] $ExpectedWindowName='Preferences',
-    [ValidateSet('Read','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
+    [ValidateSet('Read','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','SelectRootTreeItem','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
     [string] $Name,
     [string] $Value,
     [string] $Label,
@@ -84,6 +84,10 @@ public static class IsolatedDesktopUia {
         public int[] RuntimeId;
         public string Label;
         public string Group;
+        public string ParentName;
+        public string ParentControlType;
+        public int[] ParentRuntimeId;
+        public int[] SelectionTreeRuntimeId;
         public ElementState Before;
         public ElementState After;
         public bool Completed;
@@ -104,12 +108,22 @@ public static class IsolatedDesktopUia {
         if (state.ExpandCollapsePatternAvailable) state.ExpandCollapseState=((ExpandCollapsePattern)pattern).Current.ExpandCollapseState.ToString();
         return state;
     }
-    static AutomationElement Unique(AutomationElement root, ControlType type, string name) {
+    static AutomationElement Unique(AutomationElement root, ControlType type, string name, TreeScope search=TreeScope.Descendants) {
         if (String.IsNullOrEmpty(name)) throw new ArgumentException("A nonempty accessible target name is required");
         Condition condition = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, type), new PropertyCondition(AutomationElement.NameProperty, name));
-        AutomationElementCollection matches = root.FindAll(TreeScope.Descendants, condition);
+        AutomationElementCollection matches = root.FindAll(search, condition);
         if (matches.Count != 1) throw new InvalidOperationException("Expected exactly one " + type.ProgrammaticName + " named '" + name + "'; actual count=" + matches.Count);
         return matches[0];
+    }
+    static AutomationElement RootTreeItem(AutomationElement root, string name, out AutomationElement tree) {
+        AutomationElementCollection trees=root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Tree));
+        if (trees.Count != 1) throw new InvalidOperationException("Expected exactly one owned navigation Tree; actual count=" + trees.Count);
+        tree=trees[0];
+        AutomationElement target=Unique(tree, ControlType.TreeItem, name, TreeScope.Children);
+        AutomationElement parent=TreeWalker.ControlViewWalker.GetParent(target);
+        if (parent == null || !Automation.Compare(parent.GetRuntimeId(), tree.GetRuntimeId()))
+            throw new InvalidOperationException("The named root TreeItem is not a direct control-view child of the unique navigation Tree");
+        return target;
     }
     static AutomationElement LabeledEdit(AutomationElement root, string label) {
         AutomationElement caption = Unique(root, ControlType.Text, label);
@@ -131,14 +145,23 @@ public static class IsolatedDesktopUia {
         if (action == "Read") return;
         AutomationElement scope = String.IsNullOrEmpty(group) ? root : Unique(root, ControlType.Group, group);
         AutomationElement target;
+        AutomationElement selectionTree=null;
         if (action == "SetValue" || action == "AssertValue") target=LabeledEdit(scope, label);
         else if (action == "Toggle" || action == "AssertToggle") target=Unique(scope, ControlType.CheckBox, name);
         else if (action == "Select") target=Unique(scope, ControlType.TreeItem, name);
+        else if (action == "SelectRootTreeItem") target=RootTreeItem(scope, name, out selectionTree);
         else if (action == "ExpandMenu") target=Unique(scope, ControlType.MenuItem, name);
         else if (action == "InvokeMenu") target=Unique(Unique(scope, ControlType.MenuItem, label), ControlType.MenuItem, name);
         else target=Unique(scope, ControlType.Button, name);
         ElementState before = State(target);
         ActionObservation operation = new ActionObservation { Action=action, TargetName=before.Name, TargetControlType=before.ControlType, RuntimeId=target.GetRuntimeId(), Label=label, Group=group, Before=before };
+        if (selectionTree != null) {
+            AutomationElement parent=TreeWalker.ControlViewWalker.GetParent(target);
+            operation.ParentName=parent.Current.Name;
+            operation.ParentControlType=parent.Current.ControlType.ProgrammaticName;
+            operation.ParentRuntimeId=parent.GetRuntimeId();
+            operation.SelectionTreeRuntimeId=selectionTree.GetRuntimeId();
+        }
         observation.Action=operation;
         if (action == "AssertValue") {
             ValuePattern pattern=(ValuePattern)RequiredPattern(target, ValuePattern.Pattern);
@@ -160,7 +183,7 @@ public static class IsolatedDesktopUia {
                 if (pattern.Current.ExpandCollapseState != ExpandCollapseState.Expanded) throw new InvalidOperationException("The application menu did not expand");
             }
             else if (action == "Toggle") ((TogglePattern)RequiredPattern(target, TogglePattern.Pattern)).Toggle();
-            else if (action == "Select") ((SelectionItemPattern)RequiredPattern(target, SelectionItemPattern.Pattern)).Select();
+            else if (action == "Select" || action == "SelectRootTreeItem") ((SelectionItemPattern)RequiredPattern(target, SelectionItemPattern.Pattern)).Select();
             else if (action == "SetValue") {
                 ValuePattern pattern=(ValuePattern)RequiredPattern(target, ValuePattern.Pattern);
                 if (pattern.Current.IsReadOnly) throw new InvalidOperationException("The accessible edit is read-only");

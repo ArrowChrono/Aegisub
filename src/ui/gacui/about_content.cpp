@@ -29,19 +29,19 @@
 
 #include "about_content.h"
 #include "version.h"
-#include <boost/locale/message.hpp>
+#include "localization.h"
 #include <format>
 namespace aegisub::gacui {
 std::string AboutCredits() {
-	std::string translatorCredit = boost::locale::translate("Translated into LANGUAGE by PERSON\n").str();
+	std::string translatorCredit = _("Translated into LANGUAGE by PERSON\n");
 	if (translatorCredit == ("Translated into LANGUAGE by PERSON\n"))
 		translatorCredit.clear();
 
 	std::string aboutString = ("Aegisub ");
 	aboutString += GetAegisubShortVersionString();
 	aboutString += (".\n"
-					"Copyright (c) 2005-2020 Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et al.\n\n"
-					"Programmers:\n"
+					"Copyright (c) 2005-2020 Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et al.\n\n" +
+					_("Programmers:\n") +
 					"    Alysson Souza e Silva\n"
 					"    Amar Takhar\n"
 					"    Charlie Jiang\n"
@@ -63,21 +63,19 @@ std::string AboutCredits() {
 					"    Ravi Pinjala\n"
 					"    Rodrigo Braz Monteiro\n"
 					"    Simone Cociancich\n"
-					"    Thomas Goyne\n"
-					"User manual written by:\n"
+					"    Thomas Goyne\n" +
+					_("User manual written by:\n") +
 					"    Karl Blomster\n"
 					"    Niels Martin Hansen\n"
-					"    Rodrigo Braz Monteiro\n"
-					"Icons by:\n"
-					"    Philip Cash\n"
-					"Additional thanks to:\n"
+					"    Rodrigo Braz Monteiro\n" +
+					_("Icons by:\n") +
+					"    Philip Cash\n" + _("Additional thanks to:\n") +
 					"    Mentar\n"
-					"    Sigurd Tao Lyngse\n"
-					"    Everyone in the Aegisub IRC channel\n"
-					"    Everyone who ever reported a bug\n");
+					"    Sigurd Tao Lyngse\n" +
+					_("    Everyone in the Aegisub IRC channel\n") +
+					_("    Everyone who ever reported a bug\n"));
 	aboutString += translatorCredit;
-	aboutString += ("\n"
-					"Aegisub includes portions from the following other projects:\n"
+	aboutString += ("\n" + _("Aegisub includes portions from the following other projects:\n") +
 					"    wxWidgets - Copyright (c) Julian Smart, Robert Roebling et al;\n"
 					"    wxStyledTextCtrl - Copyright (c) Robin Dunn, Neil Hodgson;\n"
 					"    Scintilla - Copyright (c) Neil Hodgson;\n"
@@ -124,9 +122,9 @@ std::string AboutCredits() {
 #ifdef WITH_PFFFT
 	aboutString += ("    PFFFT/FFTPACK - Copyright (c) Dario Mambro, Hayati Ayguen, Julien Pommier, University Corporation for Atmospheric Research;\n");
 #endif
-	aboutString += boost::locale::translate("\nSee the help file for full credits.\n").str();
+	aboutString += _("\nSee the help file for full credits.\n");
 #ifdef BUILD_CREDIT
-	aboutString += std::format("Built by {} on {}.", GetAegisubBuildCredit(), GetAegisubBuildTime());
+	aboutString += FormatTr("Built by {} on {}.", GetAegisubBuildCredit(), GetAegisubBuildTime());
 #endif
 
 	for (std::size_t pos = 0; (pos = aboutString.find("(c)", pos)) != std::string::npos; pos += 2)

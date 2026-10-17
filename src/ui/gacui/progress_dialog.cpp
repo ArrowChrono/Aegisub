@@ -1,6 +1,7 @@
 #include "progress_dialog.h"
 
 #include "event_connections.h"
+#include "localization.h"
 #include "runtime_host.h"
 #include "../../ui_services.h"
 
@@ -107,7 +108,7 @@ class ProgressDialog::Impl {
 			return;
 		state->cancelled = true;
 		cancel->SetEnabled(false);
-		cancel->SetText(L"Cancelling...");
+		cancel->SetText(Tr("Cancelling..."));
 	}
 
 	void Close() {
@@ -156,9 +157,9 @@ class ProgressDialog::Impl {
 			worker.join();
 			joined = true;
 			timer->Stop();
-			cancel->SetText(L"Close");
+			cancel->SetText(Tr("Close"));
 			cancel->SetEnabled(true);
-			progress_label->SetText(failed ? L"Failed" : L"Finished");
+			progress_label->SetText(failed ? Tr("Failed") : Tr("Finished"));
 			if (task_cancelled || state->cancelled || log.empty())
 				Close();
 		}
@@ -258,7 +259,7 @@ class ProgressDialog::Impl {
 		this->title = add_label(12, 28);
 		this->message = add_label(48, 36);
 		progress_label = add_label(92, 24);
-		progress_label->SetText(L"Working...");
+		progress_label->SetText(Tr("Working..."));
 		progress = new GuiScroll(theme::ThemeName::ProgressBar);
 		progress->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 92, 12, -1));
 		progress->GetBoundsComposition()->SetPreferredMinSize(Size(0, 24));
@@ -271,7 +272,7 @@ class ProgressDialog::Impl {
 		log_editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 128, 12, 56));
 		window->AddChild(log_editor);
 		cancel = new GuiButton(theme::ThemeName::Button);
-		cancel->SetText(L"Cancel");
+		cancel->SetText(Tr("Cancel"));
 		cancel->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, -1, 12, 12));
 		cancel->GetBoundsComposition()->SetPreferredMinSize(Size(110, 32));
 		window->AddChild(cancel);
@@ -324,9 +325,9 @@ class ProgressDialog::Impl {
 		state->message = initial_message;
 		log.clear();
 		log_editor->LoadTextAndClearUndoRedo({});
-		cancel->SetText(L"Cancel");
+		cancel->SetText(Tr("Cancel"));
 		cancel->SetEnabled(true);
-		progress_label->SetText(L"Working...");
+		progress_label->SetText(Tr("Working..."));
 		progress->SetPosition(0);
 		ui_error = {};
 		joined = modal_started = allow_close = shutdown = abandoned = false;

@@ -1,4 +1,5 @@
 #include "timing_text_input.h"
+#include "translation_service.h"
 #include "ass_compat.h"
 #include "options.h"
 #include <libaegisub/exception.h>
@@ -51,8 +52,8 @@ int ParseTimingText(vl::WString const& value, bool exact) {
 
 	if (text.size() < 8 + digits || text.size() > 10 + digits || text[text.size() - digits - 1] != '.' ||
 		!AssCompat::ParseTime(text, milliseconds) || AssCompat::FormatTime(milliseconds, exact) != text)
-		throw agi::InvalidInputException(exact ? "Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647"
-											   : "Use h:mm:ss.cs timing between 0:00:00.00 and 596:31:23.64");
+		throw agi::InvalidInputException(exact ? _("Use h:mm:ss.mmm timing between 0:00:00.000 and 596:31:23.647")
+											   : _("Use h:mm:ss.cs timing between 0:00:00.00 and 596:31:23.64"));
 	return milliseconds;
 }
 

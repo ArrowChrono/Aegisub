@@ -11,13 +11,21 @@
   <Folder name="Dialogs">
     <Instance name="Manager">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::StyleManagerWindow">
-        <Window Text="Styles Manager" MaximizedBox="false" MinimizedBox="false" SizeBox="false" Font="size:12">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind='self.Localize("Styles Manager")' MaximizedBox="false" MinimizedBox="false" SizeBox="false" Font="size:12">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <ez:Layout Padding="5" Border="true">
             <ez:Column>
               <ez:Row>
-                <GroupBox ref.Name="catalogGroup" Text="Catalog of available storages" Font="size:12">
+                <GroupBox ref.Name="catalogGroup" Text-bind='self.Localize("Catalog of available storages")' Font="size:12">
                   <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                   <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                   <ez:Layout Padding="5" Border="false">
@@ -31,12 +39,12 @@
                         </ComboBox>
                       </ez:Column>
                       <ez:Column>
-                        <Button ref.Name="catalogNew" Text="New" Font="size:12">
+                        <Button ref.Name="catalogNew" Text-bind='self.Localize("New")' Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                         </Button>
                       </ez:Column>
                       <ez:Column>
-                        <Button ref.Name="catalogDelete" Text="Delete" Font="size:12">
+                        <Button ref.Name="catalogDelete" Text-bind='self.Localize("Delete")' Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                         </Button>
                       </ez:Column>
@@ -47,7 +55,7 @@
               <ez:Row>
                 <ez:Row>
                   <ez:Column>
-                    <GroupBox ref.Name="storageGroup" Text="Storage" Font="size:12">
+                    <GroupBox ref.Name="storageGroup" Text-bind='self.Localize("Storage")' Font="size:12">
                       <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                       <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                       <ez:Layout Padding="5" Border="false">
@@ -67,7 +75,7 @@
                                       <Button ref.Name="storageUp" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style up" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style up")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -75,7 +83,7 @@
                                       <Button ref.Name="storageDown" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style down" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style down")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -83,7 +91,7 @@
                                       <Button ref.Name="storageTop" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style to top" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style to top")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -91,7 +99,7 @@
                                       <Button ref.Name="storageBottom" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style to bottom" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style to bottom")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -99,7 +107,7 @@
                                       <Button ref.Name="storageSort" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Sort styles alphabetically" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Sort styles alphabetically")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -110,29 +118,29 @@
                             </ez:Layout>
                           </ez:Row>
                           <ez:Row>
-                            <Button ref.Name="storageTransfer" Text="Copy to current script -&gt;" Font="size:12">
+                            <Button ref.Name="storageTransfer" Text-bind='self.Localize("Copy to current script -&gt;")' Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
                             </Button>
                           </ez:Row>
                           <ez:Row>
                             <ez:Row>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="storageNew" Text="New" Font="size:12">
+                                <Button ref.Name="storageNew" Text-bind='self.Localize("New")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="storageEdit" Text="Edit" Font="size:12">
+                                <Button ref.Name="storageEdit" Text-bind='self.Localize("Edit")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="storageCopy" Text="Copy" Font="size:12">
+                                <Button ref.Name="storageCopy" Text-bind='self.Localize("Copy")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="storageDelete" Text="Delete" Font="size:12">
+                                <Button ref.Name="storageDelete" Text-bind='self.Localize("Delete")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
@@ -143,7 +151,7 @@
                     </GroupBox>
                   </ez:Column>
                   <ez:Column>
-                    <GroupBox ref.Name="currentGroup" Text="Current script" Font="size:12">
+                    <GroupBox ref.Name="currentGroup" Text-bind='self.Localize("Current script")' Font="size:12">
                       <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                       <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                       <ez:Layout Padding="5" Border="false">
@@ -166,7 +174,7 @@
                                       <Button ref.Name="currentUp" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style up" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style up")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -174,7 +182,7 @@
                                       <Button ref.Name="currentDown" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style down" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style down")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -182,7 +190,7 @@
                                       <Button ref.Name="currentTop" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style to top" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style to top")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -190,7 +198,7 @@
                                       <Button ref.Name="currentBottom" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Move style to bottom" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Move style to bottom")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -198,7 +206,7 @@
                                       <Button ref.Name="currentSort" Text="" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" />
                                         <att.TooltipControl>
-                                          <Label Text="Sort styles alphabetically" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Sort styles alphabetically")' Font="size:12" />
                                         </att.TooltipControl>
                                       </Button>
                                     </ez:Row>
@@ -211,17 +219,17 @@
                           <ez:Row>
                             <ez:Row>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="currentTransfer" Text="&lt;- Copy to storage" Font="size:12">
+                                <Button ref.Name="currentTransfer" Text-bind='self.Localize("&lt;- Copy to storage")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="currentImport" Text="Import from script..." Font="size:12">
+                                <Button ref.Name="currentImport" Text-bind='self.Localize("Import from script...")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column>
-                                <Button ref.Name="currentClean" Text="Clean" Font="size:12">
+                                <Button ref.Name="currentClean" Text-bind='self.Localize("Clean")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                   <att.TooltipControl>
                                     <Label ref.Name="cleanTooltip" Text="" Font="size:12" />
@@ -233,22 +241,22 @@
                           <ez:Row>
                             <ez:Row>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="currentNew" Text="New" Font="size:12">
+                                <Button ref.Name="currentNew" Text-bind='self.Localize("New")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="currentEdit" Text="Edit" Font="size:12">
+                                <Button ref.Name="currentEdit" Text-bind='self.Localize("Edit")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="currentCopy" Text="Copy" Font="size:12">
+                                <Button ref.Name="currentCopy" Text-bind='self.Localize("Copy")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1">
-                                <Button ref.Name="currentDelete" Text="Delete" Font="size:12">
+                                <Button ref.Name="currentDelete" Text-bind='self.Localize("Delete")' Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                                 </Button>
                               </ez:Column>
@@ -264,12 +272,12 @@
                 <ez:Row>
                   <ez:Column CellOption="composeType:Percentage percentage:1" />
                   <ez:Column>
-                    <Button ref.Name="close" Text="Close" Font="size:12">
+                    <Button ref.Name="close" Text-bind='self.Localize("Close")' Font="size:12">
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                     </Button>
                   </ez:Column>
                   <ez:Column>
-                    <Button ref.Name="help" Text="Help" Font="size:12">
+                    <Button ref.Name="help" Text-bind='self.Localize("Help")' Font="size:12">
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                     </Button>
                   </ez:Column>
@@ -282,7 +290,15 @@
     </Instance>
     <Instance name="Prompt">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::StyleManagerPromptWindow">
-        <Window ClientSize="x:680 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" ClientSize="x:680 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="8" AlignmentToParent="left:10 top:10 right:10 bottom:10">
@@ -316,12 +332,12 @@
                 <ez:Row CellOption="composeType:Percentage percentage:1">
                   <ez:Column CellOption="composeType:Percentage percentage:1" />
                   <ez:Column CellOption="composeType:Absolute absolute:90">
-                    <Button ref.Name="accept" Text="OK">
+                    <Button ref.Name="accept" Text-bind='self.Localize("OK")'>
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                     </Button>
                   </ez:Column>
                   <ez:Column CellOption="composeType:Absolute absolute:90">
-                    <Button ref.Name="cancel" Text="Cancel">
+                    <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                     </Button>
                   </ez:Column>

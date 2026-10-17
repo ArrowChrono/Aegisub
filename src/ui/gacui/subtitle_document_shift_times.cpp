@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "shift_times_settings.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -28,15 +29,15 @@ std::optional<int> ParseShiftFrames(std::string_view text) {
 }
 ShiftTimesResult SubtitleDocument::ShiftTimes(ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps) {
 	if (!file || settings.mode < 0 || settings.mode > 2 || settings.fields < 0 || settings.fields > 2 || settings.time < 0)
-		throw agi::InvalidInputException("Invalid Shift Times settings");
+		throw agi::InvalidInputException(_("Invalid Shift Times settings"));
 	if (!settings.by_time && !fps.IsLoaded())
-		throw agi::InvalidInputException("Frame shifting requires loaded timecodes");
+		throw agi::InvalidInputException(_("Frame shifting requires loaded timecodes"));
 	auto amount = settings.by_time ? std::optional(settings.time) : ParseShiftFrames(settings.frames);
 	if (!amount)
-		throw agi::InvalidInputException("Frame shift must fit the signed integer range");
+		throw agi::InvalidInputException(_("Frame shift must fit the signed integer range"));
 	auto directed = dialog_shift_times_detail::ApplyDirection(*amount, settings.backward);
 	if (!directed)
-		throw agi::InvalidInputException("Backward frame shift exceeds the signed integer range");
+		throw agi::InvalidInputException(_("Backward frame shift exceeds the signed integer range"));
 	ShiftTimesResult result;
 	if (settings.by_time && !*amount)
 		return result;
@@ -61,7 +62,7 @@ ShiftTimesResult SubtitleDocument::ShiftTimes(ShiftTimesSettings const& settings
 		line->Start = edit.start;
 		line->End = edit.end;
 	}
-	RecordChange(affected, AssFile::COMMIT_DIAG_TIME, "shifting");
+	RecordChange(affected, AssFile::COMMIT_DIAG_TIME, _("shifting"));
 	result.committed = true;
 	return result;
 }

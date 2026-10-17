@@ -1,4 +1,5 @@
 #include "log_viewer_dialog.h"
+#include "localization.h"
 #include "AegisubLogViewer.h"
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/fs.h>
@@ -197,7 +198,7 @@ class LogViewerDialog::Rows final : public GuiVirtualTextList {
 			std::wstring haystack(lower.Buffer(), lower.Length()), needle(query.Buffer(), query.Length());
 			if (haystack.find(needle) == std::wstring::npos)
 				return;
-			auto check = [](HRESULT value) { if (FAILED(value)) throw std::runtime_error("Could not render log search highlight"); };
+			auto check = [](HRESULT value) { if (FAILED(value)) throw std::runtime_error(_("Could not render log search highlight")); };
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
 			auto font = textElement->GetFont();
 			check(args.factoryDWrite->CreateTextFormat(font.fontFamily.Buffer(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(font.size), L"", &format));
@@ -263,15 +264,16 @@ class LogViewerDialog::Rows final : public GuiVirtualTextList {
 };
 LogViewerDialog::LogViewerDialog(std::function<void(std::exception_ptr)> report_error) : report_error(std::move(report_error)) {
 	window = std::make_unique<LogWindow>();
+	BindLocalization(*static_cast<LogWindow *>(window.get()));
 	auto *layout = static_cast<LogWindow *>(window.get());
 	search = layout->search;
 	level_combo = layout->levelCombo;
 	mode_combo = layout->modeCombo;
 	levels = layout->levels;
 	modes = layout->modes;
-	for (auto label : {L"All", L"Debug", L"Info", L"Warning", L"Assert", L"Exception"})
+	for (auto const& label : {Tr("All"), Tr("Debug"), Tr("Info"), Tr("Warning"), Tr("Assert"), Tr("Exception")})
 		levels->GetItems().Add(vl::Ptr(new list::TextItem(label)));
-	for (auto label : {L"Filter", L"Find"})
+	for (auto const& label : {Tr("Filter"), Tr("Find")})
 		modes->GetItems().Add(vl::Ptr(new list::TextItem(label)));
 	levels->SetSelected(0, true);
 	modes->SetSelected(1, true);
@@ -399,10 +401,10 @@ void LogViewerDialog::Refresh(bool follow) {
 	UpdateStatus();
 }
 void LogViewerDialog::UpdateStatus() {
-	auto label = L"Showing " + vl::itow(static_cast<vint>(visible_entries)) + L" of " + vl::itow(static_cast<vint>(entries.size())) + L" log entries";
+	auto status = FormatTr("Showing {} of {} log entries", visible_entries, entries.size());
 	if (modes->GetSelectedItemIndex() == 1 && search->GetText().Length())
-		label += matches.empty() ? L" | 0 matches" : L" | Match " + vl::itow(static_cast<vint>(active_match + 1)) + L" of " + vl::itow(static_cast<vint>(matches.size()));
-	static_cast<LogWindow *>(window.get())->SetStatus(label);
+		status += matches.empty() ? _(" | 0 matches") : FormatTr(" | Match {} of {}", active_match + 1, matches.size());
+	static_cast<LogWindow *>(window.get())->SetStatus(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(status.data()), static_cast<vl::vint>(status.size()))));
 }
 void LogViewerDialog::NextMatch() {
 	if (matches.empty())

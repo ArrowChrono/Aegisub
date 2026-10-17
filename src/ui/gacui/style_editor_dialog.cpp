@@ -1,4 +1,6 @@
 #include "style_editor_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 
 #include "AegisubStyleEditor.h"
 #include "AegisubColorSwatch.h"
@@ -173,7 +175,7 @@ std::string Narrow(vl::WString const& text) {
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
 constexpr int Encodings[] = {0, 1, 2, 77, 128, 129, 130, 134, 136, 161, 162, 163, 177, 178, 186, 204, 222, 238, 255};
-constexpr wchar_t const *EncodingLabels[] = {L"0 - ANSI", L"1 - Default", L"2 - Symbol", L"77 - Mac", L"128 - Shift_JIS", L"129 - Hangeul", L"130 - Johab", L"134 - GB2312", L"136 - Chinese BIG5", L"161 - Greek", L"162 - Turkish", L"163 - Vietnamese", L"177 - Hebrew", L"178 - Arabic", L"186 - Baltic", L"204 - Russian", L"222 - Thai", L"238 - East European", L"255 - OEM"};
+constexpr char const *EncodingLabels[] = {N_("0 - ANSI"), N_("1 - Default"), N_("2 - Symbol"), N_("77 - Mac"), N_("128 - Shift_JIS"), N_("129 - Hangeul"), N_("130 - Johab"), N_("134 - GB2312"), N_("136 - Chinese BIG5"), N_("161 - Greek"), N_("162 - Turkish"), N_("163 - Vietnamese"), N_("177 - Hebrew"), N_("178 - Arabic"), N_("186 - Baltic"), N_("204 - Russian"), N_("222 - Thai"), N_("238 - East European"), N_("255 - OEM")};
 std::string Number(double value) { return std::format("{:g}", value); }
 GuiSinglelineTextBox *Text(StyleEditorDialog const& dialog, std::string_view name) { return dynamic_cast<GuiSinglelineTextBox *>(dialog.GetControl(name)); }
 GuiSelectableButton *Check(StyleEditorDialog const& dialog, std::string_view name) { return dynamic_cast<GuiSelectableButton *>(dialog.GetControl(name)); }
@@ -187,6 +189,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	: preview_file(std::make_unique<AssFile>()), work(std::move(initial)), font_model(std::move(model)), apply(std::move(apply)), completed(std::move(completed)), notifications(std::move(notifications)) {
 	window = std::make_unique<StyleWindow>();
 	auto *layout = static_cast<StyleWindow *>(window.get());
+	BindLocalization(*layout);
 #define MAP(name) controls.emplace(#name, layout->name)
 	MAP(name);
 	MAP(family);
@@ -248,7 +251,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	for (auto const& choice : font_model.choices)
 		dynamic_cast<GuiTextList *>(GetControl("familyItems"))->GetItems().Add(vl::Ptr(new list::TextItem(Wide(choice.label))));
 	for (auto *encoding : EncodingLabels)
-		dynamic_cast<GuiTextList *>(GetControl("encodingItems"))->GetItems().Add(vl::Ptr(new list::TextItem(encoding)));
+		dynamic_cast<GuiTextList *>(GetControl("encodingItems"))->GetItems().Add(vl::Ptr(new list::TextItem(Tr(encoding))));
 	LoadControls();
 	for (auto const& [name, control] : controls) {
 		if (auto *text = dynamic_cast<GuiSinglelineTextBox *>(control)) {
@@ -404,10 +407,10 @@ void StyleEditorDialog::LoadControls() {
 }
 
 bool StyleEditorDialog::ReadControls() {
-	auto number = [this](char const *name, double& value) {
+	auto number = [this](char const *name, std::string const& label, double& value) {
 		auto *spinner = dynamic_cast<generated::NumericSpinner *>(GetControl(std::string(name) + "Spinner"));
 		if (!spinner->GetValid())
-			throw std::runtime_error(std::string(name) + ": value outside allowed range or precision");
+			throw std::runtime_error(FormatTr("{}: value outside allowed range or precision", label));
 		value = spinner->GetParsedValue().Value();
 	};
 	try {
@@ -415,17 +418,19 @@ bool StyleEditorDialog::ReadControls() {
 		draft.name = Narrow(Text(*this, "name")->GetText());
 		std::ranges::replace(draft.name, ',', ';');
 		draft.font = Narrow(Text(*this, "family")->GetText());
-		number("fontsize", draft.fontsize);
-		number("outlineWidth", draft.outline_w);
-		number("shadowWidth", draft.shadow_w);
-		number("scalex", draft.scalex);
-		number("scaley", draft.scaley);
-		number("spacing", draft.spacing);
-		number("angle", draft.angle);
+		number("fontsize", _("Font size"), draft.fontsize);
+		number("outlineWidth", _("Outline"), draft.outline_w);
+		number("shadowWidth", _("Shadow"), draft.shadow_w);
+		number("scalex", _("Scale X"), draft.scalex);
+		number("scaley", _("Scale Y"), draft.scaley);
+		number("spacing", _("Spacing"), draft.spacing);
+		number("angle", _("Rotation"), draft.angle);
 		for (int i = 0; i < 3; ++i) {
 			double margin = 0;
 			auto field = "margin" + std::to_string(i);
-			number(field.c_str(), margin);
+			number(field.c_str(), i == 0 ? _("Left margin") : i == 1 ? _("Right margin")
+																	 : _("Vertical margin"),
+				   margin);
 			draft.Margin[static_cast<std::size_t>(i)] = static_cast<int>(margin);
 		}
 		draft.bold = Check(*this, "bold")->GetSelected();
@@ -523,7 +528,7 @@ void StyleEditorDialog::UpdateVariant() {
 	int selected = -1;
 	for (std::size_t i = 0; i < variants.size(); ++i) {
 		auto const& variant = variants[i];
-		auto label = variant.weight == 700 ? (variant.italic ? L"Bold Italic" : L"Bold") : (variant.italic ? L"Italic" : L"Regular");
+		auto label = variant.weight == 700 ? (variant.italic ? Tr("Bold Italic") : Tr("Bold")) : (variant.italic ? Tr("Italic") : Tr("Regular"));
 		list->GetItems().Add(vl::Ptr(new list::TextItem(label)));
 		if (variant.weight == (Check(*this, "bold")->GetSelected() ? 700 : 400) && variant.italic == Check(*this, "italic")->GetSelected())
 			selected = static_cast<int>(i);
@@ -531,18 +536,18 @@ void StyleEditorDialog::UpdateVariant() {
 	Combo(*this, "variant")->SetSelectedIndex(selected);
 	Combo(*this, "variant")->SetVisible(variants.size() > 1);
 	Combo(*this, "variant")->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(variants.size() > 1 ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
-	auto const *warning = L"";
+	vl::WString warning;
 	if (FontFamilyCatalog::ExceedsGdiFaceNameLimit(face))
-		warning = L"Exceeds GDI face limit (31)";
+		warning = Tr("Exceeds GDI face limit (31)");
 	else if (record && !record->variant_profile.automatic_pinning_reliable)
-		warning = L"This variant profile is report-only; automatic pinning is disabled.";
+		warning = Tr("This variant profile is report-only; automatic pinning is disabled.");
 	else if (record && std::ranges::any_of(record->variant_profile.outcomes, [](FontVariantOutcome const& outcome) {
 				 return outcome.status == FontVariantStatus::Unknown || outcome.status == FontVariantStatus::NonCanonical || outcome.status == FontVariantStatus::Synthetic;
 			 }))
-		warning = L"Some font variants cannot be pinned safely.";
+		warning = Tr("Some font variants cannot be pinned safely.");
 	Label(*this, "fontInfo")->SetText(warning);
-	Label(*this, "fontInfo")->SetVisible(warning[0] != 0);
-	Label(*this, "fontInfo")->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(warning[0] != 0 ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
+	Label(*this, "fontInfo")->SetVisible(warning.Length() != 0);
+	Label(*this, "fontInfo")->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(warning.Length() != 0 ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
 	syncing = false;
 }
 
@@ -575,7 +580,7 @@ void StyleEditorDialog::UpdatePreview() {
 		try {
 			renderer = SubtitlesProviderFactory::GetProvider({.transient_fonts = preview_file->GetTransientFonts(), .preferred_provider = "libass"});
 			if (!renderer)
-				throw std::runtime_error("No ASS preview renderer available");
+				throw std::runtime_error(_("No ASS preview renderer available"));
 			renderer->OnActivated();
 			preview_failure_notified = false;
 		}
@@ -585,8 +590,8 @@ void StyleEditorDialog::UpdatePreview() {
 				preview_failure_notified = true;
 				auto weak = activation.GetLifetime();
 				auto sink = notifications;
-				sink->ShowError("No subtitles provider",
-								"Could not get any subtitles provider for the preview box. Make sure that you have a provider installed.");
+				sink->ShowError(_("No subtitles provider"),
+								_("Could not get any subtitles provider for the preview box. Make sure that you have a provider installed."));
 				if (weak.expired())
 					return;
 				if (!open || closing || !window->GetOpening())
@@ -656,7 +661,7 @@ void StyleEditorDialog::PickColor(int slot) {
 	if (color_dialog && color_dialog->IsOpen())
 		return;
 	auto colors = std::array{work.primary, work.secondary, work.outline, work.shadow, OPT_GET("Colour/Style Editor/Background/Preview")->GetColor()};
-	color_dialog = std::make_unique<ColorPickerDialog>(L"Select Color", colors[static_cast<std::size_t>(slot)], [this, slot, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+	color_dialog = std::make_unique<ColorPickerDialog>(Tr("Select Color"), colors[static_cast<std::size_t>(slot)], [this, slot, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
 		if (weak.expired())
 			return;
 		if (color) {
@@ -715,12 +720,12 @@ void StyleEditorDialog::Apply(bool close) {
 	}
 	catch (std::exception const& e) {
 		auto message = std::string(e.what());
-		auto const *title = message == "There is already a style with this name. Please choose another name." ? "Style name conflict" : "Style Editor";
+		auto title = message == _("There is already a style with this name. Please choose another name.") ? _("Style name conflict") : _("Style Editor");
 		sink->ShowError(title, message);
 		return;
 	}
 	catch (agi::Exception const& e) {
-		sink->ShowError("Style Editor", e.GetMessage());
+		sink->ShowError(_("Style Editor"), e.GetMessage());
 		return;
 	}
 	family_changed = false;

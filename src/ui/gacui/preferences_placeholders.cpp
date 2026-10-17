@@ -1,4 +1,5 @@
 #include "preferences_placeholders.h"
+#include "translation_service.h"
 
 #include <libaegisub/option.h>
 #include <libaegisub/option_value.h>
@@ -291,11 +292,11 @@ std::vector<PreferencesPlaceholderSnapshot> ReadPreferencesPlaceholderSnapshot(a
 	for (std::size_t index = 0; index < std::size(fields); ++index) {
 		auto const& field = fields[index];
 		if (field.kind == PreferencesPlaceholderKind::Notice) {
-			snapshot.push_back({.field_index = index, .status = PreferencesPlaceholderStatus::Available, .value = field.label});
+			snapshot.push_back({.field_index = index, .status = PreferencesPlaceholderStatus::Available, .value = _(field.label)});
 			continue;
 		}
 		if (field.kind == PreferencesPlaceholderKind::Structure) {
-			snapshot.push_back({.field_index = index, .status = PreferencesPlaceholderStatus::ModelUnavailable, .value = "Unavailable — model not connected"});
+			snapshot.push_back({.field_index = index, .status = PreferencesPlaceholderStatus::ModelUnavailable, .value = _("Unavailable — model not connected")});
 			continue;
 		}
 		agi::OptionValue const *value = nullptr;
@@ -305,7 +306,7 @@ std::vector<PreferencesPlaceholderSnapshot> ReadPreferencesPlaceholderSnapshot(a
 		catch (agi::InternalError const& error) {
 			if (error.GetMessage() != "Option value not found: " + std::string(field.option_key))
 				throw;
-			snapshot.push_back({.field_index = index, .status = PreferencesPlaceholderStatus::Missing, .value = "Unavailable — option missing"});
+			snapshot.push_back({.field_index = index, .status = PreferencesPlaceholderStatus::Missing, .value = _("Unavailable — option missing")});
 			continue;
 		}
 		ValidateType(field, value->GetType());

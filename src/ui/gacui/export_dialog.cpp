@@ -1,4 +1,5 @@
 #include "export_dialog.h"
+#include "localization.h"
 #include "AegisubExport.h"
 #include "ass_file.h"
 #include "automation_parameter_dialog.h"
@@ -145,6 +146,7 @@ ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fp
 						   std::function<std::shared_ptr<AssFile>()> prepare, std::function<void(ExportSettings const&, bool)> persist, std::function<void()> completed, AutomationExportContext automation)
 	: settings(std::move(initial)), accepted_automation_settings(settings.automation_settings), automation(std::move(automation)), project_fps(fps), prepare(std::move(prepare)), persist(std::move(persist)), completed(std::move(completed)) {
 	auto layout = std::make_unique<ExportWindow>();
+	BindLocalization(*layout);
 #define MAP(name) controls.emplace(#name, layout->name)
 	MAP(filters);
 	MAP(description);
@@ -186,7 +188,7 @@ ExportDialog::ExportDialog(ExportSettings initial, agi::vfr::Framerate const& fp
 	interactions = CreateInteractionSink(*window, activation.GetLifetime());
 	auto *form = static_cast<ExportWindow *>(window.get());
 	for (auto const& entry : settings.filters) {
-		auto item = vl::Ptr(new list::TextItem(Wide(ExportFilterName(entry))));
+		auto item = vl::Ptr(new list::TextItem(Wide(entry.filter == ExportFilter::Automation ? entry.script_name : _(ExportFilterName(entry)))));
 		item->SetChecked(entry.checked);
 		form->filters->GetItems().Add(item);
 	}
@@ -270,7 +272,7 @@ void ExportDialog::Read() {
 void ExportDialog::Refresh() {
 	auto *f = static_cast<ExportWindow *>(window.get());
 	auto index = f->filters->GetSelectedItemIndex();
-	auto const description = index >= 0 ? Wide(ExportFilterDescription(settings.filters.at(index))) : vl::WString();
+	auto const description = index >= 0 ? Wide(settings.filters.at(index).filter == ExportFilter::Automation ? settings.filters.at(index).script_description : _(ExportFilterDescription(settings.filters.at(index).filter))) : vl::WString();
 	if (f->description->GetText() != description) {
 		f->description->LoadTextAndClearUndoRedo(description);
 		f->description->SetCaret(TextPos(0, 0), TextPos(0, 0));
@@ -296,13 +298,13 @@ void ExportDialog::CreateScriptConfiguration(Automation4::AutomationExportFilter
 	if (script_models.contains(&filter))
 		return;
 	if (!automation.context.host || !automation.lifetime)
-		throw agi::InvalidInputException("Automation export session is unavailable");
+		throw agi::InvalidInputException(_("Automation export session is unavailable"));
 	if (!configuration_snapshot) {
 		if (!automation.configuration_snapshot)
-			throw agi::InvalidInputException("Automation export configuration snapshot is unavailable");
+			throw agi::InvalidInputException(_("Automation export configuration snapshot is unavailable"));
 		configuration_snapshot = automation.configuration_snapshot();
 		if (!configuration_snapshot)
-			throw agi::InvalidInputException("Automation export configuration snapshot is unavailable");
+			throw agi::InvalidInputException(_("Automation export configuration snapshot is unavailable"));
 		configuration_snapshot->Properties.automation_settings = settings.automation_settings;
 	}
 	auto context = automation.context;
@@ -353,7 +355,7 @@ void ExportDialog::ReadScriptConfiguration() {
 		if (!model)
 			continue;
 		if (!script_forms.at(entry.script)->ReadBack())
-			throw agi::InvalidInputException("Automation export parameters are invalid");
+			throw agi::InvalidInputException(_("Automation export parameters are invalid"));
 		entry.script->SaveSettings(*configuration_snapshot, *model);
 	}
 	if (configuration_snapshot)
@@ -372,7 +374,7 @@ void ExportDialog::Move(int direction) {
 	syncing = true;
 	f->filters->GetItems().Clear();
 	for (auto const& entry : settings.filters) {
-		auto item = vl::Ptr(new list::TextItem(Wide(ExportFilterName(entry))));
+		auto item = vl::Ptr(new list::TextItem(Wide(entry.filter == ExportFilter::Automation ? entry.script_name : _(ExportFilterName(entry)))));
 		item->SetChecked(entry.checked);
 		f->filters->GetItems().Add(item);
 	}
@@ -392,10 +394,10 @@ void ExportDialog::Error(std::exception_ptr const& error) {
 		message = e.what();
 	}
 	catch (...) {
-		message = "Unknown error";
+		message = _("Unknown error");
 	}
 	child = true;
-	interactions->Request({.title = "Error exporting subtitles", .message = message, .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Error});
+	interactions->Request({.title = _("Error exporting subtitles"), .message = message, .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Error});
 	child = false;
 }
 void ExportDialog::Accept() {
@@ -409,7 +411,7 @@ void ExportDialog::Accept() {
 		Refresh();
 		agi::fs::path path;
 		try {
-			path = files->RequestSaveFile({.title = "Export subtitles file", .wildcard = SubtitleFormat::GetWildcards(1)});
+			path = files->RequestSaveFile({.title = _("Export subtitles file"), .wildcard = SubtitleFormat::GetWildcards(1)});
 		}
 		catch (...) {
 			child = false;
@@ -427,7 +429,7 @@ void ExportDialog::Accept() {
 		if (automation.refresh_context)
 			automation.context = automation.refresh_context();
 		else if (std::ranges::any_of(settings.filters, [](auto const& entry) { return entry.checked && entry.filter == ExportFilter::Automation; }))
-			throw agi::InvalidInputException("Automation export context refresh is unavailable");
+			throw agi::InvalidInputException(_("Automation export context refresh is unavailable"));
 		busy = true;
 		outcome = "exporting";
 		Refresh();

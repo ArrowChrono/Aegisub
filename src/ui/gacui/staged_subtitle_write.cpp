@@ -1,4 +1,5 @@
 #include "staged_subtitle_write.h"
+#include "translation_service.h"
 
 #include "ass_io_core.h"
 #include "subtitle_format.h"
@@ -39,7 +40,7 @@ void StagedSubtitleWrite::Write(AssFile const& file, agi::fs::path const& destin
 			UChar32 character;
 			U8_NEXT(output.read(), offset, output.size(), character);
 			if (character <= 0)
-				throw agi::InvalidInputException("Subtitle text must be valid UTF-8 without NUL characters");
+				throw agi::InvalidInputException(_("Subtitle text must be valid UTF-8 without NUL characters"));
 		}
 	}
 }

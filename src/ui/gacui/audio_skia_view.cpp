@@ -1,4 +1,5 @@
 #include "audio_skia_view.h"
+#include "translation_service.h"
 #include "audio_seconds_markers.h"
 
 #include "audio_color_palette.h"
@@ -48,7 +49,7 @@ std::string Describe(std::exception_ptr const& error) {
 		return exception.what();
 	}
 	catch (...) {
-		return "Unknown Skia audio display error";
+		return _("Unknown Skia audio display error");
 	}
 }
 
@@ -195,7 +196,7 @@ class AudioSkiaView::Impl final {
 												  .mode = spectrum_scale,
 												  .frequency_reference_position = frequency_reference});
 		if (!plan.IsValid())
-			throw std::invalid_argument("Skia audio spectrum band plan is unavailable for this viewport");
+			throw std::invalid_argument(_("Skia audio spectrum band plan is unavailable for this viewport"));
 		band_plan = std::make_shared<audio::SpectrumBandPlan>(std::move(plan));
 		band_key = key;
 	}
@@ -227,7 +228,7 @@ class AudioSkiaView::Impl final {
 		try {
 			auto const ruler = std::min(layout.height, static_cast<int>(std::lround(22 * layout.scale_y)));
 			if (layout.width > 8191 || layout.height - ruler > 8192)
-				throw std::invalid_argument("Skia audio viewport exceeds 8191 physical columns or 8192 content rows");
+				throw std::invalid_argument(_("Skia audio viewport exceeds 8191 physical columns or 8192 content rows"));
 			if (layout.width <= 0 || layout.height <= ruler) {
 				desired.reset();
 				viewport = {};
@@ -238,11 +239,11 @@ class AudioSkiaView::Impl final {
 			}
 			auto const span = view.viewport_end_ms - view.viewport_start_ms;
 			if (span <= 0)
-				throw std::invalid_argument("Skia audio viewport requires an ordered millisecond range");
+				throw std::invalid_argument(_("Skia audio viewport requires an ordered millisecond range"));
 			auto const step = static_cast<double>(span) / layout.width;
 			auto const exact = static_cast<double>(view.viewport_start_ms) / step;
 			if (!std::isfinite(exact) || exact < 0 || exact > std::numeric_limits<int>::max() - 8192.0)
-				throw std::invalid_argument("Skia audio position exceeds its global column range; zoom out to continue");
+				throw std::invalid_argument(_("Skia audio position exceeds its global column range; zoom out to continue"));
 			auto const first = static_cast<std::uint64_t>(std::floor(exact));
 			auto const offset = static_cast<double>(first) - exact;
 			viewport = {.target_width = layout.width,
@@ -259,7 +260,7 @@ class AudioSkiaView::Impl final {
 						.visible_column_count = static_cast<std::uint32_t>(std::ceil(layout.width - offset)),
 						.milliseconds_per_column = step};
 			if (!viewport.IsValid())
-				throw std::invalid_argument("Skia audio viewport has unsupported physical geometry or scale");
+				throw std::invalid_argument(_("Skia audio viewport has unsupported physical geometry or scale"));
 			bool const loaded = source.loaded && !source.opening && source.sample_rate > 0;
 			if (loaded) {
 				PrepareBandPlan(viewport.content.height);

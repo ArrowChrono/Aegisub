@@ -11,7 +11,15 @@
   <Folder name="Dialogs">
     <Instance name="SearchReplaceResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SearchReplaceWindow">
-        <Window Text="Find and Replace" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind='self.Localize("Find and Replace")' Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <ez:Layout Padding="6" Border="false">
@@ -26,7 +34,7 @@
                             <ez:Layout Padding="6" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:MinSize">
-                                  <Label ref.Name="findLabel" Text="Find what:">
+                                  <Label ref.Name="findLabel" Text-bind='self.Localize("Find what:")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                   </Label>
                                 </ez:Column>
@@ -44,7 +52,7 @@
                               </ez:Row>
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:MinSize">
-                                  <Label ref.Name="replaceLabel" Text="Replace with:">
+                                  <Label ref.Name="replaceLabel" Text-bind='self.Localize("Replace with:")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                   </Label>
                                 </ez:Column>
@@ -65,35 +73,35 @@
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <CheckBox ref.Name="matchCase" Text="Match case">
+                            <CheckBox ref.Name="matchCase" Text-bind='self.Localize("Match case")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </CheckBox>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <CheckBox ref.Name="regex" Text="Use regular expressions">
+                            <CheckBox ref.Name="regex" Text-bind='self.Localize("Use regular expressions")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </CheckBox>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <CheckBox ref.Name="unicodeEscapes" Text="Use Unicode escapes">
+                            <CheckBox ref.Name="unicodeEscapes" Text-bind='self.Localize("Use Unicode escapes")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </CheckBox>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <CheckBox ref.Name="skipComments" Text="Skip Comments">
+                            <CheckBox ref.Name="skipComments" Text-bind='self.Localize("Skip Comments")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </CheckBox>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <CheckBox ref.Name="skipTags" Text="Skip Override Tags">
+                            <CheckBox ref.Name="skipTags" Text-bind='self.Localize("Skip Override Tags")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </CheckBox>
                           </ez:Column>
@@ -104,35 +112,35 @@
                       <ez:Layout Padding="6" Border="false">
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <Button ref.Name="findNext" Text="Find next">
+                            <Button ref.Name="findNext" Text-bind='self.Localize("Find next")'>
                               <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Button>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <Button ref.Name="findAll" Text="Find all">
+                            <Button ref.Name="findAll" Text-bind='self.Localize("Find all")'>
                               <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Button>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <Button ref.Name="replaceNext" Text="Replace next">
+                            <Button ref.Name="replaceNext" Text-bind='self.Localize("Replace next")'>
                               <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Button>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <Button ref.Name="replaceAll" Text="Replace all">
+                            <Button ref.Name="replaceAll" Text-bind='self.Localize("Replace all")'>
                               <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Button>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <Button ref.Name="cancel" Text="Cancel">
+                            <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
                               <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Button>
                           </ez:Column>
@@ -154,27 +162,27 @@
                       <ez:Layout Padding="6" Border="false">
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <GroupBox Text="In Field">
+                            <GroupBox Text-bind='self.Localize("In Field")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               <ez:Layout Padding="6" Border="false">
                                 <ez:Row CellOption="composeType:MinSize">
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <RadioButton ref.Name="textField" Text="Text" AutoSelection="false">
+                                    <RadioButton ref.Name="textField" Text-bind='self.Localize("Text")' AutoSelection="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </RadioButton>
                                   </ez:Column>
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <RadioButton ref.Name="styleField" Text="Style" AutoSelection="false">
+                                    <RadioButton ref.Name="styleField" Text-bind='self.Localize("Style")' AutoSelection="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </RadioButton>
                                   </ez:Column>
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <RadioButton ref.Name="actorField" Text="Actor" AutoSelection="false">
+                                    <RadioButton ref.Name="actorField" Text-bind='self.Localize("Actor")' AutoSelection="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </RadioButton>
                                   </ez:Column>
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <RadioButton ref.Name="effectField" Text="Effect" AutoSelection="false">
+                                    <RadioButton ref.Name="effectField" Text-bind='self.Localize("Effect")' AutoSelection="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </RadioButton>
                                   </ez:Column>
@@ -186,17 +194,17 @@
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <GroupBox Text="Limit to">
+                            <GroupBox Text-bind='self.Localize("Limit to")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               <ez:Layout Padding="6" Border="false">
                                 <ez:Row CellOption="composeType:MinSize">
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <RadioButton ref.Name="allRows" Text="All rows" AutoSelection="false">
+                                    <RadioButton ref.Name="allRows" Text-bind='self.Localize("All rows")' AutoSelection="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </RadioButton>
                                   </ez:Column>
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <RadioButton ref.Name="selectedRows" Text="Selected rows" AutoSelection="false">
+                                    <RadioButton ref.Name="selectedRows" Text-bind='self.Localize("Selected rows")' AutoSelection="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </RadioButton>
                                   </ez:Column>
@@ -212,14 +220,14 @@
                       </ez:Layout>
                     </ez:Column>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Filter by style">
+                      <GroupBox Text-bind='self.Localize("Filter by style")'>
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         <ez:Layout Padding="6" Border="false">
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
                               <TextList ref.Name="styles" View="Check" MultiSelect="false" TooltipWidth="300">
                                 <att.TooltipControl>
-                                  <Label Text="Only search within events that use the checked styles. Leave all unchecked to search every row."/>
+                                  <Label Text-bind='self.Localize("Only search within events that use the checked styles. Leave all unchecked to search every row.")'/>
                                 </att.TooltipControl>
                                 <att.BoundsComposition-set PreferredMinSize="x:180 y:110" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </TextList>
@@ -230,12 +238,12 @@
                               <ez:Layout Padding="6" Border="false">
                                 <ez:Row CellOption="composeType:MinSize">
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <Button ref.Name="styleAll" Text="All">
+                                    <Button ref.Name="styleAll" Text-bind='self.Localize("All")'>
                                       <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </Button>
                                   </ez:Column>
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <Button ref.Name="styleNone" Text="None">
+                                    <Button ref.Name="styleNone" Text-bind='self.Localize("None")'>
                                       <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                     </Button>
                                   </ez:Column>
@@ -256,7 +264,7 @@
                 <ez:Layout Padding="6" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="help" Text="Help">
+                      <Button ref.Name="help" Text-bind='self.Localize("Help")'>
                         <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                       </Button>
                     </ez:Column>

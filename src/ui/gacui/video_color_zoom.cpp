@@ -1,4 +1,5 @@
 #include "video_color_zoom.h"
+#include "translation_service.h"
 
 #include "ass_compat.h"
 #include "video_color_pick.h"
@@ -190,7 +191,7 @@ class VideoColorZoom::Impl {
 			if (picked)
 				badge_text += " -> " + AssCompat::FormatOverrideColor(*picked);
 			if (frozen)
-				badge_text += " (frozen)";
+				badge_text += _(" (frozen)");
 		}
 		badge->SetText(ToGac(badge_text));
 		auto *native = window->GetNativeWindow();

@@ -1,4 +1,6 @@
 #include "video_aspect_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 
 #include "AegisubVideoAspect.h"
 #include "video_aspect_ratio_ops.h"
@@ -46,6 +48,7 @@ std::string Narrow(vl::WString const& text) {
 VideoAspectDialog::VideoAspectDialog(double initial, std::function<void(std::optional<double>)> completed)
 	: completed(std::move(completed)) {
 	auto layout = std::make_unique<AspectWindow>();
+	BindLocalization(*layout);
 	aspect_input = layout->aspectInput;
 	accept = layout->accept;
 	cancel = layout->cancel;
@@ -128,8 +131,8 @@ void VideoAspectDialog::Accept() {
 				showing_error = false;
 		});
 		GetCurrentController()->DialogService()->ShowMessageBox(
-			window->GetNativeWindow(), L"Invalid value! Aspect ratio must be between 0.5 and 5.0.",
-			L"Invalid Aspect Ratio", INativeDialogService::DisplayOK, INativeDialogService::DefaultFirst, INativeDialogService::IconError);
+			window->GetNativeWindow(), Tr("Invalid value! Aspect ratio must be between 0.5 and 5.0."),
+			Tr("Invalid Aspect Ratio"), INativeDialogService::DisplayOK, INativeDialogService::DefaultFirst, INativeDialogService::IconError);
 		if (!weak.expired())
 			aspect_input->SetFocused();
 		return;

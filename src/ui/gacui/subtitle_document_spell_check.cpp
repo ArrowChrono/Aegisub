@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include <libaegisub/exception.h>
@@ -13,7 +14,7 @@ bool SubtitleDocument::ApplySpellCheckReplacement(presentation::Revision expecte
 	auto *line = const_cast<AssDialogue *>(ActiveLine());
 	if (!line || revision != expected_revision || line->Id != expected_line_id || line->Text.get() != expected_text ||
 		start > expected_text.size() || length > expected_text.size() - start)
-		throw agi::InvalidInputException("Subtitle state changed while spell checking; no subtitles were changed");
+		throw agi::InvalidInputException(_("Subtitle state changed while spell checking; no subtitles were changed"));
 	auto text = expected_text;
 	text.replace(start, length, replacement);
 	if (text == expected_text) {
@@ -25,7 +26,7 @@ bool SubtitleDocument::ApplySpellCheckReplacement(presentation::Revision expecte
 	UpdateHistoryBookmark();
 	line->Text = std::move(text);
 	text_selection = after;
-	RecordChange({line}, AssFile::COMMIT_DIAG_TEXT, "spell check replace", automatic_commit);
+	RecordChange({line}, AssFile::COMMIT_DIAG_TEXT, _("spell check replace"), automatic_commit);
 	UpdateHistoryBookmark();
 	return true;
 }

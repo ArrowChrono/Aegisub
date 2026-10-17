@@ -6,14 +6,22 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="VideoDetailsResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoDetailsWindow">
-      <Window Text="Video Details" ClientSize="x:650 y:420" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Video Details")' ClientSize="x:650 y:420" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <Table MinSizeLimitation="LimitToElementAndChildren" CellPadding="8" AlignmentToParent="left:10 top:10 right:10 bottom:10">
           <att.Rows><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Absolute absolute:30</CellOption></att.Rows>
           <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-            <GroupBox Text="Video"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+            <GroupBox Text-bind='self.Localize("Video")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
               <Table ref.Name="fields" MinSizeLimitation="LimitToElementAndChildren" CellPadding="5" AlignmentToParent="left:8 top:8 right:8 bottom:8">
                 <att.Rows>
                   <CellOption>composeType:MinSize</CellOption>
@@ -29,31 +37,31 @@
                   <CellOption>composeType:MinSize</CellOption>
                 </att.Rows>
                 <att.Columns><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
-                <Cell ref.Name="labelCell0" MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0"><Label ref.Name="label0" Text="File name:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell0" MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0"><Label ref.Name="label0" Text-bind='self.Localize("File name:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell0" MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1"><SinglelineTextBox ref.Name="value0" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell1" MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0"><Label ref.Name="label1" Text="FPS:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell1" MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0"><Label ref.Name="label1" Text-bind='self.Localize("FPS:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell1" MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:1"><SinglelineTextBox ref.Name="value1" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell2" MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0"><Label ref.Name="label2" Text="Resolution:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell2" MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0"><Label ref.Name="label2" Text-bind='self.Localize("Resolution:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell2" MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:1"><SinglelineTextBox ref.Name="value2" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell3" MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0"><Label ref.Name="label3" Text="Length:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell3" MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0"><Label ref.Name="label3" Text-bind='self.Localize("Length:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell3" MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:1"><SinglelineTextBox ref.Name="value3" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell4" MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:0"><Label ref.Name="label4" Text="Decoder:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell4" MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:0"><Label ref.Name="label4" Text-bind='self.Localize("Decoder:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell4" MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:1"><SinglelineTextBox ref.Name="value4" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell5" MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:0"><Label ref.Name="label5" Text="Source output mode:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell5" MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:0"><Label ref.Name="label5" Text-bind='self.Localize("Source output mode:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell5" MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:1"><SinglelineTextBox ref.Name="value5" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell6" MinSizeLimitation="LimitToElementAndChildren" Site="row:6 column:0"><Label ref.Name="label6" Text="Source format:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell6" MinSizeLimitation="LimitToElementAndChildren" Site="row:6 column:0"><Label ref.Name="label6" Text-bind='self.Localize("Source format:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell6" MinSizeLimitation="LimitToElementAndChildren" Site="row:6 column:1"><SinglelineTextBox ref.Name="value6" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell7" MinSizeLimitation="LimitToElementAndChildren" Site="row:7 column:0"><Label ref.Name="label7" Text="Render color metadata:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell7" MinSizeLimitation="LimitToElementAndChildren" Site="row:7 column:0"><Label ref.Name="label7" Text-bind='self.Localize("Render color metadata:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell7" MinSizeLimitation="LimitToElementAndChildren" Site="row:7 column:1"><SinglelineTextBox ref.Name="value7" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell8" MinSizeLimitation="LimitToElementAndChildren" Site="row:8 column:0"><Label ref.Name="label8" Text="Source color metadata:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell8" MinSizeLimitation="LimitToElementAndChildren" Site="row:8 column:0"><Label ref.Name="label8" Text-bind='self.Localize("Source color metadata:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell8" MinSizeLimitation="LimitToElementAndChildren" Site="row:8 column:1"><SinglelineTextBox ref.Name="value8" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell9" MinSizeLimitation="LimitToElementAndChildren" Site="row:9 column:0"><Label ref.Name="label9" Text="Matrix override:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell9" MinSizeLimitation="LimitToElementAndChildren" Site="row:9 column:0"><Label ref.Name="label9" Text-bind='self.Localize("Matrix override:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell9" MinSizeLimitation="LimitToElementAndChildren" Site="row:9 column:1"><SinglelineTextBox ref.Name="value9" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-                <Cell ref.Name="labelCell10" MinSizeLimitation="LimitToElementAndChildren" Site="row:10 column:0"><Label ref.Name="label10" Text="Warning:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+                <Cell ref.Name="labelCell10" MinSizeLimitation="LimitToElementAndChildren" Site="row:10 column:0"><Label ref.Name="label10" Text-bind='self.Localize("Warning:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
                 <Cell ref.Name="valueCell10" MinSizeLimitation="LimitToElementAndChildren" Site="row:10 column:1"><SinglelineTextBox ref.Name="value10" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:420 y:24" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>              </Table>
             </GroupBox>
           </Cell>
-          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0"><Button ref.Name="accept" Text="OK"><att.BoundsComposition-set PreferredMinSize="x:80 y:30" AlignmentToParent="left:-1 top:0 right:0 bottom:0"/></Button></Cell>
+          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0"><Button ref.Name="accept" Text-bind='self.Localize("OK")'><att.BoundsComposition-set PreferredMinSize="x:80 y:30" AlignmentToParent="left:-1 top:0 right:0 bottom:0"/></Button></Cell>
         </Table>
       </Window>
     </Instance>

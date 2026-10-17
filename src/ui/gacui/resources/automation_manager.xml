@@ -7,6 +7,13 @@
 <Folder name="Dialogs"><Instance name="AutomationManagerResource">
 <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationManagerWindow">
 <ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+
 prop CanAdd : bool = false {}
 prop CanRemove : bool = false {}
 prop CanReload : bool = false {}
@@ -17,7 +24,7 @@ prop CanClose : bool = true {}
 prop FailedSelection : bool = false {}
 prop StatusText : string = '' {}
 ]]></ref.Members>
-<Window ref.Name="self" Text="Automation Manager" Font="size:12" MaximizedBox="false" MinimizedBox="false">
+<Window ref.Name="self" Text-bind="self.Localize(&quot;Automation Manager&quot;)" Font="size:12" MaximizedBox="false" MinimizedBox="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:800 y:380"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <ez:Layout Padding="8" Border="false">
@@ -25,33 +32,41 @@ prop StatusText : string = '' {}
 <ListView ref.Name="scripts" View="Detail" MultiSelect="false">
 <att.BoundsComposition-set PreferredMinSize="x:760 y:260" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <att.Columns>
-<ListViewColumn Text="" Size="40"/>
-<ListViewColumn Text="Name" Size="180"/>
-<ListViewColumn Text="Filename" Size="160"/>
-<ListViewColumn Text="Description" Size="380"/>
+<ListViewColumn Text="" Size="80"/>
+<ListViewColumn Text-bind="self.Localize(&quot;Name&quot;)" Size="180"/>
+<ListViewColumn Text-bind="self.Localize(&quot;Filename&quot;)" Size="160"/>
+<ListViewColumn Text-bind="self.Localize(&quot;Description&quot;)" Size="380"/>
 </att.Columns>
 </ListView>
 </ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label ref.Name="status" Text-bind="self.StatusText"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="6" Border="false"><ez:Row CellOption="composeType:MinSize">
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="add" Text="Add" Enabled-bind="self.CanAdd"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="remove" Text="Remove" Enabled-bind="self.CanRemove"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="reload" Text="Reload" Enabled-bind="self.CanReload"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="info" Text="Show Info" Enabled-bind="self.CanInfo"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="rescan" Text="Rescan Autoload Dir" Enabled-bind="self.CanRescan"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="add" Text-bind="self.Localize(&quot;Add&quot;)" Enabled-bind="self.CanAdd"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="remove" Text-bind="self.Localize(&quot;Remove&quot;)" Enabled-bind="self.CanRemove"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="reload" Text-bind="self.Localize(&quot;Reload&quot;)" Enabled-bind="self.CanReload"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="info" Text-bind="self.Localize(&quot;Show Info&quot;)" Enabled-bind="self.CanInfo"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="rescan" Text-bind="self.Localize(&quot;Rescan Autoload Dir&quot;)" Enabled-bind="self.CanRescan"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1"><Bounds/></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text="Help" Enabled-bind="self.CanHelp"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="Close" Enabled-bind="self.CanClose"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column></ez:Row></ez:Layout></ez:Column></ez:Row>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)" Enabled-bind="self.CanHelp"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text-bind="self.Localize(&quot;Close&quot;)" Enabled-bind="self.CanClose"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column></ez:Row></ez:Layout></ez:Column></ez:Row>
 </ez:Layout></Window></Instance></Instance>
 <Instance name="AutomationManagerInfoResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationManagerInfoWindow">
-<Window Text="Automation Script Info" Font="size:12" MaximizedBox="false" MinimizedBox="false">
+<ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+]]></ref.Members>
+<Window ref.Name="self" Text-bind="self.Localize(&quot;Automation Script Info&quot;)" Font="size:12" MaximizedBox="false" MinimizedBox="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:600 y:430"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <ez:Layout Padding="8" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1"><MultilineTextBox ref.Name="infoTextEditor" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:560 y:350" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></MultilineTextBox></ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="6" Border="false"><ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1"><Bounds/></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="copy" Text="Copy"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
-<ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="Close"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="copy" Text-bind="self.Localize(&quot;Copy&quot;)"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
+<ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text-bind="self.Localize(&quot;Close&quot;)"><att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></ez:Column>
 </ez:Row></ez:Layout></ez:Column></ez:Row>
 </ez:Layout></Window></Instance></Instance></Folder></Resource>

@@ -1,5 +1,7 @@
 #include "paste_over_dialog.h"
 
+#include "localization.h"
+
 #include <GacUI.Windows.h>
 #undef GetMessage
 
@@ -15,7 +17,7 @@ using namespace vl::presentation::compositions;
 PasteOverDialog::PasteOverDialog(std::vector<bool> const& initial,
 								 std::function<void(std::optional<std::vector<bool>>)> completed)
 	: window(std::make_unique<GuiWindow>(theme::ThemeName::Window)), completed(std::move(completed)) {
-	window->SetText(L"Select Fields to Paste Over");
+	window->SetText(Tr("Select Fields to Paste Over"));
 	// The themed title bar is inside GacUI's client area. Leave room for it as
 	// well as the field list, presets and a separate bottom action row.
 	window->SetClientSize(Size(400, 500));
@@ -24,11 +26,11 @@ PasteOverDialog::PasteOverDialog(std::vector<bool> const& initial,
 	window->SetMaximizedBox(false);
 	window->SetMinimizedBox(false);
 	auto *label = new GuiLabel(theme::ThemeName::Label);
-	label->SetText(L"Choose fields to replace in the target rows:");
+	label->SetText(Tr("Choose fields to replace in the target rows:"));
 	label->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 12, 12, -1));
 	window->AddChild(label);
-	std::array names{L"Comment", L"Layer", L"Start time", L"End time", L"Style", L"Actor",
-					 L"Margin left", L"Margin right", L"Margin vertical", L"Effect", L"Text"};
+	std::array names{Tr("Comment"), Tr("Layer"), Tr("Start time"), Tr("End time"), Tr("Style"), Tr("Actor"),
+					 Tr("Margin left"), Tr("Margin right"), Tr("Margin vertical"), Tr("Effect"), Tr("Text")};
 	for (std::size_t i = 0; i < fields.size(); ++i) {
 		auto *field = new GuiSelectableButton(theme::ThemeName::CheckBox);
 		field->SetText(names.at(i));
@@ -38,7 +40,7 @@ PasteOverDialog::PasteOverDialog(std::vector<bool> const& initial,
 		fields[i] = field;
 	}
 	SetFields(paste_over_policy::NormalizeFields(initial));
-	std::array button_names{L"All", L"None", L"Times", L"Text", L"Paste over", L"Cancel"};
+	std::array button_names{Tr("All"), Tr("None"), Tr("Times"), Tr("Text"), Tr("Paste over"), Tr("Cancel")};
 	for (std::size_t i = 0; i < buttons.size(); ++i) {
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(button_names.at(i));

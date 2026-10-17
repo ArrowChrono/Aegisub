@@ -1,4 +1,6 @@
 #include "timing_processor_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubTimingProcessor.h"
 #include "options.h"
 #include "timing_processor_preferences.h"
@@ -67,6 +69,7 @@ TimingProcessorDialog::TimingProcessorDialog(std::vector<std::string> const& sty
 	window = std::make_unique<TimingWindow>();
 	error_notifications = CreateNotificationSink(*window, activation.GetLifetime());
 	auto *layout = static_cast<TimingWindow *>(window.get());
+	BindLocalization(*layout);
 	layout->SetKeyframesAvailable(this->reference.KeysAvailable());
 	numbers = {layout->leadIn, layout->leadOut, layout->gap, layout->overlap, layout->startBefore, layout->startAfter, layout->endBefore, layout->endAfter};
 	checks = {layout->addLeadIn, layout->addLeadOut, layout->adjacent, layout->keyframes, layout->onlySelection};
@@ -196,15 +199,15 @@ void TimingProcessorDialog::Accept() {
 		apply(settings);
 	}
 	catch (std::overflow_error const&) {
-		error_notifications->ShowError("Invalid timing", "Adding lead-in/out would produce a time outside the supported range. No subtitles were changed.");
+		error_notifications->ShowError(_("Invalid timing"), _("Adding lead-in/out would produce a time outside the supported range. No subtitles were changed."));
 		return;
 	}
 	catch (agi::Exception const& error) {
-		error_notifications->ShowError("Invalid timing", error.GetMessage());
+		error_notifications->ShowError(_("Invalid timing"), error.GetMessage());
 		return;
 	}
 	catch (std::exception const& error) {
-		error_notifications->ShowError("Invalid timing", error.what());
+		error_notifications->ShowError(_("Invalid timing"), error.what());
 		return;
 	}
 	closing = true;

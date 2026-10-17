@@ -2,6 +2,7 @@
 #include "row_clipboard.h"
 
 #include "options.h"
+#include "translation_service.h"
 
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
@@ -321,7 +322,7 @@ class FileDialogService final : public agi::FileDialogService {
 				return {};
 			std::array<wchar_t, 32768> path{};
 			if (!SHGetPathFromIDListEx(selected, path.data(), static_cast<DWORD>(path.size()), GPFIDL_DEFAULT))
-				throw std::runtime_error("Could not resolve the selected directory");
+				throw std::runtime_error(_("Could not resolve the selected directory"));
 			return agi::fs::path{path.data()};
 		});
 	}

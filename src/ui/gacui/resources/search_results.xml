@@ -11,7 +11,15 @@
   <Folder name="Dialogs">
     <Instance name="SearchResultsResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SearchResultsWindow">
-        <Window Text="Search results" Font="size:12" MaximizedBox="true" MinimizedBox="false" SizeBox="true">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind='self.Localize("Search results")' Font="size:12" MaximizedBox="true" MinimizedBox="false" SizeBox="true">
           <att.BoundsComposition-set PreferredMinSize="x:980 y:420"/>
           <ez:Layout Padding="8" Border="false">
             <ez:Row CellOption="composeType:Percentage percentage:1.0">
@@ -33,13 +41,13 @@
                 <ez:Layout Padding="5" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="copy" Text="Copy selected lines">
+                      <Button ref.Name="copy" Text-bind='self.Localize("Copy selected lines")'>
                         <att.BoundsComposition-set PreferredMinSize="x:130 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                       </Button>
                     </ez:Column>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="close" Text="Close">
+                      <Button ref.Name="close" Text-bind='self.Localize("Close")'>
                         <att.BoundsComposition-set PreferredMinSize="x:75 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                       </Button>
                     </ez:Column>

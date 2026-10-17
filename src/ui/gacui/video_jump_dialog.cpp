@@ -1,4 +1,6 @@
 #include "video_jump_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 
 #include "AegisubVideoJump.h"
 #include "ass_compat.h"
@@ -70,6 +72,7 @@ std::optional<int> ParseTime(vl::WString const& input) {
 VideoJumpDialog::VideoJumpDialog(int frame_count, int initial_frame, agi::vfr::Framerate const& timecodes, std::function<void(std::optional<int>)> completed)
 	: timecodes(timecodes), completed(std::move(completed)), target(std::clamp(initial_frame, 0, frame_count - 1)), frame_length(static_cast<vl::vint>(std::to_string(frame_count - 1).size())) {
 	auto layout = std::make_unique<JumpWindow>();
+	BindLocalization(*layout);
 	frame_input = layout->frameInput;
 	time_input = layout->timeInput;
 	accept = layout->accept;

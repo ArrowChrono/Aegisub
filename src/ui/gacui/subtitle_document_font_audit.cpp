@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
@@ -13,11 +14,11 @@ FontPortabilityAuditApplyResult SubtitleDocument::ApplyFontPortabilityAudit(
 	presentation::Revision expected_revision) {
 	FontPortabilityAuditApplyResult result;
 	if (!file || revision != expected_revision) {
-		result.error = "Subtitle state changed after the font audit; no fixes were applied";
+		result.error = _("Subtitle state changed after the font audit; no fixes were applied");
 		return result;
 	}
 	if (!font_preview_lines.empty()) {
-		result.error = "A font preview is active; finish it before applying font audit fixes";
+		result.error = _("A font preview is active; finish it before applying font audit fixes");
 		return result;
 	}
 	AssFile prepared;
@@ -61,7 +62,7 @@ FontPortabilityAuditApplyResult SubtitleDocument::ApplyFontPortabilityAudit(
 		type |= AssFile::COMMIT_STYLES;
 	if (result.dialogue_text_changed)
 		type |= AssFile::COMMIT_DIAG_TEXT;
-	RecordChange(changed, type, "apply font portability audit fixes");
+	RecordChange(changed, type, _("apply font portability audit fixes"));
 	return result;
 }
 }

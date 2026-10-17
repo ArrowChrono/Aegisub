@@ -1,4 +1,5 @@
 #include "save_every_change.h"
+#include "translation_service.h"
 #include "staged_subtitle_write.h"
 
 #include "ass_file.h"
@@ -8,6 +9,7 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/format.h>
 
 #include <condition_variable>
 #include <mutex>
@@ -67,19 +69,19 @@ SaveEveryChange::SaveEveryChange(SubtitleDocument& document)
 				if (owner->stopping || owner->generation != request->generation)
 					continue;
 				if (request->expected && SubtitleDocument::Fingerprint(request->target, stop) != *request->expected)
-					throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
+					throw agi::InvalidInputException(_("The subtitle file changed on disk; reload it or Save As another file"));
 				agi::fs::Rename(staging.path, request->target);
 				completion.fingerprint = fingerprint;
 				owner->completed.emplace_back(std::move(completion));
 			}
 			catch (agi::Exception const& error) {
-				completion.error = "Save on every change failed: " + error.GetMessage();
+				completion.error = agi::format(_("Save on every change failed: %s").c_str(), error.GetMessage());
 			}
 			catch (std::exception const& error) {
-				completion.error = "Save on every change failed: " + std::string(error.what());
+				completion.error = agi::format(_("Save on every change failed: %s").c_str(), error.what());
 			}
 			catch (...) {
-				completion.error = "Save on every change failed: unhandled write error.";
+				completion.error = _("Save on every change failed: unhandled write error.");
 			}
 			if (!completion.error.empty()) {
 				std::scoped_lock lock(owner->mutex);
@@ -168,11 +170,11 @@ void SaveEveryChange::Queue() {
 	}
 	catch (agi::Exception const& error) {
 		if (document.automatic_save_status)
-			document.automatic_save_status("Save on every change failed: " + error.GetMessage());
+			document.automatic_save_status(agi::format(_("Save on every change failed: %s").c_str(), error.GetMessage()));
 	}
 	catch (std::exception const& error) {
 		if (document.automatic_save_status)
-			document.automatic_save_status("Save on every change failed: " + std::string(error.what()));
+			document.automatic_save_status(agi::format(_("Save on every change failed: %s").c_str(), error.what()));
 	}
 }
 }

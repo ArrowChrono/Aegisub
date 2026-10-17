@@ -11,7 +11,15 @@
   <Folder name="Dialogs">
     <Instance name="StyleEditorResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::StyleEditorWindow" xmlns:common="aegisub::gacui::generated::*">
-        <Window Text="Style Editor" ClientSize="x:700 y:420" MaximizedBox="false" MinimizedBox="false" SizeBox="true" Font="size:12">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind='self.Localize("Style Editor")' ClientSize="x:700 y:420" MaximizedBox="false" MinimizedBox="false" SizeBox="true" Font="size:12">
           <att.BoundsComposition-set PreferredMinSize="x:700 y:420" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <ez:Layout Padding="5" Border="true">
@@ -20,14 +28,14 @@
                 <ez:Layout Padding="5" Border="false" PreferredMinSize="x:350 y:0">
                   <ez:Row>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Style Name" Font="size:12">
+                      <GroupBox Text-bind='self.Localize("Style Name")' Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                         <Bounds AlignmentToParent="left:5 top:5 right:5 bottom:5" MinSizeLimitation="LimitToElementAndChildren">
                           <SinglelineTextBox ref.Name="name" Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                             <att.TooltipControl>
-                              <Label Text="Style name" Font="size:12" />
+                              <Label Text-bind='self.Localize("Style name")' Font="size:12" />
                             </att.TooltipControl>
                           </SinglelineTextBox>
                         </Bounds>
@@ -36,7 +44,7 @@
                   </ez:Row>
                   <ez:Row>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Font" Font="size:12">
+                      <GroupBox Text-bind='self.Localize("Font")' Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                         <ez:Layout Padding="5" Border="true">
@@ -47,14 +55,14 @@
                                 <SinglelineTextBox ref.Name="family" AcceptTabInput="false" Font="size:12">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
                                   <att.TooltipControl>
-                                    <Label Text="Font face" Font="size:12" />
+                                    <Label Text-bind='self.Localize("Font face")' Font="size:12" />
                                   </att.TooltipControl>
                                 </SinglelineTextBox>
                                 <att.ListControl>
                                   <TextList ref.Name="familyItems" Font="size:12" />
                                 </att.ListControl>
                                 <att.TooltipControl>
-                                  <Label Text="Font face" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Font face")' Font="size:12" />
                                 </att.TooltipControl>
                               </ComboBox>
                             </ez:Column>
@@ -65,7 +73,7 @@
                                   <TextList ref.Name="variantItems" Font="size:12" />
                                 </att.ListControl>
                                 <att.TooltipControl>
-                                  <Label Text="Font style" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Font style")' Font="size:12" />
                                 </att.TooltipControl>
                               </ComboBox>
                             </ez:Column>
@@ -73,7 +81,7 @@
                               <common:NumericSpinner ref.Name="fontsize" Font="size:12" Minimum="0" Maximum="10000" DecimalPlaces="1" DefaultValue="48" EmptyDefaultValue-eval="48.0" StepValue="1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:60 y:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Font size" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Font size")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
@@ -87,27 +95,27 @@
                                     <ez:Layout Padding="5" Border="false">
                                       <ez:Row CellOption="composeType:Absolute absolute:28">
                                         <ez:Column>
-                                          <CheckBox ref.Name="bold" Text="Bold" Font="size:12">
+                                          <CheckBox ref.Name="bold" Text-bind='self.Localize("Bold")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </CheckBox>
                                         </ez:Column>
                                         <ez:Column>
-                                          <CheckBox ref.Name="italic" Text="Italic" Font="size:12">
+                                          <CheckBox ref.Name="italic" Text-bind='self.Localize("Italic")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </CheckBox>
                                         </ez:Column>
                                         <ez:Column>
-                                          <CheckBox ref.Name="underline" Text="Underline" Font="size:12">
+                                          <CheckBox ref.Name="underline" Text-bind='self.Localize("Underline")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </CheckBox>
                                         </ez:Column>
                                         <ez:Column>
-                                          <CheckBox ref.Name="strikeout" Text="Strikeout" Font="size:12">
+                                          <CheckBox ref.Name="strikeout" Text-bind='self.Localize("Strikeout")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </CheckBox>
                                         </ez:Column>
                                         <ez:Column>
-                                          <CheckBox ref.Name="vertical" Text="Vertical" Font="size:12">
+                                          <CheckBox ref.Name="vertical" Text-bind='self.Localize("Vertical")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </CheckBox>
                                         </ez:Column>
@@ -132,7 +140,7 @@
                   </ez:Row>
                   <ez:Row>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Colors" Font="size:12">
+                      <GroupBox Text-bind='self.Localize("Colors")' Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                         <Bounds AlignmentToParent="left:5 top:5 right:5 bottom:5" MinSizeLimitation="LimitToElementAndChildren">
@@ -143,22 +151,22 @@
                                 <ez:Layout Padding="5" Border="false">
                                   <ez:Row>
                                     <ez:Column>
-                                      <Label ref.Name="colorLabel0" Text="Primary" Font="size:12">
+                                      <Label ref.Name="colorLabel0" Text-bind='self.Localize("Primary")' Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                       </Label>
                                     </ez:Column>
                                     <ez:Column>
-                                      <Label ref.Name="colorLabel1" Text="Secondary" Font="size:12">
+                                      <Label ref.Name="colorLabel1" Text-bind='self.Localize("Secondary")' Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                       </Label>
                                     </ez:Column>
                                     <ez:Column>
-                                      <Label ref.Name="colorLabel2" Text="Outline" Font="size:12">
+                                      <Label ref.Name="colorLabel2" Text-bind='self.Localize("Outline")' Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                       </Label>
                                     </ez:Column>
                                     <ez:Column>
-                                      <Label ref.Name="colorLabel3" Text="Shadow" Font="size:12">
+                                      <Label ref.Name="colorLabel3" Text-bind='self.Localize("Shadow")' Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                       </Label>
                                     </ez:Column>
@@ -169,7 +177,7 @@
                                         <common:ColorSwatchButton ref.Name="color0" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
-                                            <Label Text="Choose primary color" Font="size:12" />
+                                            <Label Text-bind='self.Localize("Choose primary color")' Font="size:12" />
                                           </att.TooltipControl>
                                         </common:ColorSwatchButton>
                                       </Bounds>
@@ -179,7 +187,7 @@
                                         <common:ColorSwatchButton ref.Name="color1" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
-                                            <Label Text="Choose secondary color" Font="size:12" />
+                                            <Label Text-bind='self.Localize("Choose secondary color")' Font="size:12" />
                                           </att.TooltipControl>
                                         </common:ColorSwatchButton>
                                       </Bounds>
@@ -189,7 +197,7 @@
                                         <common:ColorSwatchButton ref.Name="color2" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
-                                            <Label Text="Choose outline color" Font="size:12" />
+                                            <Label Text-bind='self.Localize("Choose outline color")' Font="size:12" />
                                           </att.TooltipControl>
                                         </common:ColorSwatchButton>
                                       </Bounds>
@@ -199,7 +207,7 @@
                                         <common:ColorSwatchButton ref.Name="color3" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:-1 bottom:-1" PreferredMinSize="x:55 y:16" />
                                           <att.TooltipControl>
-                                            <Label Text="Choose shadow color" Font="size:12" />
+                                            <Label Text-bind='self.Localize("Choose shadow color")' Font="size:12" />
                                           </att.TooltipControl>
                                         </common:ColorSwatchButton>
                                       </Bounds>
@@ -218,7 +226,7 @@
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
                       <ez:Row>
                         <ez:Column CellOption="composeType:Percentage percentage:1">
-                          <GroupBox Text="Margins" Font="size:12">
+                          <GroupBox Text-bind='self.Localize("Margins")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                             <Bounds AlignmentToParent="left:5 top:5 right:5 bottom:5" MinSizeLimitation="LimitToElementAndChildren">
@@ -229,17 +237,17 @@
                                     <ez:Layout Padding="5" Border="false">
                                       <ez:Row CellOption="composeType:Absolute absolute:24">
                                         <ez:Column>
-                                          <Label ref.Name="marginLabel0" Text="Left" Font="size:12">
+                                          <Label ref.Name="marginLabel0" Text-bind='self.Localize("Left")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </Label>
                                         </ez:Column>
                                         <ez:Column>
-                                          <Label ref.Name="marginLabel1" Text="Right" Font="size:12">
+                                          <Label ref.Name="marginLabel1" Text-bind='self.Localize("Right")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </Label>
                                         </ez:Column>
                                         <ez:Column>
-                                          <Label ref.Name="marginLabel2" Text="Vert" Font="size:12">
+                                          <Label ref.Name="marginLabel2" Text-bind='self.Localize("Vert")' Font="size:12">
                                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           </Label>
                                         </ez:Column>
@@ -251,7 +259,7 @@
                                               <common:NumericSpinner ref.Name="margin0" Font="size:12" Minimum="-10000" Maximum="10000" DecimalPlaces="0" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="1">
                                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
                                                 <att.TooltipControl>
-                                                  <Label Text="Distance from left edge, in pixels" Font="size:12" />
+                                                  <Label Text-bind='self.Localize("Distance from left edge, in pixels")' Font="size:12" />
                                                 </att.TooltipControl>
                                               </common:NumericSpinner>
                                             </Bounds>
@@ -263,7 +271,7 @@
                                               <common:NumericSpinner ref.Name="margin1" Font="size:12" Minimum="-10000" Maximum="10000" DecimalPlaces="0" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="1">
                                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
                                                 <att.TooltipControl>
-                                                  <Label Text="Distance from right edge, in pixels" Font="size:12" />
+                                                  <Label Text-bind='self.Localize("Distance from right edge, in pixels")' Font="size:12" />
                                                 </att.TooltipControl>
                                               </common:NumericSpinner>
                                             </Bounds>
@@ -275,7 +283,7 @@
                                               <common:NumericSpinner ref.Name="margin2" Font="size:12" Minimum="-10000" Maximum="10000" DecimalPlaces="0" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="1">
                                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:50 y:0" />
                                                 <att.TooltipControl>
-                                                  <Label Text="Distance from top/bottom edge, in pixels" Font="size:12" />
+                                                  <Label Text-bind='self.Localize("Distance from top/bottom edge, in pixels")' Font="size:12" />
                                                 </att.TooltipControl>
                                               </common:NumericSpinner>
                                             </Bounds>
@@ -291,7 +299,7 @@
                           </GroupBox>
                         </ez:Column>
                         <ez:Column>
-                          <GroupBox Text="Alignment" Font="size:12">
+                          <GroupBox Text-bind='self.Localize("Alignment")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                             <Bounds AlignmentToParent="left:5 top:5 right:5 bottom:5" MinSizeLimitation="LimitToElementAndChildren">
@@ -302,7 +310,7 @@
                                       <RadioButton ref.Name="align7" Text="7" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -310,7 +318,7 @@
                                       <RadioButton ref.Name="align8" Text="8" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -318,7 +326,7 @@
                                       <RadioButton ref.Name="align9" Text="9" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -328,7 +336,7 @@
                                       <RadioButton ref.Name="align4" Text="4" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -336,7 +344,7 @@
                                       <RadioButton ref.Name="align5" Text="5" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -344,7 +352,7 @@
                                       <RadioButton ref.Name="align6" Text="6" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -354,7 +362,7 @@
                                       <RadioButton ref.Name="align1" Text="1" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -362,7 +370,7 @@
                                       <RadioButton ref.Name="align2" Text="2" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -370,7 +378,7 @@
                                       <RadioButton ref.Name="align3" Text="3" Font="size:12">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.TooltipControl>
-                                          <Label Text="Alignment in screen, in numpad style" Font="size:12" />
+                                          <Label Text-bind='self.Localize("Alignment in screen, in numpad style")' Font="size:12" />
                                         </att.TooltipControl>
                                       </RadioButton>
                                     </ez:Column>
@@ -389,13 +397,13 @@
                 <ez:Layout Padding="5" Border="false" PreferredMinSize="x:350 y:0">
                   <ez:Row>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Outline" Font="size:12">
+                      <GroupBox Text-bind='self.Localize("Outline")' Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                         <ez:Layout Padding="5" Border="true">
                           <ez:Row>
                             <ez:Column>
-                              <Label ref.Name="outlineLabel" Text="Outline:" Font="size:12">
+                              <Label ref.Name="outlineLabel" Text-bind='self.Localize("Outline:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -403,12 +411,12 @@
                               <common:NumericSpinner ref.Name="outlineWidth" Font="size:12" Minimum="0" Maximum="1000" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Outline width, in pixels" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Outline width, in pixels")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
-                              <Label ref.Name="shadowLabel" Text="Shadow:" Font="size:12">
+                              <Label ref.Name="shadowLabel" Text-bind='self.Localize("Shadow:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -416,15 +424,15 @@
                               <common:NumericSpinner ref.Name="shadowWidth" Font="size:12" Minimum="0" Maximum="1000" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Shadow distance, in pixels" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Shadow distance, in pixels")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
-                              <CheckBox ref.Name="opaque" Text="Opaque box" Font="size:12">
+                              <CheckBox ref.Name="opaque" Text-bind='self.Localize("Opaque box")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="When selected, display an opaque box behind the subtitles instead of an outline around the text" Font="size:12" />
+                                  <Label Text-bind='self.Localize("When selected, display an opaque box behind the subtitles instead of an outline around the text")' Font="size:12" />
                                 </att.TooltipControl>
                               </CheckBox>
                             </ez:Column>
@@ -435,13 +443,13 @@
                   </ez:Row>
                   <ez:Row>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Miscellaneous" Font="size:12">
+                      <GroupBox Text-bind='self.Localize("Miscellaneous")' Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                         <ez:Layout Padding="5" Border="true">
                           <ez:Row>
                             <ez:Column>
-                              <Label ref.Name="scaleXLabel" Text="Scale X%:" Font="size:12">
+                              <Label ref.Name="scaleXLabel" Text-bind='self.Localize("Scale X%:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -449,12 +457,12 @@
                               <common:NumericSpinner ref.Name="scalex" Font="size:12" Minimum="0" Maximum="10000" DecimalPlaces="1" DefaultValue="100" EmptyDefaultValue-eval="100.0" StepValue="0.1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Scale X, in percentage" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Scale X, in percentage")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
-                              <Label ref.Name="scaleYLabel" Text="Scale Y%:" Font="size:12">
+                              <Label ref.Name="scaleYLabel" Text-bind='self.Localize("Scale Y%:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -462,14 +470,14 @@
                               <common:NumericSpinner ref.Name="scaley" Font="size:12" Minimum="0" Maximum="10000" DecimalPlaces="1" DefaultValue="100" EmptyDefaultValue-eval="100.0" StepValue="0.1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Scale Y, in percentage" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Scale Y, in percentage")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row>
                             <ez:Column>
-                              <Label ref.Name="rotationLabel" Text="Rotation:" Font="size:12">
+                              <Label ref.Name="rotationLabel" Text-bind='self.Localize("Rotation:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -477,12 +485,12 @@
                               <common:NumericSpinner ref.Name="angle" Font="size:12" Minimum="-360" Maximum="360" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Angle to rotate in Z axis, in degrees" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Angle to rotate in Z axis, in degrees")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
                             <ez:Column>
-                              <Label ref.Name="spacingLabel" Text="Spacing:" Font="size:12">
+                              <Label ref.Name="spacingLabel" Text-bind='self.Localize("Spacing:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -490,14 +498,14 @@
                               <common:NumericSpinner ref.Name="spacing" Font="size:12" Minimum="0" Maximum="1000" DecimalPlaces="1" DefaultValue="0" EmptyDefaultValue-eval="0.0" StepValue="0.1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                 <att.TooltipControl>
-                                  <Label Text="Character spacing, in pixels" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Character spacing, in pixels")' Font="size:12" />
                                 </att.TooltipControl>
                               </common:NumericSpinner>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row>
                             <ez:Column>
-                              <Label ref.Name="encodingLabel" Text="Encoding:" Font="size:12">
+                              <Label ref.Name="encodingLabel" Text-bind='self.Localize("Encoding:")' Font="size:12">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               </Label>
                             </ez:Column>
@@ -508,7 +516,7 @@
                                   <TextList ref.Name="encodingItems" Font="size:12" />
                                 </att.ListControl>
                                 <att.TooltipControl>
-                                  <Label Text="Encoding, only useful in unicode if the font doesn't have the proper unicode mapping" Font="size:12" />
+                                  <Label Text-bind='self.Localize("Encoding, only useful in unicode if the font doesn&apos;t have the proper unicode mapping")' Font="size:12" />
                                 </att.TooltipControl>
                               </ComboBox>
                             </ez:Column>
@@ -519,7 +527,7 @@
                   </ez:Row>
                   <ez:Row CellOption="composeType:Percentage percentage:1">
                     <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                      <GroupBox Text="Preview" Font="size:12">
+                      <GroupBox Text-bind='self.Localize("Preview")' Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                         <ez:Layout Padding="5" Border="true">
@@ -540,7 +548,7 @@
                                         <SinglelineTextBox ref.Name="previewText" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           <att.TooltipControl>
-                                            <Label Text="Text to be used for the preview" Font="size:12" />
+                                            <Label Text-bind='self.Localize("Text to be used for the preview")' Font="size:12" />
                                           </att.TooltipControl>
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -548,7 +556,7 @@
                                         <common:ColorSwatchButton ref.Name="previewColor" Font="size:12">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:45 y:16" />
                                           <att.TooltipControl>
-                                            <Label Text="Color of preview background" Font="size:12" />
+                                            <Label Text-bind='self.Localize("Color of preview background")' Font="size:12" />
                                           </att.TooltipControl>
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -572,22 +580,22 @@
                     <ez:Layout Padding="5" Border="false">
                       <ez:Row CellOption="composeType:Absolute absolute:28">
                         <ez:Column>
-                          <Button ref.Name="accept" Text="OK" Font="size:12">
+                          <Button ref.Name="accept" Text-bind='self.Localize("OK")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                           </Button>
                         </ez:Column>
                         <ez:Column>
-                          <Button ref.Name="cancel" Text="Cancel" Font="size:12">
+                          <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                           </Button>
                         </ez:Column>
                         <ez:Column>
-                          <Button ref.Name="apply" Text="Apply" Font="size:12">
+                          <Button ref.Name="apply" Text-bind='self.Localize("Apply")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                           </Button>
                         </ez:Column>
                         <ez:Column>
-                          <Button ref.Name="help" Text="Help" Font="size:12">
+                          <Button ref.Name="help" Text-bind='self.Localize("Help")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                           </Button>
                         </ez:Column>

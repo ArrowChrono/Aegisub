@@ -1786,6 +1786,7 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     target_link_libraries(gacui-search-replace-http-smoke PRIVATE aegisub_gacui_host)
     aegisub_stage_libass_runtime(gacui-search-replace-http-smoke)
     aegisub_stage_xaudio2_runtime(gacui-search-replace-http-smoke)
+    aegisub_stage_gacui_catalogs(gacui-search-replace-http-smoke)
     if(BUILD_TESTING)
         add_test(NAME gacui_search_replace_http_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
@@ -1798,7 +1799,13 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
                 -Executable $<TARGET_FILE:gacui-search-replace-http-smoke>
                 -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8905 -CaptureDialogs
                 -Coverage continuation)
-        set_tests_properties(gacui_search_replace_http_smoke gacui_search_replace_continuation_http_smoke PROPERTIES
+        add_test(NAME gacui_search_replace_zh_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-search-replace-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-search-replace-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8905 -CaptureDialogs
+                -Coverage localized -UiLanguage zh_CN)
+        set_tests_properties(gacui_search_replace_http_smoke gacui_search_replace_continuation_http_smoke gacui_search_replace_zh_http_smoke PROPERTIES
             TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;search-replace;automation;process;windows"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()
@@ -1840,6 +1847,7 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     if(TARGET gacui-discord-ipc-peer)
         add_dependencies(gacui-preferences-http-smoke gacui-discord-ipc-peer)
     endif()
+    aegisub_stage_gacui_catalogs(gacui-preferences-http-smoke)
     aegisub_stage_libass_runtime(gacui-preferences-http-smoke)
     aegisub_stage_xaudio2_runtime(gacui-preferences-http-smoke)
     if(BUILD_TESTING)
@@ -2267,4 +2275,55 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         TIMEOUT 325 RUN_SERIAL TRUE
         LABELS "smoke;gacui;preferences;persistence;process;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
+if(TARGET aegisub_gacui_host AND WITH_TRANSLATION)
+    add_executable(gacui-localization-smoke EXCLUDE_FROM_ALL tests/smoke/gacui_localization_smoke.cpp)
+    target_compile_features(gacui-localization-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-localization-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-localization-smoke PRIVATE aegisub_gacui_host)
+    aegisub_stage_gacui_catalogs(gacui-localization-smoke)
+    if(BUILD_TESTING)
+        add_test(NAME gacui_localization_smoke COMMAND gacui-localization-smoke "${PROJECT_BINARY_DIR}/gacui-locales")
+        set_tests_properties(gacui_localization_smoke PROPERTIES TIMEOUT 20 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;localization")
+    endif()
+endif()
+
+if(TARGET gacui-preferences-http-smoke AND WITH_TRANSLATION AND BUILD_TESTING)
+    foreach(_language IN ITEMS en_US zh_CN zz_ZZ)
+        add_test(NAME gacui_localization_preferences_${_language}_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/localization/${_language}"
+                -Port 8970 -BackendLocale -UiLanguage ${_language})
+        set_tests_properties(gacui_localization_preferences_${_language}_http_smoke PROPERTIES
+            TIMEOUT 130 RUN_SERIAL TRUE WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;preferences;localization;uia;process;windows")
+    endforeach()
+    foreach(_language IN ITEMS en_US zh_CN)
+        add_test(NAME gacui_localization_large_font_${_language}_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/localization/large-font-${_language}"
+                -Port 8971 -LayoutMatrix -UiLanguage ${_language} -UiFontScale 1.5)
+        set_tests_properties(gacui_localization_large_font_${_language}_http_smoke PROPERTIES
+            TIMEOUT 330 RUN_SERIAL TRUE WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;preferences;localization;layout;process;windows")
+    endforeach()
+endif()
+
+if(TARGET AegisubGac AND NOT AEGISUB_GACUI_AUTOMATION_TRIAL AND BUILD_TESTING)
+    foreach(_language IN ITEMS en_US zh_CN)
+        add_test(NAME gacui_localization_shipping_${_language}_uia_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-shipping-uia-smoke.ps1"
+                -Executable $<TARGET_FILE:AegisubGac>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/localization/shipping-${_language}"
+                -UiLanguage ${_language})
+        set_tests_properties(gacui_localization_shipping_${_language}_uia_smoke PROPERTIES
+            TIMEOUT 100 RUN_SERIAL TRUE WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;preferences;localization;uia;shipping;process;windows")
+    endforeach()
 endif()

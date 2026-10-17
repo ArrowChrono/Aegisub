@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_info.h"
@@ -16,15 +17,15 @@ namespace aegisub::gacui {
 namespace {
 void ValidateSettings(ResampleSettings const& settings) {
 	if (settings.source_x <= 0 || settings.source_y <= 0 || settings.dest_x <= 0 || settings.dest_y <= 0)
-		throw agi::InvalidInputException("Resample dimensions must be positive integers");
+		throw agi::InvalidInputException(_("Resample dimensions must be positive integers"));
 	if (settings.ar_mode < ResampleARMode::Stretch || settings.ar_mode > ResampleARMode::Manual ||
 		settings.source_matrix < YCbCrMatrix::rgb || settings.source_matrix > YCbCrMatrix::pc_240m ||
 		settings.dest_matrix < YCbCrMatrix::rgb || settings.dest_matrix > YCbCrMatrix::pc_240m)
-		throw agi::InvalidInputException("Invalid resample aspect ratio or matrix selection");
+		throw agi::InvalidInputException(_("Invalid resample aspect ratio or matrix selection"));
 	std::array<std::int64_t, 4> margins;
 	for (std::size_t i = 0; i < margins.size(); ++i) {
 		if (settings.margin[i] < AssStyle::MinMargin || settings.margin[i] > AssStyle::MaxMargin)
-			throw agi::InvalidInputException("Resample margin is outside the supported range");
+			throw agi::InvalidInputException(_("Resample margin is outside the supported range"));
 		margins[i] = settings.margin[i];
 	}
 	double const old_ar = static_cast<double>(settings.source_x) / settings.source_y;
@@ -34,7 +35,7 @@ void ValidateSettings(ResampleSettings const& settings) {
 		bool const horizontal = (new_ar > old_ar) != (settings.ar_mode == ResampleARMode::RemoveBorder);
 		double const border = horizontal ? (settings.source_y * new_ar - settings.source_x) / 2 : (settings.source_x / new_ar - settings.source_y) / 2;
 		if (!std::isfinite(border) || border < std::numeric_limits<int>::min() || border > std::numeric_limits<int>::max())
-			throw agi::InvalidInputException("Resample borders exceed the supported integer range");
+			throw agi::InvalidInputException(_("Resample borders exceed the supported integer range"));
 		auto const offset = static_cast<int>(border);
 		if (horizontal)
 			margins[0] = margins[1] = offset;
@@ -44,23 +45,23 @@ void ValidateSettings(ResampleSettings const& settings) {
 	auto const width = settings.source_x + margins[0] + margins[1];
 	auto const height = settings.source_y + margins[2] + margins[3];
 	if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() || height > std::numeric_limits<int>::max())
-		throw agi::InvalidInputException("Margin-adjusted source dimensions must fit the positive integer range");
+		throw agi::InvalidInputException(_("Margin-adjusted source dimensions must fit the positive integer range"));
 }
 }
 
 bool SubtitleDocument::ResampleResolution(ResampleSettings const& settings, presentation::Revision expected_revision) {
 	if (!file || revision != expected_revision)
-		throw agi::InvalidInputException("Subtitle state changed while choosing resample settings; no subtitles were changed");
+		throw agi::InvalidInputException(_("Subtitle state changed while choosing resample settings; no subtitles were changed"));
 	ValidateSettings(settings);
 	RetireFontPreview();
 	AssFile prepared(*file);
 	::ResampleResolution(&prepared, settings);
-	return PublishResolutionChange(prepared, AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL, "resolution resampling");
+	return PublishResolutionChange(prepared, AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL, _("resolution resampling"));
 }
 
 bool SubtitleDocument::ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision) {
 	if (!file || revision != expected_revision)
-		throw agi::InvalidInputException("Subtitle state changed while choosing video properties; no subtitles were changed");
+		throw agi::InvalidInputException(_("Subtitle state changed while choosing video properties; no subtitles were changed"));
 	if (!plan.ShouldCommit())
 		return false;
 	if (plan.resample_mode)
@@ -69,7 +70,7 @@ bool SubtitleDocument::ApplyVideoProperties(VideoPropertyUpdateInput const& inpu
 	AssFile prepared(*file);
 	ApplyVideoPropertyUpdatePlan(&prepared, input, plan);
 	int const type = AssFile::COMMIT_SCRIPTINFO | (plan.resample_mode ? AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL : 0);
-	return PublishResolutionChange(prepared, type, "change script resolution");
+	return PublishResolutionChange(prepared, type, _("change script resolution"));
 }
 
 bool SubtitleDocument::PublishResolutionChange(AssFile& prepared, int type, std::string const& description) {

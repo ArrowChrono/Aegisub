@@ -6,7 +6,15 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="ExportResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ExportWindow">
-      <Window Text="Export" Font="size:12" ClientSize="x:760 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+<ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+]]></ref.Members>
+      <Window ref.Name="self" Text-bind="self.Localize(&quot;Export&quot;)" Font="size:12" ClientSize="x:760 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
@@ -15,7 +23,7 @@
               <ez:Layout Padding="8" Border="false">
                 <ez:Row CellOption="composeType:Percentage percentage:1">
                   <ez:Column CellOption="composeType:MinSize">
-                    <GroupBox ref.Name="filterGroup" Text="Filters">
+                    <GroupBox ref.Name="filterGroup" Text-bind="self.Localize(&quot;Filters&quot;)">
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                       <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                       <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
@@ -25,10 +33,10 @@
                           </ez:Column></ez:Row>
                           <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
                             <ez:Layout Padding="4" Border="false"><ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="up" Text="Move Up"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
-                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="down" Text="Move Down"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
-                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="all" Text="Select All"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
-                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="none" Text="Select None"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="up" Text-bind="self.Localize(&quot;Move Up&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="down" Text-bind="self.Localize(&quot;Move Down&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="all" Text-bind="self.Localize(&quot;Select All&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
+                              <ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="none" Text-bind="self.Localize(&quot;Select None&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:30"/></Button></ez:Column>
                             </ez:Row></ez:Layout>
                           </ez:Column></ez:Row>
                           <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
@@ -36,7 +44,7 @@
                           </ez:Column></ez:Row>
                           <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
                             <ez:Layout Padding="8" Border="false"><ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:MinSize"><Label Text="Text encoding:"/></ez:Column>
+                              <ez:Column CellOption="composeType:MinSize"><Label Text-bind="self.Localize(&quot;Text encoding:&quot;)"/></ez:Column>
                               <ez:Column CellOption="composeType:Percentage percentage:1"><ComboBox ref.Name="encoding"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/><att.ListControl><TextList ref.Name="encodings"/></att.ListControl></ComboBox></ez:Column>
                             </ez:Row></ez:Layout>
                           </ez:Column></ez:Row>
@@ -48,29 +56,29 @@
                     <ez:Layout Padding="8" Border="false">
                       <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
                         <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation-bind="framerateGroup.Visible ? presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::LimitToElementAndChildren : presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::NoLimit">
-                          <GroupBox ref.Name="framerateGroup" Text="Transform Framerate">
+                          <GroupBox ref.Name="framerateGroup" Text-bind="self.Localize(&quot;Transform Framerate&quot;)">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                             <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                             <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
                               <ez:Layout Padding="8" Border="false">
                                 <ez:Row CellOption="composeType:MinSize">
-                                  <ez:Column CellOption="composeType:MinSize"><Label Text="Input framerate:"/></ez:Column>
+                                  <ez:Column CellOption="composeType:MinSize"><Label Text-bind="self.Localize(&quot;Input framerate:&quot;)"/></ez:Column>
                                   <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false"><ez:Row CellOption="composeType:MinSize">
                                     <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="input" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
-                                    <ez:Column CellOption="composeType:MinSize"><Button ref.Name="fromVideo" Text="From video"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+                                    <ez:Column CellOption="composeType:MinSize"><Button ref.Name="fromVideo" Text-bind="self.Localize(&quot;From video&quot;)"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
                                   </ez:Row></ez:Layout></ez:Column>
                                 </ez:Row>
                                 <ez:Row CellOption="composeType:MinSize">
-                                  <ez:Column CellOption="composeType:MinSize"><Label Text="Output:"/></ez:Column>
+                                  <ez:Column CellOption="composeType:MinSize"><Label Text-bind="self.Localize(&quot;Output:&quot;)"/></ez:Column>
                                   <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="4" Border="false">
-                                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="variable" Text="Variable"/></ez:Column></ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="variable" Text-bind="self.Localize(&quot;Variable&quot;)"/></ez:Column></ez:Row>
                                     <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false"><ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:MinSize"><RadioButton ref.Name="constant" Text="Constant:"/></ez:Column>
+                                      <ez:Column CellOption="composeType:MinSize"><RadioButton ref.Name="constant" Text-bind="self.Localize(&quot;Constant:&quot;)"/></ez:Column>
                                       <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="output" AcceptTabInput="false" Enabled-bind="constant.Selected"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:65 y:28"/></SinglelineTextBox></ez:Column>
                                     </ez:Row></ez:Layout></ez:Column></ez:Row>
                                   </ez:Layout></ez:Column>
                                 </ez:Row>
-                                <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="reverse" Text="Reverse transformation"/></ez:Column></ez:Row>
+                                <ez:Row CellOption="composeType:MinSize"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="reverse" Text-bind="self.Localize(&quot;Reverse transformation&quot;)"/></ez:Column></ez:Row>
                                 <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellSpan="2" CellOption="composeType:Percentage percentage:1"/></ez:Row>
                               </ez:Layout>
                             </Bounds>
@@ -79,7 +87,7 @@
                       </ez:Column></ez:Row>
                       <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
                         <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation-bind="scriptGroup.Visible ? presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::LimitToElementAndChildren : presentation::compositions::GuiGraphicsComposition::MinSizeLimitation::NoLimit">
-                          <GroupBox ref.Name="scriptGroup" Text="Automation filter options" Visible="false">
+                          <GroupBox ref.Name="scriptGroup" Text-bind="self.Localize(&quot;Automation filter options&quot;)" Visible="false">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                             <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                           </GroupBox>
@@ -92,10 +100,10 @@
               </ez:Layout>
             </ez:Column></ez:Row>
             <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><ez:Layout Padding="8" Border="false"><ez:Row CellOption="composeType:MinSize">
-              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text="Help"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
               <ez:Column CellOption="composeType:Percentage percentage:1"/>
-              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="accept" Text="Export..."><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
-              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="accept" Text-bind="self.Localize(&quot;Export...&quot;)"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
+              <ez:Column CellOption="composeType:MinSize"><Button ref.Name="cancel" Text-bind="self.Localize(&quot;Cancel&quot;)"><att.BoundsComposition-set PreferredMinSize="x:90 y:30"/></Button></ez:Column>
             </ez:Row></ez:Layout></ez:Column></ez:Row>
           </ez:Layout>
         </Bounds>

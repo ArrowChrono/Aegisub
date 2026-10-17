@@ -1,4 +1,5 @@
 #include "video_window.h"
+#include "localization.h"
 #include "video_slider_keyframes.h"
 #include "workspace_layout.h"
 #include <GacUI.Windows.h>
@@ -121,10 +122,10 @@ std::optional<std::pair<double, double>> MapDisplayPoint(GuiGraphicsComposition&
 namespace {
 vl::Ptr<INativeImage> CreateFrameImage(CompositedVideoFrameImage const& frame) {
 	if (frame.width <= 0 || frame.height <= 0 || frame.rgba.size() != static_cast<std::size_t>(frame.width) * frame.height * 4)
-		throw std::runtime_error("No video frame is available for export");
+		throw std::runtime_error(_("No video frame is available for export"));
 	auto const offset = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
 	if (frame.rgba.size() > std::numeric_limits<DWORD>::max() - offset)
-		throw std::runtime_error("Video snapshot is too large");
+		throw std::runtime_error(_("Video snapshot is too large"));
 	std::vector<unsigned char> bmp(offset + frame.rgba.size());
 	BITMAPFILEHEADER file{};
 	file.bfType = 0x4d42;
@@ -147,7 +148,7 @@ vl::Ptr<INativeImage> CreateFrameImage(CompositedVideoFrameImage const& frame) {
 	}
 	auto image = GetCurrentController()->ImageService()->CreateImageFromMemory(bmp.data(), static_cast<vl::vint>(bmp.size()));
 	if (!image || image->GetFrameCount() != 1 || !image->GetFrame(0) || !windows::GetWICBitmap(image->GetFrame(0)) || image->GetFrame(0)->GetSize() != Size(frame.width, frame.height))
-		throw std::runtime_error("Could not create video snapshot image");
+		throw std::runtime_error(_("Could not create video snapshot image"));
 	return image;
 }
 }
@@ -159,7 +160,7 @@ class VideoWindow::DpiListener final : public INativeWindowListener {
 	public:
 	DpiListener(GuiWindow& window, VideoWindow& video) : native(window.GetNativeWindow()), video(video) {
 		if (!native || !native->InstallListener(this))
-			throw std::runtime_error("Could not observe video host DPI changes");
+			throw std::runtime_error(_("Could not observe video host DPI changes"));
 	}
 	~DpiListener() override {
 		if (native)
@@ -201,21 +202,21 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	else {
 		struct ButtonSpec {
 			VideoAction action;
-			wchar_t const *text;
+			vl::WString text;
 			int x;
 			int width;
 			bool transport = false;
 		};
 		for (auto const& spec : std::array{
-				 ButtonSpec{.action = VideoAction::Open, .text = L"Open video...", .x = 12, .width = 120},
-				 ButtonSpec{.action = VideoAction::Previous, .text = L"Previous", .x = 370, .width = 90},
-				 ButtonSpec{.action = VideoAction::Next, .text = L"Next", .x = 468, .width = 80},
-				 ButtonSpec{.action = VideoAction::Close, .text = L"Close video", .x = 556, .width = 100},
-				 ButtonSpec{.action = VideoAction::CancelOpen, .text = L"Cancel open", .x = 664, .width = 110},
-				 ButtonSpec{.action = VideoAction::ChooseTrack, .text = L"Use track", .x = 664, .width = 110},
-				 ButtonSpec{.action = VideoAction::Play, .text = L"Play", .x = 12, .width = 80, .transport = true},
-				 ButtonSpec{.action = VideoAction::PlayLine, .text = L"Play applied line", .x = 100, .width = 145, .transport = true},
-				 ButtonSpec{.action = VideoAction::Stop, .text = L"Stop", .x = 253, .width = 80, .transport = true}}) {
+				 ButtonSpec{.action = VideoAction::Open, .text = Tr("Open video..."), .x = 12, .width = 120},
+				 ButtonSpec{.action = VideoAction::Previous, .text = Tr("Previous"), .x = 370, .width = 90},
+				 ButtonSpec{.action = VideoAction::Next, .text = Tr("Next"), .x = 468, .width = 80},
+				 ButtonSpec{.action = VideoAction::Close, .text = Tr("Close video"), .x = 556, .width = 100},
+				 ButtonSpec{.action = VideoAction::CancelOpen, .text = Tr("Cancel open"), .x = 664, .width = 110},
+				 ButtonSpec{.action = VideoAction::ChooseTrack, .text = Tr("Use track"), .x = 664, .width = 110},
+				 ButtonSpec{.action = VideoAction::Play, .text = Tr("Play"), .x = 12, .width = 80, .transport = true},
+				 ButtonSpec{.action = VideoAction::PlayLine, .text = Tr("Play applied line"), .x = 100, .width = 145, .transport = true},
+				 ButtonSpec{.action = VideoAction::Stop, .text = Tr("Stop"), .x = 253, .width = 80, .transport = true}}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
 			button->SetText(spec.text);
 			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, spec.action == VideoAction::ChooseTrack ? 52 : 12), Size(spec.width, 32)));
@@ -235,14 +236,14 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			providers = new GuiComboBoxListControl(theme::ThemeName::ComboBox, provider_items);
 			providers->GetBoundsComposition()->SetExpectedBounds(Rect(Point(140, 12), Size(222, 32)));
 			this->container.AddChild(providers);
-			provider_items->GetItems().Add(vl::Ptr(new list::TextItem(L"Auto provider")));
+			provider_items->GetItems().Add(vl::Ptr(new list::TextItem(Tr("Auto provider"))));
 			provider_names.emplace_back();
 			for (auto const& provider : VideoProviderFactory::GetCatalog().providers) {
 				if (provider.hidden)
 					continue;
 				auto label = aegisub::provider_catalog::DisplayName(provider);
 				if (!provider.available)
-					label += " (unavailable)";
+					label = FormatTr("{} (unavailable)", label);
 				provider_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(label))));
 				provider_names.push_back(provider.name);
 			}
@@ -593,7 +594,7 @@ void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
 	RunAction([this, &args, horizontal, steps] {
 		if (detached_viewport) {
 			if (!SetZoom(AdvanceDetachedVideoZoomByWheel(zoom_value, steps, 24)))
-				throw std::invalid_argument("Video zoom exceeds the current OpenGL viewport limits");
+				throw std::invalid_argument(_("Video zoom exceeds the current OpenGL viewport limits"));
 			return;
 		}
 		int const action = ResolveVideoDisplayScrollAction(args.ctrl, args.shift,
@@ -605,7 +606,7 @@ void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
 			case SCALE_VIDEO_REV:
 			case SCALE_VIDEO:
 				if (!SetZoom(std::max(kVideoZoomStep, zoom_value + direction * kVideoZoomStep * steps)))
-					throw std::invalid_argument("Video zoom exceeds the current OpenGL viewport limits");
+					throw std::invalid_argument(_("Video zoom exceeds the current OpenGL viewport limits"));
 				break;
 			case ZOOM_VIDEO_REV:
 			case ZOOM_VIDEO:
@@ -635,14 +636,14 @@ void VideoWindow::ShowContextMenu(vl::vint x, vl::vint y) {
 
 CompositedVideoFrameImage VideoWindow::CaptureFrameRgba(bool raw) {
 	if (Snapshot().scenechange_pending)
-		throw std::runtime_error("Keyframe generation is in progress");
+		throw std::runtime_error(_("Keyframe generation is in progress"));
 	if (!Snapshot().loaded)
-		throw std::runtime_error("No video is loaded");
+		throw std::runtime_error(_("No video is loaded"));
 	if (!raw)
 		return surface->CaptureFrameRgba();
 	auto frame = session->RawFrame(Snapshot().requested_frame);
 	if (!frame || !frame->width || !frame->height || frame->pitch < frame->width * 4 || frame->data.size() < frame->pitch * frame->height)
-		throw std::runtime_error("Could not decode the raw snapshot frame");
+		throw std::runtime_error(_("Could not decode the raw snapshot frame"));
 	CompositedVideoFrameImage image;
 	auto geometry = session->FrameGeometry();
 	auto visible = GetSourceFrameVisibleRect(geometry.value_or(SourceFrameGeometry{}), static_cast<int>(frame->width), static_cast<int>(frame->height));
@@ -670,7 +671,7 @@ void VideoWindow::CopyFrame(bool raw) {
 	auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
 	writer->SetImage(image);
 	if (!writer->Submit())
-		throw std::runtime_error("Could not copy video snapshot to Clipboard");
+		throw std::runtime_error(_("Could not copy video snapshot to Clipboard"));
 }
 
 void VideoWindow::CopyCoordinates() {
@@ -681,7 +682,7 @@ void VideoWindow::CopyCoordinates() {
 		auto surface_state = surface->DebugSnapshot();
 		auto const area = display->GetCachedClientArea();
 		if (area.Width() <= 0 || area.Height() <= 0 || surface_state.width <= 0 || surface_state.height <= 0 || surface_state.viewport.width <= 0 || surface_state.viewport.height <= 0)
-			throw std::runtime_error("No video viewport is available");
+			throw std::runtime_error(_("No video viewport is available"));
 		auto x = (static_cast<double>(mouse_position->x) * surface_state.width / area.Width() - surface_state.viewport.x) * script_width / surface_state.viewport.width;
 		auto const top = surface_state.height - surface_state.viewport.y - surface_state.viewport.height;
 		auto y = (static_cast<double>(mouse_position->y) * surface_state.height / area.Height() - top) * script_height / surface_state.viewport.height;
@@ -690,7 +691,7 @@ void VideoWindow::CopyCoordinates() {
 	auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
 	writer->SetText(ToGac(text));
 	if (!writer->Submit())
-		throw std::runtime_error("Could not copy video coordinates to Clipboard");
+		throw std::runtime_error(_("Could not copy video coordinates to Clipboard"));
 }
 
 void VideoWindow::SaveFrame(bool raw) {
@@ -711,12 +712,12 @@ void VideoWindow::SaveFrame(bool raw) {
 	if (directory.empty()) {
 		std::array<wchar_t, MAX_PATH> home{};
 		if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, home.data())))
-			throw std::runtime_error("Could not resolve the snapshot home directory");
+			throw std::runtime_error(_("Could not resolve the snapshot home directory"));
 		directory = agi::fs::path{std::wstring(home.data())};
 	}
 	auto base = video_snapshot_ops::BuildSnapshotBasePath(directory, state.path, dummy);
 	auto proposed = video_snapshot_ops::BuildNextSnapshotPath(base, state.requested_frame, [](auto const& path) { return agi::fs::FileExists(path); });
-	auto path = files->RequestSaveFile({.title = raw ? "Save PNG snapshot (no subtitles)" : "Save PNG snapshot", .option_name = "", .default_filename = agi::fs::PathToString(proposed.filename()), .default_extension = ".png", .wildcard = "PNG images (*.png)|*.png", .default_path = agi::fs::PathToString(proposed.parent_path())});
+	auto path = files->RequestSaveFile({.title = raw ? _("Save PNG snapshot (no subtitles)") : _("Save PNG snapshot"), .option_name = "", .default_filename = agi::fs::PathToString(proposed.filename()), .default_extension = ".png", .wildcard = _("PNG images (*.png)") + "|*.png", .default_path = agi::fs::PathToString(proposed.parent_path())});
 	if (path.empty())
 		return;
 	if (path.extension().empty())
@@ -727,19 +728,19 @@ void VideoWindow::SaveFrame(bool raw) {
 	std::vector<unsigned char> bytes(static_cast<std::size_t>(encoded.Size()));
 	encoded.SeekFromBegin(0);
 	if (encoded.Read(bytes.data(), static_cast<vl::vint>(bytes.size())) != static_cast<vl::vint>(bytes.size()) || bytes.size() < 20 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) != 0 || std::memcmp(bytes.data() + bytes.size() - 12, "\0\0\0\0IEND\xae\x42\x60\x82", 12) != 0)
-		throw std::runtime_error("Could not encode video snapshot as PNG");
+		throw std::runtime_error(_("Could not encode video snapshot as PNG"));
 	auto verified = GetCurrentController()->ImageService()->CreateImageFromMemory(bytes.data(), static_cast<vl::vint>(bytes.size()));
 	if (!verified || verified->GetFrameCount() != 1 || !verified->GetFrame(0) || !windows::GetWICBitmap(verified->GetFrame(0)) || verified->GetFrame(0)->GetSize() != image->GetFrame(0)->GetSize())
-		throw std::runtime_error("Could not decode the encoded PNG snapshot");
+		throw std::runtime_error(_("Could not decode the encoded PNG snapshot"));
 	auto *bitmap = windows::GetWICBitmap(verified->GetFrame(0));
 	std::vector<unsigned char> decoded(static_cast<std::size_t>(bitmap ? image->GetFrame(0)->GetSize().x * 4 : 0) * image->GetFrame(0)->GetSize().y);
 	if (!bitmap || FAILED(bitmap->CopyPixels(nullptr, static_cast<UINT>(image->GetFrame(0)->GetSize().x * 4), static_cast<UINT>(decoded.size()), decoded.data())))
-		throw std::runtime_error("Could not decode all PNG snapshot pixels");
+		throw std::runtime_error(_("Could not decode all PNG snapshot pixels"));
 	std::ofstream output(path, std::ios::binary | std::ios::trunc);
 	output.write(reinterpret_cast<char const *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 	output.close();
 	if (!output)
-		throw std::runtime_error("Could not save video snapshot");
+		throw std::runtime_error(_("Could not save video snapshot"));
 }
 
 void VideoWindow::RunAction(std::function<void()> const& action) {
@@ -794,11 +795,11 @@ void VideoWindow::RequestSceneChangeConfirmation(bool cache_exists, std::functio
 		on_state_changed();
 	bool accepted = false;
 	try {
-		accepted = interactions->Request({.title = "Generate keyframes?",
+		accepted = interactions->Request({.title = _("Generate keyframes?"),
 										  .message =
 											  cache_exists
-												  ? "A cached SceneChange keyframe file already exists for this video.\n\nRegenerating it may use a lot of CPU and take a long time. Regenerate it now?"
-												  : "No cached SceneChange keyframe file was found for this video.\n\nGenerating it may use a lot of CPU and take a long time. Generate it now?",
+												  ? _("A cached SceneChange keyframe file already exists for this video.\n\nRegenerating it may use a lot of CPU and take a long time. Regenerate it now?")
+												  : _("No cached SceneChange keyframe file was found for this video.\n\nGenerating it may use a lot of CPU and take a long time. Generate it now?"),
 										  .buttons = agi::InteractionButtons::YesNo,
 										  .icon = agi::InteractionIcon::Question}) == agi::InteractionResult::Yes;
 	}
@@ -916,29 +917,29 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	slider_keyframes->Update(state);
 	if (state.loaded) {
 		if (manages_title)
-			window->SetText(L"AegisubGac Video Preview | " + vl::WString(state.path.filename().c_str()));
-		auto text = L"Frame " + vl::itow(state.displayed_frame + 1) + L" / " + vl::itow(state.frame_count) + L" | " + vl::itow(state.width) + L" x " + vl::itow(state.height);
+			window->SetText(ToGac(FormatTr("AegisubGac Video Preview | {}", agi::fs::PathToString(state.path.filename()))));
+		auto text = ToGac(FormatTr("Frame {} / {} | {} x {}", state.displayed_frame + 1, state.frame_count, state.width, state.height));
 		if (!compact_layout)
 			text += L" | " + ToGac(state.selected_provider) + L" / " + ToGac(state.decoder_name);
 		if (state.requested_frame != state.displayed_frame)
-			text += L" | Seeking " + vl::itow(state.requested_frame + 1);
+			text += ToGac(FormatTr(" | Seeking {}", state.requested_frame + 1));
 		status->SetText(text);
 	}
 	else {
 		if (manages_title)
-			window->SetText(L"AegisubGac Video Preview");
-		status->SetText(compact_layout ? L"No video" : L"Composited OpenGL | Select a preferred provider, then open a video");
+			window->SetText(Tr("AegisubGac Video Preview"));
+		status->SetText(compact_layout ? Tr("No video") : Tr("Composited OpenGL | Select a preferred provider, then open a video"));
 	}
 	std::string message;
 	if (state.opening) {
-		message = "Opening " + agi::fs::PathToString(state.opening_path.filename());
+		message = FormatTr("Opening {}", agi::fs::PathToString(state.opening_path.filename()));
 		if (state.progress.fraction)
 			message += " (" + std::to_string(static_cast<int>(*state.progress.fraction * 100)) + "%)";
 		if (!state.progress.message.empty())
 			message += " | " + state.progress.message;
 	}
 	else if (state.subtitles_pending)
-		message = "Preparing subtitle preview and fonts...";
+		message = _("Preparing subtitle preview and fonts...");
 	else if (!state.subtitles_error.empty())
 		message = state.subtitles_error;
 	else if (!video_error.empty())
@@ -946,13 +947,13 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	else if (!state.last_open.error.empty())
 		message = state.last_open.error;
 	else if (state.last_open.status == media_open::OpenStatus::Cancelled)
-		message = "Open cancelled; previous video retained";
+		message = _("Open cancelled; previous video retained");
 	else if (!state.last_open.warning.empty())
 		message = state.last_open.warning;
 	else if (state.loaded)
-		message = compact_layout ? "" : "Loaded " + agi::fs::PathToString(state.path.filename()) + " | " + state.selected_provider;
+		message = compact_layout ? "" : FormatTr("Loaded {} | {}", agi::fs::PathToString(state.path.filename()), state.selected_provider);
 	else
-		message = compact_layout ? "" : "Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.";
+		message = compact_layout ? "" : _("Provider selection uses the shared preference/fallback policy. Seeking is asynchronous.");
 	activity->SetText(ToGac(message));
 	if (panel.display)
 		activity->SetVisible(!message.empty() && !choice_reply);
@@ -974,7 +975,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	if (changed)
 		changed();
 	if (!error.empty()) {
-		notifications->ShowError("Error generating keyframes", WrapSceneChangeError(error));
+		notifications->ShowError(_("Error generating keyframes"), WrapSceneChangeError(error));
 		if (changed)
 			agi::ui::MainAsyncIfAlive(weak, changed);
 	}
@@ -982,9 +983,9 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 
 void VideoWindow::Open() {
 	agi::OpenFileDialogRequest request;
-	request.title = "Open video";
+	request.title = _("Open video");
 	request.option_name = "Path/Last/Video";
-	request.wildcard = "Video files|*.mkv;*.mp4;*.avi;*.mov;*.webm;*.m2ts;*.ts;*.y4m|All files|*.*";
+	request.wildcard = _("Video files") + "|*.mkv;*.mp4;*.avi;*.mov;*.webm;*.m2ts;*.ts;*.y4m|" + _("All files") + "|*.*";
 	auto path = files->RequestOpenFile(request);
 	if (path.empty())
 		return;
@@ -1247,14 +1248,14 @@ void VideoWindow::SampleColorPick(vl::vint x, vl::vint y) {
 	auto const geometry = session->FrameGeometry();
 	auto const point = MapDisplayPoint(*display, DebugSurfaceSnapshot(), x, y, state.width, state.height);
 	if (!geometry || !point) {
-		FinishColorPick({.message = "Could not sample a colour at the clicked point."});
+		FinishColorPick({.message = _("Could not sample a colour at the clicked point.")});
 		return;
 	}
 	// The clicked point names the provider's displayed image; a raw frame still
 	// carries any clean-aperture margin around it.
 	auto const storage = color_pick::MapDisplayPointToStorage(*geometry, point->first, point->second);
 	if (storage.first < 0 || storage.second < 0) {
-		FinishColorPick({.message = "Could not sample a colour at the clicked point."});
+		FinishColorPick({.message = _("Could not sample a colour at the clicked point.")});
 		return;
 	}
 	std::shared_ptr<VideoFrame> frame;
@@ -1264,22 +1265,22 @@ void VideoWindow::SampleColorPick(vl::vint x, vl::vint y) {
 	// agi::Exception deliberately does not derive from std::exception; uncaught, an
 	// ordinary decode failure would reach the application handler as a crash.
 	catch (agi::Exception const& error) {
-		FinishColorPick({.message = "Could not read the video frame for color picking: " + error.GetMessage()});
+		FinishColorPick({.message = FormatTr("Could not read the video frame for color picking: {}", error.GetMessage())});
 		return;
 	}
 	catch (std::exception const& error) {
-		FinishColorPick({.message = "Could not read the video frame for color picking: " + std::string(error.what())});
+		FinishColorPick({.message = FormatTr("Could not read the video frame for color picking: {}", error.what())});
 		return;
 	}
 	if (!frame || frame->data.empty()) {
-		FinishColorPick({.message = "Could not read the video frame for color picking."});
+		FinishColorPick({.message = _("Could not read the video frame for color picking.")});
 		return;
 	}
 	auto const pixel_x = std::clamp(storage.first, 0, static_cast<int>(frame->width) - 1);
 	auto const pixel_y = std::clamp(storage.second, 0, static_cast<int>(frame->height) - 1);
 	auto const picked = color_pick::PickColor(*frame, pixel_x, pixel_y, {});
 	if (!picked.pixels) {
-		FinishColorPick({.message = "Could not sample a colour at the clicked point."});
+		FinishColorPick({.message = _("Could not sample a colour at the clicked point.")});
 		return;
 	}
 	VideoColorPickResult result;

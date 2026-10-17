@@ -6,12 +6,19 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="SpellCheckerResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SpellCheckerWindow">
     <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+
 prop OwnerReady : bool = true {}
 prop HasWord : bool = false {}
 prop CanAdd : bool = false {}
 prop CanRemove : bool = false {}
 ]]></ref.Members>
-    <Window ref.Name="self" Text="Spell Checker" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="true" ClientSize="x:520 y:370">
+    <Window ref.Name="self" Text-bind='self.Localize("Spell Checker")' Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="true" ClientSize="x:520 y:370">
       <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:520 y:370"/>
       <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
       <ez:Layout Padding="5" Border="true">
@@ -19,11 +26,11 @@ prop CanRemove : bool = false {}
           <ez:Column CellOption="composeType:Percentage percentage:1">
             <ez:Layout Padding="5" Border="false">
               <ez:Row CellOption="composeType:MinSize">
-                <ez:Column CellOption="composeType:MinSize"><Label Text="Misspelled word:"/></ez:Column>
+                <ez:Column CellOption="composeType:MinSize"><Label Text-bind='self.Localize("Misspelled word:")'/></ez:Column>
                 <ez:Column CellOption="composeType:Percentage percentage:1"><DocumentViewer ref.Name="original" EditMode="Selectable" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:280 y:28"/></DocumentViewer></ez:Column>
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
-                <ez:Column CellOption="composeType:MinSize"><Label Text="Replace with:"/></ez:Column>
+                <ez:Column CellOption="composeType:MinSize"><Label Text-bind='self.Localize("Replace with:")'/></ez:Column>
                 <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="replacement" Enabled-bind="self.HasWord"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:280 y:28"/></SinglelineTextBox></ez:Column>
               </ez:Row>
             </ez:Layout>
@@ -41,16 +48,16 @@ prop CanRemove : bool = false {}
                 </ez:Column>
                 <ez:Column CellOption="composeType:MinSize">
                   <ez:Layout Padding="5" Border="false">
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="skipComments" Enabled-bind="self.OwnerReady" Text="Skip Comments"/></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="skipUppercase" Enabled-bind="self.OwnerReady" Text="Ignore UPPERCASE words"/></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="replace" Text="Replace" Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="replaceAll" Text="Replace all" Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="ignore" Text="Ignore" Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="ignoreAll" Text="Ignore all" Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="add" Text="Add to dictionary" Enabled-bind="self.CanAdd and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="remove" Text="Remove from dictionary" Enabled-bind="self.CanRemove and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="help" Text="Help"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
-                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="skipComments" Enabled-bind="self.OwnerReady" Text-bind='self.Localize("Skip Comments")'/></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><CheckBox ref.Name="skipUppercase" Enabled-bind="self.OwnerReady" Text-bind='self.Localize("Ignore UPPERCASE words")'/></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="replace" Text-bind='self.Localize("Replace")' Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="replaceAll" Text-bind='self.Localize("Replace all")' Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="ignore" Text-bind='self.Localize("Ignore")' Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="ignoreAll" Text-bind='self.Localize("Ignore all")' Enabled-bind="self.HasWord and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="add" Text-bind='self.Localize("Add to dictionary")' Enabled-bind="self.CanAdd and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="remove" Text-bind='self.Localize("Remove from dictionary")' Enabled-bind="self.CanRemove and self.OwnerReady"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="help" Text-bind='self.Localize("Help")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
+                    <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></Button></ez:Column></ez:Row>
                     <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1"/></ez:Row>
                   </ez:Layout>
                 </ez:Column>

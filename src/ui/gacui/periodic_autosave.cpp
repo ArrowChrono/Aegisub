@@ -1,4 +1,5 @@
 #include "periodic_autosave.h"
+#include "translation_service.h"
 
 #include "ass_file.h"
 #include "ass_io_core.h"
@@ -10,6 +11,7 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/format.h>
 #include <libaegisub/path.h>
 #include <libaegisub/util.h>
 #include <libaegisub/vfr.h>
@@ -61,7 +63,7 @@ void PeriodicAutosave::ResetTimer() {
 	}
 	catch (agi::Exception const& error) {
 		if (state->status)
-			state->status("Invalid autosave configuration: " + error.GetMessage());
+			state->status(agi::format(_("Invalid autosave configuration: %s").c_str(), error.GetMessage()));
 	}
 }
 
@@ -101,19 +103,19 @@ void PeriodicAutosave::Tick() {
 				options.write_extradata = true;
 				WriteAssFileForCore(snapshot.get(), destination, agi::vfr::Framerate(), "UTF-8", options);
 				success = true;
-				message = "File backup saved as \"" + agi::fs::PathToString(destination) + "\".";
+				message = agi::format(_("File backup saved as \"%s\".").c_str(), agi::fs::PathToString(destination));
 			}
 			catch (agi::Exception const& error) {
-				message = "Exception when attempting to autosave file: " + error.GetMessage();
+				message = agi::format(_("Exception when attempting to autosave file: %s").c_str(), error.GetMessage());
 			}
 			catch (std::exception const& error) {
-				message = "Exception when attempting to autosave file: " + std::string(error.what());
+				message = agi::format(_("Exception when attempting to autosave file: %s").c_str(), error.what());
 			}
 			catch (...) {
-				message = "Unhandled exception when attempting to autosave file.";
+				message = _("Unhandled exception when attempting to autosave file.");
 			}
 			if (!success)
-				message += " Destination: \"" + agi::fs::PathToString(destination) + "\".";
+				message += agi::format(_(" Destination: \"%s\".").c_str(), agi::fs::PathToString(destination));
 			agi::dispatch::Main().Async([weak, source, revision, success, message = std::move(message)] {
 				if (auto owner = weak.lock()) {
 					owner->busy = false;
@@ -128,12 +130,12 @@ void PeriodicAutosave::Tick() {
 	catch (agi::Exception const& error) {
 		state->busy = false;
 		if (state->status)
-			state->status("Exception when attempting to autosave file: " + error.GetMessage());
+			state->status(agi::format(_("Exception when attempting to autosave file: %s").c_str(), error.GetMessage()));
 	}
 	catch (std::exception const& error) {
 		state->busy = false;
 		if (state->status)
-			state->status("Exception when attempting to autosave file: " + std::string(error.what()));
+			state->status(agi::format(_("Exception when attempting to autosave file: %s").c_str(), error.what()));
 	}
 }
 }

@@ -1,4 +1,5 @@
 #include "external_file_changes.h"
+#include "translation_service.h"
 
 #include "ass_file.h"
 #include "options.h"
@@ -67,7 +68,7 @@ class DirectoryChanges final : public FileSystemWatcherBackend {
 				if (result != WAIT_OBJECT_0 + 1 || !FindNextChangeNotification(owner->change)) {
 					agi::dispatch::Main().Async([weak = std::weak_ptr<State>(owner)] {
 						if (auto alive = weak.lock(); alive && alive->listener)
-							alive->listener->OnFileSystemWatchError("External subtitle directory notification failed.");
+							alive->listener->OnFileSystemWatchError(_("External subtitle directory notification failed."));
 					});
 					return;
 				}
@@ -262,7 +263,7 @@ void ExternalFileChanges::Process() {
 	auto const path = document.Path();
 	bool wants_reload = false;
 	if (!snapshot.exists) {
-		interactions->Request({.title = "Subtitle file changed", .message = "The subtitle file was deleted or moved by another program.\n\nThe current subtitles will be kept in memory. If you save, the file will be recreated.", .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Warning});
+		interactions->Request({.title = _("Subtitle file changed"), .message = _("The subtitle file was deleted or moved by another program.\n\nThe current subtitles will be kept in memory. If you save, the file will be recreated."), .buttons = agi::InteractionButtons::Ok, .icon = agi::InteractionIcon::Warning});
 		if (document.ReadOnlyFile() != identity || document.Path() != path)
 			return;
 		document.EnsureHistory();
@@ -270,11 +271,11 @@ void ExternalFileChanges::Process() {
 		document.content_changed();
 	}
 	else {
-		auto message = std::string("The subtitle file has been modified by another program.\n\nDo you want to reload it?");
+		auto message = _("The subtitle file has been modified by another program.\n\nDo you want to reload it?");
 		if (dirty())
-			message += "\n\nYou have unsaved edits in Aegisub. Reloading will discard the current in-memory changes.";
-		message += "\n\nReloading only updates the subtitle script. The currently loaded audio, video, timecodes, and keyframes will be kept.";
-		wants_reload = interactions->Request({.title = "Subtitle file changed", .message = std::move(message), .buttons = agi::InteractionButtons::YesNo, .icon = dirty() ? agi::InteractionIcon::Warning : agi::InteractionIcon::Question}) == agi::InteractionResult::Yes;
+			message += _("\n\nYou have unsaved edits in Aegisub. Reloading will discard the current in-memory changes.");
+		message += _("\n\nReloading only updates the subtitle script. The currently loaded audio, video, timecodes, and keyframes will be kept.");
+		wants_reload = interactions->Request({.title = _("Subtitle file changed"), .message = std::move(message), .buttons = agi::InteractionButtons::YesNo, .icon = dirty() ? agi::InteractionIcon::Warning : agi::InteractionIcon::Question}) == agi::InteractionResult::Yes;
 		if (document.ReadOnlyFile() != identity || document.Path() != path)
 			return;
 	}
@@ -293,8 +294,8 @@ bool ExternalFileChanges::ConfirmOverwrite(bool exists) {
 	state->prompting = true;
 	auto restore = agi::make_scope_exit([this] { state->prompting = false; });
 	auto message = exists
-					   ? "The subtitle file has been modified by another program since it was last loaded or saved.\n\nSaving now will overwrite those external changes. Continue?"
-					   : "The subtitle file was deleted or moved by another program since it was last loaded or saved.\n\nSaving now will recreate it. Continue?";
-	return interactions->Request({.title = "Subtitle file changed", .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) == agi::InteractionResult::Yes;
+					   ? _("The subtitle file has been modified by another program since it was last loaded or saved.\n\nSaving now will overwrite those external changes. Continue?")
+					   : _("The subtitle file was deleted or moved by another program since it was last loaded or saved.\n\nSaving now will recreate it. Continue?");
+	return interactions->Request({.title = _("Subtitle file changed"), .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) == agi::InteractionResult::Yes;
 }
 }

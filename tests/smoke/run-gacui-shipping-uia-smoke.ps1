@@ -3,11 +3,18 @@
 param(
     [string] $Executable='build-gacui/RelWithDebInfo/AegisubGac.exe',
     [string] $ArtifactsRoot='build-dir/artifacts/gacui-shipping-uia',
+    [ValidateSet('en_US','zh_CN',IgnoreCase=$false)]
+    [string] $UiLanguage='en_US',
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
+$expected=if($UiLanguage -ceq 'zh_CN') {
+    @{owner='AegisubGac | 无文档';preferences='偏好';view='视图';options='选项...';find_replace='搜索/替换';cancel='取消'}
+} else {
+    @{owner='AegisubGac | No document';preferences='Preferences';view='View';options='Options...';find_replace='Find/Replace';cancel='Cancel'}
+}
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 $buildDirectory=(Get-Item -LiteralPath $executablePath).Directory
@@ -26,7 +33,7 @@ if(!$Worker) {
     $start.WorkingDirectory=$repo;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
     $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     foreach($arg in @('-NoLogo','-NoProfile','-NonInteractive','-File',$PSCommandPath,'-Executable',$executablePath,
-        '-ArtifactsRoot',$artifactsPath,'-RunDirectory',$RunDirectory,'-Worker')) {$start.ArgumentList.Add($arg)}
+        '-ArtifactsRoot',$artifactsPath,'-UiLanguage',$UiLanguage,'-RunDirectory',$RunDirectory,'-Worker')) {$start.ArgumentList.Add($arg)}
     foreach($pair in @(@('APPDATA','profile/AppData/Roaming'),@('LOCALAPPDATA','profile/AppData/Local'),@('USERPROFILE','profile'),@('TEMP','temp'),@('TMP','temp'))) {
         $start.Environment[$pair[0]]=Join-Path $RunDirectory $pair[1]
     }
@@ -46,7 +53,7 @@ if(!$Worker) {
         $stderr.Result | Set-Content (Join-Path $RunDirectory 'stderr.log') -Encoding utf8NoBOM
         if($timedOut -or $exitCode -ne 0) {throw 'Shipping UIA smoke failed; inspect retained result and action artifacts.'}
         $result=Get-Content (Join-Path $RunDirectory 'result.json') -Raw | ConvertFrom-Json
-        if($result.status -cne 'passed' -or !$result.normal_exit -or $result.actions.Count -ne 9 -or !$result.profile_adopted -or !$result.cancel_preserved_config_bytes) {
+        if($result.ui_language -cne $UiLanguage -or $result.status -cne 'passed' -or !$result.normal_exit -or $result.actions.Count -ne 9 -or !$result.profile_adopted -or !$result.cancel_preserved_config_bytes) {
             throw 'Shipping UIA report lacks required workflow evidence.'
         }
         $completed=$true
@@ -59,7 +66,7 @@ if(!$Worker) {
         } finally {
             $process.Dispose()
             [ordered]@{status=$(if($completed -and !$timedOut -and $exitCode -eq 0){'passed'}else{'failed'});worker_exit_code=$exitCode;
-                timed_out=$timedOut;timeout_seconds=90;elapsed_ms=$watch.Elapsed.TotalMilliseconds;
+                ui_language=$UiLanguage;timed_out=$timedOut;timeout_seconds=90;elapsed_ms=$watch.Elapsed.TotalMilliseconds;
                 isolated_inactive_desktop=$true;global_input=$false;http_automation=$false} |
                 ConvertTo-Json | Set-Content (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
             Write-Output ('Shipping UIA artifacts: '+[IO.Path]::GetRelativePath($repo,$RunDirectory))
@@ -142,7 +149,7 @@ Add-Type -TypeDefinition $desktopCode.Replace($anchor,$shippingDesktop+"`n"+$anc
 $session=$null;$uiaSequence=0
 $watch=[Diagnostics.Stopwatch]::StartNew()
 $result=[ordered]@{status='failed';scenario='ShippingNativePreferencesUiaCancel';executable=[IO.Path]::GetRelativePath($repo,$executablePath);
-    cmake_cache=[IO.Path]::GetRelativePath($repo,$cachePath);automation_trial=$false;http_automation=$false;profile='profile';seed=@{locale='en_US';check_for_updates=$false;find_replace=19};actions=@();
+    cmake_cache=[IO.Path]::GetRelativePath($repo,$cachePath);automation_trial=$false;http_automation=$false;profile='profile';ui_language=$UiLanguage;expected_ui=$expected;seed=@{locale=$UiLanguage;check_for_updates=$false;find_replace=19};actions=@();
     normal_exit=$false;profile_adopted=$false;cancel_preserved_config_bytes=$false;error=$null}
 function Assert-ShippingAlive {
     if($session.Process.HasExited) {throw "Shipping executable exited unexpectedly: $($session.Process.ExitCode)."}
@@ -190,7 +197,7 @@ function Invoke-ShippingUia($Window,[string] $Action='Read',[string] $Name='',[s
 try {
     $profilePath=Join-Path $outputPath 'profile'
     $configPath=Join-Path $profilePath 'user/config.json'
-    @{App=@{Language='en_US';Auto=@{'Check For Updates'=$false}};Limits=@{'Find Replace'=19}} |
+    @{App=@{Language=$UiLanguage;Auto=@{'Check For Updates'=$false}};Limits=@{'Find Replace'=19}} |
         ConvertTo-Json -Depth 8 | Set-Content $configPath -Encoding utf8NoBOM
     $session=[ResizeProbeDesktop]::new($executablePath,[string[]]@('--profile-dir',$profilePath),$outputPath)
     $ready=[Diagnostics.Stopwatch]::StartNew()
@@ -199,7 +206,7 @@ try {
         $startup=@($session.ShippingWindows())
         $startup | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'startup-observation.json') -Encoding utf8NoBOM
         if(@($startup | Where-Object {$_.Class -notin @('VczhWindow','UAC_InputIndicatorOverlayWnd','UAC Input Indicator')}).Count) {throw 'Shipping startup exposed an unexpected native runtime window.'}
-        $main=@($startup | Where-Object Text -CEQ 'AegisubGac | No document')
+        $main=@($startup | Where-Object Text -CEQ $expected.owner)
         if($main.Count -gt 1) {throw 'Initialized shipping workspace is not unique.'}
         if($main.Count -eq 1 -and @($startup | Where-Object Class -CEQ 'VczhWindow').Count -eq 1 -and
             $session.ShippingWindowEnabled($main[0].Handle) -and $session.FindMainWindow()) {break}
@@ -209,19 +216,19 @@ try {
     $owner=$session.Windows()[0]
     $windows=@($session.ShippingWindows())
     $windows | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'startup-windows.json') -Encoding utf8NoBOM
-    if($owner.Text -cne 'AegisubGac | No document') {throw 'The native window is not the initialized empty shipping workspace.'}
+    if($owner.Text -cne $expected.owner) {throw 'The native window is not the initialized empty shipping workspace.'}
     $applicationWindows=@($windows | Where-Object Class -CEQ 'VczhWindow')
     if($applicationWindows.Count -ne 1 -or $applicationWindows[0].Handle -ne $owner.Handle -or !$session.ShippingWindowEnabled($owner.Handle)) {throw 'Shipping startup exposed an unexpected dialog or disabled owner.'}
     $null=Invoke-ShippingUia $owner
     if(!(Test-Path -LiteralPath $configPath -PathType Leaf)) {throw 'The isolated profile config is missing.'}
     $before=[Convert]::ToBase64String([IO.File]::ReadAllBytes($configPath))
-    $null=Invoke-ShippingUia $owner 'ExpandMenu' 'View'
-    $null=Invoke-ShippingUia $owner 'InvokeMenu' 'Options...' -Label 'View'
+    $null=Invoke-ShippingUia $owner 'ExpandMenu' $expected.view
+    $null=Invoke-ShippingUia $owner 'InvokeMenu' $expected.options -Label $expected.view
     $ready.Restart()
     do {
         Assert-ShippingAlive
         $windows=@($session.ShippingWindows())
-        $preferences=@($windows | Where-Object Text -CEQ 'Preferences')
+        $preferences=@($windows | Where-Object Text -CEQ $expected.preferences)
         if($preferences.Count -gt 1) {throw 'Owned Preferences HWND is not unique.'}
         if($preferences.Count -eq 1) {break}
         if($ready.Elapsed.TotalSeconds -ge 5) {throw 'Shipping Preferences did not appear within five seconds.'}
@@ -230,15 +237,15 @@ try {
     $preferences=$preferences[0]
     $modal=Invoke-ShippingUia $preferences
     if(!$modal.observation.WindowPatternAvailable -or !$modal.observation.IsModal -or $session.ShippingWindowEnabled($owner.Handle)) {throw 'Shipping Preferences is not an actual modal dialog with disabled owner.'}
-    $null=Invoke-ShippingUia $preferences 'AssertValue' -Value '19' -Label 'Find/Replace'
-    $null=Invoke-ShippingUia $preferences 'SetValue' -Value '31' -Label 'Find/Replace'
-    $null=Invoke-ShippingUia $preferences 'AssertValue' -Value '31' -Label 'Find/Replace'
-    $null=Invoke-ShippingUia $preferences 'Invoke' 'Cancel'
+    $null=Invoke-ShippingUia $preferences 'AssertValue' -Value '19' -Label $expected.find_replace
+    $null=Invoke-ShippingUia $preferences 'SetValue' -Value '31' -Label $expected.find_replace
+    $null=Invoke-ShippingUia $preferences 'AssertValue' -Value '31' -Label $expected.find_replace
+    $null=Invoke-ShippingUia $preferences 'Invoke' $expected.cancel
     $ready.Restart()
     do {
         Assert-ShippingAlive
         $windows=@($session.ShippingWindows())
-        if(@($windows | Where-Object Text -CEQ 'Preferences').Count -eq 0 -and $session.ShippingWindowEnabled($owner.Handle)) {break}
+        if(@($windows | Where-Object Text -CEQ $expected.preferences).Count -eq 0 -and $session.ShippingWindowEnabled($owner.Handle)) {break}
         if($ready.Elapsed.TotalSeconds -ge 5) {throw 'Shipping Cancel did not restore the owner within five seconds.'}
         Start-Sleep -Milliseconds 50
     } while($true)
@@ -251,12 +258,12 @@ try {
     $result.cancel_preserved_config_bytes=$true
     $session.Close();$result.normal_exit=$true
     $persisted=Get-Content $configPath -Raw | ConvertFrom-Json
-    if($persisted.Limits.'Find Replace' -ne 19 -or $persisted.App.Language -cne 'en_US' -or
+    if($persisted.Limits.'Find Replace' -ne 19 -or $persisted.App.Language -cne $UiLanguage -or
         !$persisted.PSObject.Properties['Version'] -or !$persisted.Version.PSObject.Properties['Last Version']) {
         throw 'Normal runtime shutdown did not adopt the isolated profile and persist runtime-generated settings.'
     }
     $result.profile_adopted=$true
-    $result.assertions=@('ShippingOwnerNativeRootAndProfileSentinel','ShippingViewOptionsUsesRealUiaMenuPatterns',
+    $result.assertions=@('ShippingStartupLanguageExactUiContract','ShippingOwnerNativeRootAndProfileSentinel','ShippingViewOptionsUsesRealUiaMenuPatterns',
         'ShippingFindReplaceNativeUiaEditAndCancelPreservesConfigBytes','ShippingModalOwnerRestoreAndNormalExit')
     $result.status='passed'
 } catch {

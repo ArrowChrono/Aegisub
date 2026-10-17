@@ -6,7 +6,15 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="SingleChoiceResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SingleChoiceWindow">
-      <Window ClientSize="x:420 y:300" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+      <Window ref.Name="self" ClientSize="x:420 y:300" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="8" AlignmentToParent="left:10 top:10 right:10 bottom:10">
@@ -21,8 +29,8 @@
             <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="8" AlignmentToParent="left:0 top:0 right:0 bottom:0">
               <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows>
               <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:80</CellOption><CellOption>composeType:Absolute absolute:80</CellOption></att.Columns>
-              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1"><Button ref.Name="accept" Text="OK"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
-              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2"><Button ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1"><Button ref.Name="accept" Text-bind='self.Localize("OK")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2"><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
             </Table>
           </Cell>
         </Table>

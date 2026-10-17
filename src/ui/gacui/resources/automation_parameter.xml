@@ -36,12 +36,19 @@
 </CustomControl></Instance></Instance>
 </Folder>
 <Folder name="Dialogs"><Instance name="AutomationParameterResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutomationParameterWindow">
-<ref.Members><![CDATA[prop Invalid : bool = false {} prop HasButtons : bool = true {}]]></ref.Members>
-<Window ref.Name="self" Text="Automation" Font="size:12" MaximizedBox="false" MinimizedBox="false" ShowInTaskBar="false">
+<ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+prop Invalid : bool = false {} prop HasButtons : bool = true {}]]></ref.Members>
+<Window ref.Name="self" Text-bind="self.Localize(&quot;Automation&quot;)" Font="size:12" MaximizedBox="false" MinimizedBox="false" ShowInTaskBar="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:340 y:0"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <ez:Layout ref.Name="formBody" Padding="8" Border="true">
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Table ref.Name="fields" MinSizeLimitation="LimitToElementAndChildren" CellPadding="6" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label Text="Invalid numeric value" Visible-bind="self.Invalid"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label Text-bind="self.Localize(&quot;Invalid numeric value&quot;)" Visible-bind="self.Invalid"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
 <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Table ref.Name="footer" Visible-bind="self.HasButtons" MinSizeLimitation="LimitToElementAndChildren" CellPadding="8" BorderVisible="false" AlignmentToParent="left:0 top:0 right:0 bottom:0"/></ez:Column></ez:Row>
 </ez:Layout></Window></Instance></Instance></Folder></Resource>

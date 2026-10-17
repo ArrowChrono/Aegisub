@@ -1,4 +1,8 @@
 #include "video_details_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
+#include "subtitle_fps_choice.h"
+#include <libaegisub/format.h>
 #include "AegisubVideoDetails.h"
 
 #include <GacUI.Windows.h>
@@ -31,21 +35,22 @@ vl::WString ToWide(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
 std::string FormatColor(SourceFrameColorMetadata const& color) {
-	auto known = [](std::string const& value) { return value.empty() ? "Unknown" : value; };
-	auto range = color.range == SourceFrameColorRange::Limited ? "Limited" : color.range == SourceFrameColorRange::Full ? "Full"
-																														: "Unknown";
+	auto known = [](std::string const& value) { return value.empty() ? _("Unknown") : value; };
+	auto range = color.range == SourceFrameColorRange::Limited ? _("Limited") : color.range == SourceFrameColorRange::Full ? _("Full")
+																														   : _("Unknown");
 	return "matrix=" + known(color.matrix) + ",primaries=" + known(color.primaries) + ",transfer=" + known(color.transfer) + ",range=" + range;
 }
 }
 
 VideoDetailsDialog::VideoDetailsDialog(VideoSessionSnapshot const& state, VideoSessionDetails const& details) {
 	auto layout = std::make_unique<DetailsWindow>();
+	BindLocalization(*layout);
 	labels = layout->Labels();
 	values = layout->Values();
 	accept = layout->accept;
 	auto [ar_width, ar_height] = agi::util::reduce_ratio(state.width, state.height);
 	std::array<std::string, 11> text{
-		std::string{}, details.fps.FPSDescription(), std::to_string(state.width) + "x" + std::to_string(state.height) + " (" + std::to_string(ar_width) + ":" + std::to_string(ar_height) + ")", state.frame_count == 1 ? "1 frame" : std::to_string(state.frame_count) + " frames (" + agi::Time(details.fps.TimeAtFrame(state.frame_count - 1)).GetAssFormatted(true) + ")", state.decoder_name, SourceFrameOutputModeName(details.output_mode), details.native_format.empty() ? "Unavailable" : details.native_format, FormatColor(details.render_color), FormatColor(details.source_color), details.source_matrix + " -> " + details.render_matrix, details.warning};
+		std::string{}, FormatVideoFpsDescription(details.fps), std::to_string(state.width) + "x" + std::to_string(state.height) + " (" + std::to_string(ar_width) + ":" + std::to_string(ar_height) + ")", agi::format(_n("1 frame", "%d frames (%s)", state.frame_count).c_str(), state.frame_count, agi::Time(details.fps.TimeAtFrame(state.frame_count - 1)).GetAssFormatted(true)), state.decoder_name, SourceFrameOutputModeName(details.output_mode), details.native_format.empty() ? _("Unavailable") : details.native_format, FormatColor(details.render_color), FormatColor(details.source_color), details.source_matrix + " -> " + details.render_matrix, details.warning};
 	values[0]->LoadTextAndClearUndoRedo(vl::WString(state.path.wstring().c_str()));
 	for (std::size_t index = 1; index < text.size(); ++index)
 		values[index]->LoadTextAndClearUndoRedo(ToWide(text[index]));

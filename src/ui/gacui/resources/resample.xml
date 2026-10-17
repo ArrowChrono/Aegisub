@@ -11,14 +11,22 @@
   <Folder name="Dialogs">
     <Instance name="ResampleResource">
       <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ResampleWindow">
-        <Window ref.Name="self" Text="Resample Resolution" Font="size:12" ClientSize="x:440 y:500" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+<ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+]]></ref.Members>
+        <Window ref.Name="self" Text-bind="self.Localize(&quot;Resample Resolution&quot;)" Font="size:12" ClientSize="x:440 y:500" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set PreferredMinSize="x:440 y:0" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
             <ez:Layout Padding="5" Border="false">
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                  <GroupBox Text="Source Resolution" Font="size:12">
+                  <GroupBox Text-bind="self.Localize(&quot;Source Resolution&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                     <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                     <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
@@ -47,7 +55,7 @@
                                   </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
-                                  <Button ref.Name="fromScript" Text="From script" Font="size:12">
+                                  <Button ref.Name="fromScript" Text-bind="self.Localize(&quot;From script&quot;)" Font="size:12">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" />
                                   </Button>
                                 </ez:Column>
@@ -60,7 +68,7 @@
                             <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Absolute absolute:118">
-                                  <Label Text="YCbCr Matrix:" Font="size:12">
+                                  <Label Text-bind="self.Localize(&quot;YCbCr Matrix:&quot;)" Font="size:12">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                                   </Label>
                                 </ez:Column>
@@ -83,7 +91,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                  <GroupBox Text="Destination Resolution" Font="size:12">
+                  <GroupBox Text-bind="self.Localize(&quot;Destination Resolution&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                     <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                     <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
@@ -112,7 +120,7 @@
                                   </common:NumericSpinner>
                                 </ez:Column>
                                 <ez:Column CellOption="composeType:MinSize">
-                                  <Button ref.Name="fromVideo" Text="From video" Font="size:12">
+                                  <Button ref.Name="fromVideo" Text-bind="self.Localize(&quot;From video&quot;)" Font="size:12">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28" />
                                   </Button>
                                 </ez:Column>
@@ -125,7 +133,7 @@
                             <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                               <ez:Row CellOption="composeType:MinSize">
                                 <ez:Column CellOption="composeType:Absolute absolute:118">
-                                  <Label Text="YCbCr Matrix:" Font="size:12">
+                                  <Label Text-bind="self.Localize(&quot;YCbCr Matrix:&quot;)" Font="size:12">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                                   </Label>
                                 </ez:Column>
@@ -148,35 +156,35 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                  <GroupBox Text="Aspect Ratio Handling" Font="size:12">
+                  <GroupBox Text-bind="self.Localize(&quot;Aspect Ratio Handling&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                     <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                     <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
                       <ez:Layout Padding="5" Border="false">
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <RadioButton ref.Name="stretch" Text="Stretch" Font="size:12">
+                            <RadioButton ref.Name="stretch" Text-bind="self.Localize(&quot;Stretch&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             </RadioButton>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <RadioButton ref.Name="addBorder" Text="Add borders" Font="size:12">
+                            <RadioButton ref.Name="addBorder" Text-bind="self.Localize(&quot;Add borders&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             </RadioButton>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <RadioButton ref.Name="removeBorder" Text="Remove borders" Font="size:12">
+                            <RadioButton ref.Name="removeBorder" Text-bind="self.Localize(&quot;Remove borders&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             </RadioButton>
                           </ez:Column>
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <RadioButton ref.Name="manual" Text="Manual" Font="size:12">
+                            <RadioButton ref.Name="manual" Text-bind="self.Localize(&quot;Manual&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             </RadioButton>
                           </ez:Column>
@@ -188,7 +196,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                  <GroupBox Text="Margin offset" Font="size:12">
+                  <GroupBox Text-bind="self.Localize(&quot;Margin offset&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                     <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
                     <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
@@ -209,7 +217,7 @@
                             </common:NumericSpinner>
                           </ez:Column>
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <CheckBox ref.Name="symmetrical" Text="Symmetrical" Font="size:12">
+                            <CheckBox ref.Name="symmetrical" Text-bind="self.Localize(&quot;Symmetrical&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                             </CheckBox>
                           </ez:Column>
@@ -238,18 +246,18 @@
                   <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="0" Border="false">
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellOption="composeType:MinSize">
-                        <Button ref.Name="help" Text="Help" Font="size:12">
+                        <Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
                         </Button>
                       </ez:Column>
                       <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                       <ez:Column CellOption="composeType:MinSize">
-                        <Button ref.Name="accept" Text="OK" Font="size:12">
+                        <Button ref.Name="accept" Text-bind="self.Localize(&quot;OK&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
                         </Button>
                       </ez:Column>
                       <ez:Column CellOption="composeType:MinSize">
-                        <Button ref.Name="cancel" Text="Cancel" Font="size:12">
+                        <Button ref.Name="cancel" Text-bind="self.Localize(&quot;Cancel&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
                         </Button>
                       </ez:Column>

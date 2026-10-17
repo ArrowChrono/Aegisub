@@ -1,4 +1,6 @@
 #include "preferences_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "ui_timer.h"
 #ifdef WITH_DISCORD_PRESENCE
 #include "discord_presence_model.h"
@@ -74,6 +76,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(apply)
 	EXPOSE(restore)
 	EXPOSE(help)
+	EXPOSE(previewLabel006)
 	EXPOSE(previewLabel017)
 	EXPOSE(previewLabel110)
 	EXPOSE(previewLabel111)
@@ -352,21 +355,24 @@ std::string Narrow(WString const& text) {
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
 
-std::vector<std::pair<std::string, std::string>> const ffms_audio_error_choices{{"Ignore", "ignore"}, {"Clear", "clear"}, {"Stop", "stop"}, {"Abort", "abort"}};
-std::vector<std::pair<std::string, std::string>> const ffms_log_choices{{"Quiet", "quiet"}, {"Panic", "panic"}, {"Fatal", "fatal"}, {"Error", "error"}, {"Warning", "warning"}, {"Info", "info"}, {"Verbose", "verbose"}, {"Debug", "debug"}};
+std::vector<std::pair<std::string, std::string>> const ffms_audio_error_choices{{N_("Ignore"), "ignore"}, {N_("Clear"), "clear"}, {N_("Stop"), "stop"}, {N_("Abort"), "abort"}};
+std::vector<std::pair<std::string, std::string>> const ffms_log_choices{{N_("Quiet"), "quiet"}, {N_("Panic"), "panic"}, {N_("Fatal"), "fatal"}, {N_("Error"), "error"}, {N_("Warning"), "warning"}, {N_("Info"), "info"}, {N_("Verbose"), "verbose"}, {N_("Debug"), "debug"}};
 std::vector<std::pair<std::string, std::string>> const scenechange_backend_choices{{"auto", "auto"}, {"scxvid", "scxvid"}, {"wwxd", "wwxd"}};
 constexpr std::array script_resolution_modes{
 	VideoResolutionMismatchMode::Ignore, VideoResolutionMismatchMode::Prompt,
 	VideoResolutionMismatchMode::Set, VideoResolutionMismatchMode::Resample};
-void LoadIntegerChoice(GuiComboBoxListControl *control, std::initializer_list<wchar_t const *> labels, std::int64_t stored) {
-	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
-	items->GetItems().Clear();
-	for (auto *label : labels)
-		items->GetItems().Add(Ptr(new list::TextItem(label)));
-	auto selected = stored >= 0 && stored < items->GetItems().Count() ? static_cast<vint>(stored) : -1;
+void SelectIntegerChoice(GuiComboBoxListControl *control, std::int64_t stored) {
+	auto selected = stored >= 0 && stored < control->GetItemProvider()->Count() ? static_cast<vint>(stored) : -1;
 	control->SetSelectedIndex(selected);
 	if (selected < 0)
 		control->SetText(itow(stored));
+}
+void LoadIntegerChoice(GuiComboBoxListControl *control, std::initializer_list<WString> labels, std::int64_t stored) {
+	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
+	items->GetItems().Clear();
+	for (auto const& label : labels)
+		items->GetItems().Add(Ptr(new list::TextItem(label)));
+	SelectIntegerChoice(control, stored);
 }
 std::int64_t ReadIntegerChoice(GuiComboBoxListControl *control, std::int64_t stored) {
 	auto selected = control->GetSelectedIndex();
@@ -385,7 +391,7 @@ void LoadProviderChoices(GuiComboBoxListControl *control, std::vector<std::pair<
 	vint selected = -1;
 	for (std::size_t index = 0; index < choices.size(); ++index) {
 		auto const& [label, id] = choices[index];
-		items->GetItems().Add(Ptr(new list::TextItem(Wide(label))));
+		items->GetItems().Add(Ptr(new list::TextItem(Wide(_(label)))));
 		if (id == stored)
 			selected = static_cast<vint>(index);
 	}
@@ -393,6 +399,18 @@ void LoadProviderChoices(GuiComboBoxListControl *control, std::vector<std::pair<
 	if (selected < 0)
 		control->SetText(Wide(stored));
 	control->SetEnabled(!choices.empty());
+}
+void LocalizePageNavigation(GuiTreeView& pages) {
+	auto nodes = pages.Nodes();
+	auto localize = [&](auto const& visit, tree::MemoryNodeProvider& parent) -> void {
+		for (auto const& child : parent.Children()) {
+			auto data = nodes->GetTreeViewData(child.Obj());
+			data->text = TranslateText(data->text);
+			nodes->UpdateTreeViewData(child.Obj());
+			visit(visit, *child.Obj());
+		}
+	};
+	localize(localize, *nodes.Obj());
 }
 std::string ReadProviderChoice(GuiComboBoxListControl *control, std::vector<std::pair<std::string, std::string>> const& choices, std::string const& stored) {
 	auto selected = control->GetSelectedIndex();
@@ -402,6 +420,8 @@ std::string ReadProviderChoice(GuiComboBoxListControl *control, std::vector<std:
 PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_ptr<agi::hotkey::Hotkey> hotkeys, std::map<std::string, std::string> commands) : hotkeys(std::move(hotkeys)), hotkey_commands(std::move(commands)), changed(std::move(changed)) {
 	window = std::make_unique<PreferencesWindow>();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	BindLocalization(*layout);
+	LocalizePageNavigation(*layout->pages);
 	ConfigureNumericSpinner(*layout->previewValue003);
 	ConfigureNumericSpinner(*layout->previewValue207);
 	ConfigureNumericSpinner(*layout->previewValue212);
@@ -470,14 +490,14 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	connections.Listen(layout->previewValue055->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue056->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	connections.Listen(layout->previewValue062->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->chooseAudioCachePath->Clicked, [this, layout](auto *, auto&) { PickDirectory(*layout->previewValue192, "Select audio cache folder"); });
+	connections.Listen(layout->chooseAudioCachePath->Clicked, [this, layout](auto *, auto&) { PickDirectory(*layout->previewValue192, _("Select audio cache folder")); });
 	connections.Listen(layout->chooseBackupPath->Clicked, [this, layout](auto *, auto&) {
 		if (layout->previewValue172->GetSelected())
-			PickDirectory(*layout->previewValue173, "Select automatic backup folder");
+			PickDirectory(*layout->previewValue173, _("Select automatic backup folder"));
 	});
 	connections.Listen(layout->chooseAutosavePath->Clicked, [this, layout](auto *, auto&) {
 		if (layout->previewValue168->GetSelected())
-			PickDirectory(*layout->previewValue170, "Select automatic save folder");
+			PickDirectory(*layout->previewValue170, _("Select automatic save folder"));
 	});
 	connections.Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(false); });
 	connections.Listen(layout->chooseGridFont->Clicked, [this](auto *, auto&) { PickFont(true); });
@@ -709,6 +729,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"undoLevelsUp", layout->previewValue005->GetIncreaseButton()},
 			{"undoLevelsDown", layout->previewValue005->GetDecreaseButton()},
 			{"previewValue006", layout->previewValue006->GetTextEditor()},
+			{"mruLimitLabel", layout->previewLabel006},
 			{"mruLimit", layout->previewValue006->GetTextEditor()},
 			{"mruLimitUp", layout->previewValue006->GetIncreaseButton()},
 			{"mruLimitDown", layout->previewValue006->GetDecreaseButton()},
@@ -1178,9 +1199,9 @@ void PreferencesDialog::RefreshCommandButtons(int selected) {
 		item->GetSubItems().Add(Wide(command.empty() ? "-" : command));
 		auto found = command_descriptions.find(command);
 		auto label = hotkey_commands.find(command);
-		item->GetSubItems().Add(Wide(command.empty() ? "Separator" : found != command_descriptions.end() ? found->second
-																 : label != hotkey_commands.end()        ? label->second
-																										 : "Unknown command"));
+		item->GetSubItems().Add(Wide(command.empty() ? _("Separator") : found != command_descriptions.end() ? found->second
+																	: label != hotkey_commands.end()        ? label->second
+																											: _("Unknown command")));
 		layout->commandButtonList->GetItems().Add(item);
 	}
 	if (selected >= 0 && static_cast<std::size_t>(selected) < command_buttons.size())
@@ -1294,7 +1315,7 @@ void PreferencesDialog::FilterHotkeys() {
 		std::rotate(contexts.begin(), it, it + 1);
 	for (auto const& context : contexts) {
 		auto header = Ptr(new list::ListViewItem);
-		header->SetText(Wide(context));
+		header->SetText(Wide(_(context)));
 		layout->hotkeyList->GetItems().Add(header);
 		visible_hotkey_rows.push_back(-1);
 		visible_hotkey_contexts.push_back(context);
@@ -1308,7 +1329,7 @@ void PreferencesDialog::FilterHotkeys() {
 			auto command = hotkey_commands.find(row.CmdName());
 			auto help = command_descriptions.find(row.CmdName());
 			item->GetSubItems().Add(Wide(help != command_descriptions.end() ? help->second
-										 : command == hotkey_commands.end() ? "No host label available"
+										 : command == hotkey_commands.end() ? _("No host label available")
 																			: command->second));
 			layout->hotkeyList->GetItems().Add(item);
 			visible_hotkey_rows.push_back(static_cast<int>(i));
@@ -1470,6 +1491,7 @@ void PreferencesDialog::Load() {
 	layout->SetAudioLockScrollOnCursor(baseline.audio_lock_scroll_on_cursor);
 	layout->SetAudioLineBoundariesThickness(itow(baseline.audio_line_boundaries_thickness));
 	layout->SetAudioInactiveLinesDisplayMode(baseline.audio_inactive_lines_display_mode);
+	SelectIntegerChoice(layout->previewValue035, baseline.audio_inactive_lines_display_mode);
 	layout->SetAudioInactiveComments(baseline.audio_inactive_comments);
 	layout->SetAudioCursorTime(baseline.audio_cursor_time);
 	layout->SetAudioSeconds(baseline.audio_seconds);
@@ -1496,17 +1518,17 @@ void PreferencesDialog::Load() {
 #endif
 	LoadProviderChoices(layout->previewValue142, audio_scheme_choices, baseline.audio_spectrum_scheme);
 	LoadProviderChoices(layout->previewValue143, audio_scheme_choices, baseline.audio_waveform_scheme);
-	LoadIntegerChoice(layout->previewValue042, {L"Maximum", L"Maximum + Average"}, baseline.audio_waveform_style);
+	LoadIntegerChoice(layout->previewValue042, {Tr("Maximum"), Tr("Maximum + Average")}, baseline.audio_waveform_style);
 	layout->SetAudioWaveformStyle(layout->previewValue042->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue043, {L"Regular quality", L"Better quality", L"High quality", L"Insane quality"}, baseline.spectrum_quality);
+	LoadIntegerChoice(layout->previewValue043, {Tr("Regular quality"), Tr("Better quality"), Tr("High quality"), Tr("Insane quality")}, baseline.spectrum_quality);
 	layout->SetSpectrumQuality(layout->previewValue043->GetSelectedIndex());
 	LoadIntegerChoice(layout->previewValue044, {L"s16 mono", L"float32"}, baseline.spectrum_input_format);
 	layout->SetSpectrumInputFormat(layout->previewValue044->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue045, {L"Legacy linear", L"Frequency curve"}, baseline.spectrum_computation_mode);
+	LoadIntegerChoice(layout->previewValue045, {Tr("Legacy linear"), Tr("Frequency curve")}, baseline.spectrum_computation_mode);
 	layout->SetSpectrumComputationMode(layout->previewValue045->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue046, {L"Time-domain downmix", L"Strongest channel per frequency bin", L"Average channel energy per frequency bin"}, baseline.spectrum_mono_mix_mode);
+	LoadIntegerChoice(layout->previewValue046, {Tr("Time-domain downmix"), Tr("Strongest channel per frequency bin"), Tr("Average channel energy per frequency bin")}, baseline.spectrum_mono_mix_mode);
 	layout->SetSpectrumMonoMixMode(layout->previewValue046->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue047, {L"Linear", L"Extended", L"Medium", L"Compressed", L"Logarithmic"}, baseline.spectrum_freq_curve);
+	LoadIntegerChoice(layout->previewValue047, {Tr("Linear"), Tr("Extended"), Tr("Medium"), Tr("Compressed"), Tr("Logarithmic")}, baseline.spectrum_freq_curve);
 	layout->SetSpectrumFreqCurve(layout->previewValue047->GetSelectedIndex());
 
 	layout->SetAudioPlayBefore(itow(baseline.audio_playback_lengths[0]));
@@ -1520,9 +1542,13 @@ void PreferencesDialog::Load() {
 	layout->SetDragDeadZone(itow(baseline.media_values[1]));
 	layout->SetSnapDistance(itow(baseline.media_values[2]));
 	layout->SetVideoScroll(baseline.media_values[3]);
+	SelectIntegerChoice(layout->previewValue053, baseline.media_values[3]);
 	layout->SetVideoCtrlScroll(baseline.media_values[4]);
+	SelectIntegerChoice(layout->previewValue054, baseline.media_values[4]);
 	layout->SetVideoShiftScroll(baseline.media_values[5]);
+	SelectIntegerChoice(layout->previewValue055, baseline.media_values[5]);
 	layout->SetDefaultZoom(baseline.media_values[6]);
+	SelectIntegerChoice(layout->previewValue056, baseline.media_values[6]);
 	layout->SetAutosaveEnabled(baseline.autosave_enabled);
 	layout->SetAutosaveOnEveryChange(baseline.autosave_on_every_change);
 	layout->SetReloadExternalChanges(baseline.reload_external_changes);
@@ -1530,7 +1556,9 @@ void PreferencesDialog::Load() {
 	layout->SetAutomationIncludePath(Wide(baseline.automation_include_path));
 	layout->SetAutomationAutoloadPath(Wide(baseline.automation_autoload_path));
 	layout->SetAutomationTraceLevel(baseline.automation_trace_level);
+	SelectIntegerChoice(layout->previewValue178, baseline.automation_trace_level);
 	layout->SetAutomationAutoreloadMode(baseline.automation_autoreload_mode);
+	SelectIntegerChoice(layout->previewValue179, baseline.automation_autoreload_mode);
 	layout->SetDebugListenPort(itow(baseline.debug_listen_port));
 	layout->SetDebugRequireToken(baseline.debug_require_token);
 	layout->SetDebugToken(Wide(baseline.debug_token));
@@ -1551,6 +1579,7 @@ void PreferencesDialog::Load() {
 	layout->SetTranslationSkipWhitespace(baseline.translation_skip_whitespace);
 	layout->SetTimeEditOverwrite(baseline.time_edit_overwrite);
 	layout->SetLinkedFilePolicy(baseline.linked_file_policy);
+	SelectIntegerChoice(layout->previewValue004, baseline.linked_file_policy);
 	layout->SetVideoOpenAudio(baseline.video_open_audio);
 	layout->SetFindHistory(itow(baseline.find_history));
 	layout->SetMruLimit(itow(baseline.mru_limit));
@@ -1563,7 +1592,7 @@ void PreferencesDialog::Load() {
 	auto mismatch = std::ranges::find_if(script_resolution_modes, [this](auto mode) {
 		return static_cast<std::int64_t>(mode) == baseline.script_resolution_mismatch;
 	});
-	LoadIntegerChoice(layout->previewValue062, {L"Never", L"Ask", L"Always set", L"Always resample"},
+	LoadIntegerChoice(layout->previewValue062, {Tr("Never"), Tr("Ask"), Tr("Always set"), Tr("Always resample")},
 					  mismatch == script_resolution_modes.end() ? -1 : std::distance(script_resolution_modes.begin(), mismatch));
 	layout->SetScriptResolutionMismatchIndex(layout->previewValue062->GetSelectedIndex());
 	if (mismatch == script_resolution_modes.end())
@@ -1613,7 +1642,7 @@ void PreferencesDialog::Load() {
 #endif
 	auto *cache_items = static_cast<GuiTextList *>(layout->previewValue191->GetContainedListControl());
 	cache_items->GetItems().Clear();
-	for (auto const *label : {L"None", L"RAM", L"Hard Disk"})
+	for (auto const& label : {Tr("None"), WString(L"RAM"), Tr("Hard Disk")})
 		cache_items->GetItems().Add(Ptr(new list::TextItem(label)));
 	auto cache_index = baseline.audio_cache_type >= 0 && baseline.audio_cache_type < 3 ? static_cast<vint>(baseline.audio_cache_type) : -1;
 	layout->previewValue191->SetSelectedIndex(cache_index);
@@ -1767,10 +1796,10 @@ void PreferencesDialog::Refresh() {
 	layout->SetValid(options.has_value());
 #ifdef WITH_DISCORD_PRESENCE
 	if (layout->GetDiscordAvailable() && layout->previewValue012->GetSelected() && !discord_presence::ParseApplicationId(Narrow(layout->previewValue013->GetText())))
-		layout->validation->SetText(L"Enter a non-zero decimal Discord Application ID.");
+		layout->validation->SetText(Tr("Enter a non-zero decimal Discord Application ID."));
 	else
 #endif
-		layout->validation->SetText(L"Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
+		layout->validation->SetText(Tr("Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom."));
 	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {
@@ -1789,10 +1818,10 @@ void PreferencesDialog::Apply(bool close) {
 			Close();
 	}
 	catch (agi::Exception const& error) {
-		notifications->ShowError("Preferences", error.GetMessage());
+		notifications->ShowError(_("Preferences"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		notifications->ShowError("Preferences", error.what());
+		notifications->ShowError(_("Preferences"), error.what());
 	}
 }
 void PreferencesDialog::RefreshAudioColorSwatches() {
@@ -1808,7 +1837,7 @@ void PreferencesDialog::PickAudioColor(std::size_t slot) {
 	if (!open || !layout->GetAudioRenderingAvailable() || (color_picker && color_picker->IsOpen()))
 		return;
 	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(L"Select Color", audio_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), audio_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
 		if (weak.expired())
 			return;
 		if (open && show_generation == generation && color) {
@@ -1824,7 +1853,7 @@ void PreferencesDialog::PickAudioSecondsColor() {
 	if (!open || (color_picker && color_picker->IsOpen()))
 		return;
 	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(L"Select Color", audio_seconds_color, [this, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), audio_seconds_color, [this, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
 		if (weak.expired())
 			return;
 		if (open && show_generation == generation && color) {
@@ -1849,7 +1878,7 @@ void PreferencesDialog::PickGridColor(std::size_t slot) {
 	if (!open || (color_picker && color_picker->IsOpen()))
 		return;
 	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(L"Select Color", grid_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), grid_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
 		if (weak.expired())
 			return;
 		if (open && show_generation == generation && color) {
@@ -1896,18 +1925,18 @@ void PreferencesDialog::PickDirectory(GuiSinglelineTextBox& text, std::string co
 	}
 	catch (agi::Exception const& error) {
 		if (!weak.expired() && open && show_generation == generation)
-			feedback->ShowError("Preferences", error.GetMessage());
+			feedback->ShowError(_("Preferences"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
 		if (!weak.expired() && open && show_generation == generation)
-			feedback->ShowError("Preferences", error.what());
+			feedback->ShowError(_("Preferences"), error.what());
 	}
 }
 void PreferencesDialog::RestoreDefaults() {
 	if (!open)
 		return;
 	try {
-		if (interactions->Request({.title = "Restore defaults?", .message = "Restore the default values for all editable settings? Read-only settings will not be changed.", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+		if (interactions->Request({.title = _("Restore defaults?"), .message = _("Restore the default values for all editable settings? Read-only settings will not be changed."), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 			return;
 		if (hotkeys) {
 			auto defaults = EditorHotkeyDefaults();
@@ -1921,10 +1950,10 @@ void PreferencesDialog::RestoreDefaults() {
 		Close();
 	}
 	catch (agi::Exception const& error) {
-		notifications->ShowError("Preferences", error.GetMessage());
+		notifications->ShowError(_("Preferences"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		notifications->ShowError("Preferences", error.what());
+		notifications->ShowError(_("Preferences"), error.what());
 	}
 }
 void PreferencesDialog::SetDiscordStatusProvider(std::function<std::string()> provider) {
@@ -1934,7 +1963,7 @@ void PreferencesDialog::SetDiscordStatusProvider(std::function<std::string()> pr
 }
 void PreferencesDialog::RefreshDiscordStatus() {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	layout->SetDiscordStatus(Wide(layout->GetDiscordAvailable() && discord_status_provider ? discord_status_provider() : "Unavailable"));
+	layout->SetDiscordStatus(layout->GetDiscordAvailable() && discord_status_provider ? Wide(discord_status_provider()) : Tr("Unavailable"));
 }
 void PreferencesDialog::StartDiscordStatusTimer() {
 	if (!discord_status_timer) {

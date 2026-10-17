@@ -1,4 +1,7 @@
 #include "search_results_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
+#include <libaegisub/format.h>
 #include "AegisubSearchResults.h"
 #include "ass_dialogue.h"
 #include "text_offsets.h"
@@ -85,7 +88,7 @@ class SearchResultsDialog::Provider final : public list::ItemProviderBase, publi
 	vint GetDataColumn(vint i) override { return i + 1; }
 	vint GetColumnCount() override { return static_cast<vint>(widths.size()); }
 	vl::WString GetColumnText(vint i) override {
-		static constexpr std::array titles{L"Line number", L"Start", L"Style", L"Match", L"Replacement", L"Context", L"Replaced line"};
+		std::array titles{Tr("Line number"), Tr("Start"), Tr("Style"), Tr("Match"), Tr("Replacement"), Tr("Context"), Tr("Replaced line")};
 		return titles.at(!owner.replace_report && i == 4 ? 5 : i);
 	}
 	bool AttachCallback(list::IColumnItemViewCallback *value) override {
@@ -268,7 +271,8 @@ SearchResultsDialog::SearchResultsDialog(SubtitleDocument& document, GuiWindow& 
 void SearchResultsDialog::Init() {
 	window = std::make_unique<ResultsWindow>();
 	auto *layout = static_cast<ResultsWindow *>(window.get());
-	layout->SetText(replace_report ? L"Replace results" : L"Search results");
+	BindLocalization(*layout);
+	layout->SetText(replace_report ? Tr("Replace results") : Tr("Search results"));
 	status = layout->status;
 	copy_button = layout->copy;
 	close_button = layout->close;
@@ -328,7 +332,7 @@ void SearchResultsDialog::MarkStale() {
 		return;
 	stale = true;
 	copy_button->SetEnabled(false);
-	status->SetText(L"Results are out of date. Re-run Find All or Replace All.");
+	status->SetText(Tr("Results are out of date. Re-run Find All or Replace All."));
 }
 void SearchResultsDialog::UpdateStatus() {
 	if (stale)
@@ -336,9 +340,9 @@ void SearchResultsDialog::UpdateStatus() {
 	auto grey = static_cast<int>(std::ranges::count_if(hits, [](auto const& h) { return h.orphaned; }));
 	auto total = static_cast<int>(hits.size());
 	auto usable = replace_report ? total : total - grey;
-	std::string text = replacements_applied ? (total == 1 ? "One match was replaced." : std::to_string(total) + " matches were replaced.") : (usable == 1 ? "One match found." : std::to_string(usable) + " matches found.");
+	std::string text = replacements_applied ? agi::format(_n("One match was replaced.", "%d matches were replaced.", total).c_str(), total) : agi::format(_n("One match found.", "%d matches found.", usable).c_str(), usable);
 	if (grey)
-		text += replace_report ? (grey == 1 ? "  (one row re-edited)" : "  (" + std::to_string(grey) + " rows re-edited)") : (grey == 1 ? "  (one no longer matches)" : "  (" + std::to_string(grey) + " no longer match)");
+		text += replace_report ? agi::format(_n("  (one row re-edited)", "  (%d rows re-edited)", grey).c_str(), grey) : agi::format(_n("  (one no longer matches)", "  (%d no longer match)", grey).c_str(), grey);
 	status->SetText(Wide(text));
 }
 bool SearchResultsDialog::Recompute(AssDialogue const& line, std::vector<std::size_t>& touched) {
@@ -496,7 +500,7 @@ void SearchResultsDialog::Jump(int index) {
 		}
 	}
 	catch (std::exception const& e) {
-		notifications->ShowError("Search results", e.what());
+		notifications->ShowError(_("Search results"), e.what());
 	}
 }
 void SearchResultsDialog::CopySelected() {
@@ -521,13 +525,13 @@ void SearchResultsDialog::CopySelected() {
 	try {
 		auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
 		if (!writer)
-			throw std::runtime_error("Clipboard writer unavailable");
+			throw std::runtime_error(_("Clipboard writer unavailable"));
 		writer->SetText(Wide(text));
 		if (!writer->Submit())
-			throw std::runtime_error("Clipboard write failed");
+			throw std::runtime_error(_("Clipboard write failed"));
 	}
 	catch (std::exception const& e) {
-		notifications->ShowError("Search results", e.what());
+		notifications->ShowError(_("Search results"), e.what());
 	}
 }
 }

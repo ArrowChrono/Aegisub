@@ -1,4 +1,5 @@
 #include "color_picker_dialog.h"
+#include "localization.h"
 #include "AegisubColorPicker.h"
 #include "colorspace.h"
 #include "event_connections.h"
@@ -99,7 +100,7 @@ class NativeScreenSource final : public ColorPickerScreenSource {
 	std::vector<agi::Color> ReadRegion(int x, int y, int extent) override {
 		auto dc = GetDC(nullptr);
 		if (!dc)
-			throw std::runtime_error("Could not read the screen for the color dropper");
+			throw std::runtime_error(_("Could not read the screen for the color dropper"));
 		auto release=agi::make_scope_exit([dc] {ReleaseDC(nullptr,dc);});
 		std::vector<agi::Color> colors;
 		colors.reserve(static_cast<std::size_t>(extent * extent));
@@ -107,7 +108,7 @@ class NativeScreenSource final : public ColorPickerScreenSource {
 			for (int column = 0; column < extent; ++column) {
 				auto pixel = GetPixel(dc, x - extent / 2 + column, y - extent / 2 + row);
 				if (pixel == CLR_INVALID) {
-					throw std::runtime_error("The screen dropper is outside the readable screen");
+					throw std::runtime_error(_("The screen dropper is outside the readable screen"));
 				}
 				colors.emplace_back(GetRValue(pixel), GetGValue(pixel), GetBValue(pixel));
 			}
@@ -220,6 +221,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 	[[nodiscard]] int Mode() const { return static_cast<int>(window->mode->GetSelectedIndex()); }
 
 	Impl(vl::WString&& title, agi::Color color, std::function<void(std::optional<agi::Color>)> callback) : initial(color), current(color), completed(std::move(callback)) {
+		BindLocalization(*window);
 		window->SetText(title);
 		InstallTooltip(window->alphaHex, window->alphaHex->GetTooltipControl());
 		SetControlBitmap(*window->dropper, AEGISUB_NATIVE_BITMAP(eyedropper_tool), 2);
@@ -688,7 +690,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 			if (!sampling || source != screen_source)
 				return;
 			if (colors.size() != 49)
-				throw std::runtime_error("The screen dropper returned an incomplete region");
+				throw std::runtime_error(_("The screen dropper returned an incomplete region"));
 			sampled = std::move(colors);
 			window->GetGraphicsHost()->RequestRender();
 		}

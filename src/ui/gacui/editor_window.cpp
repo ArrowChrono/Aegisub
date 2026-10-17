@@ -1,4 +1,6 @@
 #include "editor_window.h"
+#include "localization.h"
+#include "translation_service.h"
 
 #include "color_picker_dialog.h"
 #include "font_picker_dialog.h"
@@ -101,7 +103,7 @@ void BackupLoadedSubtitles(SubtitleDocument const& loaded) {
 		agi::fs::Copy(source, destination);
 	}
 	catch (agi::Exception const& error) {
-		throw agi::EnvironmentError("Could not back up subtitles to " + agi::fs::PathToString(destination) + ": " + error.GetMessage());
+		throw agi::EnvironmentError(FormatTr("Could not back up subtitles to {}: {}", agi::fs::PathToString(destination), error.GetMessage()));
 	}
 }
 
@@ -114,14 +116,14 @@ int ColorDoubleClickIntervalMs() {
 
 // wx names the command the pick runs in its armed hint, which also tells the user
 // that hovering magnifies. The host's magnifier answers to the same description.
-wchar_t const *ColorPickModeName(ColorSlot slot) {
+vl::WString ColorPickModeName(ColorSlot slot) {
 	switch (slot) {
-		case ColorSlot::Primary: return L"Primary Color from Video";
-		case ColorSlot::Secondary: return L"Secondary Color from Video";
-		case ColorSlot::Outline: return L"Outline Color from Video";
-		case ColorSlot::Shadow: return L"Shadow Color from Video";
+		case ColorSlot::Primary: return Tr("Primary Color from Video");
+		case ColorSlot::Secondary: return Tr("Secondary Color from Video");
+		case ColorSlot::Outline: return Tr("Outline Color from Video");
+		case ColorSlot::Shadow: return Tr("Shadow Color from Video");
 	}
-	return L"Color from Video";
+	return Tr("Color from Video");
 }
 
 // One status line for a sampled colour: what went in, where it came from and how
@@ -129,17 +131,15 @@ wchar_t const *ColorPickModeName(ColorSlot slot) {
 vl::WString DescribeColorPick(VideoColorSample const& sample) {
 	std::wostringstream confidence;
 	confidence << std::fixed << std::setprecision(2) << sample.confidence;
-	auto text = ToGac(sample.color.GetHexFormatted());
-	text += L" @ " + vl::itow(sample.x) + L"," + vl::itow(sample.y);
-	text += L" - video color pick: region " + vl::itow(sample.pixels) + L" px (" +
-			vl::itow(sample.region_width) + L"x" + vl::itow(sample.region_height) + L")";
-	text += L", confidence " + vl::WString(confidence.str().c_str());
+	auto text = ToGac(FormatTr("{} @ {},{} - video color pick: region {} px ({}x{}), confidence {}",
+							   sample.color.GetHexFormatted(), sample.x, sample.y, sample.pixels,
+							   sample.region_width, sample.region_height, ToUtf8(vl::WString(confidence.str().c_str()))));
 	if (sample.edge_snapped)
-		text += L", edge snapped";
+		text += Tr(", edge snapped");
 	if (sample.fallback)
-		text += L", region unstable, using local median";
+		text += Tr(", region unstable, using local median");
 	if (sample.capped)
-		text += L", capped at size limit";
+		text += Tr(", capped at size limit");
 	return text;
 }
 
@@ -256,7 +256,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	  background_runners(std::move(background_runners)), report_error(std::move(report_error)) {
 	if (!this->hotkeys) {
 		if (!config::path || !config::opt)
-			throw std::logic_error("The editor needs runtime configuration or an injected hotkey map");
+			throw std::logic_error(_("The editor needs runtime configuration or an injected hotkey map"));
 		this->hotkeys = LoadEditorHotkeys(config::path->Decode("?user/hotkey.json"), *config::opt);
 	}
 	if (!this->clipboard)
@@ -265,25 +265,25 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		this->background_runners = CreateBackgroundRunnerFactory(window, activation.GetLifetime());
 	struct ButtonSpec {
 		EditorAction action;
-		wchar_t const *text;
+		vl::WString text;
 		int x;
 		int width;
 	};
 	for (auto const& spec : std::array{
-			 ButtonSpec{.action = EditorAction::Open, .text = L"Open...", .x = 12, .width = 90},
-			 ButtonSpec{.action = EditorAction::Save, .text = L"Save", .x = 110, .width = 70},
-			 ButtonSpec{.action = EditorAction::SaveAs, .text = L"Save As...", .x = 188, .width = 95},
-			 ButtonSpec{.action = EditorAction::Undo, .text = L"Undo", .x = 291, .width = 75},
-			 ButtonSpec{.action = EditorAction::Redo, .text = L"Redo", .x = 374, .width = 75},
-			 ButtonSpec{.action = EditorAction::CancelLoad, .text = L"Cancel load", .x = 457, .width = 115},
-			 ButtonSpec{.action = EditorAction::New, .text = L"New", .x = 580, .width = 70},
-			 ButtonSpec{.action = EditorAction::Apply, .text = L"Apply text + timing", .x = 12, .width = 160},
-			 ButtonSpec{.action = EditorAction::Discard, .text = L"Discard timing", .x = 180, .width = 125},
-			 ButtonSpec{.action = EditorAction::SnapStart, .text = L"Start = displayed frame", .x = 313, .width = 190},
-			 ButtonSpec{.action = EditorAction::SnapEnd, .text = L"End = displayed frame", .x = 511, .width = 185},
-			 ButtonSpec{.action = EditorAction::InsertBefore, .text = L"Insert before", .x = 430, .width = 110},
-			 ButtonSpec{.action = EditorAction::InsertAfter, .text = L"Insert after", .x = 548, .width = 110},
-			 ButtonSpec{.action = EditorAction::Delete, .text = L"Delete lines", .x = 666, .width = 124}}) {
+			 ButtonSpec{.action = EditorAction::Open, .text = Tr("Open..."), .x = 12, .width = 90},
+			 ButtonSpec{.action = EditorAction::Save, .text = Tr("Save"), .x = 110, .width = 70},
+			 ButtonSpec{.action = EditorAction::SaveAs, .text = Tr("Save As..."), .x = 188, .width = 95},
+			 ButtonSpec{.action = EditorAction::Undo, .text = Tr("Undo"), .x = 291, .width = 75},
+			 ButtonSpec{.action = EditorAction::Redo, .text = Tr("Redo"), .x = 374, .width = 75},
+			 ButtonSpec{.action = EditorAction::CancelLoad, .text = Tr("Cancel load"), .x = 457, .width = 115},
+			 ButtonSpec{.action = EditorAction::New, .text = Tr("New"), .x = 580, .width = 70},
+			 ButtonSpec{.action = EditorAction::Apply, .text = Tr("Apply text + timing"), .x = 12, .width = 160},
+			 ButtonSpec{.action = EditorAction::Discard, .text = Tr("Discard timing"), .x = 180, .width = 125},
+			 ButtonSpec{.action = EditorAction::SnapStart, .text = Tr("Start = displayed frame"), .x = 313, .width = 190},
+			 ButtonSpec{.action = EditorAction::SnapEnd, .text = Tr("End = displayed frame"), .x = 511, .width = 185},
+			 ButtonSpec{.action = EditorAction::InsertBefore, .text = Tr("Insert before"), .x = 430, .width = 110},
+			 ButtonSpec{.action = EditorAction::InsertAfter, .text = Tr("Insert after"), .x = 548, .width = 110},
+			 ButtonSpec{.action = EditorAction::Delete, .text = Tr("Delete lines"), .x = 666, .width = 124}}) {
 		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(spec.action))) {
 			buttons.at(static_cast<std::size_t>(spec.action)) = mounted;
 			continue;
@@ -308,7 +308,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	auto row_items = [this] {
 		if (!rows_menu) {
 			rows_menu = new GuiToolstripButton(theme::ThemeName::MenuBarButton);
-			rows_menu->SetText(L"Tools");
+			rows_menu->SetText(Tr("Tools"));
 			rows_menu->GetBoundsComposition()->SetExpectedBounds(Rect(Point(658, 12), Size(132, 32)));
 			this->container.AddChild(rows_menu);
 			rows_menu->CreateToolstripSubMenu({});
@@ -317,9 +317,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		return rows_menu->GetToolstripSubMenu();
 	};
 	for (auto const& [action, label] : std::array{
-			 std::pair{EditorAction::Duplicate, L"Duplicate selected lines"},
-			 std::pair{EditorAction::MoveUp, L"Move selected lines up"},
-			 std::pair{EditorAction::MoveDown, L"Move selected lines down"}}) {
+			 std::pair{EditorAction::Duplicate, Tr("Duplicate selected lines")},
+			 std::pair{EditorAction::MoveUp, Tr("Move selected lines up")},
+			 std::pair{EditorAction::MoveDown, Tr("Move selected lines down")}}) {
 		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(action))) {
 			buttons.at(static_cast<std::size_t>(action)) = mounted;
 			continue;
@@ -333,18 +333,18 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		auto *sort_menu = mounts.sort_menus.at(selected_only ? 1 : 0);
 		if (!sort_menu) {
 			sort_menu = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
-			sort_menu->SetText(selected_only ? L"Sort selected blocks" : L"Sort all lines");
+			sort_menu->SetText(selected_only ? Tr("Sort selected blocks") : Tr("Sort all lines"));
 			row_items()->GetToolstripItems().Add(sort_menu);
 			sort_menu->CreateToolstripSubMenu({});
 		}
 		sort_menus.at(selected_only ? 1 : 0) = sort_menu;
 		for (auto const& [key, label] : std::array{
-				 std::pair{SubtitleSortKey::Start, L"Start time"},
-				 std::pair{SubtitleSortKey::End, L"End time"},
-				 std::pair{SubtitleSortKey::Style, L"Style"},
-				 std::pair{SubtitleSortKey::Actor, L"Actor"},
-				 std::pair{SubtitleSortKey::Effect, L"Effect"},
-				 std::pair{SubtitleSortKey::Layer, L"Layer"}}) {
+				 std::pair{SubtitleSortKey::Start, Tr("Start time")},
+				 std::pair{SubtitleSortKey::End, Tr("End time")},
+				 std::pair{SubtitleSortKey::Style, Tr("Style")},
+				 std::pair{SubtitleSortKey::Actor, Tr("Actor")},
+				 std::pair{SubtitleSortKey::Effect, Tr("Effect")},
+				 std::pair{SubtitleSortKey::Layer, Tr("Layer")}}) {
 			auto *item = mounts.sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key));
 			if (!item) {
 				item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
@@ -357,11 +357,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		}
 	}
 	for (auto const& [action, label] : std::array{
-			 std::pair{EditorAction::CopyLines, L"Copy selected lines"},
-			 std::pair{EditorAction::CutLines, L"Cut selected lines"},
-			 std::pair{EditorAction::PasteLines, L"Paste lines"},
-			 std::pair{EditorAction::PasteOver, L"Paste lines over..."},
-			 std::pair{EditorAction::CheckFonts, L"Check fonts..."}}) {
+			 std::pair{EditorAction::CopyLines, Tr("Copy selected lines")},
+			 std::pair{EditorAction::CutLines, Tr("Cut selected lines")},
+			 std::pair{EditorAction::PasteLines, Tr("Paste lines")},
+			 std::pair{EditorAction::PasteOver, Tr("Paste lines over...")},
+			 std::pair{EditorAction::CheckFonts, Tr("Check fonts...")}}) {
 		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(action))) {
 			buttons.at(static_cast<std::size_t>(action)) = mounted;
 			continue;
@@ -381,7 +381,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		}
 		auto timer_host = GetUiTimerHost();
 		if (!timer_host)
-			throw std::logic_error("Workspace status requires a UI timer host");
+			throw std::logic_error(_("Workspace status requires a UI timer host"));
 		activity_timer = timer_host->CreateTimer([this, weak = activation.GetLifetime()] {
 			if (!weak.expired()) {
 				activity = {};
@@ -475,8 +475,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	else
 		RegisterCommand("grid/tag/cycle_hiding", nullptr, [this] { CycleTagHiding(); });
 	commands.at("grid/tag/cycle_hiding").enabled = [] { return config::opt != nullptr; };
-	SetCommandDisplayName("subtitle/select/visible", L"Select Visible");
-	SetCommandDisplayName("grid/tag/cycle_hiding", L"Cycle Tag Hiding Mode");
+	SetCommandDisplayName("subtitle/select/visible", Tr("Select Visible"));
+	SetCommandDisplayName("grid/tag/cycle_hiding", Tr("Cycle Tag Hiding Mode"));
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
 	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
 	RegisterCommand("tool/font_collector/normalize", nullptr, [this] { ShowFontPortabilityAudit(1); });
@@ -763,7 +763,7 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		};
 
 		comment_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
-		comment_check->SetText(L"Comment");
+		comment_check->SetText(Tr("Comment"));
 		comment_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 84), Size(112, 24)));
 		this->container.AddChild(comment_check);
 
@@ -797,7 +797,7 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 	struct StyleButtonSpec {
 		EditorAction action;
 		NativeBitmapFrames icon;
-		wchar_t const *help;
+		vl::WString help;
 		// The colour buttons answer a second press with a video sample, and wx says
 		// so in their tooltip.
 		bool video_pick = false;
@@ -805,16 +805,16 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 	int style_x = 12;
 	std::size_t style_index = 0;
 	for (auto const& spec : std::array{
-			 StyleButtonSpec{.action = EditorAction::Bold, .icon = AEGISUB_NATIVE_BITMAP(button_bold), .help = L"Toggle bold (\\b) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Italic, .icon = AEGISUB_NATIVE_BITMAP(button_italics), .help = L"Toggle italics (\\i) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Underline, .icon = AEGISUB_NATIVE_BITMAP(button_underline), .help = L"Toggle underline (\\u) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Strikeout, .icon = AEGISUB_NATIVE_BITMAP(button_strikeout), .help = L"Toggle strikeout (\\s) for the current selection or at the current cursor position"},
-			 StyleButtonSpec{.action = EditorAction::Font, .icon = AEGISUB_NATIVE_BITMAP(button_fontname), .help = L"Select a font face and size"},
-			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .icon = AEGISUB_NATIVE_BITMAP(button_color_one), .help = L"Set the primary fill color (\\c) at the cursor position", .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .icon = AEGISUB_NATIVE_BITMAP(button_color_two), .help = L"Set the secondary (karaoke) fill color (\\2c) at the cursor position", .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = L"Set the outline color (\\3c) at the cursor position", .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = L"Set the shadow color (\\4c) at the cursor position", .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::NextLine, .icon = AEGISUB_NATIVE_BITMAP(button_audio_commit), .help = L"Move to the next subtitle line, creating a new one if needed"}}) {
+			 StyleButtonSpec{.action = EditorAction::Bold, .icon = AEGISUB_NATIVE_BITMAP(button_bold), .help = Tr("Toggle bold (\\b) for the current selection or at the current cursor position")},
+			 StyleButtonSpec{.action = EditorAction::Italic, .icon = AEGISUB_NATIVE_BITMAP(button_italics), .help = Tr("Toggle italics (\\i) for the current selection or at the current cursor position")},
+			 StyleButtonSpec{.action = EditorAction::Underline, .icon = AEGISUB_NATIVE_BITMAP(button_underline), .help = Tr("Toggle underline (\\u) for the current selection or at the current cursor position")},
+			 StyleButtonSpec{.action = EditorAction::Strikeout, .icon = AEGISUB_NATIVE_BITMAP(button_strikeout), .help = Tr("Toggle strikeout (\\s) for the current selection or at the current cursor position")},
+			 StyleButtonSpec{.action = EditorAction::Font, .icon = AEGISUB_NATIVE_BITMAP(button_fontname), .help = Tr("Select a font face and size")},
+			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .icon = AEGISUB_NATIVE_BITMAP(button_color_one), .help = Tr("Set the primary fill color (\\c) at the cursor position"), .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .icon = AEGISUB_NATIVE_BITMAP(button_color_two), .help = Tr("Set the secondary (karaoke) fill color (\\2c) at the cursor position"), .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = Tr("Set the outline color (\\3c) at the cursor position"), .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = Tr("Set the shadow color (\\4c) at the cursor position"), .video_pick = true},
+			 StyleButtonSpec{.action = EditorAction::NextLine, .icon = AEGISUB_NATIVE_BITMAP(button_audio_commit), .help = Tr("Move to the next subtitle line, creating a new one if needed")}}) {
 		auto *button = mounts.buttons.at(static_cast<std::size_t>(spec.action));
 		if (mounts.panel.body) {
 			SetBitmapImage(*mounts.panel.button_images[style_index], spec.icon, 24);
@@ -825,7 +825,7 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 			auto *help = new GuiLabel(theme::ThemeName::Label);
 			auto text = vl::WString(spec.help);
 			if (spec.video_pick)
-				text += L"\nDouble-click to pick this color straight from the video.";
+				text += Tr("\nDouble-click to pick this color straight from the video.");
 			help->SetText(text);
 			InstallTooltip(button, help);
 			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
@@ -844,9 +844,9 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 	// selection; that also keeps a click on the selected radio from clearing it.
 	int mode_x = 392;
 	for (auto const& spec : std::array{
-			 std::pair{SubtitleTimeDisplayMode::Ass, std::pair{L"ASS", L"Display ASS storage timestamps (h:mm:ss.cs)"}},
-			 std::pair{SubtitleTimeDisplayMode::Exact, std::pair{L"Exact", L"Display exact timestamps (h:mm:ss.mmm)"}},
-			 std::pair{SubtitleTimeDisplayMode::Frame, std::pair{L"Frame", L"Time by frame number"}}}) {
+			 std::pair{SubtitleTimeDisplayMode::Ass, std::pair{Tr("ASS"), Tr("Display ASS storage timestamps (h:mm:ss.cs)")}},
+			 std::pair{SubtitleTimeDisplayMode::Exact, std::pair{Tr("Exact"), Tr("Display exact timestamps (h:mm:ss.mmm)")}},
+			 std::pair{SubtitleTimeDisplayMode::Frame, std::pair{Tr("Frame"), Tr("Time by frame number")}}}) {
 		auto *button = mounts.panel.modes[static_cast<std::size_t>(spec.first)];
 		auto const width = spec.first == SubtitleTimeDisplayMode::Ass ? 52 : 58;
 		if (!button) {
@@ -874,9 +874,9 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 	show_original_check = mounts.panel.show_original;
 	if (!show_original_check) {
 		show_original_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
-		show_original_check->SetText(L"Show Original");
+		show_original_check->SetText(Tr("Show Original"));
 		auto *show_help = new GuiLabel(theme::ThemeName::Label);
-		show_help->SetText(L"Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.");
+		show_help->SetText(Tr("Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language."));
 		InstallTooltip(show_original_check, show_help);
 		show_original_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(124, 24)));
 		show_original_check->GetBoundsComposition()->SetPreferredMinSize(Size(124, 24));
@@ -993,15 +993,15 @@ void EditorWindow::BuildOriginalControls(EditorMounts const& mounts) {
 
 	struct OriginalSpec {
 		EditorAction action;
-		wchar_t const *text;
+		vl::WString text;
 		char const *command;
-		wchar_t const *help;
+		vl::WString help;
 	};
 	for (auto const& spec : std::array{
-			 OriginalSpec{.action = EditorAction::Revert, .text = L"Revert", .command = "edit/revert", .help = L"Revert the active line to its initial state (shown in the upper editor)"},
-			 OriginalSpec{.action = EditorAction::Clear, .text = L"Clear", .command = "edit/clear", .help = L"Clear the current line's text"},
-			 OriginalSpec{.action = EditorAction::ClearText, .text = L"Clear Text", .command = "edit/clear/text", .help = L"Clear the current line's text, leaving override tags"},
-			 OriginalSpec{.action = EditorAction::InsertOriginal, .text = L"Insert Original", .command = "edit/insert_original", .help = L"Insert the original line text at the cursor"}}) {
+			 OriginalSpec{.action = EditorAction::Revert, .text = Tr("Revert"), .command = "edit/revert", .help = Tr("Revert the active line to its initial state (shown in the upper editor)")},
+			 OriginalSpec{.action = EditorAction::Clear, .text = Tr("Clear"), .command = "edit/clear", .help = Tr("Clear the current line's text")},
+			 OriginalSpec{.action = EditorAction::ClearText, .text = Tr("Clear Text"), .command = "edit/clear/text", .help = Tr("Clear the current line's text, leaving override tags")},
+			 OriginalSpec{.action = EditorAction::InsertOriginal, .text = Tr("Insert Original"), .command = "edit/insert_original", .help = Tr("Insert the original line text at the cursor")}}) {
 		auto *button = mounts.buttons.at(static_cast<std::size_t>(spec.action));
 		if (!button) {
 			button = new GuiButton(theme::ThemeName::Button);
@@ -1073,7 +1073,7 @@ void EditorWindow::ApplyOriginalTextEdit(EditorAction action) {
 																	: document.ApplyText(text);
 		if (!changed)
 			return;
-		SetActivity(L"Dialogue text updated from its original.");
+		SetActivity(Tr("Dialogue text updated from its original."));
 		RefreshRows(false);
 		FocusBody();
 	});
@@ -1191,7 +1191,7 @@ void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
 		return;
 	RunAction([this, edit] {
 		if (document.ApplyMetadata(edit, true)) {
-			SetActivity(L"Dialogue metadata updated.");
+			SetActivity(Tr("Dialogue metadata updated."));
 			RefreshRows(false);
 			RefreshState();
 		}
@@ -1226,7 +1226,7 @@ void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
 		// after a button command runs.
 		ReloadBodyText();
 		FocusBody();
-		SetActivity(L"Style override updated.");
+		SetActivity(Tr("Style override updated."));
 		RefreshRows(false);
 		RefreshState();
 	});
@@ -1240,8 +1240,8 @@ void EditorWindow::PickColor(ColorSlot slot) {
 	auto const seed = document.EffectiveColorAtCaret(slot);
 	if (!seed)
 		return;
-	static constexpr std::array titles{std::pair{ColorSlot::Primary, L"Primary Color"}, std::pair{ColorSlot::Secondary, L"Secondary Color"},
-									   std::pair{ColorSlot::Outline, L"Outline Color"}, std::pair{ColorSlot::Shadow, L"Shadow Color"}};
+	const std::array titles{std::pair{ColorSlot::Primary, Tr("Primary Color")}, std::pair{ColorSlot::Secondary, Tr("Secondary Color")},
+							std::pair{ColorSlot::Outline, Tr("Outline Color")}, std::pair{ColorSlot::Shadow, Tr("Shadow Color")}};
 	color_picker_dialog = std::make_unique<ColorPickerDialog>(titles[static_cast<std::size_t>(slot)].second, *seed,
 															  [this, weak = activation.GetLifetime(), slot](std::optional<agi::Color> const& color) {
 																  if (weak.expired() || !color)
@@ -1251,7 +1251,7 @@ void EditorWindow::PickColor(ColorSlot slot) {
 																		  return;
 																	  ReloadBodyText();
 																	  FocusBody();
-																	  SetActivity(L"Dialogue colour updated.");
+																	  SetActivity(Tr("Dialogue colour updated."));
 																	  RefreshRows(false);
 																	  RefreshState();
 																  });
@@ -1291,7 +1291,7 @@ void EditorWindow::PickFont() {
 			return;
 		if (changed) {
 			update();
-			SetActivity(L"Dialogue font updated.");
+			SetActivity(Tr("Dialogue font updated."));
 		}
 	};
 	hooks.on_revert = [this, weak = activation.GetLifetime(), update] { document.CancelFontPreview(); if(!weak.expired()) update(); };
@@ -1323,7 +1323,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		auto const& command = toolbar_commands[index].first;
 		auto *button = mounts.toolbar_buttons[index];
 		if (!button || !mounts.toolbar_images[index])
-			throw std::logic_error("The workspace XML must supply the complete main toolbar");
+			throw std::logic_error(_("The workspace XML must supply the complete main toolbar"));
 		// The button's themed container already has padding. Put the existing
 		// four-DIP image inset directly inside its hit bounds, as native bitmap
 		// controls do, rather than applying the theme's padding a second time.
@@ -1466,7 +1466,7 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 		action();
 	}
 	catch (...) {
-		SetActivity(L"Operation failed; unsaved text and timing are retained.");
+		SetActivity(Tr("Operation failed; unsaved text and timing are retained."));
 		RefreshState(false);
 		report_error(std::current_exception());
 	}
@@ -1479,7 +1479,7 @@ void EditorWindow::RefreshHistoryState() {
 	commands.at("edit/redo").enabled = [redo_enabled] { return redo_enabled; };
 	GetButton(EditorAction::Undo)->SetEnabled(undo_enabled);
 	GetButton(EditorAction::Redo)->SetEnabled(redo_enabled);
-	auto name = document.Path().empty() ? vl::WString(document.HasDocument() ? L"Untitled" : L"No document") : vl::WString(document.Path().filename().c_str());
+	auto name = document.Path().empty() ? vl::WString(document.HasDocument() ? Tr("Untitled") : Tr("No document")) : vl::WString(document.Path().filename().c_str());
 	auto const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
 	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 }
@@ -1636,13 +1636,13 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	NotifyCommandChanged();
 	RefreshMetadata(refresh_metadata);
 	if (loading)
-		status->SetText(cancel_requested ? L"Cancelling load; previous document and draft are retained." : L"Loading... editing is disabled until the result is published.");
+		status->SetText(cancel_requested ? Tr("Cancelling load; previous document and draft are retained.") : Tr("Loading... editing is disabled until the result is published."));
 	else if (incomplete_body)
-		status->SetText(L"Waiting for complete Unicode text; the subtitle document has not changed.");
+		status->SetText(Tr("Waiting for complete Unicode text; the subtitle document has not changed."));
 	else if (color_pick_target)
-		status->SetText(vl::WString(ColorPickModeName(color_pick_target->slot)) + L": click the video to sample, hover to magnify; Escape or right-click cancels.");
+		status->SetText(ToGac(FormatTr("{}: click the video to sample, hover to magnify; Escape or right-click cancels.", ToUtf8(ColorPickModeName(color_pick_target->slot)))));
 	else if (timing_draft)
-		status->SetText(L"Timing is staged. Press Enter in a time field or use the Timing menu to commit.");
+		status->SetText(Tr("Timing is staged. Press Enter in a time field or use the Timing menu to commit."));
 	else
 		status->SetText(activity);
 	if (status_panel.table) {
@@ -1651,13 +1651,13 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 			status_panel.table->SetColumnOption(4, GuiCellOption::AbsoluteOption(loading ? 100 : 0));
 		status_panel.labels[0]->SetText({});
 		auto const selected = static_cast<vl::vint>(document.SelectedRows().size());
-		summary->SetText(selected > 1 ? vl::itow(selected) + L" lines selected" : vl::WString());
+		summary->SetText(selected > 1 ? ToGac(FormatTr("{} lines selected", selected)) : vl::WString());
 	}
 	else {
-		auto save_state = document.IsModified() ? L" | Modified" : loaded && document.Path().empty() ? L" | Untitled"
-															   : loaded                              ? L" | Saved"
-																									 : L" | No document";
-		summary->SetText(L"Rows: " + vl::itow(document.RowCount()) + L" | Active: " + vl::itow(document.ActiveRow() + 1) + L" | Selected: " + vl::itow(static_cast<vl::vint>(document.SelectedRows().size())) + save_state + (timing_draft ? L" + timing draft" : L""));
+		auto save_state = document.IsModified() ? Tr(" | Modified") : loaded && document.Path().empty() ? Tr(" | Untitled")
+																  : loaded                              ? Tr(" | Saved")
+																										: Tr(" | No document");
+		summary->SetText(ToGac(FormatTr("Rows: {} | Active: {} | Selected: {}{}{}", document.RowCount(), document.ActiveRow() + 1, document.SelectedRows().size(), ToUtf8(save_state), timing_draft ? _(" + timing draft") : "")));
 	}
 	if (timing_state_changed)
 		timing_state_changed();
@@ -1755,7 +1755,7 @@ std::int64_t EditorWindow::ParseTimingValue(vl::WString const& text, bool is_end
 	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame) {
 		auto const frame = ParseMetadataInteger(text, 0, std::numeric_limits<int>::max());
 		if (!frame)
-			throw agi::InvalidInputException("Use a frame number from the loaded timecodes");
+			throw agi::InvalidInputException(_("Use a frame number from the loaded timecodes"));
 		return fps->TimeAtFrame(*frame, is_end ? agi::vfr::END : agi::vfr::START);
 	}
 	return ParseTimingText(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
@@ -1765,7 +1765,7 @@ std::int64_t EditorWindow::ParseDurationValue(vl::WString const& text) const {
 	if (auto const *fps = TimingFramerate(); fps && time_display_mode == SubtitleTimeDisplayMode::Frame) {
 		auto const frames = ParseMetadataInteger(text, 1, std::numeric_limits<int>::max());
 		if (!frames)
-			throw agi::InvalidInputException("Use a frame count of at least one");
+			throw agi::InvalidInputException(_("Use a frame count of at least one"));
 		return *frames;
 	}
 	return ParseTimingText(text, time_display_mode != SubtitleTimeDisplayMode::Ass);
@@ -1870,7 +1870,7 @@ void EditorWindow::UpdateBody() {
 	auto const text = editor->GetText();
 	auto const state = InspectBodyInput(*editor, text);
 	if (state == BodyTextState::Invalid)
-		throw agi::InvalidInputException("Subtitle text must contain valid Unicode without NUL characters");
+		throw agi::InvalidInputException(_("Subtitle text must contain valid Unicode without NUL characters"));
 	if (state == BodyTextState::PendingSurrogate) {
 		// Windows delivers a supplementary character as two native Char events.
 		// Preserve the pre-pair bookmark and complete document until its low
@@ -2090,7 +2090,7 @@ bool EditorWindow::ApplyDraft(bool coalesce) {
 	if (audio_timing_drafts.empty()) {
 		auto const range = GetTimingRange();
 		if (!range)
-			throw agi::InvalidInputException("Commit needs a valid and ordered timing draft");
+			throw agi::InvalidInputException(_("Commit needs a valid and ordered timing draft"));
 		changed = document.ApplyTiming(range->first, range->second);
 	}
 	else {
@@ -2151,7 +2151,7 @@ bool EditorWindow::CommitDuration() {
 						 .end_ms = EndForDisplayedDuration(range.first, range.second, displayed_duration)});
 	}
 	if (document.ApplyTiming(edits, false)) {
-		SetActivity(L"Dialogue duration updated.");
+		SetActivity(Tr("Dialogue duration updated."));
 		RefreshRows(false);
 		return true;
 	}
@@ -2191,7 +2191,7 @@ bool EditorWindow::SetTimingDraft(std::int64_t start_ms, std::int64_t end_ms) {
 	if (loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty())
 		return false;
 	if (start_ms < 0 || end_ms < start_ms || end_ms > std::numeric_limits<int>::max())
-		throw agi::InvalidInputException("Waveform timing requires an ordered range of nonnegative 32-bit milliseconds");
+		throw agi::InvalidInputException(_("Waveform timing requires an ordered range of nonnegative 32-bit milliseconds"));
 	{
 		updating_editor = true;
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
@@ -2352,18 +2352,18 @@ void EditorWindow::Redo() {
 bool EditorWindow::SaveDocument(bool save_as) {
 	try {
 		if (InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
-			throw agi::InvalidInputException("Complete or correct the Unicode body text before saving");
+			throw agi::InvalidInputException(_("Complete or correct the Unicode body text before saving"));
 		if (!document.HasDocument())
 			return false;
 		if (save_as || !document.CanSave()) {
 			agi::SaveFileDialogRequest request;
-			request.title = "Save ASS subtitles";
-			request.wildcard = "ASS subtitles (*.ass)|*.ass";
+			request.title = _("Save ASS subtitles");
+			request.wildcard = _("ASS subtitles (*.ass)") + "|*.ass";
 			request.default_extension = "ass";
 			auto suggested = document.Path();
 			if (!suggested.empty())
 				suggested.replace_extension(".ass");
-			request.default_filename = suggested.empty() ? "Untitled.ass" : ToUtf8(vl::WString(suggested.filename().c_str()));
+			request.default_filename = suggested.empty() ? _("Untitled") + ".ass" : ToUtf8(vl::WString(suggested.filename().c_str()));
 			request.default_path = ToUtf8(vl::WString(suggested.parent_path().c_str()));
 			auto path = files->RequestSaveFile(request);
 			if (path.empty())
@@ -2382,7 +2382,7 @@ bool EditorWindow::SaveDocument(bool save_as) {
 				before_save();
 			document.Save();
 		}
-		SetActivity(agi::fs::HasExtension(document.Path(), "srt") ? L"Saved as SRT." : L"Saved as ASS (UTF-8).");
+		SetActivity(agi::fs::HasExtension(document.Path(), "srt") ? Tr("Saved as SRT.") : Tr("Saved as ASS (UTF-8)."));
 		// Saving re-derives the mode from the written file, but only while the user has
 		// not chosen one: an explicit pick survives a save.
 		SyncTimeDisplayModeFromFile(false);
@@ -2402,8 +2402,8 @@ bool EditorWindow::Save(bool save_as) {
 bool EditorWindow::ConfirmDiscardChanges(bool allow_save_while_loading) {
 	if (!timing_draft && !document.IsModified() && InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready)
 		return true;
-	auto answer = interactions->Request({.title = "Unsaved subtitle changes",
-										 .message = "Save your subtitle changes, including pending audio timing?\nYes: Save. No: Discard. Cancel: Keep editing.",
+	auto answer = interactions->Request({.title = _("Unsaved subtitle changes"),
+										 .message = _("Save your subtitle changes, including pending audio timing?\nYes: Save. No: Discard. Cancel: Keep editing."),
 										 .buttons = agi::InteractionButtons::YesNoCancel,
 										 .icon = agi::InteractionIcon::Warning});
 	if (answer == agi::InteractionResult::Yes)
@@ -2415,7 +2415,7 @@ bool EditorWindow::New() {
 	if (loader.IsLoading() || !ConfirmDiscardChanges())
 		return false;
 	document.New();
-	SetActivity(L"New subtitle document. Save to choose an ASS filename.");
+	SetActivity(Tr("New subtitle document. Save to choose an ASS filename."));
 	initial_line_id = 0;
 	grid->RefreshDocument();
 	SyncTimeDisplayModeFromFile(true);
@@ -2426,7 +2426,7 @@ bool EditorWindow::New() {
 bool EditorWindow::InsertLine(bool before) {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.InsertLine(before))
 		return false;
-	SetActivity(before ? L"Inserted a line before the active line." : L"Inserted a line after the active line.");
+	SetActivity(before ? Tr("Inserted a line before the active line.") : Tr("Inserted a line after the active line."));
 	RefreshRows(true);
 	return true;
 }
@@ -2434,7 +2434,7 @@ bool EditorWindow::InsertLine(bool before) {
 bool EditorWindow::DeleteSelectedLines() {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.DeleteSelectedLines())
 		return false;
-	SetActivity(L"Deleted selected lines. Undo restores the lines and selection.");
+	SetActivity(Tr("Deleted selected lines. Undo restores the lines and selection."));
 	RefreshRows(true);
 	return true;
 }
@@ -2442,7 +2442,7 @@ bool EditorWindow::DeleteSelectedLines() {
 bool EditorWindow::DuplicateSelectedLines() {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.DuplicateSelectedLines())
 		return false;
-	SetActivity(L"Duplicated selected lines. Undo restores the previous selection.");
+	SetActivity(Tr("Duplicated selected lines. Undo restores the previous selection."));
 	RefreshRows(true);
 	return true;
 }
@@ -2452,7 +2452,7 @@ bool EditorWindow::CopyLines() {
 		return false;
 	auto frame = displayed_video ? displayed_video() : std::nullopt;
 	clipboard->Write(document.CopySelectedLines(frame && frame->timecodes ? *frame->timecodes : agi::vfr::Framerate{}));
-	SetActivity(L"Copied selected rows, including exact millisecond timing.");
+	SetActivity(Tr("Copied selected rows, including exact millisecond timing."));
 	RefreshState();
 	return true;
 }
@@ -2466,10 +2466,10 @@ bool EditorWindow::CutLines() {
 	// Native clipboard calls may dispatch messages. Never delete a newer
 	// selection/document if the captured copy intent lost its authority.
 	if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
-		throw agi::InvalidInputException("Subtitle state changed while copying; no rows were cut");
+		throw agi::InvalidInputException(_("Subtitle state changed while copying; no rows were cut"));
 	if (!document.DeleteSelectedLines())
 		return false;
-	SetActivity(L"Cut selected lines after copying successfully. Undo restores them.");
+	SetActivity(Tr("Cut selected lines after copying successfully. Undo restores them."));
 	RefreshRows(true);
 	return true;
 }
@@ -2480,10 +2480,10 @@ bool EditorWindow::PasteLines() {
 	auto revision = document.Revision();
 	auto data = clipboard->Read();
 	if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
-		throw agi::InvalidInputException("Subtitle state changed while reading the clipboard; no rows were pasted");
+		throw agi::InvalidInputException(_("Subtitle state changed while reading the clipboard; no rows were pasted"));
 	if (!document.PasteLines(data))
 		return false;
-	SetActivity(L"Pasted rows before the active line. Undo restores the previous selection.");
+	SetActivity(Tr("Pasted rows before the active line. Undo restores the previous selection."));
 	RefreshRows(true);
 	return true;
 }
@@ -2493,7 +2493,7 @@ void EditorWindow::ShowShiftTimes() {
 		return;
 	shift_times_dialog = std::make_unique<ShiftTimesDialog>([this](ShiftTimesSettings const& settings, agi::vfr::Framerate const& fps) {
 		if (loader.IsLoading() || !document.HasDocument() || HasUncommittableInput())
-			throw agi::InvalidInputException("Subtitle state is not ready for Shift Times");
+			throw agi::InvalidInputException(_("Subtitle state is not ready for Shift Times"));
 		auto const result = document.ShiftTimes(settings, fps);
 		shift_times_dialog->SaveHistory(agi::fs::PathToString(document.Path().filename()), result);
 		if (result.committed)
@@ -2503,7 +2503,7 @@ void EditorWindow::ShowShiftTimes() {
 }
 void EditorWindow::ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision) {
 	if (loader.IsLoading() || (plan.resample_mode && HasPendingEdits()))
-		throw agi::InvalidInputException("Commit or discard pending subtitle edits before resampling to the video resolution");
+		throw agi::InvalidInputException(_("Commit or discard pending subtitle edits before resampling to the video resolution"));
 	if (document.ApplyVideoProperties(input, plan, expected_revision) && plan.resample_mode)
 		RefreshRows(true);
 }
@@ -2515,15 +2515,15 @@ void EditorWindow::ShowResample() {
 	auto const expected_revision = document.Revision();
 	auto const expected_video = video_resolution ? video_resolution() : std::nullopt;
 	if (HasLayoutResSensitiveTags(*document.ReadOnlyFile())) {
-		auto answer = interactions->Request({.title = "LayoutRes-dependent tags detected",
-											 .message = "This script contains \\frx, \\fry, or \\be tags whose rendering depends on the LayoutRes headers. Changing the resolution may alter their appearance in ways that cannot be automatically corrected.\n\nContinue anyway?",
+		auto answer = interactions->Request({.title = _("LayoutRes-dependent tags detected"),
+											 .message = _("This script contains \\frx, \\fry, or \\be tags whose rendering depends on the LayoutRes headers. Changing the resolution may alter their appearance in ways that cannot be automatically corrected.\n\nContinue anyway?"),
 											 .buttons = agi::InteractionButtons::YesNo,
 											 .icon = agi::InteractionIcon::Warning});
 		if (answer != agi::InteractionResult::Yes)
 			return;
 	}
 	if (document.Revision() != expected_revision || loader.IsLoading() || (video_resolution ? video_resolution() : std::nullopt) != expected_video)
-		throw agi::InvalidInputException("Subtitle or video state changed while choosing resample settings; no subtitles were changed");
+		throw agi::InvalidInputException(_("Subtitle or video state changed while choosing resample settings; no subtitles were changed"));
 	auto reference = BuildResampleDialogReference(*document.ReadOnlyFile(), nullptr);
 	if (expected_video) {
 		reference.has_video = true;
@@ -2540,7 +2540,7 @@ void EditorWindow::ShowResample() {
 		}
 		RunAction([&] {
 			if (document.Revision() != expected_revision || loader.IsLoading() || HasUncommittableInput() || (video_resolution ? video_resolution() : std::nullopt) != expected_video)
-				throw agi::InvalidInputException("Subtitle or video state changed while choosing resample settings; no subtitles were changed");
+				throw agi::InvalidInputException(_("Subtitle or video state changed while choosing resample settings; no subtitles were changed"));
 			if (document.ResampleResolution(*result, expected_revision))
 				RefreshRows(true);
 			else
@@ -2609,10 +2609,10 @@ void EditorWindow::ShowTimingProcessor() {
 	auto const reference = timing_processor_reference ? timing_processor_reference() : TimingProcessorReference{};
 	timing_processor_dialog = std::make_unique<TimingProcessorDialog>(document.ReadOnlyFile()->GetStyles(), reference, [this, weak = activation.GetLifetime(), expected_revision, reference](TimingProcessorSettings const& settings) {
 			if (weak.expired())
-				throw agi::InvalidInputException("The subtitle editor is no longer available; no subtitles were changed");
+				throw agi::InvalidInputException(_("The subtitle editor is no longer available; no subtitles were changed"));
 			auto current = timing_processor_reference ? timing_processor_reference() : TimingProcessorReference{};
 			if (loader.IsLoading() || HasUncommittableInput() || current.source_generation != reference.source_generation)
-				throw agi::InvalidInputException("Subtitle or video state changed while choosing timing settings; no subtitles were changed");
+				throw agi::InvalidInputException(_("Subtitle or video state changed while choosing timing settings; no subtitles were changed"));
 			document.ProcessTiming(settings, reference, expected_revision); }, [this, weak = activation.GetLifetime(), expected_revision] {
 			if (weak.expired())
 				return;
@@ -2684,28 +2684,28 @@ void EditorWindow::ShowPreferences() {
 	for (auto const& [name, label] : catalog) {
 		auto help_name = name.starts_with("video/ar/") ? "video/aspect/" + name.substr(9) : name;
 		if (auto help = agi::CommandHelp(help_name); !help.empty())
-			descriptions[name] = help;
+			descriptions[name] = _(std::string(help));
 	}
 	if (hotkeys)
 		for (auto const& [name, combo] : hotkeys->GetHotkeyMap())
 			if (auto help = agi::CommandHelp(name); !help.empty())
-				descriptions[name] = help;
-	descriptions["gacui/edit/apply"] = "Apply pending edits to the current subtitle line";
-	descriptions["gacui/edit/discard"] = "Discard pending edits to the current subtitle line";
-	descriptions["gacui/subtitle/cancel-load"] = "Cancel loading the subtitle file";
-	descriptions["gacui/tool/check-fonts"] = "Check fonts used by the subtitle document";
-	descriptions["gacui/audio/cancel-open"] = "Cancel opening the audio file";
-	descriptions["gacui/audio/fit-selection"] = "Zoom the audio display to fit the current selection";
-	descriptions["gacui/audio/pan-left"] = "Scroll the audio display left";
-	descriptions["gacui/audio/pan-right"] = "Scroll the audio display right";
-	descriptions["gacui/audio/play-applied-line"] = "Play the audio for the subtitle line's applied timing";
-	descriptions["gacui/audio/zoom-in"] = "Zoom in on the audio display";
-	descriptions["gacui/audio/zoom-out"] = "Zoom out on the audio display";
-	descriptions["gacui/video/cancel-open"] = "Cancel opening the video file";
+				descriptions[name] = _(std::string(help));
+	descriptions["gacui/edit/apply"] = _("Apply pending edits to the current subtitle line");
+	descriptions["gacui/edit/discard"] = _("Discard pending edits to the current subtitle line");
+	descriptions["gacui/subtitle/cancel-load"] = _("Cancel loading the subtitle file");
+	descriptions["gacui/tool/check-fonts"] = _("Check fonts used by the subtitle document");
+	descriptions["gacui/audio/cancel-open"] = _("Cancel opening the audio file");
+	descriptions["gacui/audio/fit-selection"] = _("Zoom the audio display to fit the current selection");
+	descriptions["gacui/audio/pan-left"] = _("Scroll the audio display left");
+	descriptions["gacui/audio/pan-right"] = _("Scroll the audio display right");
+	descriptions["gacui/audio/play-applied-line"] = _("Play the audio for the subtitle line's applied timing");
+	descriptions["gacui/audio/zoom-in"] = _("Zoom in on the audio display");
+	descriptions["gacui/audio/zoom-out"] = _("Zoom out on the audio display");
+	descriptions["gacui/video/cancel-open"] = _("Cancel opening the video file");
 	if (workspace_command_descriptions)
 		for (auto const& [name, help] : workspace_command_descriptions())
 			if (!help.empty())
-				descriptions[name] = help;
+				descriptions[name] = _(help);
 	if (!preferences_dialog) {
 		preferences_dialog = std::make_unique<PreferencesDialog>([this] { NotifyCommandChanged(); }, hotkeys);
 		preferences_dialog->GetWindow()->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -2791,10 +2791,10 @@ void EditorWindow::SelectVisibleLines() {
 void EditorWindow::CycleTagHiding() {
 	auto const mode = (OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() + 1) % 3;
 	OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(mode);
-	static constexpr std::array messages{
-		L"ASS Override Tag mode set to show full tags.",
-		L"ASS Override Tag mode set to simplify tags.",
-		L"ASS Override Tag mode set to hide tags."};
+	const std::array messages{
+		Tr("ASS Override Tag mode set to show full tags."),
+		Tr("ASS Override Tag mode set to simplify tags."),
+		Tr("ASS Override Tag mode set to hide tags.")};
 	SetActivity(messages.at(static_cast<std::size_t>(mode)));
 	RefreshState(false);
 }
@@ -2807,7 +2807,7 @@ void EditorWindow::ShowKaraokeCopier() {
 	auto const expected_revision = document.Revision();
 	karaoke_copier_dialog = std::make_unique<KaraokeCopierDialog>(*document.ReadOnlyFile(), [this, expected_revision](std::vector<std::pair<int, std::string>> const& edits) {
 			if (loader.IsLoading())
-				throw agi::InvalidInputException("Subtitle state changed while copying karaoke timing; no subtitles were changed");
+				throw agi::InvalidInputException(_("Subtitle state changed while copying karaoke timing; no subtitles were changed"));
 			if (document.ApplyKaraokeCopier(edits, expected_revision))
 				RefreshRows(true); }, [this] { RefreshState(); });
 	karaoke_copier_dialog->Show(window);
@@ -2845,7 +2845,7 @@ void EditorWindow::ShowExport() {
 	auto settings = BuildExportSettings(*document.ReadOnlyFile(), fps, video_fps, automation.filters);
 	export_dialog = std::make_unique<ExportDialog>(std::move(settings), fps, [this]() {
 			if (loader.IsLoading() || !document.HasDocument() || HasUncommittableInput())
-				throw agi::InvalidInputException("Complete or correct editor input before exporting");
+				throw agi::InvalidInputException(_("Complete or correct editor input before exporting"));
 			ApplyDraft();
 			return std::make_shared<AssFile>(*document.ReadOnlyFile()); }, [this](ExportSettings const& settings, bool attempted) { document.SetExportPreferences(ExportFilterPreferences(settings), attempted ? std::optional(settings.encoding) : std::nullopt); document.SetAutomationSettings(settings.automation_settings); }, [this, weak = activation.GetLifetime()] { if (!weak.expired()) RefreshState(); }, std::move(automation));
 	export_dialog->Show(window);
@@ -2868,7 +2868,7 @@ void EditorWindow::ShowSubtitleProperties() {
 																				}
 																				RunAction([&] {
 																					if (document.Revision() != revision || loader.IsLoading() || (video_resolution ? video_resolution() : std::nullopt) != video)
-																						throw agi::InvalidInputException("Subtitle state changed while editing properties; no properties were changed");
+																						throw agi::InvalidInputException(_("Subtitle state changed while editing properties; no properties were changed"));
 																					document.ApplyScriptProperties(*properties);
 																					RefreshState();
 																				});
@@ -2883,7 +2883,7 @@ bool EditorWindow::PasteOverLines() {
 	auto const revision = document.Revision();
 	auto require_intent = [this, revision] {
 		if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
-			throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
+			throw agi::InvalidInputException(_("Subtitle state changed while choosing Paste Over; no rows were replaced"));
 	};
 	auto data = clipboard->Read();
 	require_intent();
@@ -2892,12 +2892,11 @@ bool EditorWindow::PasteOverLines() {
 	if (plan.targets.empty())
 		return false;
 	if (plan.requires_confirmation) {
-		auto message = "Clipboard line count: " + std::to_string(count) +
-					   "\nAvailable target line count: " + std::to_string(plan.available_count) + "\n\n" +
+		auto message = FormatTr("Clipboard line count: {}\nAvailable target line count: {}\n\n", count, plan.available_count) +
 					   (count > plan.available_count
-							? "Continue to paste over the available target lines and ignore the remaining clipboard content?"
-							: "Continue to paste over selected lines until the clipboard is exhausted and leave the rest unchanged?");
-		if (interactions->Request({.title = "Paste Lines Over", .message = std::move(message), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
+							? _("Continue to paste over the available target lines and ignore the remaining clipboard content?")
+							: _("Continue to paste over selected lines until the clipboard is exhausted and leave the rest unchanged?"));
+		if (interactions->Request({.title = _("Paste Lines Over"), .message = std::move(message), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
 			return false;
 		require_intent();
 	}
@@ -2908,11 +2907,11 @@ bool EditorWindow::PasteOverLines() {
 																  return;
 															  RunAction([&] {
 																  if (document.Revision() != revision || loader.IsLoading() || HasUncommittableInput())
-																	  throw agi::InvalidInputException("Subtitle state changed while choosing Paste Over; no rows were replaced");
+																	  throw agi::InvalidInputException(_("Subtitle state changed while choosing Paste Over; no rows were replaced"));
 																  bool const changed = document.PasteOverLines(data, *fields);
 																  OPT_SET("Tool/Paste Lines Over/Fields")->SetListBool(*fields);
-																  SetActivity(changed ? L"Pasted selected fields over existing rows. Undo restores the previous values."
-																					  : L"Paste Over did not change any selected fields.");
+																  SetActivity(changed ? Tr("Pasted selected fields over existing rows. Undo restores the previous values.")
+																					  : Tr("Paste Over did not change any selected fields."));
 																  if (changed)
 																	  RefreshRows(false);
 																  else
@@ -2926,7 +2925,7 @@ bool EditorWindow::PasteOverLines() {
 bool EditorWindow::MoveSelectedLines(bool up) {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.MoveSelectedLines(up))
 		return false;
-	SetActivity(up ? L"Moved selected lines up." : L"Moved selected lines down.");
+	SetActivity(up ? Tr("Moved selected lines up.") : Tr("Moved selected lines down."));
 	RefreshRows(true);
 	return true;
 }
@@ -2934,7 +2933,7 @@ bool EditorWindow::MoveSelectedLines(bool up) {
 bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.SortLines(key, selected_only))
 		return false;
-	SetActivity(selected_only ? L"Sorted each selected block; unselected lines stay in place." : L"Sorted all lines.");
+	SetActivity(selected_only ? Tr("Sorted each selected block; unselected lines stay in place.") : Tr("Sorted all lines."));
 	RefreshRows(true);
 	return true;
 }
@@ -2945,16 +2944,16 @@ bool EditorWindow::CheckFonts() {
 	// Core font resolution may be slow. It receives only a detached snapshot;
 	// the worker never borrows the live document, selection, editor or history.
 	auto snapshot = std::make_shared<AssFile>(*document.ReadOnlyFile());
-	auto runner = background_runners->Create("Check fonts", "Checking fonts used by the applied document.");
+	auto runner = background_runners->Create(_("Check fonts"), _("Checking fonts used by the applied document."));
 	try {
 		runner->Run([snapshot = std::move(snapshot)](agi::ProgressSink *sink) { RunFontCheck(*snapshot, *sink); });
 	}
 	catch (agi::UserCancelException const&) {
-		SetActivity(L"Font check cancelled; subtitles are unchanged.");
+		SetActivity(Tr("Font check cancelled; subtitles are unchanged."));
 		RefreshState();
 		return false;
 	}
-	SetActivity(L"Font check finished; subtitles are unchanged. No fonts were copied.");
+	SetActivity(Tr("Font check finished; subtitles are unchanged. No fonts were copied."));
 	RefreshState();
 	return true;
 }
@@ -2989,8 +2988,8 @@ void EditorWindow::Open() {
 	if (loader.IsLoading())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = "Open ASS / SSA / SRT subtitles";
-	request.wildcard = "ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)|*.ass;*.ssa;*.srt";
+	request.title = _("Open ASS / SSA / SRT subtitles");
+	request.wildcard = _("ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)") + "|*.ass;*.ssa;*.srt";
 	auto path = files->RequestOpenFile(request);
 	if (path.empty() || !ConfirmDiscardChanges())
 		return;
@@ -3001,15 +3000,15 @@ void EditorWindow::Open() {
 		RunAction([&] {
 			cancel_requested = false;
 			if (result.cancelled)
-				SetActivity(L"Load cancelled; previous document and draft retained.");
+				SetActivity(Tr("Load cancelled; previous document and draft retained."));
 			else if (result.error) {
-				SetActivity(L"Load failed; previous document and draft retained.");
+				SetActivity(Tr("Load failed; previous document and draft retained."));
 				report_error(result.error);
 			}
 			else {
 				BackupLoadedSubtitles(*result.document);
 				document.Adopt(std::move(*result.document));
-				SetActivity(L"Loaded.");
+				SetActivity(Tr("Loaded."));
 				// Line ids are per file, so a replaced document must not inherit the
 				// original text captured for the one it replaced.
 				initial_line_id = 0;
@@ -3070,13 +3069,13 @@ void EditorWindow::ReloadExternalFile() {
 		RunAction([&] {
 			cancel_requested = false;
 			if (result.cancelled)
-				SetActivity(L"Reload cancelled; previous document and draft retained.");
+				SetActivity(Tr("Reload cancelled; previous document and draft retained."));
 			else if (result.error) {
-				SetActivity(L"Reload failed; previous document and draft retained.");
+				SetActivity(Tr("Reload failed; previous document and draft retained."));
 				report_error(result.error);
 			}
 			else if (document.Revision() != expected_revision || document.Path() != path)
-				SetActivity(L"Reload skipped because the subtitle document changed; current edits retained.");
+				SetActivity(Tr("Reload skipped because the subtitle document changed; current edits retained."));
 			else {
 				BackupLoadedSubtitles(*result.document);
 				if (external_reload_adopt)
@@ -3091,7 +3090,7 @@ void EditorWindow::ReloadExternalFile() {
 				SyncTimeDisplayModeFromFile(true);
 				LoadEditor();
 				grid->RestoreFirstVisibleRow(document.ReadOnlyFile()->Properties.scroll_position);
-				SetActivity(L"Subtitles reloaded from disk.");
+				SetActivity(Tr("Subtitles reloaded from disk."));
 			}
 			RefreshState(!result.cancelled && !result.error);
 		});
@@ -3123,21 +3122,21 @@ bool EditorWindow::RequestClose() {
 
 void EditorWindow::RegisterCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
 	auto caption = button ? button->GetText() : vl::WString();
-	static const std::map<std::string_view, wchar_t const *, std::less<>> icon_names{
-		{"edit/style/bold", L"Toggle Bold"},
-		{"edit/style/italic", L"Toggle Italics"},
-		{"edit/style/underline", L"Toggle Underline"},
-		{"edit/style/strikeout", L"Toggle Strikeout"},
-		{"edit/font", L"Font Face"},
-		{"edit/color/primary", L"Primary Color"},
-		{"edit/color/secondary", L"Secondary Color"},
-		{"edit/color/outline", L"Outline Color"},
-		{"edit/color/shadow", L"Shadow Color"},
-		{"grid/line/next/create", L"Next Line"},
+	static const std::map<std::string_view, char const *, std::less<>> icon_names{
+		{"edit/style/bold", N_("Toggle Bold")},
+		{"edit/style/italic", N_("Toggle Italics")},
+		{"edit/style/underline", N_("Toggle Underline")},
+		{"edit/style/strikeout", N_("Toggle Strikeout")},
+		{"edit/font", N_("Font Face")},
+		{"edit/color/primary", N_("Primary Color")},
+		{"edit/color/secondary", N_("Secondary Color")},
+		{"edit/color/outline", N_("Outline Color")},
+		{"edit/color/shadow", N_("Shadow Color")},
+		{"grid/line/next/create", N_("Next Line")},
 	};
 	if (!caption.Length()) {
 		if (auto found = icon_names.find(name); found != icon_names.end())
-			caption = found->second;
+			caption = Tr(found->second);
 	}
 	commands.emplace(std::move(name), CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only, .display_name = caption});
 }
@@ -3204,7 +3203,7 @@ void EditorWindow::ArmVideoColorPick(ColorSlot slot) {
 	// the dialog needs. Whether a frame can be read at all is the pane's decision, and
 	// the double click that cannot pick is told so rather than left silent.
 	if (!video_pick || loader.IsLoading() || !document.ActiveLine() || document.SelectedRows().empty()) {
-		SetActivity(L"Video color picking needs a loaded video and an active subtitle line.");
+		SetActivity(Tr("Video color picking needs a loaded video and an active subtitle line."));
 		RefreshState();
 		return;
 	}
@@ -3221,7 +3220,7 @@ void EditorWindow::ArmVideoColorPick(ColorSlot slot) {
 				RunAction([this, slot, result] { FinishVideoColorPick(slot, result); });
 		})) {
 		color_pick_target = {};
-		SetActivity(L"Video color picking needs a loaded video and an active subtitle line.");
+		SetActivity(Tr("Video color picking needs a loaded video and an active subtitle line."));
 		RefreshState();
 		return;
 	}
@@ -3251,7 +3250,7 @@ void EditorWindow::FinishVideoColorPick(ColorSlot slot, VideoColorPickResult con
 					   selection.selection_start != target->selection.selection_start ||
 					   selection.selection_end != target->selection.selection_end;
 	if (moved || !document.ApplyColorOverride(slot, result.sample->color)) {
-		SetActivity(L"Video color pick cancelled: subtitles or video changed meanwhile.");
+		SetActivity(Tr("Video color pick cancelled: subtitles or video changed meanwhile."));
 		RefreshState();
 		return;
 	}
@@ -3561,22 +3560,22 @@ bool EditorWindow::OpenStyleEditor(FontFamilySelectionModel const& model, std::s
 			auto owner_lifetime = activation.GetLifetime();
 			auto dialog_lifetime = style_editor_dialog->GetLifetime();
 			if (document.Revision() != revision)
-				throw std::runtime_error("The document changed while the style editor was open. Reopen it to edit the current style.");
+				throw std::runtime_error(_("The document changed while the style editor was open. Reopen it to edit the current style."));
 			auto const& file = *document.ReadOnlyFile();
 			auto const *existing = ass_style_resolution::ResolveEventStyle(file, edited.name);
 			auto const *original = ass_style_resolution::ResolveEventStyle(file, name);
 			if (existing && existing != original)
-				throw std::runtime_error("There is already a style with this name. Please choose another name.");
+				throw std::runtime_error(_("There is already a style with this name. Please choose another name."));
 			bool rename = false;
 			if (name != edited.name && document.HasStyleReferences(name)) {
 				auto requester = interactions;
-				auto result = requester->Request({.title = "Update script?", .message = "Do you want to change all instances of this style in the script to this new name?", .buttons = agi::InteractionButtons::YesNoCancel, .icon = agi::InteractionIcon::Question});
+				auto result = requester->Request({.title = _("Update script?"), .message = _("Do you want to change all instances of this style in the script to this new name?"), .buttons = agi::InteractionButtons::YesNoCancel, .icon = agi::InteractionIcon::Question});
 				if (result == agi::InteractionResult::Cancel)
 					return false;
 				if (owner_lifetime.expired() || dialog_lifetime.expired()) return false;
 				if (!style_editor_dialog->GetWindow()->GetOpening()) return false;
 				if (document.Revision() != revision)
-					throw std::runtime_error("The document changed while the style editor was open. Reopen it to edit the current style.");
+					throw std::runtime_error(_("The document changed while the style editor was open. Reopen it to edit the current style."));
 				rename = result == agi::InteractionResult::Yes;
 			}
 			document.ApplyStyle(name, edited, rename);

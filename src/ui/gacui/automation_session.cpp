@@ -14,6 +14,7 @@
 #include "row_clipboard.h"
 #include "subtitle_document.h"
 #include "ui_dispatch.h"
+#include "translation_service.h"
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -46,7 +47,7 @@ struct Bindings {
 	agi::ui::WeakLifetime lifetime;
 	void Check() const {
 		if (lifetime.expired())
-			throw std::runtime_error("The Automation host has closed.");
+			throw std::runtime_error(_("The Automation host has closed."));
 	}
 	template <typename Callback>
 		requires(!std::is_void_v<std::invoke_result_t<Callback&>>)
@@ -68,7 +69,7 @@ struct Bindings {
 		return OnUi([&] {
 			auto services = settings.ui_services ? settings.ui_services(anchor) : AutomationSessionUiServices{.files = settings.files, .background_runners = settings.background_runners, .notifications = settings.notifications};
 			if (!services.files || !services.background_runners || !services.notifications)
-				throw std::runtime_error("Automation UI services are unavailable.");
+				throw std::runtime_error(_("Automation UI services are unavailable."));
 			return services;
 		});
 	}
@@ -194,7 +195,7 @@ class UiProxy final : public AutomationUiProxy {
 			throw agi::UserCancelException("Automation cancelled");
 		bindings->OnUi([&] {
 			if (!bindings->settings.show_dialog)
-				throw std::runtime_error("Automation dialogs are unavailable.");
+				throw std::runtime_error(_("Automation dialogs are unavailable."));
 			bindings->settings.show_dialog(dialog);
 		});
 		if (sink.IsCancelled())
@@ -345,7 +346,7 @@ class Selection final : public AutomationSelection {
 				active_row = line.Row;
 		}
 		if (found != selected.size() || (active && active_row < 0))
-			throw std::runtime_error("Automation returned a selection outside the subtitle document.");
+			throw std::runtime_error(_("Automation returned a selection outside the subtitle document."));
 		return document.ApplyAutomationSelection(std::move(rows), active_row);
 	}
 };
@@ -404,7 +405,7 @@ class AutomationSession::Impl {
 	void CheckMutation() const {
 		agi::ui::VerifyAccess();
 		if (macro_running || export_leases)
-			throw std::runtime_error("Automation scripts cannot be changed during macro execution or export.");
+			throw std::runtime_error(_("Automation scripts cannot be changed during macro execution or export."));
 	}
 	void Changed() const {
 		if (bindings->settings.changed)
@@ -413,7 +414,7 @@ class AutomationSession::Impl {
 	void CheckIdle() const {
 		agi::ui::VerifyAccess();
 		if (busy || export_leases)
-			throw std::runtime_error("Automation is busy.");
+			throw std::runtime_error(_("Automation is busy."));
 	}
 	[[nodiscard]] agi::fs::path BaseDirectory() const {
 		return bindings->settings.automation_base_directory ? bindings->settings.automation_base_directory() : bindings->settings.automation_directory;
@@ -444,13 +445,13 @@ class AutomationSession::Impl {
 		status.clear();
 		if (!result.diagnostics.empty()) {
 			bool const errors = result.error_count > 0 || std::ranges::any_of(result.diagnostics, [](auto const& diagnostic) { return diagnostic.error; });
-			status = errors ? "Automation scripts failed to load" : "Automation script loading warnings";
+			status = errors ? _("Automation scripts failed to load") : _("Automation script loading warnings");
 			if (bindings->settings.status)
 				bindings->settings.status(status);
 			if (errors)
-				bindings->UiServices().notifications->ShowError("Automation", message);
+				bindings->UiServices().notifications->ShowError(_("Automation"), message);
 			else
-				bindings->UiServices().notifications->ShowWarning("Automation", message);
+				bindings->UiServices().notifications->ShowWarning(_("Automation"), message);
 		}
 	}
 	bool Load(bool autoload) {
@@ -465,7 +466,7 @@ class AutomationSession::Impl {
 		auto directory = SubtitleDirectory(document.Path());
 		auto base_directory = BaseDirectory();
 		AutomationScriptLoadResult result;
-		auto runner = bindings->UiServices().background_runners->Create("Automation", "Loading scripts");
+		auto runner = bindings->UiServices().background_runners->Create(_("Automation"), _("Loading scripts"));
 		runner->Run([&](agi::ProgressSink *sink) {
 			if (sink->IsCancelled())
 				throw agi::UserCancelException("Automation loading cancelled");
@@ -489,7 +490,7 @@ class AutomationSession::Impl {
 		auto& collection = global_id ? global : local;
 		auto *script = collection.FindById(std::string_view(id).substr(global_id ? 7 : 6));
 		if (!script)
-			throw std::runtime_error("The Automation script is no longer managed.");
+			throw std::runtime_error(_("The Automation script is no longer managed."));
 		return {&collection, script};
 	}
 	AutomationMacroContext Context(Selection& selection) {
@@ -516,16 +517,16 @@ bool AutomationSession::Busy() const { return impl->busy || impl->export_leases;
 void AutomationSession::AddLocalScript(agi::fs::path const& filename) {
 	impl->CheckIdle();
 	if (!impl->document.HasDocument())
-		throw std::runtime_error("No subtitle document is open.");
+		throw std::runtime_error(_("No subtitle document is open."));
 	if (IsAutomationScriptLoaded(filename, impl->global.GetScripts(), impl->local.GetScripts()))
-		throw std::runtime_error("This Automation script is already loaded.");
+		throw std::runtime_error(_("This Automation script is already loaded."));
 	impl->busy = true;
 	auto finish = agi::make_scope_exit([this] { impl->busy = false; impl->Changed(); });
 	impl->Changed();
 	auto ticket = impl->local_gate.Begin();
 	auto const revision = impl->document.Revision();
 	AutomationScriptLoadAttempt result;
-	auto runner = impl->bindings->UiServices().background_runners->Create("Automation", "Loading script");
+	auto runner = impl->bindings->UiServices().background_runners->Create(_("Automation"), _("Loading script"));
 	runner->Run([&](agi::ProgressSink *sink) {
 		result = LoadAutomationScript(filename, true, impl->services);
 		if (sink->IsCancelled())
@@ -534,20 +535,20 @@ void AutomationSession::AddLocalScript(agi::fs::path const& filename) {
 	if (!ticket.IsCurrent() || revision != impl->document.Revision())
 		throw agi::UserCancelException("Automation loading was superseded");
 	if (!result.script)
-		throw std::runtime_error("No Automation engine could load this file.");
+		throw std::runtime_error(_("No Automation engine could load this file."));
 	impl->Attach(*result.script);
 	auto const failed = !result.script->GetLoadedState();
 	auto description = result.script->GetDescription();
 	impl->local.Add(std::move(result.script));
 	if (failed)
-		impl->bindings->UiServices().notifications->ShowWarning("Automation", description);
+		impl->bindings->UiServices().notifications->ShowWarning(_("Automation"), description);
 }
 
 void AutomationSession::RemoveScript(std::string const& id) {
 	impl->CheckIdle();
 	auto [collection, script] = impl->Find(id);
 	if (collection != &impl->local)
-		throw std::runtime_error("Global Automation scripts cannot be removed here.");
+		throw std::runtime_error(_("Global Automation scripts cannot be removed here."));
 	impl->busy = true;
 	auto finish = agi::make_scope_exit([this] { impl->busy = false; impl->Changed(); });
 	impl->Changed();
@@ -563,7 +564,7 @@ void AutomationSession::ReloadScript(std::string const& id) {
 	impl->Attach(*script);
 	collection->Reload(script);
 	if (!script->GetLoadedState())
-		impl->bindings->UiServices().notifications->ShowWarning("Automation", script->GetDescription());
+		impl->bindings->UiServices().notifications->ShowWarning(_("Automation"), script->GetDescription());
 }
 
 AutomationManagerSnapshot AutomationSession::Snapshot() const {
@@ -576,19 +577,19 @@ AutomationManagerSnapshot AutomationSession::Snapshot() const {
 		for (auto const& entry : collection.GetSnapshot(scope)) {
 			bool const global = scope == AutomationScriptScope::Global;
 			auto const *script = collection.FindById(entry.id);
-			std::string info = "Name: " + entry.name + "\nDescription: " + entry.description + "\nAuthor: " + entry.author +
-							   "\nVersion: " + entry.version + "\nFull path: " + agi::fs::PathToString(entry.filename) + "\nEngine: " + entry.engine +
-							   "\nState: " + (entry.loaded ? "Correctly loaded" : "Failed to load") + "\n\nFeatures provided by script:";
+			std::string info = _("Name: ") + entry.name + _("\nDescription: ") + entry.description + _("\nAuthor: ") + entry.author +
+							   _("\nVersion: ") + entry.version + _("\nFull path: ") + agi::fs::PathToString(entry.filename) + _("\nEngine: ") + entry.engine +
+							   _("\nState: ") + (entry.loaded ? _("Correctly loaded") : _("Failed to load")) + _("\n\nFeatures provided by script:");
 			for (auto const *macro : script->GetRuntimeMacros())
-				info += "\n    Macro: " + macro->Display() + " (" + macro->Name() + ")";
+				info += _("\n    Macro: ") + macro->Display() + " (" + macro->Name() + ")";
 			for (auto const *filter : script->GetRuntimeFilters())
-				info += "\n    Export filter: " + filter->Name();
+				info += _("\n    Export filter: ") + filter->Name();
 			snapshot.rows.push_back({.id = (global ? "global:" : "local:") + entry.id, .name = entry.name, .filename = agi::fs::PathToString(entry.filename.filename()), .description = entry.description, .author = entry.author, .version = entry.version, .engine = entry.engine, .info = std::move(info), .is_global = global, .loaded = entry.loaded});
 		}
 	}
-	snapshot.info = "Total scripts loaded: " + std::to_string(snapshot.rows.size()) +
-					"\nGlobal scripts loaded: " + std::to_string(impl->global.GetScripts().size()) +
-					"\nLocal scripts loaded: " + std::to_string(impl->local.GetScripts().size()) + "\n\nScripting engines installed:";
+	snapshot.info = _("Total scripts loaded: ") + std::to_string(snapshot.rows.size()) +
+					_("\nGlobal scripts loaded: ") + std::to_string(impl->global.GetScripts().size()) +
+					_("\nLocal scripts loaded: ") + std::to_string(impl->local.GetScripts().size()) + _("\n\nScripting engines installed:");
 	for (auto const& engine : AutomationEngineRegistry::GetEngines())
 		snapshot.info += "\n- " + engine->EngineName() + " (" + engine->FilenamePattern() + ")";
 	return snapshot;
@@ -606,8 +607,8 @@ AutomationManagerActions AutomationSession::ManagerActions() {
 										 }
 										 if (!wildcard.empty())
 											 wildcard += "|";
-										 wildcard += "All files (*.*)|*.*";
-										 auto filenames = impl->bindings->UiServices().files->RequestOpenFiles({.title = "Add Automation script", .wildcard = wildcard});
+										 wildcard += _("All files (*.*)|*.*");
+										 auto filenames = impl->bindings->UiServices().files->RequestOpenFiles({.title = _("Add Automation script"), .wildcard = wildcard});
 										 for (auto const& filename : filenames) {
 											 try {
 												 AddLocalScript(filename);
@@ -616,7 +617,7 @@ AutomationManagerActions AutomationSession::ManagerActions() {
 												 throw;
 											 }
 											 catch (std::exception const& error) {
-												 impl->bindings->UiServices().notifications->ShowError("Automation", error.what());
+												 impl->bindings->UiServices().notifications->ShowError(_("Automation"), error.what());
 											 }
 										 } },
 									 .rescan = [this] { ReloadAutoload(); },
@@ -667,25 +668,25 @@ std::vector<AutomationMacroRow> AutomationSession::Macros(bool validate) {
 AutomationInvocationOutcome AutomationSession::RunMacro(std::string const& id) {
 	impl->CheckIdle();
 	if (!impl->document.HasDocument() || !impl->bindings->settings.ready())
-		throw std::runtime_error("Automation cannot run while subtitle input or loading is pending. Apply the pending edit first.");
+		throw std::runtime_error(_("Automation cannot run while subtitle input or loading is pending. Apply the pending edit first."));
 	auto found = impl->features->macros.find(id);
 	if (found == impl->features->macros.end())
-		throw std::runtime_error("The Automation macro is no longer available.");
+		throw std::runtime_error(_("The Automation macro is no longer available."));
 	Selection selection(impl->document);
 	auto context = impl->Context(selection);
 	impl->busy = impl->macro_running = true;
 	auto finish = agi::make_scope_exit([this] { impl->macro_running = impl->busy = false; impl->Changed(); });
 	impl->Changed();
 	if (!found->second->Validate(context))
-		throw std::runtime_error("The Automation macro is not available for this selection.");
+		throw std::runtime_error(_("The Automation macro is not available for this selection."));
 	AutomationInvocationOutcome outcome = AutomationInvocationOutcome::Failed;
 	bool changed = impl->document.RunAutomation(context.document_generation, [&](AssFile&) { outcome = found->second->Run(context); });
 	if (outcome == AutomationInvocationOutcome::Completed)
 		changed = selection.Publish(impl->document) || changed;
 	if (outcome == AutomationInvocationOutcome::Completed)
-		impl->status = changed ? "Automation completed" : "Automation made no changes";
+		impl->status = changed ? _("Automation completed") : _("Automation made no changes");
 	else
-		impl->status = outcome == AutomationInvocationOutcome::Cancelled ? "Automation cancelled" : "Automation failed";
+		impl->status = outcome == AutomationInvocationOutcome::Cancelled ? _("Automation cancelled") : _("Automation failed");
 	if (impl->bindings->settings.status)
 		impl->bindings->settings.status(impl->status);
 	impl->macro_presentation.clear();
@@ -697,10 +698,10 @@ AutomationExportContext AutomationSession::ExportContext() {
 	impl->CheckIdle();
 	impl->bindings->Check();
 	if (!impl->document.HasDocument())
-		throw std::runtime_error("No subtitle document is open.");
+		throw std::runtime_error(_("No subtitle document is open."));
 	auto mode = config::GetIntOptionOrDefault("Automation/Autoreload Mode", 1);
 	if (mode != 0 && !(impl->bindings->settings.export_ready ? impl->bindings->settings.export_ready() : impl->bindings->settings.ready()))
-		throw std::runtime_error("Automation cannot reload export scripts while subtitle input or loading is pending.");
+		throw std::runtime_error(_("Automation cannot reload export scripts while subtitle input or loading is pending."));
 	if (((mode & 1) && !impl->Load(false)) || ((mode & 2) && !impl->Load(true)))
 		throw agi::UserCancelException("Automation export reload failed; see script diagnostics.");
 	struct Lease {
@@ -719,7 +720,7 @@ AutomationExportContext AutomationSession::ExportContext() {
 	auto refresh = [lease] {
 		return lease->owner->bindings->OnUi([&] {
 			if (!lease->owner->document.HasDocument())
-				throw std::runtime_error("No subtitle document is open.");
+				throw std::runtime_error(_("No subtitle document is open."));
 			lease->selection = Selection(lease->owner->document);
 			return lease->owner->Context(lease->selection);
 		});
@@ -730,7 +731,7 @@ AutomationExportContext AutomationSession::ExportContext() {
 				return lease->owner->bindings->OnUi([&] {
 					auto const *file = lease->owner->document.ReadOnlyFile();
 					if (!file)
-						throw std::runtime_error("No subtitle document is open.");
+						throw std::runtime_error(_("No subtitle document is open."));
 					return std::make_shared<AssFile>(*file);
 				});
 			}};

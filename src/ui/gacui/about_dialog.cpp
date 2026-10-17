@@ -1,4 +1,5 @@
 #include "about_dialog.h"
+#include "localization.h"
 #include "about_content.h"
 #include "AegisubAbout.h"
 #include "bitmap.h"
@@ -18,6 +19,7 @@ class AboutWindow final : public generated::AboutWindow {
 }
 AboutDialog::AboutDialog() {
 	auto layout = std::make_unique<AboutWindow>();
+	BindLocalization(*layout);
 	auto content = AboutCredits();
 	layout->SetCreditsText(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(content.data()), static_cast<vl::vint>(content.size()))));
 	credits = layout->credits;

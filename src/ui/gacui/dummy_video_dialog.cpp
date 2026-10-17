@@ -1,4 +1,5 @@
 #include "dummy_video_dialog.h"
+#include "localization.h"
 
 #include "AegisubDummyVideo.h"
 #include "AegisubColorSwatch.h"
@@ -51,21 +52,23 @@ class DummyWindow final : public generated::DummyVideoWindow {
 #undef EXPOSE
 };
 struct Resolution {
-	wchar_t const *name;
+	WString name;
 	int width, height;
 };
-constexpr std::array presets{
-	Resolution{.name = L"640x480 (SD fullscreen)", .width = 640, .height = 480},
-	Resolution{.name = L"704x480 (SD anamorphic)", .width = 704, .height = 480},
-	Resolution{.name = L"640x360 (SD widescreen)", .width = 640, .height = 360},
-	Resolution{.name = L"704x396 (SD widescreen)", .width = 704, .height = 396},
-	Resolution{.name = L"640x352 (SD widescreen MOD16)", .width = 640, .height = 352},
-	Resolution{.name = L"704x400 (SD widescreen MOD16)", .width = 704, .height = 400},
-	Resolution{.name = L"1024x576 (SuperPAL widescreen)", .width = 1024, .height = 576},
-	Resolution{.name = L"1280x720 (HD 720p)", .width = 1280, .height = 720},
-	Resolution{.name = L"1920x1080 (FHD 1080p)", .width = 1920, .height = 1080},
-	Resolution{.name = L"2560x1440 (QHD 1440p)", .width = 2560, .height = 1440},
-	Resolution{.name = L"3840x2160 (4K UHD 2160p)", .width = 3840, .height = 2160}};
+auto ResolutionPresets() {
+	return std::array{
+		Resolution{.name = Tr("640x480 (SD fullscreen)"), .width = 640, .height = 480},
+		Resolution{.name = Tr("704x480 (SD anamorphic)"), .width = 704, .height = 480},
+		Resolution{.name = Tr("640x360 (SD widescreen)"), .width = 640, .height = 360},
+		Resolution{.name = Tr("704x396 (SD widescreen)"), .width = 704, .height = 396},
+		Resolution{.name = Tr("640x352 (SD widescreen MOD16)"), .width = 640, .height = 352},
+		Resolution{.name = Tr("704x400 (SD widescreen MOD16)"), .width = 704, .height = 400},
+		Resolution{.name = Tr("1024x576 (SuperPAL widescreen)"), .width = 1024, .height = 576},
+		Resolution{.name = Tr("1280x720 (HD 720p)"), .width = 1280, .height = 720},
+		Resolution{.name = Tr("1920x1080 (FHD 1080p)"), .width = 1920, .height = 1080},
+		Resolution{.name = Tr("2560x1440 (QHD 1440p)"), .width = 2560, .height = 1440},
+		Resolution{.name = Tr("3840x2160 (4K UHD 2160p)"), .width = 3840, .height = 2160}};
+}
 WString Wide(std::string const& text) {
 	return u8tow(U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size())));
 }
@@ -81,6 +84,7 @@ WString FrameRateText(double value) {
 DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>)> completed, std::function<void(std::exception_ptr)> report)
 	: completed(std::move(completed)), report(std::move(report)), color(OPT_GET("Colour/Video Dummy/Last Colour")->GetColor()) {
 	window = std::make_unique<DummyWindow>();
+	BindLocalization(*static_cast<DummyWindow *>(window.get()));
 	auto *layout = static_cast<DummyWindow *>(window.get());
 	numbers = {layout->width, layout->height, layout->fps, layout->frames};
 	color_swatch = layout->color;
@@ -106,12 +110,13 @@ DummyVideoDialog::DummyVideoDialog(std::function<void(std::optional<std::string>
 		controls.emplace(std::string(names[i]) + "Down", field->GetDecreaseButton());
 		connections.Listen(field->TextChanged, [this](auto *, auto&) { if (!syncing) Refresh(); });
 	}
+	auto presets = ResolutionPresets();
 	for (std::size_t i = 0; i < presets.size(); ++i) {
 		layout->resolutionItems->GetItems().Add(Ptr(new list::TextItem(presets[i].name)));
 		if (seeds[0] == presets[i].width && seeds[1] == presets[i].height)
 			resolution->SetSelectedIndex(static_cast<vint>(i));
 	}
-	connections.Listen(resolution->SelectedIndexChanged, [this](auto *, auto&) {
+	connections.Listen(resolution->SelectedIndexChanged, [this, presets](auto *, auto&) {
 		auto index = resolution->GetSelectedIndex();
 		if (index < 0 || std::cmp_greater_equal(index, presets.size()))
 			return;
@@ -162,12 +167,12 @@ void DummyVideoDialog::Refresh() {
 	auto fps = numbers[2]->GetParsedValue();
 	auto frames = numbers[3]->GetParsedValue();
 	if (!numbers[2]->GetValid() || !numbers[3]->GetValid()) {
-		controls.at("duration")->SetText(L"Resulting duration: —");
+		controls.at("duration")->SetText(Tr("Resulting duration: —"));
 		return;
 	}
 	double const milliseconds = frames.Value() / fps.Value() * 1000.0;
 	int const duration = static_cast<int>(std::min(milliseconds, static_cast<double>(std::numeric_limits<int>::max())));
-	controls.at("duration")->SetText(Wide("Resulting duration: " + agi::Time(duration).GetAssFormatted(true)));
+	controls.at("duration")->SetText(Wide(FormatTr("Resulting duration: {}", agi::Time(duration).GetAssFormatted(true))));
 }
 void DummyVideoDialog::RefreshColor() {
 	color_swatch->SetSwatchColor(Color(color.r, color.g, color.b));
@@ -176,7 +181,7 @@ void DummyVideoDialog::PickColor() {
 	if (!open || closing || (color_dialog && color_dialog->IsOpen()))
 		return;
 	try {
-		color_dialog = std::make_unique<ColorPickerDialog>(L"Select Color", color, [this, weak = activation.GetLifetime()](std::optional<agi::Color> picked) {
+		color_dialog = std::make_unique<ColorPickerDialog>(Tr("Select Color"), color, [this, weak = activation.GetLifetime()](std::optional<agi::Color> picked) {
 			if (weak.expired())
 				return;
 			if (picked) {

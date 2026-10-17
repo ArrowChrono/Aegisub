@@ -2,6 +2,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "style_manager_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
+#include <libaegisub/format.h>
 #include "style_editor_dialog.h"
 #include "native_bitmaps.h"
 #include "libresrc/bitmap.h"
@@ -234,6 +237,7 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 									   std::shared_ptr<agi::NotificationSink> notifications, std::function<void()> completed, std::function<void()> show_help)
 	: document(document), font_model(std::move(model)), storage(std::make_unique<AssStyleStorage>()), interactions(std::move(interactions)), notifications(std::move(notifications)), files(std::move(files)), completed(std::move(completed)), show_help(std::move(show_help)) {
 	auto layout = std::make_unique<ManagerWindow>();
+	BindLocalization(*layout);
 	catalog = layout->catalog;
 	catalog_items = layout->catalogItems;
 	storage_list = layout->storageList;
@@ -275,6 +279,7 @@ StyleManagerDialog::StyleManagerDialog(SubtitleDocument& document, FontFamilySel
 	if (!this->files)
 		this->files = CreateFileDialogService(*window, activation.GetLifetime());
 	auto secondary = std::make_unique<PromptWindow>();
+	BindLocalization(*secondary);
 	prompt_entry = secondary->entry;
 	prompt_choices = secondary->choices;
 	prompt_preview = secondary->preview;
@@ -374,10 +379,10 @@ void StyleManagerDialog::Run(std::function<void()> const& action) {
 		action();
 	}
 	catch (agi::Exception const& e) {
-		notifications->ShowError("Styles Manager", e.GetMessage());
+		notifications->ShowError(_("Styles Manager"), e.GetMessage());
 	}
 	catch (std::exception const& e) {
-		notifications->ShowError("Styles Manager", e.what());
+		notifications->ShowError(_("Styles Manager"), e.what());
 	}
 }
 void StyleManagerDialog::LoadCatalogs() {
@@ -464,7 +469,7 @@ void StyleManagerDialog::UpdateButtons() {
 		GetButton(std::string(prefix) + "Sort")->SetEnabled(list->GetItems().Count() > 1);
 	}
 	GetButton("currentClean")->SetEnabled(!clean_preview.empty());
-	clean_tooltip->SetText(Wide(clean_preview.empty() ? "No style conflicts can be cleaned automatically." : clean_preview));
+	clean_tooltip->SetText(Wide(clean_preview.empty() ? _("No style conflicts can be cleaned automatically.") : clean_preview));
 	if (importing) {
 		catalog->SetEnabled(false);
 		for (auto const& [name, button] : buttons)
@@ -491,7 +496,7 @@ void StyleManagerDialog::Transfer(bool to_storage) {
 		}
 		else
 			destination = Find(styles, source.name);
-		if (destination >= 0 && interactions->Request({.title = "Style name collision", .message = "There is already a style with the name \"" + source.name + "\" in the current " + (to_storage ? "storage" : "script") + ". Overwrite?", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+		if (destination >= 0 && interactions->Request({.title = _("Style name collision"), .message = to_storage ? FormatTr("There is already a style with the name \"{}\" in the current storage. Overwrite?", source.name) : FormatTr("There is already a style with the name \"{}\" in the current script. Overwrite?", source.name), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 			continue;
 		if (to_storage) {
 			if (destination >= 0)
@@ -516,7 +521,7 @@ void StyleManagerDialog::Transfer(bool to_storage) {
 		Reload(true, copied);
 	}
 	else {
-		document.ApplyStyleManagerStyles(std::move(styles), "style copy");
+		document.ApplyStyleManagerStyles(std::move(styles), _("style copy"));
 		Reload(false, copied);
 	}
 }
@@ -526,7 +531,7 @@ void StyleManagerDialog::Delete(bool stored) {
 	auto selected = Selected(stored ? storage_list : current_list);
 	if (selected.empty())
 		return;
-	if (interactions->Request({.title = stored ? "Confirm delete from storage" : "Confirm delete from current", .message = selected.size() == 1 ? "Are you sure you want to delete this style?" : "Are you sure you want to delete these " + std::to_string(selected.size()) + " styles?", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
+	if (interactions->Request({.title = stored ? _("Confirm delete from storage") : _("Confirm delete from current"), .message = agi::format(_n("Are you sure you want to delete this style?", "Are you sure you want to delete these %d styles?", static_cast<unsigned long>(selected.size())).c_str(), selected.size()), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
 		return;
 	if (stored) {
 		for (auto index : selected | std::views::reverse)
@@ -538,7 +543,7 @@ void StyleManagerDialog::Delete(bool stored) {
 		auto styles = document.StyleManagerStyles();
 		for (auto index : selected | std::views::reverse)
 			styles.erase(styles.begin() + index);
-		document.ApplyStyleManagerStyles(std::move(styles), "style delete");
+		document.ApplyStyleManagerStyles(std::move(styles), _("style delete"));
 		Reload(false);
 	}
 }
@@ -548,7 +553,7 @@ void StyleManagerDialog::Move(bool stored, int action) {
 	auto selected = Selected(stored ? storage_list : current_list);
 	if (selected.empty() && action != 4)
 		return;
-	if (stored && action == 4 && interactions->Request({.title = "Sort styles", .message = "Are you sure? This cannot be undone!", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
+	if (stored && action == 4 && interactions->Request({.title = _("Sort styles"), .message = _("Are you sure? This cannot be undone!"), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
 		return;
 	int first = selected.empty() ? 0 : selected.front(), last = selected.empty() ? 0 : selected.back();
 	if (stored) {
@@ -558,7 +563,7 @@ void StyleManagerDialog::Move(bool stored, int action) {
 	else {
 		auto styles = document.StyleManagerStyles();
 		Reorder(styles, action, first, last);
-		document.ApplyStyleManagerStyles(std::move(styles), "style move");
+		document.ApplyStyleManagerStyles(std::move(styles), _("style move"));
 	}
 	selected.resize(static_cast<std::size_t>(last - first + 1));
 	std::iota(selected.begin(), selected.end(), first);
@@ -579,10 +584,10 @@ void StyleManagerDialog::Clipboard(bool stored, bool paste) {
 		}
 		auto writer = service->WriteClipboard();
 		if (!writer)
-			throw std::runtime_error("Clipboard writer unavailable");
+			throw std::runtime_error(_("Clipboard writer unavailable"));
 		writer->SetText(Wide(text));
 		if (!writer->Submit())
-			throw std::runtime_error("Clipboard write failed");
+			throw std::runtime_error(_("Clipboard write failed"));
 		return;
 	}
 	auto reader = service->ReadClipboard();
@@ -613,13 +618,13 @@ void StyleManagerDialog::Clipboard(bool stored, bool paste) {
 		}
 	}
 	if (failed)
-		notifications->ShowWarning("Could not parse style", "Could not parse style");
+		notifications->ShowWarning(_("Could not parse style"), _("Could not parse style"));
 	if (stored) {
 		storage->Save();
 		Reload(true, storage->size() ? std::vector<int>{static_cast<int>(storage->size()) - 1} : std::vector<int>{});
 	}
 	else {
-		document.ApplyStyleManagerStyles(std::move(styles), "style paste");
+		document.ApplyStyleManagerStyles(std::move(styles), _("style paste"));
 		Reload(false);
 	}
 }
@@ -639,7 +644,7 @@ void StyleManagerDialog::ShowPrompt(int mode, std::string const& title, std::str
 	prompt_choices->GetItems().Clear();
 	for (auto const& choice : choices)
 		prompt_choices->GetItems().Add(vl::Ptr(new list::TextItem(Wide(choice))));
-	prompt_accept->SetText(mode == 2 ? L"Clean" : L"OK");
+	prompt_accept->SetText(mode == 2 ? Tr("Clean") : Tr("OK"));
 	prompt->SetClientSize(mode == 0 ? Size(440, 150) : Size(680, 430));
 	prompt->MoveToScreenCenter();
 	ChildActive(true);
@@ -656,7 +661,7 @@ void StyleManagerDialog::ClosePrompt(bool accept) {
 	prompt->Close();
 }
 void StyleManagerDialog::NewCatalog() {
-	ShowPrompt(0, "New catalog entry", "New storage name:", {}, [this] {
+	ShowPrompt(0, _("New catalog entry"), _("New storage name:"), {}, [this] {
 		auto name = Narrow(prompt_entry->GetText());
 		if (name.empty())
 			return;
@@ -667,11 +672,11 @@ void StyleManagerDialog::NewCatalog() {
 				invalid = true;
 			}
 		if (std::ranges::any_of(catalogs, [&](auto const& existing) { return agi::util::strings::iequals(existing, name); })) {
-			notifications->ShowError("Catalog name conflict", "A catalog with that name already exists.");
+			notifications->ShowError(_("Catalog name conflict"), _("A catalog with that name already exists."));
 			return;
 		}
 		if (invalid)
-			notifications->ShowWarning("Invalid characters", "The specified catalog name contains one or more illegal characters. They have been replaced with underscores instead.\nThe catalog has been renamed to \"" + name + "\".");
+			notifications->ShowWarning(_("Invalid characters"), FormatTr("The specified catalog name contains one or more illegal characters. They have been replaced with underscores instead.\nThe catalog has been renamed to \"{}\".", name));
 		document.SetStyleManagerCatalog(name);
 		storage->LoadCatalog(name);
 		storage->Save();
@@ -682,7 +687,7 @@ void StyleManagerDialog::DeleteCatalog() {
 	if (catalogs.size() < 2)
 		return;
 	auto name = catalogs[catalog->GetSelectedIndex()];
-	if (interactions->Request({.title = "Confirm delete", .message = "Are you sure you want to delete the storage \"" + name + "\" from the catalog?", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
+	if (interactions->Request({.title = _("Confirm delete"), .message = FormatTr("Are you sure you want to delete the storage \"{}\" from the catalog?", name), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Warning}) != agi::InteractionResult::Yes)
 		return;
 	agi::fs::Remove(AssStyleStorage::GetCatalogPath(name));
 	catalogs.erase(catalogs.begin() + catalog->GetSelectedIndex());
@@ -692,7 +697,7 @@ void StyleManagerDialog::DeleteCatalog() {
 void StyleManagerDialog::Import() {
 	if (importing || IsBlockingOwner() || prompt_open || (editor && editor->IsOpen()))
 		return;
-	auto path = files->RequestOpenFile({.title = "Open subtitles file", .option_name = "Path/Last/Subtitles", .default_filename = "", .default_extension = "", .wildcard = SubtitleFormat::GetWildcards(0)});
+	auto path = files->RequestOpenFile({.title = _("Open subtitles file"), .option_name = "Path/Last/Subtitles", .default_filename = "", .default_extension = "", .wildcard = SubtitleFormat::GetWildcards(0)});
 	if (path.empty())
 		return;
 	auto revision = document.Revision();
@@ -731,7 +736,7 @@ void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Re
 				throw agi::UserCancelException("Style import cancelled");
 			auto *reader = SubtitleFormat::GetReader(path, encoding);
 			if (!reader)
-				throw std::runtime_error("Unsupported subtitle format");
+				throw std::runtime_error(_("Unsupported subtitle format"));
 			AssFile imported;
 			reader->ReadFile(&imported, path, {}, encoding, choices, runners);
 			for (auto const& style : imported.Styles)
@@ -753,7 +758,7 @@ void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Re
 				return;
 			}
 			if (styles->empty()) {
-				notifications->ShowError("Error Importing Styles", "The selected file has no available styles.");
+				notifications->ShowError(_("Error Importing Styles"), _("The selected file has no available styles."));
 				return;
 			}
 			ChooseImportedStyles(styles, revision);
@@ -766,14 +771,14 @@ void StyleManagerDialog::ChooseImportedStyles(std::shared_ptr<std::vector<AssSty
 	std::vector<std::string> names;
 	for (auto const& style : *styles)
 		names.push_back(style.name);
-	ShowPrompt(1, "Import Styles", "Choose styles to import:", names, [this, styles, revision] {
+	ShowPrompt(1, _("Import Styles"), _("Choose styles to import:"), names, [this, styles, revision] {
 		if (document.Revision() != revision)
-			throw std::runtime_error("The script changed while styles were being chosen.");
+			throw std::runtime_error(_("The script changed while styles were being chosen."));
 		auto next = document.StyleManagerStyles();
 		for (int index : Selected(prompt_choices)) {
 			auto const& style = styles->at(Find(*styles, styles->at(index).name));
 			int destination = Find(next, style.name);
-			if (destination >= 0 && interactions->Request({.title = "Style name collision", .message = "There is already a style with the name \"" + style.name + "\" in the current script. Overwrite?", .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+			if (destination >= 0 && interactions->Request({.title = _("Style name collision"), .message = FormatTr("There is already a style with the name \"{}\" in the current script. Overwrite?", style.name), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 				continue;
 			if (destination >= 0)
 				next[destination] = style;
@@ -781,19 +786,19 @@ void StyleManagerDialog::ChooseImportedStyles(std::shared_ptr<std::vector<AssSty
 				next.push_back(style);
 		}
 		if (document.Revision() != revision)
-			throw std::runtime_error("The script changed while styles were being chosen.");
-		document.ApplyStyleManagerStyles(std::move(next), "style import");
+			throw std::runtime_error(_("The script changed while styles were being chosen."));
+		document.ApplyStyleManagerStyles(std::move(next), _("style import"));
 		Reload(false);
 	});
 }
 void StyleManagerDialog::Clean() {
 	auto preview = document.StyleManagerCleanPreview();
 	if (preview.empty()) {
-		notifications->ShowWarning("Clean styles", "No style conflicts can be cleaned automatically.");
+		notifications->ShowWarning(_("Clean styles"), _("No style conflicts can be cleaned automatically."));
 		return;
 	}
 	auto revision = document.Revision();
-	ShowPrompt(2, "Clean styles", "", {}, [this, revision] { document.CleanStyleManagerStyles(revision); SelectActiveStyle(); });
+	ShowPrompt(2, _("Clean styles"), "", {}, [this, revision] { document.CleanStyleManagerStyles(revision); SelectActiveStyle(); });
 	prompt->ForceCalculateSizeImmediately();
 	prompt_preview->LoadTextAndClearUndoRedo(Wide(preview));
 	prompt_preview->SetCaret(TextPos(0, 0), TextPos(0, 0));
@@ -817,22 +822,32 @@ void StyleManagerDialog::Edit(bool stored, bool copy, bool fresh) {
 	auto catalog_name = document.StyleManagerCatalog();
 	editor = std::make_unique<StyleEditorDialog>(seed, font_model, document.ReadOnlyFile()->GetTransientFonts(), [this, stored, index, revision, catalog_name](AssStyle const& edited) {
             if (stored) {
-                if (document.StyleManagerCatalog() != catalog_name) throw std::runtime_error("The storage being edited changed.");
-                auto *original = *index < 0 ? nullptr : (*storage)[*index];
-                auto *existing = storage->GetStyle(edited.name);
-                if (existing && existing != original) throw std::runtime_error("There is already a style with this name. Please choose another name.");
-                if (original) *original = edited; else { *index = static_cast<int>(storage->size()); storage->push_back(std::make_unique<AssStyle>(edited)); }
-                (*storage)[*index]->UpdateData(); storage->Save(); Reload(true, {*index}); return true;
+				if (document.StyleManagerCatalog() != catalog_name)
+					throw std::runtime_error(_("The storage being edited changed."));
+				auto *original = *index < 0 ? nullptr : (*storage)[*index];
+				auto *existing = storage->GetStyle(edited.name);
+				if (existing && existing != original)
+					throw std::runtime_error(_("There is already a style with this name. Please choose another name."));
+				if (original)
+					*original = edited;
+				else {
+					*index = static_cast<int>(storage->size());
+					storage->push_back(std::make_unique<AssStyle>(edited));
+				}
+				(*storage)[*index]->UpdateData(); storage->Save(); Reload(true, {*index}); return true;
             }
-            if (document.Revision() != *revision) throw std::runtime_error("The script changed while the style was being edited.");
-            auto styles = document.StyleManagerStyles();
+			if (document.Revision() != *revision)
+				throw std::runtime_error(_("The script changed while the style was being edited."));
+			auto styles = document.StyleManagerStyles();
 			int const conflict = Find(styles, edited.name);
-			if (conflict >= 0 && conflict != *index) throw std::runtime_error("There is already a style with this name. Please choose another name.");
-            bool rename = false;
-            if (*index >= 0 && styles.at(*index).name != edited.name && document.HasStyleReferences(styles[*index].name)) {
-                auto answer = interactions->Request({.title = "Update script?", .message = "Do you want to change all instances of this style in the script to this new name?", .buttons = agi::InteractionButtons::YesNoCancel, .icon = agi::InteractionIcon::Question});
-                if (answer == agi::InteractionResult::Cancel) return false;
-                rename = answer == agi::InteractionResult::Yes;
+			if (conflict >= 0 && conflict != *index)
+				throw std::runtime_error(_("There is already a style with this name. Please choose another name."));
+			bool rename = false;
+			if (*index >= 0 && styles.at(*index).name != edited.name && document.HasStyleReferences(styles[*index].name)) {
+				auto answer = interactions->Request({.title = _("Update script?"), .message = _("Do you want to change all instances of this style in the script to this new name?"), .buttons = agi::InteractionButtons::YesNoCancel, .icon = agi::InteractionIcon::Question});
+				if (answer == agi::InteractionResult::Cancel)
+					return false;
+				rename = answer == agi::InteractionResult::Yes;
             }
             int const inserted = static_cast<int>(styles.size());
             document.ApplyManagedStyle(*index, edited, rename);
@@ -852,7 +867,7 @@ void StyleManagerDialog::ChildActive(bool active) {
 }
 void StyleManagerDialog::CheckCurrent() const {
 	if (document.Revision() != current_revision)
-		throw std::runtime_error("The current script changed. Wait for the style list to refresh before editing.");
+		throw std::runtime_error(_("The current script changed. Wait for the style list to refresh before editing."));
 }
 void StyleManagerDialog::ObserveScript() {
 	observed_file = document.ReadOnlyFile();

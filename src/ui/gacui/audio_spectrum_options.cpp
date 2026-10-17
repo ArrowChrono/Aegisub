@@ -1,4 +1,5 @@
 #include "audio_spectrum_options.h"
+#include "localization.h"
 
 #include "options.h"
 #include "ui_dispatch.h"
@@ -33,14 +34,14 @@ class AudioSpectrumOptions::Impl final {
 	std::array<std::vector<GuiToolstripButton *>, 4> choices;
 	std::vector<std::function<void()>> disconnect;
 
-	void AddGroup(int group, wchar_t const *name, std::initializer_list<wchar_t const *> labels) {
+	void AddGroup(int group, char const *name, std::initializer_list<vl::WString> labels) {
 		auto *button = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
-		button->SetText(name);
+		button->SetText(Tr(name));
 		button->CreateToolstripSubMenu({});
 		menu->GetToolstripItems().Add(button);
 		groups[group] = button;
 		int value = 0;
-		for (auto label : labels) {
+		for (auto const& label : labels) {
 			auto *choice = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
 			choice->SetText(label);
 			choice->SetAutoSelection(false);
@@ -66,10 +67,10 @@ class AudioSpectrumOptions::Impl final {
 	public:
 	Impl(GuiWindow& owner, std::function<void(std::exception_ptr)> report_error)
 		: report_error(std::move(report_error)), menu(std::make_unique<GuiToolstripMenu>(theme::ThemeName::Menu, &owner)) {
-		AddGroup(0, L"Input format", {L"s16 mono", L"float32"});
-		AddGroup(1, L"Mono mix method", {L"Time-domain downmix", L"Strongest channel per frequency bin", L"Average channel energy per frequency bin"});
-		AddGroup(2, L"Spectrum computation mode", {L"Legacy linear", L"Frequency curve"});
-		AddGroup(3, L"Spectrum frequency mapping", {L"Linear", L"Extended", L"Medium", L"Compressed", L"Logarithmic"});
+		AddGroup(0, N_("Input format"), {Tr("s16 mono"), L"float32"});
+		AddGroup(1, N_("Mono mix method"), {Tr("Time-domain downmix"), Tr("Strongest channel per frequency bin"), Tr("Average channel energy per frequency bin")});
+		AddGroup(2, N_("Spectrum computation mode"), {Tr("Legacy linear"), Tr("Frequency curve")});
+		AddGroup(3, N_("Spectrum frequency mapping"), {Tr("Linear"), Tr("Extended"), Tr("Medium"), Tr("Compressed"), Tr("Logarithmic")});
 	}
 
 	~Impl() {

@@ -11,7 +11,15 @@
   <Folder name="Dialogs">
     <Instance name="ColorPickerResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ColorPickerWindow">
-        <Window ClientSize="x:640 y:336" MaximizedBox="false" MinimizedBox="false" SizeBox="false" Font="size:12">
+<ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+]]></ref.Members>
+        <Window ref.Name="self" ClientSize="x:640 y:336" MaximizedBox="false" MinimizedBox="false" SizeBox="false" Font="size:12">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:5 top:5 right:5 bottom:5">
@@ -23,7 +31,7 @@
               <CellOption>composeType:Absolute absolute:310</CellOption>
             </att.Columns>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-              <GroupBox Text="Color spectrum" Font="size:12">
+              <GroupBox Text-bind="self.Localize(&quot;Color spectrum&quot;)" Font="size:12">
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                 <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:3 top:3 right:3 bottom:3">
                   <att.Rows>
@@ -45,7 +53,7 @@
                         <CellOption>composeType:Percentage percentage:1</CellOption>
                       </att.Columns>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                        <Label Text="Spectrum mode:" Font="size:12">
+                        <Label Text-bind="self.Localize(&quot;Spectrum mode:&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:12 right:0 bottom:-1" PreferredMinSize="x:0 y:16"/>
                         </Label>
                       </Cell>
@@ -116,7 +124,7 @@
                   <CellOption>composeType:Absolute absolute:310</CellOption>
                 </att.Columns>
                 <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                  <GroupBox Text="RGB color" Font="size:12">
+                  <GroupBox Text-bind="self.Localize(&quot;RGB color&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                     <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:3 top:3 right:3 bottom:3">
                       <att.Rows>
@@ -131,7 +139,7 @@
                         <CellOption>composeType:Percentage percentage:1</CellOption>
                       </att.Columns>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                        <Label Text="Red:" Font="size:12">
+                        <Label Text-bind="self.Localize(&quot;Red:&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         </Label>
                       </Cell>
@@ -169,7 +177,7 @@
                         </SinglelineTextBox>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                        <Label Text="Green:" Font="size:12">
+                        <Label Text-bind="self.Localize(&quot;Green:&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         </Label>
                       </Cell>
@@ -207,7 +215,7 @@
                         </SinglelineTextBox>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                        <Label Text="Blue:" Font="size:12">
+                        <Label Text-bind="self.Localize(&quot;Blue:&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         </Label>
                       </Cell>
@@ -235,7 +243,7 @@
                         </ez:Layout>
                       </Cell>
                       <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:2">
-                        <Label Text="Alpha:" ref.Name="alphaLabel" Font="size:12">
+                        <Label Text-bind="self.Localize(&quot;Alpha:&quot;)" ref.Name="alphaLabel" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         </Label>
                       </Cell>
@@ -252,8 +260,7 @@
                             <SinglelineTextBox ref.Name="alphaHex" AcceptTabInput="false" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               <att.TooltipControl>
-                                <Label>
-                                  <att.Text><![CDATA[ASS alpha: &H00& (opaque) to &HFF& (transparent)]]></att.Text>
+                                <Label Text-bind="self.Localize(&quot;ASS alpha: &amp;H00&amp; (opaque) to &amp;HFF&amp; (transparent)&quot;)">
                                 </Label>
                               </att.TooltipControl>
                             </SinglelineTextBox>
@@ -296,7 +303,7 @@
                       <CellOption>composeType:Percentage percentage:1</CellOption>
                     </att.Columns>
                     <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                      <GroupBox Text="HSL color" Font="size:12">
+                      <GroupBox Text-bind="self.Localize(&quot;HSL color&quot;)" Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:3 top:3 right:3 bottom:3">
                           <att.Rows>
@@ -309,7 +316,7 @@
                             <CellOption>composeType:Percentage percentage:1</CellOption>
                           </att.Columns>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <Label Text="Hue:" Font="size:12">
+                            <Label Text-bind="self.Localize(&quot;Hue:&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Label>
                           </Cell>
@@ -337,7 +344,7 @@
                             </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                            <Label Text="Sat.:" Font="size:12">
+                            <Label Text-bind="self.Localize(&quot;Sat.:&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Label>
                           </Cell>
@@ -365,7 +372,7 @@
                             </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                            <Label Text="Lum.:" Font="size:12">
+                            <Label Text-bind="self.Localize(&quot;Lum.:&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Label>
                           </Cell>
@@ -396,7 +403,7 @@
                       </GroupBox>
                     </Cell>
                     <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                      <GroupBox Text="HSV color" Font="size:12">
+                      <GroupBox Text-bind="self.Localize(&quot;HSV color&quot;)" Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="5" AlignmentToParent="left:3 top:3 right:3 bottom:3">
                           <att.Rows>
@@ -409,7 +416,7 @@
                             <CellOption>composeType:Percentage percentage:1</CellOption>
                           </att.Columns>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-                            <Label Text="Hue:" Font="size:12">
+                            <Label Text-bind="self.Localize(&quot;Hue:&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Label>
                           </Cell>
@@ -437,7 +444,7 @@
                             </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-                            <Label Text="Sat.:" Font="size:12">
+                            <Label Text-bind="self.Localize(&quot;Sat.:&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Label>
                           </Cell>
@@ -465,7 +472,7 @@
                             </ez:Layout>
                           </Cell>
                           <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-                            <Label Text="Value:" Font="size:12">
+                            <Label Text-bind="self.Localize(&quot;Value:&quot;)" Font="size:12">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                             </Label>
                           </Cell>
@@ -539,17 +546,17 @@
                       <CellOption>composeType:Absolute absolute:75</CellOption>
                     </att.Columns>
                     <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                      <Button ref.Name="accept" Text="OK" Font="size:12">
+                      <Button ref.Name="accept" Text-bind="self.Localize(&quot;OK&quot;)" Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                       </Button>
                     </Cell>
                     <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                      <Button ref.Name="cancel" Text="Cancel" Font="size:12">
+                      <Button ref.Name="cancel" Text-bind="self.Localize(&quot;Cancel&quot;)" Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                       </Button>
                     </Cell>
                     <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
-                      <Button ref.Name="help" Text="Help" Font="size:12">
+                      <Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)" Font="size:12">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                       </Button>
                     </Cell>

@@ -1,4 +1,7 @@
 #include "select_lines_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
+#include <libaegisub/format.h>
 #include "AegisubSelectLines.h"
 #include "options.h"
 #include "subtitle_matcher.h"
@@ -63,6 +66,7 @@ std::string Narrow(vl::WString const& text) {
 SelectLinesDialog::SelectLinesDialog(SubtitleDocument& document, std::shared_ptr<agi::NotificationSink> notifications, std::function<void(std::string const&, bool)> applied)
 	: document(document), notifications(std::move(notifications)), applied(std::move(applied)) {
 	auto layout = std::make_unique<SelectWindow>();
+	BindLocalization(*layout);
 	match_text = layout->matchText;
 	buttons = {{"matches", layout->matches}, {"unmatching", layout->unmatching}, {"caseSensitive", layout->caseSensitive}, {"exact", layout->exact}, {"contains", layout->contains}, {"regex", layout->regex}, {"textField", layout->textField}, {"styleField", layout->styleField}, {"actorField", layout->actorField}, {"effectField", layout->effectField}, {"dialogue", layout->dialogue}, {"comments", layout->comments}, {"set", layout->set}, {"add", layout->add}, {"subtract", layout->subtract}, {"intersect", layout->intersect}, {"accept", layout->accept}, {"cancel", layout->cancel}, {"apply", layout->apply}, {"help", layout->help}};
 	groups = {std::vector<GuiSelectableButton *>{layout->matches, layout->unmatching}, {layout->exact, layout->contains, layout->regex}, {layout->textField, layout->styleField, layout->actorField, layout->effectField}, {layout->set, layout->add, layout->subtract, layout->intersect}};
@@ -148,23 +152,20 @@ void SelectLinesDialog::Process(bool accept) {
 		return;
 	}
 	catch (std::exception const& e) {
-		notifications->ShowError("Select Lines", e.what());
+		notifications->ShowError(_("Select Lines"), e.what());
 		return;
 	}
 	std::string message;
 	if (Selected(3) == 0)
-		message = count == 0 ? "Selection was set to no lines" : count == 1 ? "Selection was set to one line"
-																			: "Selection was set to " + std::to_string(count) + " lines";
+		message = count == 0 ? _("Selection was set to no lines") : agi::format(_n("Selection was set to one line", "Selection was set to %u lines", static_cast<unsigned long>(count)).c_str(), count);
 	else if (Selected(3) == 1)
-		message = count == 0 ? "No lines were added to selection" : count == 1 ? "One line was added to selection"
-																			   : std::to_string(count) + " lines were added to selection";
+		message = count == 0 ? _("No lines were added to selection") : agi::format(_n("One line was added to selection", "%u lines were added to selection", static_cast<unsigned long>(count)).c_str(), count);
 	else
-		message = count == 0 ? "No lines were removed from selection" : count == 1 ? "One line was removed from selection"
-																				   : std::to_string(count) + " lines were removed from selection";
+		message = count == 0 ? _("No lines were removed from selection") : agi::format(_n("One line was removed from selection", "%u lines were removed from selection", static_cast<unsigned long>(count)).c_str(), count);
 	if (applied)
 		applied(message, previous_active != document.ActiveRow());
 	if (count == 0)
-		notifications->ShowInfo("Selection", message);
+		notifications->ShowInfo(_("Selection"), message);
 	if (accept)
 		Close();
 }

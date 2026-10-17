@@ -1,20 +1,22 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "timing_processor_settings.h"
 #include "timing_processor_plan.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include <libaegisub/exception.h>
+#include <libaegisub/format.h>
 #include <algorithm>
 #include <functional>
 #include <set>
 namespace aegisub::gacui {
 bool SubtitleDocument::ProcessTiming(TimingProcessorSettings const& settings, TimingProcessorReference const& reference, presentation::Revision expected_revision) {
 	if (!file || revision != expected_revision)
-		throw agi::InvalidInputException("Subtitle state changed while choosing timing settings; no subtitles were changed");
+		throw agi::InvalidInputException(_("Subtitle state changed while choosing timing settings; no subtitles were changed"));
 	if (std::ranges::any_of(settings.milliseconds, [](int value) { return value < 0; }) || settings.bias < 0 || settings.bias > 100)
-		throw agi::InvalidInputException("Timing thresholds must be nonnegative integers and bias must be between 0 and 100");
+		throw agi::InvalidInputException(_("Timing thresholds must be nonnegative integers and bias must be between 0 and 100"));
 	if (settings.keyframes && !reference.KeysAvailable())
-		throw agi::InvalidInputException("Keyframe snapping requires keyframes and loaded timecodes");
+		throw agi::InvalidInputException(_("Keyframe snapping requires keyframes and loaded timecodes"));
 	std::set<boost::flyweight<std::string>> styles;
 	for (auto const& style : settings.styles)
 		styles.insert(boost::flyweight<std::string>(style));
@@ -30,7 +32,7 @@ bool SubtitleDocument::ProcessTiming(TimingProcessorSettings const& settings, Ti
 		std::ranges::sort(original, [this](auto *a, auto *b) { return std::less<AssDialogue const *>{}(rows[a->Row], rows[b->Row]); });
 	for (auto *line : original)
 		if (line->Start > line->End)
-			throw agi::InvalidInputException("One of the lines in the file (" + std::to_string(line->Row) + ") has negative duration. Aborting.");
+			throw agi::InvalidInputException(agi::format(_("One of the lines in the file (%d) has negative duration. Aborting.").c_str(), line->Row));
 	if (original.empty())
 		return false;
 	std::ranges::sort(original, [](auto *a, auto *b) { return a->Start < b->Start; });
@@ -69,7 +71,7 @@ bool SubtitleDocument::ProcessTiming(TimingProcessorSettings const& settings, Ti
 		original[i]->Start = pending[i].start;
 		original[i]->End = pending[i].end;
 	}
-	RecordChange({}, AssFile::COMMIT_DIAG_TIME, "timing processor");
+	RecordChange({}, AssFile::COMMIT_DIAG_TIME, _("timing processor"));
 	return true;
 }
 }

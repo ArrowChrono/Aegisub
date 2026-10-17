@@ -1,4 +1,6 @@
 #include "spell_checker_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubSpellChecker.h"
 #include "ass_dialogue.h"
 #include "include/aegisub/spellchecker.h"
@@ -85,6 +87,7 @@ std::size_t ByteOffset(std::string const& text, int utf16) {
 SpellCheckerDialog::SpellCheckerDialog(SubtitleDocument& document, std::shared_ptr<agi::NotificationSink> notifications, std::function<bool()> prepare, std::function<void(bool)> changed)
 	: document(document), notifications(std::move(notifications)), prepare(std::move(prepare)), changed(std::move(changed)) {
 	auto layout = std::make_unique<SpellWindow>();
+	BindLocalization(*layout);
 	controls = {{"original", layout->original}, {"replacement", layout->replacement}, {"suggestions", layout->suggestions}, {"language", layout->language}, {"languages", layout->languages}, {"skipComments", layout->skipComments}, {"skipUppercase", layout->skipUppercase}, {"replace", layout->replace}, {"replaceAll", layout->replaceAll}, {"ignore", layout->ignore}, {"ignoreAll", layout->ignoreAll}, {"add", layout->add}, {"remove", layout->remove}, {"help", layout->help}, {"cancel", layout->cancel}};
 	layout->skipComments->SetSelected(OPT_GET("Tool/Spell Checker/Skip Comments")->GetBool());
 	layout->skipUppercase->SetSelected(OPT_GET("Tool/Spell Checker/Skip Uppercase")->GetBool());
@@ -119,7 +122,7 @@ SpellCheckerDialog::SpellCheckerDialog(SubtitleDocument& document, std::shared_p
 			if (index >= 0 && static_cast<std::size_t>(index) < language_codes.size()) {
 				OPT_SET("Tool/Spell Checker/Language")->SetString(language_codes[index]);
 				if (!engine->CanAddWord("a"))
-					throw agi::InvalidInputException("The selected spellchecker dictionary is unavailable.");
+					throw agi::InvalidInputException(_("The selected spellchecker dictionary is unavailable."));
 				FindNext();
 			}
 		});
@@ -171,11 +174,11 @@ void SpellCheckerDialog::Run(std::function<void()> const& action, bool prepare_o
 	}
 	catch (agi::Exception const& e) {
 		Close();
-		notifications->ShowError("Spell Checker", e.GetMessage());
+		notifications->ShowError(_("Spell Checker"), e.GetMessage());
 	}
 	catch (std::exception const& e) {
 		Close();
-		notifications->ShowError("Spell Checker", e.what());
+		notifications->ShowError(_("Spell Checker"), e.what());
 	}
 }
 void SpellCheckerDialog::Reset() {
@@ -276,7 +279,7 @@ void SpellCheckerDialog::FindNext() {
 		cursor = 0;
 	}
 	Close();
-	notifications->ShowInfo("Spell checking complete.", had_word ? "Aegisub has finished checking spelling of this script." : "Aegisub has found no spelling mistakes in this script.");
+	notifications->ShowInfo(_("Spell checking complete."), had_word ? _("Aegisub has finished checking spelling of this script.") : _("Aegisub has found no spelling mistakes in this script."));
 }
 void SpellCheckerDialog::Replace(bool all) {
 	auto const *line = document.ActiveLine();
@@ -321,10 +324,10 @@ void SpellCheckerDialog::Show(GuiWindow& owner) {
 	Run([this] {
 		engine = SpellCheckerFactory::GetSpellChecker();
 		if (!engine)
-			throw agi::InvalidInputException("No spellchecker available.");
+			throw agi::InvalidInputException(_("No spellchecker available."));
 		language_codes = engine->GetLanguageList();
 		if (language_codes.empty())
-			throw agi::InvalidInputException("No spellchecker dictionaries available.");
+			throw agi::InvalidInputException(_("No spellchecker dictionaries available."));
 		syncing = true;
 		auto restore = agi::make_scope_exit([this] { syncing = false; });
 		auto *items = static_cast<GuiTextList *>(controls.at("languages"));
@@ -339,7 +342,7 @@ void SpellCheckerDialog::Show(GuiWindow& owner) {
 		static_cast<GuiComboBoxListControl *>(controls.at("language"))->SetSelectedIndex(std::distance(language_codes.begin(), selected));
 		OPT_SET("Tool/Spell Checker/Language")->SetString(*selected);
 		if (!engine->CanAddWord("a"))
-			throw agi::InvalidInputException("The selected spellchecker dictionary is unavailable.");
+			throw agi::InvalidInputException(_("The selected spellchecker dictionary is unavailable."));
 		Reset();
 		FindNext();
 	});

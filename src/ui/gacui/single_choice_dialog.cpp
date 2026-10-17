@@ -1,4 +1,6 @@
 #include "single_choice_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 
 #include "AegisubSingleChoice.h"
 #include "single_choice_layout.h"
@@ -32,6 +34,7 @@ vl::WString ToWide(std::string const& text) {
 SingleChoiceDialog::SingleChoiceDialog(agi::SingleChoiceInteractionRequest const& request, std::function<void(std::optional<int>)> completed)
 	: completed(std::move(completed)) {
 	auto layout = std::make_unique<ChoiceWindow>();
+	BindLocalization(*layout);
 	auto const plan = single_choice_layout::PlanLayout(request.choices.size());
 	scrollable = plan.presentation == single_choice_layout::Presentation::ScrollableList;
 	choices = scrollable ? layout->listChoices : layout->radioChoices;

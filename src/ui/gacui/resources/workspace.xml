@@ -58,24 +58,40 @@
     </Instance>
     <Instance name="VideoContextMenuResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoContextMenu">
-        <CustomControl>
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
           <ToolstripMenu ref.Name="popup">
-            <MenuItemButton ref.Name="saveFrame" Text="Save PNG snapshot" Alt="" AutoSelection="false"/>
-            <MenuItemButton ref.Name="copyFrame" Text="Copy image to Clipboard" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="saveFrame" Text-bind="self.Localize(&quot;Save PNG snapshot&quot;)" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="copyFrame" Text-bind="self.Localize(&quot;Copy image to Clipboard&quot;)" Alt="" AutoSelection="false"/>
             <MenuSplitter/>
-            <MenuItemButton ref.Name="saveRawFrame" Text="Save PNG snapshot (no subtitles)" Alt="" AutoSelection="false"/>
-            <MenuItemButton ref.Name="copyRawFrame" Text="Copy image to Clipboard (no subtitles)" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="saveRawFrame" Text-bind="self.Localize(&quot;Save PNG snapshot (no subtitles)&quot;)" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="copyRawFrame" Text-bind="self.Localize(&quot;Copy image to Clipboard (no subtitles)&quot;)" Alt="" AutoSelection="false"/>
             <MenuSplitter/>
-            <MenuItemButton ref.Name="copyCoordinates" Text="Copy coordinates to Clipboard" Alt="" AutoSelection="false"/>
+            <MenuItemButton ref.Name="copyCoordinates" Text-bind="self.Localize(&quot;Copy coordinates to Clipboard&quot;)" Alt="" AutoSelection="false"/>
             <MenuSplitter/>
-            <MenuItemButton ref.Name="resetPan" Text="Reset Video Pan" Alt="P" AutoSelection="false"/>
+            <MenuItemButton ref.Name="resetPan" Text-bind="self.Localize(&quot;Reset Video Pan&quot;)" Alt="P" AutoSelection="false"/>
           </ToolstripMenu>
         </CustomControl>
       </Instance>
     </Instance>
     <Instance name="DetachedVideoWindowResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::DetachedVideoWindow">
-        <Window Text="Video" ClientSize="x:400 y:300" ShowInTaskBar="false" MaximizedBox="true" MinimizedBox="true" SizeBox="true" Border="true" TitleBar="true">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind="self.Localize(&quot;Video&quot;)" ClientSize="x:400 y:300" ShowInTaskBar="false" MaximizedBox="true" MinimizedBox="true" SizeBox="true" Border="true" TitleBar="true">
           <att.BoundsComposition-set PreferredMinSize="x:360 y:160"/>
         </Window>
       </Instance>
@@ -83,6 +99,12 @@
     <Instance name="WorkspaceLayoutResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
         <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
           var timecodeRecentItems : observe RecentMenuItem^[] = {};
           var keyframeRecentItems : observe RecentMenuItem^[] = {};
           var audioRecentItems : observe RecentMenuItem^[] = {};
@@ -139,102 +161,102 @@
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                 <ToolstripMenuBar ref.Name="mainMenuBar">
                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                  <MenuBarButton ref.Name="fileMenu" Text="File" Alt="F">
+                  <MenuBarButton ref.Name="fileMenu" Text-bind="self.Localize(&quot;File&quot;)" Alt="F">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="fileNew" Text="New Subtitles" Alt="N" AutoSelection="false" ShortcutText="Ctrl-N"/>
-                      <MenuItemButton ref.Name="fileOpen" Text="Open Subtitles..." Alt="O" AutoSelection="false" ShortcutText="Ctrl-O"/>
+                      <MenuItemButton ref.Name="fileNew" Text-bind="self.Localize(&quot;New Subtitles&quot;)" Alt="N" AutoSelection="false" ShortcutText="Ctrl-N"/>
+                      <MenuItemButton ref.Name="fileOpen" Text-bind="self.Localize(&quot;Open Subtitles...&quot;)" Alt="O" AutoSelection="false" ShortcutText="Ctrl-O"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="fileSave" Text="Save Subtitles" Alt="S" AutoSelection="false" ShortcutText="Ctrl-S"/>
-                      <MenuItemButton ref.Name="fileSaveAs" Text="Save Subtitles as..." Alt="A" AutoSelection="false" ShortcutText="Ctrl-Shift-S"/>
+                      <MenuItemButton ref.Name="fileSave" Text-bind="self.Localize(&quot;Save Subtitles&quot;)" Alt="S" AutoSelection="false" ShortcutText="Ctrl-S"/>
+                      <MenuItemButton ref.Name="fileSaveAs" Text-bind="self.Localize(&quot;Save Subtitles as...&quot;)" Alt="A" AutoSelection="false" ShortcutText="Ctrl-Shift-S"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="fileUnbound0" Text="Open Subtitles with Charset..." Alt="C" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound1" Text="Open Subtitles from Video" Alt="V" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound2" Text="Open Autosaved Subtitles..." Alt="U" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound3" Text="Export..." Alt="E" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="fileUnbound4" Text="Properties..." Alt="P" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound5" Text="Attachments..." Alt="T" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound6" Text="Font Collector..." Alt="F" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="fontPortabilityAudit" Text="Audit Font Portability..." AutoSelection="false"/>
+                      <MenuItemButton ref.Name="fileUnbound0" Text-bind="self.Localize(&quot;Open Subtitles with Charset...&quot;)" Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound1" Text-bind="self.Localize(&quot;Open Subtitles from Video&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound2" Text-bind="self.Localize(&quot;Open Autosaved Subtitles...&quot;)" Alt="U" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound3" Text-bind="self.Localize(&quot;Export...&quot;)" Alt="E" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="fileUnbound4" Text-bind="self.Localize(&quot;Properties...&quot;)" Alt="P" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound5" Text-bind="self.Localize(&quot;Attachments...&quot;)" Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound6" Text-bind="self.Localize(&quot;Font Collector...&quot;)" Alt="F" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="fontPortabilityAudit" Text-bind="self.Localize(&quot;Audit Font Portability...&quot;)" AutoSelection="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="editMenu" Text="Edit" Alt="E">
+                  <MenuBarButton ref.Name="editMenu" Text-bind="self.Localize(&quot;Edit&quot;)" Alt="E">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="editUndo" Text="Undo" Alt="U" AutoSelection="false" ShortcutText="Ctrl-Z"/>
-                      <MenuItemButton ref.Name="editRedo" Text="Redo" Alt="R" AutoSelection="false" ShortcutText="Ctrl-Y"/>
+                      <MenuItemButton ref.Name="editUndo" Text-bind="self.Localize(&quot;Undo&quot;)" Alt="U" AutoSelection="false" ShortcutText="Ctrl-Z"/>
+                      <MenuItemButton ref.Name="editRedo" Text-bind="self.Localize(&quot;Redo&quot;)" Alt="R" AutoSelection="false" ShortcutText="Ctrl-Y"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="editCut" Text="Cut Lines" Alt="T" AutoSelection="false" ShortcutText="Ctrl-X"/>
-                      <MenuItemButton ref.Name="editCopy" Text="Copy Lines" Alt="C" AutoSelection="false" ShortcutText="Ctrl-C"/>
-                      <MenuItemButton ref.Name="editPaste" Text="Paste Lines" Alt="P" AutoSelection="false" ShortcutText="Ctrl-V"/>
-                      <MenuItemButton ref.Name="editPasteOver" Text="Paste Lines Over..." Alt="O" AutoSelection="false" ShortcutText="Ctrl-Shift-V"/>
+                      <MenuItemButton ref.Name="editCut" Text-bind="self.Localize(&quot;Cut Lines&quot;)" Alt="T" AutoSelection="false" ShortcutText="Ctrl-X"/>
+                      <MenuItemButton ref.Name="editCopy" Text-bind="self.Localize(&quot;Copy Lines&quot;)" Alt="C" AutoSelection="false" ShortcutText="Ctrl-C"/>
+                      <MenuItemButton ref.Name="editPaste" Text-bind="self.Localize(&quot;Paste Lines&quot;)" Alt="P" AutoSelection="false" ShortcutText="Ctrl-V"/>
+                      <MenuItemButton ref.Name="editPasteOver" Text-bind="self.Localize(&quot;Paste Lines Over...&quot;)" Alt="O" AutoSelection="false" ShortcutText="Ctrl-Shift-V"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="editUnbound0" Text="Find..." Alt="F" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="editUnbound1" Text="Find Next" Alt="N" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="editUnbound2" Text="Find All" Alt="A" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="editUnbound3" Text="Find and Replace..." Alt="E" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound0" Text-bind="self.Localize(&quot;Find...&quot;)" Alt="F" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound1" Text-bind="self.Localize(&quot;Find Next&quot;)" Alt="N" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound2" Text-bind="self.Localize(&quot;Find All&quot;)" Alt="A" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editUnbound3" Text-bind="self.Localize(&quot;Find and Replace...&quot;)" Alt="E" AutoSelection="false" Enabled="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="subtitleMenu" Text="Subtitle" Alt="S">
+                  <MenuBarButton ref.Name="subtitleMenu" Text-bind="self.Localize(&quot;Subtitle&quot;)" Alt="S">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="subtitleUnbound0" Text="Styles Manager..." Alt="S" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound1" Text="Styling Assistant..." Alt="T" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound2" Text="Translation Assistant..." Alt="T" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound3" Text="Resample Resolution..." Alt="R" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound4" Text="Spell Checker..." Alt="C" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleAttachments" Text="Attachments..." Alt="T" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound0" Text-bind="self.Localize(&quot;Styles Manager...&quot;)" Alt="S" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound1" Text-bind="self.Localize(&quot;Styling Assistant...&quot;)" Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound2" Text-bind="self.Localize(&quot;Translation Assistant...&quot;)" Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound3" Text-bind="self.Localize(&quot;Resample Resolution...&quot;)" Alt="R" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound4" Text-bind="self.Localize(&quot;Spell Checker...&quot;)" Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleAttachments" Text-bind="self.Localize(&quot;Attachments...&quot;)" Alt="T" AutoSelection="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="subtitleInsertBefore" Text="Insert (before)" Alt="I" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="subtitleInsertAfter" Text="Insert (after)" Alt="" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="subtitleDuplicate" Text="Duplicate Lines" Alt="D" AutoSelection="false" ShortcutText="Ctrl-D"/>
-                      <MenuItemButton ref.Name="subtitleDelete" Text="Delete Lines" Alt="L" AutoSelection="false" ShortcutText="Ctrl-Delete"/>
+                      <MenuItemButton ref.Name="subtitleInsertBefore" Text-bind="self.Localize(&quot;Insert (before)&quot;)" Alt="I" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleInsertAfter" Text-bind="self.Localize(&quot;Insert (after)&quot;)" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleDuplicate" Text-bind="self.Localize(&quot;Duplicate Lines&quot;)" Alt="D" AutoSelection="false" ShortcutText="Ctrl-D"/>
+                      <MenuItemButton ref.Name="subtitleDelete" Text-bind="self.Localize(&quot;Delete Lines&quot;)" Alt="L" AutoSelection="false" ShortcutText="Ctrl-Delete"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="subtitleSortAll" Text="Sort all lines">
+                      <MenuItemButton ref.Name="subtitleSortAll" Text-bind="self.Localize(&quot;Sort all lines&quot;)">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="subtitleSortAllStart" Text="Start Time" Alt="S" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortAllEnd" Text="End Time" Alt="E" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortAllStyle" Text="Style Name" Alt="Y" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortAllActor" Text="Actor Name" Alt="A" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortAllEffect" Text="Effect" Alt="E" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortAllLayer" Text="Layer" Alt="L" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllStart" Text-bind="self.Localize(&quot;Start Time&quot;)" Alt="S" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllEnd" Text-bind="self.Localize(&quot;End Time&quot;)" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllStyle" Text-bind="self.Localize(&quot;Style Name&quot;)" Alt="Y" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllActor" Text-bind="self.Localize(&quot;Actor Name&quot;)" Alt="A" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllEffect" Text-bind="self.Localize(&quot;Effect&quot;)" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllLayer" Text-bind="self.Localize(&quot;Layer&quot;)" Alt="L" AutoSelection="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="subtitleSortSelected" Text="Sort selected lines">
+                      <MenuItemButton ref.Name="subtitleSortSelected" Text-bind="self.Localize(&quot;Sort selected lines&quot;)">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="subtitleSortSelectedStart" Text="Start Time" Alt="S" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortSelectedEnd" Text="End Time" Alt="E" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortSelectedStyle" Text="Style Name" Alt="Y" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortSelectedActor" Text="Actor Name" Alt="A" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortSelectedEffect" Text="Effect" Alt="E" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="subtitleSortSelectedLayer" Text="Layer" Alt="L" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedStart" Text-bind="self.Localize(&quot;Start Time&quot;)" Alt="S" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedEnd" Text-bind="self.Localize(&quot;End Time&quot;)" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedStyle" Text-bind="self.Localize(&quot;Style Name&quot;)" Alt="Y" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedActor" Text-bind="self.Localize(&quot;Actor Name&quot;)" Alt="A" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedEffect" Text-bind="self.Localize(&quot;Effect&quot;)" Alt="E" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedLayer" Text-bind="self.Localize(&quot;Layer&quot;)" Alt="L" AutoSelection="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="subtitleMoveUp" Text="Move line up" Alt="" AutoSelection="false" ShortcutText="Alt-Up"/>
-                      <MenuItemButton ref.Name="subtitleMoveDown" Text="Move line down" Alt="" AutoSelection="false" ShortcutText="Alt-Down"/>
+                      <MenuItemButton ref.Name="subtitleMoveUp" Text-bind="self.Localize(&quot;Move line up&quot;)" Alt="" AutoSelection="false" ShortcutText="Alt-Up"/>
+                      <MenuItemButton ref.Name="subtitleMoveDown" Text-bind="self.Localize(&quot;Move line down&quot;)" Alt="" AutoSelection="false" ShortcutText="Alt-Down"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="subtitleCheckFonts" Text="Check fonts for missing glyphs..." Alt="" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound5" Text="Join Lines" Alt="J" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound6" Text="Swap Lines" Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound7" Text="Select All" Alt="A" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleCheckFonts" Text-bind="self.Localize(&quot;Check fonts for missing glyphs...&quot;)" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound5" Text-bind="self.Localize(&quot;Join Lines&quot;)" Alt="J" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound6" Text-bind="self.Localize(&quot;Swap Lines&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleUnbound7" Text-bind="self.Localize(&quot;Select All&quot;)" Alt="A" AutoSelection="false" Enabled="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="timingMenu" Text="Timing" Alt="T">
+                  <MenuBarButton ref.Name="timingMenu" Text-bind="self.Localize(&quot;Timing&quot;)" Alt="T">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="timingSnapStart" Text="Snap Start to Video" Alt="S" AutoSelection="false" ShortcutText="Ctrl-3"/>
-                      <MenuItemButton ref.Name="timingSnapEnd" Text="Snap End to Video" Alt="E" AutoSelection="false" ShortcutText="Ctrl-4"/>
+                      <MenuItemButton ref.Name="timingSnapStart" Text-bind="self.Localize(&quot;Snap Start to Video&quot;)" Alt="S" AutoSelection="false" ShortcutText="Ctrl-3"/>
+                      <MenuItemButton ref.Name="timingSnapEnd" Text-bind="self.Localize(&quot;Snap End to Video&quot;)" Alt="E" AutoSelection="false" ShortcutText="Ctrl-4"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="timingUnbound0" Text="Shift Times..." Alt="H" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="timingFrameCurrent" Text="Shift to Current Frame" Alt="C" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="timingSnapScene" Text="Snap to Scene" Alt="C" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="timingKaraokeCopier" Text="Kanji Timer..." Alt="K" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="timingUnbound0" Text-bind="self.Localize(&quot;Shift Times...&quot;)" Alt="H" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="timingFrameCurrent" Text-bind="self.Localize(&quot;Shift to Current Frame&quot;)" Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="timingSnapScene" Text-bind="self.Localize(&quot;Snap to Scene&quot;)" Alt="C" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="timingKaraokeCopier" Text-bind="self.Localize(&quot;Kanji Timer...&quot;)" Alt="K" AutoSelection="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="videoMenu" Text="Video" Alt="V">
+                  <MenuBarButton ref.Name="videoMenu" Text-bind="self.Localize(&quot;Video&quot;)" Alt="V">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="mediaVideoOpen" Text="Open Video..." Alt="O" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoClose" Text="Close Video" Alt="C" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoRecent" Text="Recent" Alt="R">
+                      <MenuItemButton ref.Name="mediaVideoOpen" Text-bind="self.Localize(&quot;Open Video...&quot;)" Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoClose" Text-bind="self.Localize(&quot;Close Video&quot;)" Alt="C" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoRecent" Text-bind="self.Localize(&quot;Recent&quot;)" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaVideoRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.videoRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <MenuItemButton ref.Name="mediaVideoRecentEmpty" Text-bind="self.Localize(&quot;Empty&quot;)" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.videoRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
                           <CustomControl Visible-bind="self.videoRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
                             <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
                               <att.ItemSource-eval>self.videoRecentItems</att.ItemSource-eval>
@@ -243,15 +265,15 @@
                           </CustomControl>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoDummy" Text="Use Dummy Video..." Alt="U" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaVideoDetails" Text="Show Video Details" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoDummy" Text-bind="self.Localize(&quot;Use Dummy Video...&quot;)" Alt="U" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaVideoDetails" Text-bind="self.Localize(&quot;Show Video Details&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="mediaTimecodeOpen" Text="Open Timecodes File..." Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaTimecodeSave" Text="Save Timecodes File..." Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaTimecodeClose" Text="Close Timecodes File" Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaTimecodeRecent" Text="Recent" Alt="R">
+                      <MenuItemButton ref.Name="mediaTimecodeOpen" Text-bind="self.Localize(&quot;Open Timecodes File...&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaTimecodeSave" Text-bind="self.Localize(&quot;Save Timecodes File...&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaTimecodeClose" Text-bind="self.Localize(&quot;Close Timecodes File&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaTimecodeRecent" Text-bind="self.Localize(&quot;Recent&quot;)" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaTimecodeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.timecodeRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <MenuItemButton ref.Name="mediaTimecodeRecentEmpty" Text-bind="self.Localize(&quot;Empty&quot;)" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.timecodeRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
                           <CustomControl Visible-bind="self.timecodeRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
                             <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
                               <att.ItemSource-eval>self.timecodeRecentItems</att.ItemSource-eval>
@@ -261,13 +283,13 @@
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="mediaVideoKeyframesGenerate" Text="Generate Scene Change Keyframes..." Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaKeyframeOpen" Text="Open Keyframes..." Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaKeyframeSave" Text="Save Keyframes..." Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaKeyframeClose" Text="Close Keyframes" Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaKeyframeRecent" Text="Recent" Alt="R">
+                      <MenuItemButton ref.Name="mediaVideoKeyframesGenerate" Text-bind="self.Localize(&quot;Generate Scene Change Keyframes...&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeOpen" Text-bind="self.Localize(&quot;Open Keyframes...&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeSave" Text-bind="self.Localize(&quot;Save Keyframes...&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeClose" Text-bind="self.Localize(&quot;Close Keyframes&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaKeyframeRecent" Text-bind="self.Localize(&quot;Recent&quot;)" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaKeyframeRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.keyframeRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <MenuItemButton ref.Name="mediaKeyframeRecentEmpty" Text-bind="self.Localize(&quot;Empty&quot;)" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.keyframeRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
                           <CustomControl Visible-bind="self.keyframeRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
                             <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
                               <att.ItemSource-eval>self.keyframeRecentItems</att.ItemSource-eval>
@@ -277,14 +299,14 @@
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="mediaVideoDetach" Text="Detach Video" Alt="D" AutoSelection="false" Enabled="false">
+                      <MenuItemButton ref.Name="mediaVideoDetach" Text-bind="self.Localize(&quot;Detach Video&quot;)" Alt="D" AutoSelection="false" Enabled="false">
                         <Bounds ref.Name="mediaVideoDetachMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoDetach.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaVideoDetach.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaVideoDetach.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoZoomMenu" Text="Set Zoom" Alt="Z">
+                      <MenuItemButton ref.Name="mediaVideoZoomMenu" Text-bind="self.Localize(&quot;Set Zoom&quot;)" Alt="Z">
                         <att.SubMenu-set>
                           <MenuItemButton ref.Name="mediaVideoZoom50" Text="50%" Alt="5" AutoSelection="false" Enabled="false">
                             <Bounds ref.Name="mediaVideoZoom50Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom50.Selected">
@@ -309,44 +331,44 @@
                           </MenuItemButton>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoScaleWithDpi" Text="Scale video with monitor DPI" Alt="" AutoSelection="false" Enabled="false">
+                      <MenuItemButton ref.Name="mediaVideoScaleWithDpi" Text-bind="self.Localize(&quot;Scale video with monitor DPI&quot;)" Alt="" AutoSelection="false" Enabled="false">
                         <Bounds ref.Name="mediaVideoScaleWithDpiMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoScaleWithDpi.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaVideoScaleWithDpi.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaVideoScaleWithDpi.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoAspectMenu" Text="Override AR" Alt="A">
+                      <MenuItemButton ref.Name="mediaVideoAspectMenu" Text-bind="self.Localize(&quot;Override AR&quot;)" Alt="A">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaVideoAspectDefault" Text="Default" Alt="D" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaVideoAspectDefault" Text-bind="self.Localize(&quot;Default&quot;)" Alt="D" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectDefault.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectDefault.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaVideoAspectDefault.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaVideoAspectFull" Text="Fullscreen (4:3)" Alt="F" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaVideoAspectFull" Text-bind="self.Localize(&quot;Fullscreen (4:3)&quot;)" Alt="F" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectFull.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaVideoAspectFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaVideoAspectWide" Text="Widescreen (16:9)" Alt="W" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaVideoAspectWide" Text-bind="self.Localize(&quot;Widescreen (16:9)&quot;)" Alt="W" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectWide.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectWide.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaVideoAspectWide.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaVideoAspectCinematic" Text="Cinematic (2.35)" Alt="C" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaVideoAspectCinematic" Text-bind="self.Localize(&quot;Cinematic (2.35)&quot;)" Alt="C" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectCinematic.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectCinematic.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaVideoAspectCinematic.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaVideoAspectCustom" Text="Custom..." Alt="U" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaVideoAspectCustom" Text-bind="self.Localize(&quot;Custom...&quot;)" Alt="U" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectCustom.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectCustom.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaVideoAspectCustom.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
@@ -355,31 +377,31 @@
                           </MenuItemButton>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoOverscan" Text="Show Overscan Mask" Alt="O" AutoSelection="false" Enabled="false">
+                      <MenuItemButton ref.Name="mediaVideoOverscan" Text-bind="self.Localize(&quot;Show Overscan Mask&quot;)" Alt="O" AutoSelection="false" Enabled="false">
                         <Bounds ref.Name="mediaVideoOverscanMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoOverscan.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaVideoOverscan.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaVideoOverscan.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaVideoPanReset" Text="Reset Video Pan" Alt="P" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoPanReset" Text-bind="self.Localize(&quot;Reset Video Pan&quot;)" Alt="P" AutoSelection="false" Enabled="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="mediaVideoJump" Text="Jump to..." Alt="J" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaVideoFastJumpBackward" Text="Fast jump backwards" Alt="B" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaVideoFastJumpForward" Text="Fast jump forward" Alt="F" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaVideoJumpStart" Text="Jump Video to Start" Alt="S" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaVideoJumpEnd" Text="Jump Video to End" Alt="E" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoJump" Text-bind="self.Localize(&quot;Jump to...&quot;)" Alt="J" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoFastJumpBackward" Text-bind="self.Localize(&quot;Fast jump backwards&quot;)" Alt="B" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoFastJumpForward" Text-bind="self.Localize(&quot;Fast jump forward&quot;)" Alt="F" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoJumpStart" Text-bind="self.Localize(&quot;Jump Video to Start&quot;)" Alt="S" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaVideoJumpEnd" Text-bind="self.Localize(&quot;Jump Video to End&quot;)" Alt="E" AutoSelection="false" Enabled="false"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="audioMenu" Text="Audio" Alt="A">
+                  <MenuBarButton ref.Name="audioMenu" Text-bind="self.Localize(&quot;Audio&quot;)" Alt="A">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="mediaAudioOpen" Text="Open audio..." Alt="O" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioFromVideo" Text="Open Audio from Video" Alt="V" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="mediaAudioClose" Text="Close audio" Alt="C" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiAudioCancelOpen" Text="Cancel audio open" Alt="X" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioRecent" Text="Recent" Alt="R">
+                      <MenuItemButton ref.Name="mediaAudioOpen" Text-bind="self.Localize(&quot;Open audio...&quot;)" Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioFromVideo" Text-bind="self.Localize(&quot;Open Audio from Video&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaAudioClose" Text-bind="self.Localize(&quot;Close audio&quot;)" Alt="C" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioCancelOpen" Text-bind="self.Localize(&quot;Cancel audio open&quot;)" Alt="X" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioRecent" Text-bind="self.Localize(&quot;Recent&quot;)" Alt="R">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaAudioRecentEmpty" Text="Empty" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.audioRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                          <MenuItemButton ref.Name="mediaAudioRecentEmpty" Text-bind="self.Localize(&quot;Empty&quot;)" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.audioRecentItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
                           <CustomControl Visible-bind="self.audioRecentItems.observe as _(_.Count != 0 on _.ItemChanged)">
                             <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
                               <att.ItemSource-eval>self.audioRecentItems</att.ItemSource-eval>
@@ -388,71 +410,71 @@
                           </CustomControl>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAudioPlayLine" Text="Play current line" Alt="L" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioPlayCurrent" Text="Play frozen range" Alt="U" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioAuditionMenu" Text="Audition">
+                      <MenuItemButton ref.Name="mediaAudioPlayLine" Text-bind="self.Localize(&quot;Play current line&quot;)" Alt="L" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioPlayCurrent" Text-bind="self.Localize(&quot;Play frozen range&quot;)" Alt="U" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioAuditionMenu" Text-bind="self.Localize(&quot;Audition&quot;)">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaAudioPlaySelection" Text="Play selection" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioPlayToggle" Text="Play selection or stop" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioPlayToEnd" Text="Play to end of file" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioPlaySelectionBefore" Text="Play selection before" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioPlaySelectionAfter" Text="Play selection after" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioPlaySelectionBegin" Text="Play selection begin" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioPlaySelectionEnd" Text="Play selection end" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelection" Text-bind="self.Localize(&quot;Play selection&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlayToggle" Text-bind="self.Localize(&quot;Play selection or stop&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlayToEnd" Text-bind="self.Localize(&quot;Play to end of file&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionBefore" Text-bind="self.Localize(&quot;Play selection before&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionAfter" Text-bind="self.Localize(&quot;Play selection after&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionBegin" Text-bind="self.Localize(&quot;Play selection begin&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioPlaySelectionEnd" Text-bind="self.Localize(&quot;Play selection end&quot;)" Alt="" AutoSelection="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAudioTimingMenu" Text="Timing">
+                      <MenuItemButton ref.Name="mediaAudioTimingMenu" Text-bind="self.Localize(&quot;Timing&quot;)">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaAudioCommit" Text="Commit timing" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioCommitStay" Text="Commit and stay" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioCommitNext" Text="Commit and next" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioCommitDefault" Text="Commit and reset next timing" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeNext" Text="Next line" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimePrev" Text="Previous line" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeLeadIn" Text="Add lead in" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeLeadOut" Text="Add lead out" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeStartDecrease" Text="Start -10 ms" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeLengthDecrease" Text="Length -10 ms" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeLengthDecreaseShift" Text="Length -10 ms" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeStartIncrease" Text="Start +10 ms" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeLengthIncrease" Text="Length +10 ms" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaTimeLengthIncreaseShift" Text="Length +10 ms" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioScrollLeft" Text="Scroll left" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioScrollRight" Text="Scroll right" Alt="" AutoSelection="false"/>
-                          <MenuItemButton ref.Name="mediaAudioGoTo" Text="Go to selection" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommit" Text-bind="self.Localize(&quot;Commit timing&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommitStay" Text-bind="self.Localize(&quot;Commit and stay&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommitNext" Text-bind="self.Localize(&quot;Commit and next&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioCommitDefault" Text-bind="self.Localize(&quot;Commit and reset next timing&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeNext" Text-bind="self.Localize(&quot;Next line&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimePrev" Text-bind="self.Localize(&quot;Previous line&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLeadIn" Text-bind="self.Localize(&quot;Add lead in&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLeadOut" Text-bind="self.Localize(&quot;Add lead out&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeStartDecrease" Text-bind="self.Localize(&quot;Start -10 ms&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthDecrease" Text-bind="self.Localize(&quot;Length -10 ms&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthDecreaseShift" Text-bind="self.Localize(&quot;Length -10 ms&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeStartIncrease" Text-bind="self.Localize(&quot;Start +10 ms&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthIncrease" Text-bind="self.Localize(&quot;Length +10 ms&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaTimeLengthIncreaseShift" Text-bind="self.Localize(&quot;Length +10 ms&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioScrollLeft" Text-bind="self.Localize(&quot;Scroll left&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioScrollRight" Text-bind="self.Localize(&quot;Scroll right&quot;)" Alt="" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="mediaAudioGoTo" Text-bind="self.Localize(&quot;Go to selection&quot;)" Alt="" AutoSelection="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAudioOptionsMenu" Text="Options">
+                      <MenuItemButton ref.Name="mediaAudioOptionsMenu" Text-bind="self.Localize(&quot;Options&quot;)">
                         <att.SubMenu-set>
-                          <MenuItemButton ref.Name="mediaAudioOptAutocommit" Text="Automatically commit timing" Alt="" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaAudioOptAutocommit" Text-bind="self.Localize(&quot;Automatically commit timing&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptAutocommitMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutocommit.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptAutocommit.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutocommit.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaAudioOptAutonext" Text="Next line on commit" Alt="" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaAudioOptAutonext" Text-bind="self.Localize(&quot;Next line on commit&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptAutonextMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutonext.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptAutonext.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutonext.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaAudioOptAutoscroll" Text="Auto scroll to selection" Alt="" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaAudioOptAutoscroll" Text-bind="self.Localize(&quot;Auto scroll to selection&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptAutoscrollMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutoscroll.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptAutoscroll.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutoscroll.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaAudioOptVerticalLink" Text="Link amplitude and volume" Alt="" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaAudioOptVerticalLink" Text-bind="self.Localize(&quot;Link amplitude and volume&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptVerticalLinkMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptVerticalLink.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptVerticalLink.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaAudioOptVerticalLink.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
-                          <MenuItemButton ref.Name="mediaAppToggleGlobalHotkeys" Text="Enable timing hotkeys in other panels" Alt="" AutoSelection="false">
+                          <MenuItemButton ref.Name="mediaAppToggleGlobalHotkeys" Text-bind="self.Localize(&quot;Enable timing hotkeys in other panels&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAppToggleGlobalHotkeysMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppToggleGlobalHotkeys.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAppToggleGlobalHotkeys.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <att.Color-bind><![CDATA[cast Color (mediaAppToggleGlobalHotkeys.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
@@ -461,30 +483,30 @@
                           </MenuItemButton>
                         </att.SubMenu-set>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaGacuiAudioPlayAppliedLine" Text="Play applied line" Alt="D" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioStop" Text="Stop playback" Alt="S" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiAudioPanLeft" Text="Pan left half a view" Alt="H" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiAudioPanRight" Text="Pan right half a view" Alt="R" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiAudioZoomIn" Text="Zoom in" Alt="I" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiAudioZoomOut" Text="Zoom out" Alt="Z" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaGacuiAudioFitSelection" Text="Fit current range" Alt="F" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioViewSpectrum" Text="Spectrum display" Alt="P" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaGacuiAudioPlayAppliedLine" Text-bind="self.Localize(&quot;Play applied line&quot;)" Alt="D" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioStop" Text-bind="self.Localize(&quot;Stop playback&quot;)" Alt="S" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioPanLeft" Text-bind="self.Localize(&quot;Pan left half a view&quot;)" Alt="H" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioPanRight" Text-bind="self.Localize(&quot;Pan right half a view&quot;)" Alt="R" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioZoomIn" Text-bind="self.Localize(&quot;Zoom in&quot;)" Alt="I" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioZoomOut" Text-bind="self.Localize(&quot;Zoom out&quot;)" Alt="Z" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaGacuiAudioFitSelection" Text-bind="self.Localize(&quot;Fit current range&quot;)" Alt="F" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioViewSpectrum" Text-bind="self.Localize(&quot;Spectrum display&quot;)" Alt="P" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioViewSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioViewSpectrum.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAudioViewSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAudioViewSpectrum.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAudioViewWaveform" Text="Waveform display" Alt="W" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaAudioViewWaveform" Text-bind="self.Localize(&quot;Waveform display&quot;)" Alt="W" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioViewWaveformMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioViewWaveform.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAudioViewWaveform.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAudioViewWaveform.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAudioBlank" Text="Open 2h30 Blank Audio" Alt="" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioNoise" Text="Open 2h30 Noise Audio" Alt="" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="mediaAudioOptSpectrum" Text="Toggle spectrum" Alt="T" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaAudioBlank" Text-bind="self.Localize(&quot;Open 2h30 Blank Audio&quot;)" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioNoise" Text-bind="self.Localize(&quot;Open 2h30 Noise Audio&quot;)" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="mediaAudioOptSpectrum" Text-bind="self.Localize(&quot;Toggle spectrum&quot;)" Alt="T" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioOptSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptSpectrum.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaAudioOptSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAudioOptSpectrum.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
@@ -493,7 +515,7 @@
                       </MenuItemButton>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="automationMenu" Text="Automation" Alt="U">
+                  <MenuBarButton ref.Name="automationMenu" Text-bind="self.Localize(&quot;Automation&quot;)" Alt="U">
                     <att.SubMenu-set>
                       <CustomControl>
                         <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
@@ -503,32 +525,32 @@
                       </CustomControl>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="viewMenu" Text="View" Alt="W">
+                  <MenuBarButton ref.Name="viewMenu" Text-bind="self.Localize(&quot;View&quot;)" Alt="W">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="appPreferences" Text="Options..." Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="appPreferences" Text-bind="self.Localize(&quot;Options...&quot;)" Alt="O" AutoSelection="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="mediaAppDisplaySubs" Text="Subtitles only" Alt="S" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaAppDisplaySubs" Text-bind="self.Localize(&quot;Subtitles only&quot;)" Alt="S" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplaySubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplaySubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplaySubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAppDisplaySubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAppDisplayAudioSubs" Text="Audio and subtitles" Alt="A" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaAppDisplayAudioSubs" Text-bind="self.Localize(&quot;Audio and subtitles&quot;)" Alt="A" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplayAudioSubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayAudioSubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayAudioSubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAppDisplayAudioSubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAppDisplayVideoSubs" Text="Video and subtitles" Alt="V" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaAppDisplayVideoSubs" Text-bind="self.Localize(&quot;Video and subtitles&quot;)" Alt="V" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplayVideoSubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayVideoSubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayVideoSubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAppDisplayVideoSubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
-                      <MenuItemButton ref.Name="mediaAppDisplayFull" Text="Video, audio and subtitles" Alt="F" AutoSelection="false">
+                      <MenuItemButton ref.Name="mediaAppDisplayFull" Text-bind="self.Localize(&quot;Video, audio and subtitles&quot;)" Alt="F" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplayFullMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayFull.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <att.Color-bind><![CDATA[cast Color (mediaAppDisplayFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
@@ -537,18 +559,18 @@
                       </MenuItemButton>
                     </att.SubMenu-set>
                   </MenuBarButton>
-                  <MenuBarButton ref.Name="helpMenu" Text="Help" Alt="H">
+                  <MenuBarButton ref.Name="helpMenu" Text-bind="self.Localize(&quot;Help&quot;)" Alt="H">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="helpItem0" Text="Contents" Alt="C" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem1" Text="Changelog" Alt="L" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem0" Text-bind="self.Localize(&quot;Contents&quot;)" Alt="C" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem1" Text-bind="self.Localize(&quot;Changelog&quot;)" Alt="L" Enabled="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="helpItem3" Text="Website" Alt="W" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem4" Text="Forums" Alt="F" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem5" Text="Bug Tracker..." Alt="B" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem3" Text-bind="self.Localize(&quot;Website&quot;)" Alt="W" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem4" Text-bind="self.Localize(&quot;Forums&quot;)" Alt="F" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem5" Text-bind="self.Localize(&quot;Bug Tracker...&quot;)" Alt="B" Enabled="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="helpItem7" Text="Check for Updates..." Alt="C" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem8" Text="About..." Alt="A"/>
-                      <MenuItemButton ref.Name="helpItem9" Text="Log window" Alt="L"/>
+                      <MenuItemButton ref.Name="helpItem7" Text-bind="self.Localize(&quot;Check for Updates...&quot;)" Alt="C" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem8" Text-bind="self.Localize(&quot;About...&quot;)" Alt="A"/>
+                      <MenuItemButton ref.Name="helpItem9" Text-bind="self.Localize(&quot;Log window&quot;)" Alt="L"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
                 </ToolstripMenuBar>
@@ -565,7 +587,7 @@
                         <ImageFrame ref.Name="mainImage0" Stretch="true" Enabled-bind="mainButton0.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[New subtitles]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("New subtitles")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -576,7 +598,7 @@
                         <ImageFrame ref.Name="mainImage1" Stretch="true" Enabled-bind="mainButton1.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open a subtitles file]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open a subtitles file")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -587,7 +609,7 @@
                         <ImageFrame ref.Name="mainImage2" Stretch="true" Enabled-bind="mainButton2.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Save the current subtitles]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Save the current subtitles")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -601,7 +623,7 @@
                         <ImageFrame ref.Name="mainImage3" Stretch="true" Enabled-bind="mainButton3.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Jump to frame or time]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Jump to frame or time")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -612,7 +634,7 @@
                         <ImageFrame ref.Name="mainImage4" Stretch="true" Enabled-bind="mainButton4.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Zoom video in]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Zoom video in")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -623,7 +645,7 @@
                         <ImageFrame ref.Name="mainImage5" Stretch="true" Enabled-bind="mainButton5.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Zoom video out]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Zoom video out")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -634,7 +656,7 @@
                         <ImageFrame ref.Name="mainImage6" Stretch="true" Enabled-bind="mainButton6.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Jump the video to the start frame of current subtitle]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Jump the video to the start frame of current subtitle")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -645,7 +667,7 @@
                         <ImageFrame ref.Name="mainImage7" Stretch="true" Enabled-bind="mainButton7.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Jump the video to the end frame of current subtitle]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Jump the video to the end frame of current subtitle")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -659,7 +681,7 @@
                         <ImageFrame ref.Name="mainImage8" Stretch="true" Enabled-bind="mainButton8.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Set start of selected subtitles to current video frame]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Set start of selected subtitles to current video frame")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -670,7 +692,7 @@
                         <ImageFrame ref.Name="mainImage9" Stretch="true" Enabled-bind="mainButton9.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Set end of selected subtitles to current video frame]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Set end of selected subtitles to current video frame")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -681,7 +703,7 @@
                         <ImageFrame ref.Name="mainImage10" Stretch="true" Enabled-bind="mainButton10.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Select all dialogue lines that are visible on the current video frame]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Select all dialogue lines that are visible on the current video frame")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -692,7 +714,7 @@
                         <ImageFrame ref.Name="mainImage11" Stretch="true" Enabled-bind="mainButton11.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Set start and end of subtitles to the keyframes around current video frame]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Set start and end of subtitles to the keyframes around current video frame")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -703,7 +725,7 @@
                         <ImageFrame ref.Name="mainImage12" Stretch="true" Enabled-bind="mainButton12.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Shift selection so that the active line starts at current frame]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Shift selection so that the active line starts at current frame")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -714,7 +736,7 @@
                         <ImageFrame ref.Name="mainImage13" Stretch="true" Enabled-bind="mainButton13.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Align subtitle to video by key points]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Align subtitle to video by key points")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -728,7 +750,7 @@
                         <ImageFrame ref.Name="mainImage14" Stretch="true" Enabled-bind="mainButton14.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open the styles manager]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open the styles manager")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -739,7 +761,7 @@
                         <ImageFrame ref.Name="mainImage15" Stretch="true" Enabled-bind="mainButton15.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open script properties window]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open script properties window")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -750,7 +772,7 @@
                         <ImageFrame ref.Name="mainImage16" Stretch="true" Enabled-bind="mainButton16.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open the attachment manager dialog]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open the attachment manager dialog")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -761,7 +783,7 @@
                         <ImageFrame ref.Name="mainImage17" Stretch="true" Enabled-bind="mainButton17.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open fonts collector]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open fonts collector")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -775,7 +797,7 @@
                         <ImageFrame ref.Name="mainImage18" Stretch="true" Enabled-bind="mainButton18.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open automation manager. Ctrl: Rescan autoload folder. Ctrl+Shift: Rescan autoload folder and reload all automation scripts]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open automation manager. Ctrl: Rescan autoload folder. Ctrl+Shift: Rescan autoload folder and reload all automation scripts")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -789,7 +811,7 @@
                         <ImageFrame ref.Name="mainImage19" Stretch="true" Enabled-bind="mainButton19.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Launch the ASSDraw3 tool for vector drawing]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Launch the ASSDraw3 tool for vector drawing")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -803,7 +825,7 @@
                         <ImageFrame ref.Name="mainImage20" Stretch="true" Enabled-bind="mainButton20.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Shift subtitles by time or frames]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Shift subtitles by time or frames")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -814,7 +836,7 @@
                         <ImageFrame ref.Name="mainImage21" Stretch="true" Enabled-bind="mainButton21.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open styling assistant]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open styling assistant")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -825,7 +847,7 @@
                         <ImageFrame ref.Name="mainImage22" Stretch="true" Enabled-bind="mainButton22.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open translation assistant]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open translation assistant")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -836,7 +858,7 @@
                         <ImageFrame ref.Name="mainImage23" Stretch="true" Enabled-bind="mainButton23.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Resample subtitles to maintain their current appearance at a different script resolution]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Resample subtitles to maintain their current appearance at a different script resolution")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -847,7 +869,7 @@
                         <ImageFrame ref.Name="mainImage24" Stretch="true" Enabled-bind="mainButton24.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Post-process the subtitle timing to add lead-ins and lead-outs, snap timing to scene changes, etc.]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Post-process the subtitle timing to add lead-ins and lead-outs, snap timing to scene changes, etc.")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -858,7 +880,7 @@
                         <ImageFrame ref.Name="mainImage25" Stretch="true" Enabled-bind="mainButton25.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open the Kanji timer copier]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open the Kanji timer copier")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -869,7 +891,7 @@
                         <ImageFrame ref.Name="mainImage26" Stretch="true" Enabled-bind="mainButton26.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Open spell checker]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Open spell checker")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -883,7 +905,7 @@
                         <ImageFrame ref.Name="mainImage27" Stretch="true" Enabled-bind="mainButton27.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Configure Aegisub]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Configure Aegisub")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -894,7 +916,7 @@
                         <ImageFrame ref.Name="mainImage28" Stretch="true" Enabled-bind="mainButton28.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text><![CDATA[Cycle through tag hiding modes]]></att.Text></Label>
+                        <Label><att.Text-bind>self.Localize("Cycle through tag hiding modes")</att.Text-bind></Label>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -957,7 +979,7 @@
                                   </ComboBox>
                                 </Cell>
                                 <Cell Site="row:0 column:1">
-                                  <Button ref.Name="videoChooseTrack" Text="Use track" Visible="false">
+                                  <Button ref.Name="videoChooseTrack" Text-bind="self.Localize(&quot;Use track&quot;)" Visible="false">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                   </Button>
                                 </Cell>
@@ -978,7 +1000,7 @@
                               <HTracker ref.Name="videoSeek" PageSize="0" SmallMove="1">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                 <att.TooltipControl>
-                                  <Label Text="Seek video"/>
+                                  <Label Text-bind="self.Localize(&quot;Seek video&quot;)"/>
                                 </att.TooltipControl>
                               </HTracker>
                             </Cell>
@@ -992,7 +1014,7 @@
                                       </Bounds>
                                     </att.BoundsComposition-set>
                                     <att.TooltipControl>
-                                      <Label Text="Play video starting on this position"/>
+                                      <Label Text-bind="self.Localize(&quot;Play video starting on this position&quot;)"/>
                                     </att.TooltipControl>
                                   </ToolstripButton>
                                 </FlowItem>
@@ -1004,7 +1026,7 @@
                                       </Bounds>
                                     </att.BoundsComposition-set>
                                     <att.TooltipControl>
-                                      <Label Text="Play current line"/>
+                                      <Label Text-bind="self.Localize(&quot;Play current line&quot;)"/>
                                     </att.TooltipControl>
                                   </ToolstripButton>
                                 </FlowItem>
@@ -1016,7 +1038,7 @@
                                       </Bounds>
                                     </att.BoundsComposition-set>
                                     <att.TooltipControl>
-                                      <Label Text="Stop video playback"/>
+                                      <Label Text-bind="self.Localize(&quot;Stop video playback&quot;)"/>
                                     </att.TooltipControl>
                                   </ToolstripButton>
                                 </FlowItem>
@@ -1031,7 +1053,7 @@
                                       </Bounds>
                                     </att.BoundsComposition-set>
                                     <att.TooltipControl>
-                                      <Label Text="Toggle automatically seeking video to the start time of selected lines"/>
+                                      <Label Text-bind="self.Localize(&quot;Toggle automatically seeking video to the start time of selected lines&quot;)"/>
                                     </att.TooltipControl>
                                   </ToolstripButton>
                                 </FlowItem>
@@ -1043,7 +1065,7 @@
                                       </Bounds>
                                     </att.BoundsComposition-set>
                                     <att.TooltipControl>
-                                      <Label Text="Show or hide the secondary subtitle strip below the main video"/>
+                                      <Label Text-bind="self.Localize(&quot;Show or hide the secondary subtitle strip below the main video&quot;)"/>
                                     </att.TooltipControl>
                                   </ToolstripButton>
                                 </FlowItem>
@@ -1060,7 +1082,7 @@
                                       <SinglelineTextBox ref.Name="videoFrameNumber" AcceptTabInput="false">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
                                         <att.TooltipControl>
-                                          <Label Text="Current frame; enter a frame number to jump"/>
+                                          <Label Text-bind="self.Localize(&quot;Current frame; enter a frame number to jump&quot;)"/>
                                         </att.TooltipControl>
                                       </SinglelineTextBox>
                                     </Cell>
@@ -1091,7 +1113,7 @@
                                   <SinglelineTextBox ref.Name="videoFrameTime" AcceptTabInput="false" EditMode="Selectable">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
                                     <att.TooltipControl>
-                                      <Label Text="Current frame time"/>
+                                      <Label Text-bind="self.Localize(&quot;Current frame time&quot;)"/>
                                     </att.TooltipControl>
                                   </SinglelineTextBox>
                                 </FlowItem>
@@ -1099,7 +1121,7 @@
                                   <SinglelineTextBox ref.Name="videoRelativeTime" AcceptTabInput="false" EditMode="Selectable">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:198 y:26"/>
                                     <att.TooltipControl>
-                                      <Label Text="Time of this frame relative to start and end of current subs"/>
+                                      <Label Text-bind="self.Localize(&quot;Time of this frame relative to start and end of current subs&quot;)"/>
                                     </att.TooltipControl>
                                   </SinglelineTextBox>
                                 </FlowItem>
@@ -1109,7 +1131,7 @@
                                     <SinglelineTextBox ref.Name="videoZoomEditor" AcceptTabInput="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
                                       <att.TooltipControl>
-                                        <Label Text="Video zoom"/>
+                                        <Label Text-bind="self.Localize(&quot;Video zoom&quot;)"/>
                                       </att.TooltipControl>
                                     </SinglelineTextBox>
                                     <att.ListControl>
@@ -1143,7 +1165,7 @@
                                       </TextList>
                                     </att.ListControl>
                                     <att.TooltipControl>
-                                      <Label Text="Video zoom"/>
+                                      <Label Text-bind="self.Localize(&quot;Video zoom&quot;)"/>
                                     </att.TooltipControl>
                                   </ComboBox>
                                 </FlowItem>
@@ -1185,11 +1207,11 @@
                                     </ComboBox>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation-bind="(audioChooseTrack.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" Visible-bind="audioChooseTrack.Visible">
-                                    <Button ref.Name="audioChooseTrack" Text="Use track" Visible="false">
+                                    <Button ref.Name="audioChooseTrack" Text-bind="self.Localize(&quot;Use track&quot;)" Visible="false">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:90 y:26"/>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[Use the selected audio track]]></att.Text>
+                                          <att.Text-bind>self.Localize("Use the selected audio track")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </Button>
@@ -1217,11 +1239,7 @@
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[Left: set start / drag timing
-                                                                                                        Right: set end
-                                                                                                        Alt: move range
-                                                                                                        Ctrl-wheel: horizontal zoom
-                                                                                                        Timing edits are drafts until Commit (G / Enter), unless Auto commit is enabled.]]></att.Text>
+                                          <att.Text-bind>self.Localize("Left: set start / drag timing\nRight: set end\nAlt: move range\nCtrl-wheel: horizontal zoom\nTiming edits are drafts until Commit (G / Enter), unless Auto commit is enabled.")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </CustomControl>
@@ -1231,7 +1249,7 @@
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[Horizontal zoom]]></att.Text>
+                                          <att.Text-bind>self.Localize("Horizontal zoom")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </VTracker>
@@ -1252,7 +1270,7 @@
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                           <att.TooltipControl>
                                             <Label>
-                                              <att.Text><![CDATA[Vertical zoom]]></att.Text>
+                                              <att.Text-bind>self.Localize("Vertical zoom")</att.Text-bind>
                                             </Label>
                                           </att.TooltipControl>
                                         </VTracker>
@@ -1262,7 +1280,7 @@
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                           <att.TooltipControl>
                                             <Label>
-                                              <att.Text><![CDATA[Audio volume]]></att.Text>
+                                              <att.Text-bind>self.Localize("Audio volume")</att.Text-bind>
                                             </Label>
                                           </att.TooltipControl>
                                         </VTracker>
@@ -1279,17 +1297,17 @@
                                           </att.BoundsComposition-set>
                                           <att.TooltipControl>
                                             <Label>
-                                              <att.Text><![CDATA[Link vertical zoom and playback volume]]></att.Text>
+                                              <att.Text-bind>self.Localize("Link vertical zoom and playback volume")</att.Text-bind>
                                             </Label>
                                           </att.TooltipControl>
                                         </ToolstripButton>
                                       </Cell>
                                       <Cell Site="row:2 column:0 columnSpan:2">
-                                        <Button ref.Name="audioSpectrumOptions" Text="CH">
+                                        <Button ref.Name="audioSpectrumOptions" Text-bind="self.Localize(&quot;CH&quot;)">
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                           <att.TooltipControl>
                                             <Label>
-                                              <att.Text><![CDATA[Spectrum display options]]></att.Text>
+                                              <att.Text-bind>self.Localize("Spectrum display options")</att.Text-bind>
                                             </Label>
                                           </att.TooltipControl>
                                         </Button>
@@ -1314,7 +1332,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[time/prev]]></att.Text>
+                                          <att.Text-bind>self.Localize("Previous line (Z / Left)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1328,7 +1346,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[time/next]]></att.Text>
+                                          <att.Text-bind>self.Localize("Next line (X / Right)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1342,7 +1360,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/selection]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play selection (S / Space)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1356,7 +1374,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/line]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play current line (R)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1370,7 +1388,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/stop]]></att.Text>
+                                          <att.Text-bind>self.Localize("Stop (H)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1389,7 +1407,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/selection/before]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play before selection (Q)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1403,7 +1421,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/selection/after]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play after selection (W)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1417,7 +1435,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/selection/begin]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play beginning of selection (E)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1431,7 +1449,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/selection/end]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play end of selection (D)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1445,7 +1463,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/play/to_end]]></att.Text>
+                                          <att.Text-bind>self.Localize("Play selection start to end of file (T)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1464,7 +1482,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[time/lead/in]]></att.Text>
+                                          <att.Text-bind>self.Localize("Add lead in (C)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1478,7 +1496,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[time/lead/out]]></att.Text>
+                                          <att.Text-bind>self.Localize("Add lead out (V)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1497,7 +1515,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/commit]]></att.Text>
+                                          <att.Text-bind>self.Localize("Commit audio timing (G / Enter)")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1511,7 +1529,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/go_to]]></att.Text>
+                                          <att.Text-bind>self.Localize("Scroll to selection without changing zoom")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1533,7 +1551,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/opt/autocommit]]></att.Text>
+                                          <att.Text-bind>self.Localize("Automatically commit timing edits")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1550,7 +1568,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/opt/autonext]]></att.Text>
+                                          <att.Text-bind>self.Localize("Move to next line after Commit")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1567,7 +1585,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/opt/autoscroll]]></att.Text>
+                                          <att.Text-bind>self.Localize("Automatically follow active line")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1584,7 +1602,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/opt/spectrum]]></att.Text>
+                                          <att.Text-bind>self.Localize("Switch waveform / spectrum")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1601,7 +1619,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[app/toggle/global_hotkeys]]></att.Text>
+                                          <att.Text-bind>self.Localize("Use audio timing hotkeys outside the Audio Box")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1620,7 +1638,7 @@
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
                                         <Label>
-                                          <att.Text><![CDATA[audio/karaoke]]></att.Text>
+                                          <att.Text-bind>self.Localize("Toggle karaoke mode")</att.Text-bind>
                                         </Label>
                                       </att.TooltipControl>
                                     </ToolstripButton>
@@ -1657,8 +1675,8 @@
                         <Cell Site="row:1 column:0">
                           <CustomControl ref.Name="editorMount">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                            <Button ref.Name="editApply" Text="Apply text + timing" Visible="false"/>
-                            <Button ref.Name="editDiscard" Text="Discard timing" Visible="false"/>
+                            <Button ref.Name="editApply" Text-bind="self.Localize(&quot;Apply text + timing&quot;)" Visible="false"/>
+                            <Button ref.Name="editDiscard" Text-bind="self.Localize(&quot;Discard timing&quot;)" Visible="false"/>
                             <Table ref.Name="editTable" AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6">
                               <att.Rows>
                                 <CellOption>composeType:MinSize</CellOption>
@@ -1684,7 +1702,7 @@
                                     <CellOption>composeType:MinSize</CellOption>
                                   </att.Columns>
                                   <Cell Site="row:0 column:0">
-                                    <CheckBox ref.Name="editComment" Text="Comment">
+                                    <CheckBox ref.Name="editComment" Text-bind="self.Localize(&quot;Comment&quot;)">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                     </CheckBox>
                                   </Cell>
@@ -1697,7 +1715,7 @@
                                     </ComboBox>
                                   </Cell>
                                   <Cell Site="row:0 column:2">
-                                    <Button ref.Name="editStyleEdit" Text="Edit"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:40 y:24"/></Button>
+                                    <Button ref.Name="editStyleEdit" Text-bind="self.Localize(&quot;Edit&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:40 y:24"/></Button>
                                   </Cell>
                                   <Cell Site="row:0 column:3">
                                     <SinglelineTextBox ref.Name="editActor" AcceptTabInput="false">
@@ -1761,7 +1779,7 @@
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Toggle bold (\b) for the current selection or at the current cursor position]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Toggle bold (\\b) for the current selection or at the current cursor position")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1773,7 +1791,7 @@
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Toggle italics (\i) for the current selection or at the current cursor position]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Toggle italics (\\i) for the current selection or at the current cursor position")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1785,7 +1803,7 @@
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Toggle underline (\u) for the current selection or at the current cursor position]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Toggle underline (\\u) for the current selection or at the current cursor position")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1797,7 +1815,7 @@
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Toggle strikeout (\s) for the current selection or at the current cursor position]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Toggle strikeout (\\s) for the current selection or at the current cursor position")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1809,7 +1827,7 @@
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Select a font face and size]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Select a font face and size")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1821,8 +1839,7 @@
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Set the primary fill color (\c) at the cursor position
-Double-click to pick this color straight from the video.]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Set the primary fill color (\\c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1834,8 +1851,7 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Set the secondary (karaoke) fill color (\2c) at the cursor position
-Double-click to pick this color straight from the video.]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Set the secondary (karaoke) fill color (\\2c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1847,8 +1863,7 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Set the outline color (\3c) at the cursor position
-Double-click to pick this color straight from the video.]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Set the outline color (\\3c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1860,8 +1875,7 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Set the shadow color (\4c) at the cursor position
-Double-click to pick this color straight from the video.]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Set the shadow color (\\4c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -1873,39 +1887,39 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                                         </Bounds>
                                       </att.BoundsComposition-set>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Move to the next subtitle line, creating a new one if needed]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Move to the next subtitle line, creating a new one if needed")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <RadioButton ref.Name="editModeAss" Text="ASS" AutoSelection="false" TooltipWidth="300">
+                                    <RadioButton ref.Name="editModeAss" Text-bind="self.Localize(&quot;ASS&quot;)" AutoSelection="false" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:24"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Display ASS storage timestamps (h:mm:ss.cs)]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Display ASS storage timestamps (h:mm:ss.cs)")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </RadioButton>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <RadioButton ref.Name="editModeExact" Text="Exact" AutoSelection="false" TooltipWidth="300">
+                                    <RadioButton ref.Name="editModeExact" Text-bind="self.Localize(&quot;Exact&quot;)" AutoSelection="false" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:58 y:24"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Display exact timestamps (h:mm:ss.mmm)]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Display exact timestamps (h:mm:ss.mmm)")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </RadioButton>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <RadioButton ref.Name="editModeFrame" Text="Frame" AutoSelection="false" TooltipWidth="300">
+                                    <RadioButton ref.Name="editModeFrame" Text-bind="self.Localize(&quot;Frame&quot;)" AutoSelection="false" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:58 y:24"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Time by frame number]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Time by frame number")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </RadioButton>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <CheckBox ref.Name="editShowOriginal" Text="Show Original" TooltipWidth="300">
+                                    <CheckBox ref.Name="editShowOriginal" Text-bind="self.Localize(&quot;Show Original&quot;)" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:124 y:24"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </CheckBox>
                                   </FlowItem>
@@ -1924,34 +1938,34 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                               <Cell Site="row:4 column:0">
                                 <Flow ref.Name="editOriginalRow" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" RowPadding="6" ColumnPadding="6" Visible="false">
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editRevert" Text="Revert" TooltipWidth="300">
+                                    <Button ref.Name="editRevert" Text-bind="self.Localize(&quot;Revert&quot;)" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Revert the active line to its initial state (shown in the upper editor)]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Revert the active line to its initial state (shown in the upper editor)")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editClear" Text="Clear" TooltipWidth="300">
+                                    <Button ref.Name="editClear" Text-bind="self.Localize(&quot;Clear&quot;)" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Clear the current line's text]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Clear the current line's text")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editClearText" Text="Clear Text" TooltipWidth="300">
+                                    <Button ref.Name="editClearText" Text-bind="self.Localize(&quot;Clear Text&quot;)" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Clear the current line's text, leaving override tags]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Clear the current line's text, leaving override tags")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editInsertOriginal" Text="Insert Original" TooltipWidth="300">
+                                    <Button ref.Name="editInsertOriginal" Text-bind="self.Localize(&quot;Insert Original&quot;)" TooltipWidth="300">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
                                       <att.TooltipControl>
-                                        <Label><att.Text><![CDATA[Insert the original line text at the cursor]]></att.Text></Label>
+                                        <Label><att.Text-bind>self.Localize("Insert the original line text at the cursor")</att.Text-bind></Label>
                                       </att.TooltipControl>
                                     </Button>
                                   </FlowItem>
@@ -2006,7 +2020,7 @@ Double-click to pick this color straight from the video.]]></att.Text></Label>
                     </Label>
                   </Cell>
                   <Cell Site="row:0 column:4" MinSizeLimitation="NoLimit">
-                    <Button ref.Name="cancelButton" Text="Cancel load" Visible="false">
+                    <Button ref.Name="cancelButton" Text-bind="self.Localize(&quot;Cancel load&quot;)" Visible="false">
                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:100 y:22"/>
                     </Button>
                   </Cell>

@@ -4,12 +4,14 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [switch] $CaptureDialogs,
-    [ValidateSet('full', 'continuation')] [string] $Coverage = 'full',
+    [ValidateSet('en_US','zh_CN',IgnoreCase=$false)] [string] $UiLanguage='en_US',
+    [ValidateSet('full', 'continuation', 'localized')] [string] $Coverage = 'full',
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
+if (($Coverage -ceq 'localized') -ne ($UiLanguage -ceq 'zh_CN')) { throw 'Localized search coverage requires zh_CN; original coverage requires en_US.' }
 $Transport = 'http'
 $Scenario = 'search-replace-' + $Coverage
 $repo = (Get-Location).Path
@@ -31,7 +33,7 @@ if (!$Worker) {
     $start.RedirectStandardError = $true
     foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $PSCommandPath,
             '-Executable', $executablePath, '-ArtifactsRoot', $artifactsPath,
-            '-Port', [string]$Port, '-Coverage', $Coverage, '-RunDirectory', $RunDirectory, '-Worker')) {
+            '-Port', [string]$Port, '-Coverage', $Coverage, '-UiLanguage', $UiLanguage, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
     if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
@@ -64,7 +66,7 @@ if (!$Worker) {
         $process.Dispose()
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
-            transport = $Transport; scenario = $Scenario; coverage = $Coverage; worker_exit_code = $exitCode; timed_out = $timedOut
+            transport = $Transport; scenario = $Scenario; coverage = $Coverage; ui_language=$UiLanguage; worker_exit_code = $exitCode; timed_out = $timedOut
             timeout_seconds = 90; request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
@@ -87,6 +89,14 @@ $runtimeTemplate=Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/search-rep
 $runtimeFixture=$runtimeTemplate.Replace('@RUNTIME_HAYSTACK@',$runtimeHaystack)
 [IO.File]::WriteAllText((Join-Path $outputPath 'runtime.ass'),$runtimeFixture,[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "http $Port")
+[IO.File]::WriteAllText((Join-Path $outputPath 'ui-language.txt'),$UiLanguage)
+if ($UiLanguage -ceq 'zh_CN') {
+    New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
+    @{App=@{Language='zh_CN';Auto=@{'Check For Updates'=$false}}} | ConvertTo-Json -Depth 6 |
+        Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+}
+$expectedFindTitle=$(if($UiLanguage -ceq 'zh_CN'){'查找'}else{'Find'})
+$expectedReplaceTitle=$(if($UiLanguage -ceq 'zh_CN'){'替换'}else{'Replace'})
 $session = $null
 $handler = [Net.Http.HttpClientHandler]::new()
 $handler.UseProxy = $false
@@ -95,7 +105,7 @@ $client.Timeout = [TimeSpan]::FromSeconds(5)
 $base = "http://localhost:$Port/Automation/AegisubColourFixture"
 $script:requestNumber = 0
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$result = [ordered]@{ status = 'failed'; transport = $Transport; scenario = $Scenario; coverage = $Coverage; assertions = @(); normal_exit = $false }
+$result = [ordered]@{ status = 'failed'; transport = $Transport; scenario = $Scenario; coverage = $Coverage; ui_language=$UiLanguage; assertions = @(); normal_exit = $false }
 
 function Read-SharedText([string] $Path) {
     $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
@@ -240,15 +250,19 @@ try {
     $baseline = Wait-State { param($s) !$s.open -and $s.geometry_ready }
     $events = @(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/search-replace.ass.in' | Where-Object { $_ -match '^(Dialogue|Comment):' })
     Assert-Events $baseline $events
+    if ($baseline.ui_language -cne $UiLanguage -or ($UiLanguage -ceq 'zh_CN' -and $baseline.configured_language -cne 'zh_CN')) { throw 'Search fixture did not adopt its requested startup language.' }
     if (($baseline.selected -join ',') -cne '0,2,5' -or $baseline.active -ne 0 -or ($baseline.caret -join ',') -cne '2,0,2' -or $baseline.can_undo -or $baseline.modified) { throw 'Noncontiguous supplementary-caret baseline differs.' }
     if ($CaptureDialogs) { Key 'body' 'F10'; $null = Wait-State { param($s) $s.captureDone -eq 1 } }
     Click 'openFind'
-    $s = Wait-State { param($s) $s.open -and $s.fields.title -ceq 'Find' -and $s.owner_enabled }
+    $s = Wait-State { param($s) $s.open -and $s.fields.title -ceq $expectedFindTitle -and $s.owner_enabled }
     if ($s.fields.find -cne '🌏' -or $s.targets.PSObject.Properties.Name -contains 'replace') { throw 'Find did not seed the real selected supplementary character or hide replacement controls.' }
     if ($CaptureDialogs) { Key 'find' 'F10'; $null = Wait-State { param($s) $s.captureDone -eq 2 } }
     Click 'openReplace'
-    $s = Wait-State { param($s) $s.open -and $s.fields.title -ceq 'Replace' -and $s.owner_enabled -and $s.geometry_ready }
-    if ($Coverage -eq 'continuation') {
+    $s = Wait-State { param($s) $s.open -and $s.fields.title -ceq $expectedReplaceTitle -and $s.owner_enabled -and $s.geometry_ready }
+    if ($Coverage -ceq 'localized') {
+        . (Join-Path $repo 'tests/smoke/gacui_search_replace_zh_http_scenario.ps1')
+        $s=Invoke-SearchReplaceChineseStatus
+    } elseif ($Coverage -eq 'continuation') {
         Click 'row6'; $null=Wait-State { param($s) $s.active -eq 6 }
         Query '(?=a)|a' '' 'textField' $true $true
         foreach($hit in @(@{row=6;caret='0,0,0'},@{row=6;caret='1,0,1'},@{row=7;caret='4,4,4'},@{row=7;caret='5,4,5'},@{row=0;caret='7,7,7'})) {

@@ -1,4 +1,5 @@
 #include "subtitle_export.h"
+#include "translation_service.h"
 
 #include "ass_file.h"
 #include "automation/automation_features.h"
@@ -19,6 +20,8 @@
 
 namespace aegisub::gacui {
 namespace {
+constexpr char const *N_(char const *source) { return source; }
+
 class EbuExportWriter final : public Ebu3264SubtitleFormat {
 	std::function<std::optional<EbuExportSettings>()> settings;
 
@@ -30,12 +33,12 @@ class EbuExportWriter final : public Ebu3264SubtitleFormat {
 };
 }
 std::string ExportFilterName(ExportFilter filter) {
-	return filter == ExportFilter::TransformFramerate ? "Transform Framerate" : "Fix Styles";
+	return filter == ExportFilter::TransformFramerate ? N_("Transform Framerate") : N_("Fix Styles");
 }
 std::string ExportFilterDescription(ExportFilter filter) {
 	return filter == ExportFilter::TransformFramerate
-			   ? "Transform subtitle times, including those in override tags, from an input framerate to an output framerate.\n\nThis is useful for converting regular time subtitles to VFRaC time subtitles for hardsubbing.\nIt can also be used to convert subtitles to a different speed video, such as NTSC to PAL speedup."
-			   : "Fixes styles by replacing any style that isn't available on file with Default.";
+			   ? _("Transform subtitle times, including those in override tags, from an input framerate to an output framerate.\n\nThis is useful for converting regular time subtitles to VFRaC time subtitles for hardsubbing.\nIt can also be used to convert subtitles to a different speed video, such as NTSC to PAL speedup.")
+			   : _("Fixes styles by replacing any style that isn't available on file with Default.");
 }
 std::string ExportFilterName(ExportFilterSelection const& selection) {
 	return selection.filter == ExportFilter::Automation ? selection.script_name : ExportFilterName(selection.filter);
@@ -94,12 +97,12 @@ ExportFramerate ResolveExportFramerate(ExportSettings const& settings, agi::vfr:
 		double value = 0;
 		auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
 		if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value) || value <= 0)
-			throw agi::InvalidInputException("Framerate must be a finite positive number");
+			throw agi::InvalidInputException(_("Framerate must be a finite positive number"));
 		return agi::vfr::Framerate(value);
 	};
 	ExportFramerate result{.source = settings.variable ? project_fps : parse(settings.output_rate), .destination = parse(settings.input_rate)};
 	if (!result.source.IsLoaded())
-		throw agi::InvalidInputException("Variable output requires loaded timecodes");
+		throw agi::InvalidInputException(_("Variable output requires loaded timecodes"));
 	if (settings.reverse)
 		std::swap(result.source, result.destination);
 	return result;
@@ -119,7 +122,7 @@ ExportOutput ExportSubtitleSnapshot(AssFile snapshot, agi::fs::path const& path,
 		check_cancelled();
 		if (entry.filter == ExportFilter::Automation) {
 			if (!entry.script || !process_script)
-				throw agi::InvalidInputException("Automation export host is unavailable");
+				throw agi::InvalidInputException(_("Automation export host is unavailable"));
 			process_script(*entry.script, snapshot);
 		}
 		else if (entry.filter == ExportFilter::FixStyles)

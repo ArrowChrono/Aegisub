@@ -7,44 +7,51 @@
   <Folder name="Dialogs"><Instance name="FontCollectorResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontCollectorWindow">
       <ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+
 prop Running : bool = false {}
 prop DestinationEnabled : bool = false {}
 prop StartEnabled : bool = true {}
 ]]></ref.Members>
-      <Window ref.Name="self" Text="Fonts Collector" Font="size:12" ClientSize="x:640 y:630" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
+      <Window ref.Name="self" Text-bind="self.Localize(&quot;Fonts Collector&quot;)" Font="size:12" ClientSize="x:640 y:630" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
         <att.BoundsComposition-set PreferredMinSize="x:640 y:580" MinSizeLimitation="LimitToElementAndChildren"/>
         <ez:Layout Padding="6" Border="true">
           <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
-            <GroupBox Text="Action"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+            <GroupBox Text-bind="self.Localize(&quot;Action&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
               <ez:Layout Padding="5" Border="true">
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode0" Text="Check fonts for availability" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode1" Text="Copy fonts to folder" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode2" Text="Copy fonts to subtitle file&apos;s folder" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
-<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode3" Text="Copy fonts to zipped archive" Enabled="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode0" Text-bind="self.Localize(&quot;Check fonts for availability&quot;)" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode1" Text-bind="self.Localize(&quot;Copy fonts to folder&quot;)" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode2" Text-bind="self.Localize(&quot;Copy fonts to subtitle file&#x27;s folder&quot;)" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
+<ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="mode3" Text-bind="self.Localize(&quot;Copy fonts to zipped archive&quot;)" Enabled="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column></ez:Row>
               </ez:Layout>
             </GroupBox>
           </ez:Column></ez:Row>
           <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
-            <GroupBox Text="Font matcher"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+            <GroupBox Text-bind="self.Localize(&quot;Font matcher&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
               <ez:Layout Padding="5" Border="true"><ez:Row CellOption="composeType:MinSize">
-                <ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="matcher0" Text="Platform" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column>
+                <ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="matcher0" Text-bind="self.Localize(&quot;Platform&quot;)" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1"><RadioButton ref.Name="matcher1" Text="libass" Enabled-bind="not self.Running"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></RadioButton></ez:Column>
               </ez:Row></ez:Layout>
             </GroupBox>
           </ez:Column></ez:Row>
           <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1">
-            <GroupBox Text="Destination"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+            <GroupBox Text-bind="self.Localize(&quot;Destination&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
               <ez:Layout Padding="5" Border="true">
-                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label ref.Name="destinationLabel" Text="N/A"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
+                <ez:Row CellOption="composeType:MinSize"><ez:Column CellOption="composeType:Percentage percentage:1"><Label ref.Name="destinationLabel" Text-bind="self.Localize(&quot;N/A&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column></ez:Row>
                 <ez:Row CellOption="composeType:MinSize">
                   <ez:Column CellOption="composeType:Percentage percentage:1"><SinglelineTextBox ref.Name="destination" Enabled-bind="self.DestinationEnabled" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/></SinglelineTextBox></ez:Column>
-                  <ez:Column CellOption="composeType:MinSize"><Button ref.Name="browse" Text="Browse..." Enabled-bind="self.DestinationEnabled"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28"/></Button></ez:Column>
+                  <ez:Column CellOption="composeType:MinSize"><Button ref.Name="browse" Text-bind="self.Localize(&quot;Browse...&quot;)" Enabled-bind="self.DestinationEnabled"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:28"/></Button></ez:Column>
                 </ez:Row>
               </ez:Layout>
             </GroupBox>
           </ez:Column></ez:Row>
           <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
-            <GroupBox Text="Log"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+            <GroupBox Text-bind="self.Localize(&quot;Log&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
               <ez:Layout Padding="5" Border="true"><ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column CellOption="composeType:Percentage percentage:1">
                 <DocumentViewer ref.Name="log" Behavior="doubleLineBreaksBetweenParagraph:false paragraphPadding:false" EditMode="Selectable" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:240"/></DocumentViewer>
               </ez:Column></ez:Row></ez:Layout>
@@ -54,9 +61,9 @@ prop StartEnabled : bool = true {}
             <ez:Column CellOption="composeType:Percentage percentage:1">
               <ez:Layout><ez:Row CellOption="composeType:MinSize">
             <ez:Column CellOption="composeType:Percentage percentage:1"/>
-            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="start" Text="Start!" Enabled-bind="self.StartEnabled"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
-            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text="Close" Enabled-bind="not self.Running"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
-            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text="Help"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
+            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="start" Text-bind="self.Localize(&quot;Start!&quot;)" Enabled-bind="self.StartEnabled"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
+            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="close" Text-bind="self.Localize(&quot;Close&quot;)" Enabled-bind="not self.Running"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
+            <ez:Column CellOption="composeType:MinSize"><Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)"><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Column>
               </ez:Row></ez:Layout>
             </ez:Column>
           </ez:Row>

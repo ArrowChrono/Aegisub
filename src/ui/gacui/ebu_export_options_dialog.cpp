@@ -1,4 +1,5 @@
 #include "ebu_export_options_dialog.h"
+#include "localization.h"
 #include "AegisubEbuExportOptions.h"
 #include "keyboard_shortcuts.h"
 #include "numeric_spinner.h"
@@ -82,6 +83,7 @@ std::optional<EbuTimecode> ParseTimecode(vl::WString const& text) {
 EbuExportOptionsDialog::EbuExportOptionsDialog(EbuExportSettings initial, std::function<void(std::optional<EbuExportSettings>)> completed)
 	: initial(std::move(initial)), completed(std::move(completed)) {
 	auto layout = std::make_unique<OptionsWindow>();
+	BindLocalization(*layout);
 	tv = {layout->tv0, layout->tv1, layout->tv2, layout->tv3, layout->tv4, layout->tv5};
 	encoding = {layout->encoding0, layout->encoding1, layout->encoding2, layout->encoding3, layout->encoding4, layout->encoding5};
 	wrapping = {layout->wrap0, layout->wrap1, layout->wrap2, layout->wrap3};
@@ -173,11 +175,11 @@ void EbuExportOptionsDialog::Refresh() {
 	form->SetOptionsValid(valid_timecode && valid_length && valid_choices);
 	vl::WString message;
 	if (!valid_timecode)
-		message = L"Time code offset must be four groups of two digits separated by colons.";
+		message = Tr("Time code offset must be four groups of two digits separated by colons.");
 	else if (!valid_length)
-		message = L"Max. line length must be an integer from 10 to 99.";
+		message = Tr("Max. line length must be an integer from 10 to 99.");
 	else if (!valid_choices)
-		message = L"Select a TV standard, text encoding, wrapping mode and display standard.";
+		message = Tr("Select a TV standard, text encoding, wrapping mode and display standard.");
 	form->SetValidationMessage(message);
 }
 void EbuExportOptionsDialog::Show(GuiWindow& owner) {

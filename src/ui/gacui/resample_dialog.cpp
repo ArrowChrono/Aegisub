@@ -1,4 +1,5 @@
 #include "resample_dialog.h"
+#include "localization.h"
 #include "numeric_spinner.h"
 #include "AegisubResample.h"
 #include "ass_style.h"
@@ -63,6 +64,7 @@ ResampleDialog::ResampleDialog(ResampleDialogReference reference, std::function<
 	: reference(reference), completed(std::move(completed)) {
 	InitializeResampleSettings(settings, reference);
 	window = std::make_unique<ResampleWindow>();
+	BindLocalization(*static_cast<ResampleWindow *>(window.get()));
 	auto *layout = static_cast<ResampleWindow *>(window.get());
 	std::array fields{layout->sourceX, layout->sourceY, layout->destX, layout->destY, layout->marginLeft, layout->marginRight, layout->marginTop, layout->marginBottom};
 	for (std::size_t i = 0; i < fields.size(); ++i) {

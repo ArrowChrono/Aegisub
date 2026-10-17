@@ -12,16 +12,23 @@
 <Instance name="TimingProcessorResource">
 <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::TimingProcessorWindow">
 <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+
 prop KeyframesAvailable : bool = false {}
 prop Acceptable : bool = false {}
 ]]></ref.Members>
-<Window ref.Name="self" Text="Timing Post-Processor" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+<Window ref.Name="self" Text-bind='self.Localize("Timing Post-Processor")' Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:700 y:0"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <ez:Layout Padding="8" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Absolute absolute:180">
-<GroupBox Text="Apply to styles">
+<GroupBox Text-bind='self.Localize("Apply to styles")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="6" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1.0">
@@ -33,12 +40,12 @@ prop Acceptable : bool = false {}
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Button ref.Name="all" Text="All">
+<Button ref.Name="all" Text-bind='self.Localize("All")'>
 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Button>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Button ref.Name="none" Text="None">
+<Button ref.Name="none" Text-bind='self.Localize("None")'>
 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Button>
 </ez:Column>
@@ -50,12 +57,12 @@ prop Acceptable : bool = false {}
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Options">
+<GroupBox Text-bind='self.Localize("Options")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="6" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<CheckBox ref.Name="onlySelection" Text="Affect selection only">
+<CheckBox ref.Name="onlySelection" Text-bind='self.Localize("Affect selection only")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </CheckBox>
 </ez:Column>
@@ -66,12 +73,12 @@ prop Acceptable : bool = false {}
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Lead-in/Lead-out">
+<GroupBox Text-bind='self.Localize("Lead-in/Lead-out")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="6" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<CheckBox ref.Name="addLeadIn" Text="Add lead in:">
+<CheckBox ref.Name="addLeadIn" Text-bind='self.Localize("Add lead in:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </CheckBox>
 </ez:Column>
@@ -81,7 +88,7 @@ prop Acceptable : bool = false {}
 </SinglelineTextBox>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<CheckBox ref.Name="addLeadOut" Text="Add lead out:">
+<CheckBox ref.Name="addLeadOut" Text-bind='self.Localize("Add lead out:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </CheckBox>
 </ez:Column>
@@ -97,12 +104,12 @@ prop Acceptable : bool = false {}
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Make adjacent subtitles continuous">
+<GroupBox Text-bind='self.Localize("Make adjacent subtitles continuous")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="6" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Absolute absolute:75">
-<CheckBox ref.Name="adjacent" Text="Enable">
+<CheckBox ref.Name="adjacent" Text-bind='self.Localize("Enable")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </CheckBox>
 </ez:Column>
@@ -113,7 +120,7 @@ prop Acceptable : bool = false {}
 <ez:Layout Padding="0" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label Text="Max gap:">
+<Label Text-bind='self.Localize("Max gap:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -123,7 +130,7 @@ prop Acceptable : bool = false {}
 </SinglelineTextBox>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label Text="Max overlap:">
+<Label Text-bind='self.Localize("Max overlap:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -141,7 +148,7 @@ prop Acceptable : bool = false {}
 <ez:Layout Padding="0" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Absolute absolute:100">
-<Label Text="Bias: Start &lt;-">
+<Label Text-bind='self.Localize("Bias: Start &lt;-")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -151,7 +158,7 @@ prop Acceptable : bool = false {}
 </HTracker>
 </ez:Column>
 <ez:Column CellOption="composeType:Absolute absolute:70">
-<Label Text="-&gt; End">
+<Label Text-bind='self.Localize("-&gt; End")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -168,12 +175,12 @@ prop Acceptable : bool = false {}
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Keyframe snapping">
+<GroupBox Text-bind='self.Localize("Keyframe snapping")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="6" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Absolute absolute:75">
-<CheckBox ref.Name="keyframes" Enabled-bind="self.KeyframesAvailable" Text="Enable">
+<CheckBox ref.Name="keyframes" Enabled-bind="self.KeyframesAvailable" Text-bind='self.Localize("Enable")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </CheckBox>
 </ez:Column>
@@ -181,7 +188,7 @@ prop Acceptable : bool = false {}
 <ez:Layout Padding="4" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label Text="Starts before thres.:">
+<Label Text-bind='self.Localize("Starts before thres.:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -191,7 +198,7 @@ prop Acceptable : bool = false {}
 </SinglelineTextBox>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label Text="Starts after thres.:">
+<Label Text-bind='self.Localize("Starts after thres.:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -203,7 +210,7 @@ prop Acceptable : bool = false {}
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label Text="Ends before thres.:">
+<Label Text-bind='self.Localize("Ends before thres.:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -213,7 +220,7 @@ prop Acceptable : bool = false {}
 </SinglelineTextBox>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label Text="Ends after thres.:">
+<Label Text-bind='self.Localize("Ends after thres.:")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Label>
 </ez:Column>
@@ -238,18 +245,18 @@ prop Acceptable : bool = false {}
 <ez:Layout Padding="4" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Absolute absolute:80">
-<Button ref.Name="help" Text="Help">
+<Button ref.Name="help" Text-bind='self.Localize("Help")'>
 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Button>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0"><Bounds/></ez:Column>
 <ez:Column CellOption="composeType:Absolute absolute:80">
-<Button ref.Name="accept" Enabled-bind="self.Acceptable" Text="OK">
+<Button ref.Name="accept" Enabled-bind="self.Acceptable" Text-bind='self.Localize("OK")'>
 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Button>
 </ez:Column>
 <ez:Column CellOption="composeType:Absolute absolute:80">
-<Button ref.Name="cancel" Text="Cancel">
+<Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 </Button>
 </ez:Column>

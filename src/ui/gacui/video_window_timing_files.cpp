@@ -1,4 +1,5 @@
 #include "video_window.h"
+#include "localization.h"
 
 #include "options.h"
 
@@ -13,9 +14,9 @@ namespace aegisub::gacui {
 void VideoWindow::OpenTimecodes() {
 	RunAction([this] {
 		agi::OpenFileDialogRequest request;
-		request.title = "Open Timecodes File";
+		request.title = _("Open Timecodes File");
 		request.option_name = "Path/Last/Timecodes";
-		request.wildcard = "All Supported Formats (*.txt)|*.txt|All Files (*.*)|*.*";
+		request.wildcard = _("All Supported Formats (*.txt)") + "|*.txt|" + _("All Files (*.*)") + "|*.*";
 		auto path = files->RequestOpenFile(request);
 		if (path.empty())
 			return;
@@ -41,7 +42,7 @@ void VideoWindow::LoadTimecodesFile(agi::fs::path const& path) {
 	catch (agi::vfr::Error const& error) {
 		if (config::mru)
 			config::mru->Remove("Timecodes", path);
-		throw std::runtime_error("Failed to parse timecodes file: " + error.GetMessage());
+		throw std::runtime_error(FormatTr("Failed to parse timecodes file: {}", error.GetMessage()));
 	}
 	if (config::mru)
 		config::mru->Add("Timecodes", path);
@@ -50,9 +51,9 @@ void VideoWindow::LoadTimecodesFile(agi::fs::path const& path) {
 void VideoWindow::SaveTimecodes() {
 	RunAction([this] {
 		agi::SaveFileDialogRequest request;
-		request.title = "Save Timecodes File";
+		request.title = _("Save Timecodes File");
 		request.option_name = "Path/Last/Timecodes";
-		request.wildcard = "All Supported Formats (*.txt)|*.txt|All Files (*.*)|*.*";
+		request.wildcard = _("All Supported Formats (*.txt)") + "|*.txt|" + _("All Files (*.*)") + "|*.*";
 		auto path = files->RequestSaveFile(request);
 		if (path.empty())
 			return;
@@ -73,10 +74,10 @@ void VideoWindow::CloseTimecodes() {
 void VideoWindow::OpenKeyframes() {
 	RunAction([this] {
 		agi::OpenFileDialogRequest request;
-		request.title = "Open keyframes file";
+		request.title = _("Open keyframes file");
 		request.option_name = "Path/Last/Keyframes";
 		request.default_extension = "txt";
-		request.wildcard = "All Supported Formats (*.txt, *.pass, *.stats, *.log)|*.txt;*.pass;*.stats;*.log|All Files (*.*)|*.*";
+		request.wildcard = _("All Supported Formats (*.txt, *.pass, *.stats, *.log)") + "|*.txt;*.pass;*.stats;*.log|" + _("All Files (*.*)") + "|*.*";
 		auto path = files->RequestOpenFile(request);
 		if (path.empty())
 			return;
@@ -102,7 +103,7 @@ void VideoWindow::LoadKeyframesFile(agi::fs::path const& path) {
 	catch (agi::keyframe::Error const& error) {
 		if (config::mru)
 			config::mru->Remove("Keyframes", path);
-		throw std::runtime_error("Failed to parse keyframes file: " + error.GetMessage());
+		throw std::runtime_error(FormatTr("Failed to parse keyframes file: {}", error.GetMessage()));
 	}
 	if (config::mru)
 		config::mru->Add("Keyframes", path);
@@ -111,10 +112,10 @@ void VideoWindow::LoadKeyframesFile(agi::fs::path const& path) {
 void VideoWindow::SaveKeyframes() {
 	RunAction([this] {
 		agi::SaveFileDialogRequest request;
-		request.title = "Save keyframes file";
+		request.title = _("Save keyframes file");
 		request.option_name = "Path/Last/Keyframes";
 		request.default_extension = "key.txt";
-		request.wildcard = "Text files (*.txt)|*.txt";
+		request.wildcard = _("Text files (*.txt)") + "|*.txt";
 		auto path = files->RequestSaveFile(request);
 		if (path.empty())
 			return;

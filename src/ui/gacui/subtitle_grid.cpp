@@ -1,4 +1,5 @@
 #include "subtitle_grid.h"
+#include "localization.h"
 #include "AegisubSubtitleGridRow.h"
 
 #include "subtitle_document.h"
@@ -97,8 +98,8 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	vint GetDataColumn(vint index) override { return index + 1; }
 	vint GetColumnCount() override { return static_cast<vint>(column_widths.size()); }
 	vl::WString GetColumnText(vint index) override {
-		static constexpr std::array<wchar_t const *, 8> titles{L"Line", L"Layer", L"Start", L"End", L"Style", L"Actor", L"CPS", L"Text"};
-		return titles.at(static_cast<std::size_t>(index));
+		static constexpr std::array titles{N_("Line"), N_("Layer"), N_("Start"), N_("End"), N_("Style"), N_("Actor"), N_("CPS"), N_("Text")};
+		return Tr(titles.at(static_cast<std::size_t>(index)));
 	}
 	bool AttachCallback(list::IColumnItemViewCallback *value) override {
 		if (column_callbacks.Contains(value))

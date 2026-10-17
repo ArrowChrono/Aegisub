@@ -1,4 +1,5 @@
 #include "video_window.h"
+#include "translation_service.h"
 #include "video_aspect_dialog.h"
 #include "composited_video_surface.h"
 
@@ -49,7 +50,7 @@ void VideoWindow::ShowAspectRatio(vl::presentation::controls::GuiWindow& owner) 
 		RunAction([this, generation, ratio] {
 			if (Snapshot().loaded && !Snapshot().opening && Snapshot().source_generation == generation) {
 				if (ratio && !SetAspectRatio(VideoAspectMode::Custom, *ratio))
-					throw std::runtime_error("Video aspect ratio exceeds the current viewport limits");
+					throw std::runtime_error(_("Video aspect ratio exceeds the current viewport limits"));
 				seek->SetFocused();
 			}
 			if (on_state_changed)

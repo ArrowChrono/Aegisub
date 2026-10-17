@@ -1,4 +1,5 @@
 #include "audio_session.h"
+#include "translation_service.h"
 
 #include "audio_display_source.h"
 #include "audio_provider_factory.h"
@@ -157,10 +158,10 @@ std::string CurrentError() {
 		return error;
 	}
 	catch (char const *error) {
-		return error ? error : "Unknown audio error";
+		return error ? error : _("Unknown audio error");
 	}
 	catch (...) {
-		return "Unknown audio error";
+		return _("Unknown audio error");
 	}
 }
 
@@ -524,7 +525,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 					return false;
 				}
 				if (!block)
-					throw std::runtime_error("The waveform cache could not build the requested block");
+					throw std::runtime_error(_("The waveform cache could not build the requested block"));
 				auto count = std::min(static_cast<int>(AudioWaveformSummaryBlock::width - ref.summary_index), ready_limit - waveform_update.ready_columns);
 				for (int i = 0; i < count; ++i)
 					waveform_columns.push_back(block->summaries[ref.summary_index + static_cast<std::size_t>(i)]);
@@ -617,7 +618,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 				info.sample_rate = prepared->provider->GetSampleRate();
 				info.total_samples = prepared->provider->GetNumSamples();
 				if (info.sample_rate <= 0 || info.total_samples <= 0)
-					throw agi::AudioProviderError("Audio provider returned an invalid sample rate or empty stream");
+					throw agi::AudioProviderError(_("Audio provider returned an invalid sample rate or empty stream"));
 				info.decoded_samples = std::clamp(prepared->provider->GetDecodedSamples(), std::int64_t{0}, info.total_samples);
 				info.storage_kind = prepared->provider->GetMemoryStats().storage_kind;
 				prepared->player = player_factory(prepared->provider.get());
@@ -688,7 +689,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		playback.current = operation->start;
 		playback.error.clear();
 		if (operation->end > source->provider->GetDecodedSamples()) {
-			playback.error = "Audio cache is not ready for the selected range; wait for decoding before playing";
+			playback.error = _("Audio cache is not ready for the selected range; wait for decoding before playing");
 			return;
 		}
 		if (!source->player) {
@@ -778,7 +779,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 					if (work.update_end && !work.update_end->cancellation.stop_requested() && source && source->player &&
 						source->generation == work.update_end->generation && playback.id == work.update_end->id && source->player->IsPlaying()) {
 						if (work.end_sample > source->provider->GetDecodedSamples())
-							throw agi::InvalidInputException("Audio cache is not ready for the extended selection");
+							throw agi::InvalidInputException(_("Audio cache is not ready for the extended selection"));
 						source->player->SetEndPosition(work.end_sample);
 						playback.end = work.end_sample;
 					}
@@ -861,9 +862,9 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t RequestWaveform(int first_column, int column_count, double milliseconds_per_column) {
 		RequireActive();
 		if (!snapshot.loaded || snapshot.opening)
-			throw agi::InvalidInputException("Open an audio source before requesting a waveform");
+			throw agi::InvalidInputException(_("Open an audio source before requesting a waveform"));
 		if (first_column < 0 || column_count <= 0 || column_count > 8192 || first_column > std::numeric_limits<int>::max() - column_count || !std::isfinite(milliseconds_per_column) || milliseconds_per_column < 1000.0 / snapshot.sample_rate || milliseconds_per_column > 1000.0)
-			throw agi::InvalidInputException("Waveform requests require 1..8192 nonnegative columns and one sample..1000 milliseconds per column");
+			throw agi::InvalidInputException(_("Waveform requests require 1..8192 nonnegative columns and one sample..1000 milliseconds per column"));
 		InvalidateWaveform(true);
 		auto operation = std::make_shared<WaveformOperation>();
 		operation->initial = {.request_id = ++next_waveform_id,
@@ -912,7 +913,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t RequestContent(AudioContentRequest request) {
 		RequireActive();
 		if (!snapshot.loaded || snapshot.opening)
-			throw agi::InvalidInputException("Open an audio source before requesting content");
+			throw agi::InvalidInputException(_("Open an audio source before requesting content"));
 		ValidateAudioContentRequest(request, snapshot.sample_rate);
 		if (current_content)
 			current_content->cancellation.request_stop();
@@ -996,15 +997,15 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
 		RequireActive();
 		if (!snapshot.loaded || snapshot.opening)
-			throw agi::InvalidInputException("Open an audio source before playing a range");
+			throw agi::InvalidInputException(_("Open an audio source before playing a range"));
 		if (start_ms < 0 || end_ms <= start_ms || end_ms > std::numeric_limits<int>::max())
-			throw agi::InvalidInputException("Audio playback requires a positive, ordered range of 32-bit milliseconds");
+			throw agi::InvalidInputException(_("Audio playback requires a positive, ordered range of 32-bit milliseconds"));
 		auto start = (start_ms * snapshot.sample_rate + 999) / 1000;
 		// Match AudioController: round the start and duration separately, then
 		// clip their sample range to the actual source extent.
 		auto end = std::min(start + ((end_ms - start_ms) * snapshot.sample_rate + 999) / 1000, snapshot.total_samples);
 		if (start >= end)
-			throw agi::InvalidInputException("The selected range is outside the audio source");
+			throw agi::InvalidInputException(_("The selected range is outside the audio source"));
 		CancelPlayback();
 		InvalidateWaveform(false);
 		auto operation = std::make_shared<PlayOperation>();
@@ -1038,10 +1039,10 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 			snapshot.playback_id != playback_id || snapshot.stopping || (!snapshot.starting && !snapshot.playing))
 			return false;
 		if (end_ms < 0 || end_ms > std::numeric_limits<int>::max())
-			throw agi::InvalidInputException("Audio selection end requires nonnegative 32-bit milliseconds");
+			throw agi::InvalidInputException(_("Audio selection end requires nonnegative 32-bit milliseconds"));
 		auto end = std::min((end_ms * snapshot.sample_rate + 999) / 1000, snapshot.total_samples);
 		if (end > snapshot.decoded_samples)
-			throw agi::InvalidInputException("Audio cache is not ready for the extended selection");
+			throw agi::InvalidInputException(_("Audio cache is not ready for the extended selection"));
 		if (end <= snapshot.range_start_sample) {
 			Stop();
 			return true;
@@ -1075,7 +1076,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	void SetVolume(double volume) {
 		RequireActive();
 		if (!std::isfinite(volume) || volume < 0.0 || volume > 8.0)
-			throw agi::InvalidInputException("Audio gain must be between zero and eight");
+			throw agi::InvalidInputException(_("Audio gain must be between zero and eight"));
 		snapshot.volume = volume;
 		{
 			std::scoped_lock lock(mutex);

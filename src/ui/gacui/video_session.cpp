@@ -1,4 +1,5 @@
 #include "video_session.h"
+#include "localization.h"
 
 #include "ass_file.h"
 #include "async_video_provider.h"
@@ -44,10 +45,10 @@ class OpenProgressRunner final : public agi::BackgroundRunner, public agi::Progr
 
 	void Run(std::function<void(agi::ProgressSink *)> task) override {
 		if (IsCancelled())
-			throw agi::UserCancelException("Video opening cancelled");
+			throw agi::UserCancelException(_("Video opening cancelled"));
 		task(this);
 		if (IsCancelled())
-			throw agi::UserCancelException("Video opening cancelled");
+			throw agi::UserCancelException(_("Video opening cancelled"));
 	}
 	void SetIndeterminate() override {
 		progress.fraction.reset();
@@ -260,7 +261,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			return;
 		if (operation->cancellation.stop_requested() || shut_down || provider.get() != operation->provider || accepted_generation != operation->generation || snapshot.timing_revision != operation->timing_revision) {
 			result.reset();
-			error = std::make_exception_ptr(agi::UserCancelException("KeyPoint scan cancelled"));
+			error = std::make_exception_ptr(agi::UserCancelException(_("KeyPoint scan cancelled")));
 		}
 		current_keypoint.reset();
 		snapshot.keypoint_pending = false;
@@ -299,7 +300,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		operation->callback = std::move(callback);
 		current_keypoint = operation;
 		snapshot.keypoint_pending = true;
-		snapshot.keypoint_progress = {.title = "Scanning KeyPoint range", .message = "Scanning video frames"};
+		snapshot.keypoint_progress = {.title = _("Scanning KeyPoint range"), .message = _("Scanning video frames")};
 		{
 			std::scoped_lock lock(work_mutex);
 			pending_keypoint = operation;
@@ -388,10 +389,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 #ifdef WITH_SCENECHANGE
 			auto const stop = operation->cancellation.get_token();
 			if (stop.stop_requested())
-				throw agi::UserCancelException("Keyframe generation cancelled");
+				throw agi::UserCancelException(_("Keyframe generation cancelled"));
 			auto request = operation->provider->PrepareSceneChangeKeyframes();
 			if (!request)
-				throw std::runtime_error("This video cannot generate SceneChange keyframes");
+				throw std::runtime_error(_("This video cannot generate SceneChange keyframes"));
 			cache_path = scenechange::cache::GetFilename(operation->path, request->GetCacheToken());
 			bool cache_exists = agi::fs::FileExists(cache_path);
 			if (operation->reuse_cache && cache_exists) {
@@ -409,9 +410,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				}
 			}
 			if (outcome != SceneChangeOutcome::CacheLoaded) {
-				PublishSceneChangeProgress(operation, {.title = "Generating keyframes", .message = "Waiting for confirmation"});
+				PublishSceneChangeProgress(operation, {.title = _("Generating keyframes"), .message = _("Waiting for confirmation")});
 				if (!ConfirmSceneChange(operation, cache_exists))
-					throw agi::UserCancelException("Keyframe generation cancelled");
+					throw agi::UserCancelException(_("Keyframe generation cancelled"));
 				auto staging_model = cache_path;
 				staging_model += ".stage-%%%%%%%%-%%%%%%%%";
 				auto const staging = agi::fs::UniquePath(staging_model);
@@ -424,12 +425,12 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				keyframes = agi::keyframe::Load(staging);
 				auto expected = SceneChangeOperation::Publication::Working;
 				if (!operation->publication.compare_exchange_strong(expected, SceneChangeOperation::Publication::Publishing))
-					throw agi::UserCancelException("Keyframe generation cancelled");
+					throw agi::UserCancelException(_("Keyframe generation cancelled"));
 				agi::fs::Rename(staging, cache_path);
 				outcome = SceneChangeOutcome::Generated;
 			}
 			if (stop.stop_requested() && outcome != SceneChangeOutcome::Generated)
-				throw agi::UserCancelException("Keyframe generation cancelled");
+				throw agi::UserCancelException(_("Keyframe generation cancelled"));
 			try {
 				agi::fs::Touch(cache_path);
 				scenechange::cache::Record(cache_path, operation->path);
@@ -442,7 +443,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				LOG_W("gacui/scenechange") << advisory.what();
 			}
 #else
-			throw std::runtime_error("SceneChange support is unavailable");
+			throw std::runtime_error(_("SceneChange support is unavailable"));
 #endif
 		}
 		catch (agi::UserCancelException const&) {
@@ -457,7 +458,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			outcome = SceneChangeOutcome::Failed;
 		}
 		catch (...) {
-			error = "Unknown SceneChange generation error";
+			error = _("Unknown SceneChange generation error");
 			outcome = SceneChangeOutcome::Failed;
 		}
 		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, outcome, error = std::move(error), cache_path = std::move(cache_path), keyframes = std::move(keyframes)]() mutable {
@@ -501,7 +502,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.scenechange_pending = true;
 		snapshot.scenechange_error.clear();
 		snapshot.scenechange_outcome = SceneChangeOutcome::NotStarted;
-		snapshot.scenechange_progress = {.title = "Generating keyframes", .message = "Preparing SceneChange backend"};
+		snapshot.scenechange_progress = {.title = _("Generating keyframes"), .message = _("Preparing SceneChange backend")};
 		{
 			std::scoped_lock lock(work_mutex);
 			pending_scenechange = operation;
@@ -514,7 +515,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (!current_scenechange)
 			return;
 		current_scenechange->Cancel();
-		snapshot.scenechange_progress.message = "Cancelling keyframe generation";
+		snapshot.scenechange_progress.message = _("Cancelling keyframe generation");
 		Notify();
 	}
 
@@ -538,13 +539,13 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				return descriptor.name == "libass";
 			});
 			if (available == catalog.providers.end() || !available->available)
-				throw std::runtime_error(available == catalog.providers.end() ? "libass is not registered" : available->unavailable_reason);
+				throw std::runtime_error(available == catalog.providers.end() ? _("libass is not registered") : available->unavailable_reason);
 			SubtitleRenderEnvironment environment;
 			environment.preferred_provider = "libass";
 			environment.transient_fonts = operation->subtitles->GetTransientFonts();
 			auto renderer = SubtitlesProviderFactory::GetProvider(environment);
 			if (!renderer || renderer->GetDebugName() != "libass" || renderer->GetRenderMode() != SubtitleRenderMode::PremultipliedOverlay)
-				throw std::runtime_error("The libass overlay renderer is unavailable");
+				throw std::runtime_error(_("The libass overlay renderer is unavailable"));
 			// Resolve fonts and validate the snapshot here, not during a UI
 			// callback or inside the first video presentation.
 			renderer->LoadSubtitles(operation->subtitles.get());
@@ -563,12 +564,12 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			error = exception;
 		}
 		catch (...) {
-			error = "Unknown subtitle renderer initialization error";
+			error = _("Unknown subtitle renderer initialization error");
 		}
 		if (operation->cancellation.stop_requested())
 			return;
 		if (!installed && error.empty())
-			error = "libass failed to initialize";
+			error = _("libass failed to initialize");
 		if (!error.empty())
 			operation->provider->ReplaceSubtitlesProvider(nullptr);
 		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, error = std::move(error)] {
@@ -579,7 +580,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			owner->renderer_installed = error.empty();
 			owner->snapshot.subtitles_pending = false;
 			owner->snapshot.subtitles_ready = error.empty();
-			owner->snapshot.subtitles_error = error.empty() ? "" : "Subtitle preview unavailable: " + error;
+			owner->snapshot.subtitles_error = error.empty() ? "" : FormatTr("Subtitle preview unavailable: {}", error);
 			// Edits may have arrived during font discovery. Load only the
 			// newest owned snapshot and supersede any pre-installation packet.
 			owner->ApplySubtitles();
@@ -697,9 +698,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			completed->opened = video_session_ops::OpenVideoProvider(operation->request, [&] {
 				auto source = source_factory(operation->request, &runner, choice);
 				if (stop.stop_requested())
-					throw agi::UserCancelException("Video opening cancelled");
+					throw agi::UserCancelException(_("Video opening cancelled"));
 				if (!source)
-					throw VideoOpenError("Video provider factory returned null");
+					throw VideoOpenError(_("Video provider factory returned null"));
 				return std::make_unique<AsyncVideoProvider>(std::move(source), nullptr, EventSink(operation->generation)); }, GetLastVideoProviderSelectionReport);
 			if (completed->opened.provider) {
 				auto const& opened_provider = *completed->opened.provider;
@@ -707,10 +708,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				completed->height = opened_provider.GetHeight();
 				completed->frame_count = opened_provider.GetFrameCount();
 				if (completed->width <= 0 || completed->height <= 0 || completed->frame_count <= 0)
-					throw VideoOpenError("Video provider returned invalid dimensions or an empty video");
+					throw VideoOpenError(_("Video provider returned invalid dimensions or an empty video"));
 				completed->summary = video_session_ops::BuildOpenedVideoSummary(opened_provider, operation->request.path);
 				if (!completed->summary.timecodes.IsLoaded())
-					throw VideoOpenError("Video provider returned no frame timing information");
+					throw VideoOpenError(_("Video provider returned no frame timing information"));
 				completed->plan = video_session_ops::PlanPostOpen(completed->summary, false, {}, operation->request.path);
 #ifdef WITH_SCENECHANGE
 				completed->scenechange_available = opened_provider.PrepareSceneChangeKeyframes().has_value();
@@ -724,7 +725,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			completed->opened.result = media_open::Failed(media_open::MediaKind::Video, media_open::OpenStatus::Error, error.what(), GetLastVideoProviderSelectionReport());
 		}
 		catch (...) {
-			completed->opened.result = media_open::Failed(media_open::MediaKind::Video, media_open::OpenStatus::Error, "Unknown video opening error", GetLastVideoProviderSelectionReport());
+			completed->opened.result = media_open::Failed(media_open::MediaKind::Video, media_open::OpenStatus::Error, _("Unknown video opening error"), GetLastVideoProviderSelectionReport());
 		}
 		if (stop.stop_requested() || !completed->opened.result.opened) {
 			completed->opened.provider.reset();
@@ -1009,7 +1010,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.open_revision = open_revision;
 		snapshot.keypoint_pending = current_keypoint != nullptr;
 		if (current_keypoint)
-			snapshot.keypoint_progress = {.title = "Scanning KeyPoint range", .message = "Waiting for video scan to finish"};
+			snapshot.keypoint_progress = {.title = _("Scanning KeyPoint range"), .message = _("Waiting for video scan to finish")};
 		snapshot.summary.timecodes = timecodes;
 		snapshot.summary.keyframes = std::move(keyframes);
 		snapshot.timecodes_file = std::move(timecodes_file);

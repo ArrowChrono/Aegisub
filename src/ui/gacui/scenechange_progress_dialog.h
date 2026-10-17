@@ -32,7 +32,7 @@ class SceneChangeProgressDialog {
 
 	public:
 	explicit SceneChangeProgressDialog(std::function<void()> cancel, bool can_cancel = true,
-									   std::string const& window_title = "Generating keyframes", std::string message = "Generating keyframes...");
+									   std::string const& window_title = {}, std::string message = {});
 	~SceneChangeProgressDialog();
 	SceneChangeProgressDialog(SceneChangeProgressDialog const&) = delete;
 	SceneChangeProgressDialog& operator=(SceneChangeProgressDialog const&) = delete;

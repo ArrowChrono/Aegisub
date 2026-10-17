@@ -1,4 +1,6 @@
 #include "text_import_options_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubTextImportOptions.h"
 #include "ass_file_app.h"
 #include "options.h"
@@ -30,6 +32,7 @@ std::string Narrow(vl::WString const& text) {
 TextImportOptionsDialog::TextImportOptionsDialog(std::function<void(bool)> completed)
 	: completed(std::move(completed)) {
 	auto layout = std::make_unique<OptionsWindow>();
+	BindLocalization(*layout);
 	actor_separator = layout->actorSeparator;
 	comment_starter = layout->commentStarter;
 	include_blank = layout->includeBlank;

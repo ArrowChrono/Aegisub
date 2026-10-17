@@ -27,13 +27,21 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 
 <Instance name="StylingAssistantResource">
 <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::StylingAssistantWindow">
-<Window Text="Styling Assistant" ClientSize="x:540 y:410" SizeBox="true" MaximizedBox="false" MinimizedBox="true">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+<Window ref.Name="self" Text-bind='self.Localize("Styling Assistant")' ClientSize="x:540 y:410" SizeBox="true" MaximizedBox="false" MinimizedBox="true">
 <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Current line">
+<GroupBox Text-bind='self.Localize("Current line")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
@@ -52,7 +60,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1.0">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Styles available">
+<GroupBox Text-bind='self.Localize("Styles available")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:Percentage percentage:1.0">
@@ -69,7 +77,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Set style">
+<GroupBox Text-bind='self.Localize("Set style")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
@@ -86,7 +94,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Keys">
+<GroupBox Text-bind='self.Localize("Keys")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
@@ -94,7 +102,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="acceptKeyCaption" Text="Accept changes" >
+<Label ref.Name="acceptKeyCaption" Text-bind='self.Localize("Accept changes")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -106,7 +114,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="previewKeyCaption" Text="Preview changes" >
+<Label ref.Name="previewKeyCaption" Text-bind='self.Localize("Preview changes")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -118,7 +126,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="previousKeyCaption" Text="Previous line" >
+<Label ref.Name="previousKeyCaption" Text-bind='self.Localize("Previous line")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -130,7 +138,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="nextKeyCaption" Text="Next line" >
+<Label ref.Name="nextKeyCaption" Text-bind='self.Localize("Next line")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -142,7 +150,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="videoKeyCaption" Text="Play video" >
+<Label ref.Name="videoKeyCaption" Text-bind='self.Localize("Play video")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -154,7 +162,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="audioKeyCaption" Text="Play audio" >
+<Label ref.Name="audioKeyCaption" Text-bind='self.Localize("Play audio")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -166,12 +174,12 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="clickCaption" Text="Click on list" >
+<Label ref.Name="clickCaption" Text-bind='self.Localize("Click on list")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<Label ref.Name="clickAction" Text="Select style" >
+<Label ref.Name="clickAction" Text-bind='self.Localize("Select style")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </Label>
 </ez:Column>
@@ -181,7 +189,7 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<CheckBox ref.Name="autoSeek" Text="Seek video to line start time" Selected="true" >
+<CheckBox ref.Name="autoSeek" Text-bind='self.Localize("Seek video to line start time")' Selected="true" >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
 </CheckBox>
 </ez:Column>
@@ -192,18 +200,18 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 </ez:Row>
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0">
-<GroupBox Text="Actions">
+<GroupBox Text-bind='self.Localize("Actions")'>
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
 <ez:Column CellOption="composeType:MinSize">
-<Button ref.Name="playAudio" Text="Play Audio" >
+<Button ref.Name="playAudio" Text-bind='self.Localize("Play Audio")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:28" />
 </Button>
 </ez:Column>
 <ez:Column CellOption="composeType:MinSize">
-<Button ref.Name="playVideo" Text="Play Video" >
+<Button ref.Name="playVideo" Text-bind='self.Localize("Play Video")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:28" />
 </Button>
 </ez:Column>
@@ -224,13 +232,13 @@ prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
 <ez:Layout Padding="5" Border="false">
 <ez:Row CellOption="composeType:MinSize">
 <ez:Column CellOption="composeType:MinSize">
-<Button ref.Name="help" Text="Help" >
+<Button ref.Name="help" Text-bind='self.Localize("Help")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:28" />
 </Button>
 </ez:Column>
 <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
 <ez:Column CellOption="composeType:MinSize">
-<Button ref.Name="cancel" Text="Cancel" >
+<Button ref.Name="cancel" Text-bind='self.Localize("Cancel")' >
 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:28" />
 </Button>
 </ez:Column>

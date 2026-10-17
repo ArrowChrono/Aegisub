@@ -1,4 +1,5 @@
 #include "playback_controller.h"
+#include "translation_service.h"
 
 #include "audio_window.h"
 #include "video_window.h"
@@ -44,11 +45,11 @@ bool PlaybackController::Active() const {
 void PlaybackController::RefreshRangeState() {
 	std::string text;
 	switch (snapshot.phase) {
-		case PlaybackPhase::Stopped: text = "Stopped"; break;
-		case PlaybackPhase::WaitingForVideo: text = "Waiting for first video draw..."; break;
-		case PlaybackPhase::WaitingForAudio: text = "Starting audio..."; break;
-		case PlaybackPhase::Playing: text = snapshot.audio_clock ? "Playing | audio clock" : "Playing | video clock"; break;
-		case PlaybackPhase::Finishing: text = "Drawing final frame..."; break;
+		case PlaybackPhase::Stopped: text = _("Stopped"); break;
+		case PlaybackPhase::WaitingForVideo: text = _("Waiting for first video draw..."); break;
+		case PlaybackPhase::WaitingForAudio: text = _("Starting audio..."); break;
+		case PlaybackPhase::Playing: text = snapshot.audio_clock ? _("Playing | audio clock") : _("Playing | video clock"); break;
+		case PlaybackPhase::Finishing: text = _("Drawing final frame..."); break;
 		case PlaybackPhase::Error: text = snapshot.error; break;
 	}
 	auto range = line_range ? line_range() : std::nullopt;
@@ -84,7 +85,7 @@ void PlaybackController::Begin(int frame, std::optional<int> range_end) {
 	auto const& v = video.Snapshot();
 	auto const& a = audio.Snapshot();
 	if (!v.loaded || v.opening || a.opening) {
-		Fail("Finish opening media before playback");
+		Fail(_("Finish opening media before playback"));
 		return;
 	}
 	frame = std::clamp(frame, 0, v.frame_count - 1);
@@ -93,7 +94,7 @@ void PlaybackController::Begin(int frame, std::optional<int> range_end) {
 	end_frame = std::clamp(video_playback_policy::CalculatePlaybackEndFrame(v.summary.timecodes, v.frame_count, range_end), 1, v.frame_count);
 	audio_end_ms = std::min(range_end.value_or(v.summary.timecodes.TimeAtFrame(v.frame_count)), v.summary.timecodes.TimeAtFrame(v.frame_count));
 	if (frame >= end_frame || start_ms >= audio_end_ms) {
-		Fail("The playback range is outside the video source");
+		Fail(_("The playback range is outside the video source"));
 		return;
 	}
 	video_generation = v.source_generation;
@@ -116,17 +117,17 @@ void PlaybackController::Play() {
 
 void PlaybackController::PlayRange(int first_ms, int last_ms) {
 	if (first_ms < 0 || last_ms <= first_ms) {
-		Fail("Playback requires a positive, ordered range");
+		Fail(_("Playback requires a positive, ordered range"));
 		return;
 	}
 	auto const& state = video.Snapshot();
 	if (!state.loaded) {
-		Fail("Open a video before playback");
+		Fail(_("Open a video before playback"));
 		return;
 	}
 	int frame = state.summary.timecodes.FrameAtTime(first_ms, agi::vfr::START);
 	if (frame >= state.frame_count) {
-		Fail("The playback range is outside the video source");
+		Fail(_("The playback range is outside the video source"));
 		return;
 	}
 	Begin(frame, last_ms);
@@ -172,14 +173,14 @@ void PlaybackController::Update() {
 		return;
 	}
 	if (video.HasPresentationFailed()) {
-		Fail("Video presentation failed; playback stopped");
+		Fail(_("Video presentation failed; playback stopped"));
 		return;
 	}
 	auto time = now();
 	if (snapshot.phase == PlaybackPhase::WaitingForVideo || snapshot.phase == PlaybackPhase::Finishing) {
 		if (v.displayed_frame != snapshot.target_frame || !video.IsCurrentFrameDrawn()) {
 			if (time - phase_started >= gate_timeout)
-				Fail("Timed out waiting for a video draw; playback stopped");
+				Fail(_("Timed out waiting for a video draw; playback stopped"));
 			return;
 		}
 		if (snapshot.phase == PlaybackPhase::Finishing) {
@@ -219,7 +220,7 @@ void PlaybackController::Update() {
 		}
 		if (a.starting || a.stopping || !a.playing || a.position_sampled_at == Clock::time_point{}) {
 			if (time - phase_started >= gate_timeout)
-				Fail("Timed out starting audio; playback stopped");
+				Fail(_("Timed out starting audio; playback stopped"));
 			return;
 		}
 		snapshot.audio_clock = true;

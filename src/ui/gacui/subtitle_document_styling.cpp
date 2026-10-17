@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 
@@ -12,7 +13,7 @@ bool SubtitleDocument::ApplyStylingAssistantStyle(std::string const& name) {
 	EnsureHistory();
 	RetireFontPreview();
 	line->Style = name;
-	RecordChange({line}, AssFile::COMMIT_DIAG_META, "styling assistant");
+	RecordChange({line}, AssFile::COMMIT_DIAG_META, _("styling assistant"));
 	return true;
 }
 }

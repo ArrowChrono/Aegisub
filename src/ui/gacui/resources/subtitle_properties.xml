@@ -11,7 +11,15 @@
   <Folder name="Dialogs">
     <Instance name="SubtitlePropertiesResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitlePropertiesWindow">
-        <Window Text="Script Properties" ClientSize="x:570 y:570" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind='self.Localize("Script Properties")' ClientSize="x:570 y:570" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:570 y:0"/>
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6" AlignmentToParent="left:12 top:12 right:12 bottom:12">
@@ -40,12 +48,12 @@
               <CellOption>composeType:Percentage percentage:1.0</CellOption>
             </att.Columns>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0">
-              <Label Text="Script">
+              <Label Text-bind='self.Localize("Script")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-              <Label Text="Title:">
+              <Label Text-bind='self.Localize("Title:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -55,7 +63,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-              <Label Text="Original script:">
+              <Label Text-bind='self.Localize("Original script:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -65,7 +73,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:3 column:0">
-              <Label Text="Translation:">
+              <Label Text-bind='self.Localize("Translation:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -75,7 +83,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:4 column:0">
-              <Label Text="Editing:">
+              <Label Text-bind='self.Localize("Editing:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -85,7 +93,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:5 column:0">
-              <Label Text="Timing:">
+              <Label Text-bind='self.Localize("Timing:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -95,7 +103,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:6 column:0">
-              <Label Text="Synch point:">
+              <Label Text-bind='self.Localize("Synch point:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -105,7 +113,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:7 column:0">
-              <Label Text="Updated by:">
+              <Label Text-bind='self.Localize("Updated by:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -115,7 +123,7 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:8 column:0">
-              <Label Text="Update details:">
+              <Label Text-bind='self.Localize("Update details:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -125,12 +133,12 @@
               </SinglelineTextBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:9 column:0">
-              <Label Text="Resolution">
+              <Label Text-bind='self.Localize("Resolution")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:10 column:0">
-              <Label Text="PlayRes:">
+              <Label Text-bind='self.Localize("PlayRes:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -161,14 +169,14 @@
                   </SinglelineTextBox>
                 </Cell>
                 <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
-                  <Button ref.Name="playVideo" Text="From video" Alt="V">
+                  <Button ref.Name="playVideo" Text-bind='self.Localize("From video")' Alt="V">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
                   </Button>
                 </Cell>
               </Table>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:11 column:0">
-              <Label Text="LayoutRes:">
+              <Label Text-bind='self.Localize("LayoutRes:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -199,7 +207,7 @@
                   </SinglelineTextBox>
                 </Cell>
                 <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
-                  <Button ref.Name="layoutVideo" Text="From video" Alt="I">
+                  <Button ref.Name="layoutVideo" Text-bind='self.Localize("From video")' Alt="I">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
                   </Button>
                 </Cell>
@@ -211,7 +219,7 @@
               </Label>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:13 column:0">
-              <Label Text="YCbCr Matrix:">
+              <Label Text-bind='self.Localize("YCbCr Matrix:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -223,9 +231,9 @@
                 </att.ListControl>
               </ComboBox>
             </Cell>
-            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:14 column:0 columnSpan:2"><Label Text="Options"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/></Label></Cell>
+            <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:14 column:0 columnSpan:2"><Label Text-bind='self.Localize("Options")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/></Label></Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:15 column:0">
-              <Label Text="Wrap Style:">
+              <Label Text-bind='self.Localize("Wrap Style:")'>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </Label>
             </Cell>
@@ -238,8 +246,8 @@
               </ComboBox>
             </Cell>
             <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:16 column:1">
-              <CheckBox ref.Name="scaleBorder" Text="Scale Border and Shadow">
-                <att.TooltipControl><Label Text="Scale border and shadow together with script/render resolution. If this is unchecked, relative border and shadow size will depend on renderer."/></att.TooltipControl>
+              <CheckBox ref.Name="scaleBorder" Text-bind='self.Localize("Scale Border and Shadow")'>
+                <att.TooltipControl><Label Text-bind='self.Localize("Scale border and shadow together with script/render resolution. If this is unchecked, relative border and shadow size will depend on renderer.")'/></att.TooltipControl>
                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
               </CheckBox>
             </Cell>
@@ -255,17 +263,17 @@
                   <CellOption>composeType:Absolute absolute:80</CellOption>
                 </att.Columns>
                 <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1">
-                  <Button ref.Name="accept" Text="OK">
+                  <Button ref.Name="accept" Text-bind='self.Localize("OK")'>
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
                   </Button>
                 </Cell>
                 <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2">
-                  <Button ref.Name="cancel" Text="Cancel">
+                  <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
                   </Button>
                 </Cell>
                 <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:3">
-                  <Button ref.Name="help" Text="Help">
+                  <Button ref.Name="help" Text-bind='self.Localize("Help")'>
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
                   </Button>
                 </Cell>

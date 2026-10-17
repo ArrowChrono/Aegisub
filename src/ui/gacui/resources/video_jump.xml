@@ -6,22 +6,30 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="VideoJumpResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoJumpWindow">
-      <Window Text="Jump to" ClientSize="x:360 y:180" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Jump to")' ClientSize="x:360 y:180" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6" AlignmentToParent="left:12 top:12 right:12 bottom:12">
           <att.Rows><CellOption>composeType:Absolute absolute:30</CellOption><CellOption>composeType:Absolute absolute:30</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:30</CellOption></att.Rows>
           <att.Columns><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
-          <Cell Site="row:0 column:0"><Label Text="Frame:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+          <Cell Site="row:0 column:0"><Label Text-bind='self.Localize("Frame:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
           <Cell Site="row:0 column:1"><SinglelineTextBox ref.Name="frameInput" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
-          <Cell Site="row:1 column:0"><Label Text="Time:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
+          <Cell Site="row:1 column:0"><Label Text-bind='self.Localize("Time:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
           <Cell Site="row:1 column:1"><SinglelineTextBox ref.Name="timeInput" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></SinglelineTextBox></Cell>
           <Cell Site="row:3 column:0 columnSpan:2">
             <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="8" AlignmentToParent="left:0 top:0 right:0 bottom:0">
               <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows>
               <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:80</CellOption><CellOption>composeType:Absolute absolute:80</CellOption></att.Columns>
-              <Cell Site="row:0 column:1"><Button ref.Name="accept" Text="OK"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
-              <Cell Site="row:0 column:2"><Button ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+              <Cell Site="row:0 column:1"><Button ref.Name="accept" Text-bind='self.Localize("OK")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
+              <Cell Site="row:0 column:2"><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
             </Table>
           </Cell>
         </Table>

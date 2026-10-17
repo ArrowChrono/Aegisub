@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "font_picker_dialog.h"
+#include "localization.h"
 #include "AegisubFontPicker.h"
 #include "AegisubIntegerSpinner.h"
 #include "numeric_spinner.h"
@@ -72,38 +73,38 @@ std::string ToNarrow(vl::WString const& text) {
 	auto bytes = vl::wtou8(text);
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
-wchar_t const *VariantLabel(FontVariantRole role) {
+vl::WString VariantLabel(FontVariantRole role) {
 	switch (role) {
-		case FontVariantRole::Regular: return L"Regular";
-		case FontVariantRole::Bold: return L"Bold";
-		case FontVariantRole::Italic: return L"Italic";
-		case FontVariantRole::BoldItalic: return L"Bold Italic";
-		default: return L"Unknown";
+		case FontVariantRole::Regular: return Tr("Regular");
+		case FontVariantRole::Bold: return Tr("Bold");
+		case FontVariantRole::Italic: return Tr("Italic");
+		case FontVariantRole::BoldItalic: return Tr("Bold Italic");
+		default: return Tr("Unknown");
 	}
 }
-wchar_t const *MatchLabel(FontFamilyMatchKind match) {
+vl::WString MatchLabel(FontFamilyMatchKind match) {
 	switch (match) {
-		case FontFamilyMatchKind::Exact: return L"Exact";
-		case FontFamilyMatchKind::CaseInsensitiveExact: return L"Case-insensitive exact";
-		case FontFamilyMatchKind::Ambiguous: return L"Ambiguous";
-		default: return L"Not found";
+		case FontFamilyMatchKind::Exact: return Tr("Exact");
+		case FontFamilyMatchKind::CaseInsensitiveExact: return Tr("Case-insensitive exact");
+		case FontFamilyMatchKind::Ambiguous: return Tr("Ambiguous");
+		default: return Tr("Not found");
 	}
 }
-wchar_t const *StatusLabel(FontVariantStatus status) {
+vl::WString StatusLabel(FontVariantStatus status) {
 	switch (status) {
-		case FontVariantStatus::Canonical: return L"Canonical";
-		case FontVariantStatus::NonCanonical: return L"Noncanonical";
-		case FontVariantStatus::Synthetic: return L"Synthetic";
-		default: return L"Unknown";
+		case FontVariantStatus::Canonical: return Tr("Canonical");
+		case FontVariantStatus::NonCanonical: return Tr("Noncanonical");
+		case FontVariantStatus::Synthetic: return Tr("Synthetic");
+		default: return Tr("Unknown");
 	}
 }
-char const *NameKind(FontFamilyNameKind kind) {
+std::string NameKind(FontFamilyNameKind kind) {
 	switch (kind) {
-		case FontFamilyNameKind::Win32Family: return "Win32 family";
-		case FontFamilyNameKind::TypographicFamily: return "Typographic family";
-		case FontFamilyNameKind::FullName: return "Full name";
-		case FontFamilyNameKind::PostScript: return "PostScript name";
-		default: return "Platform alias";
+		case FontFamilyNameKind::Win32Family: return _("Win32 family");
+		case FontFamilyNameKind::TypographicFamily: return _("Typographic family");
+		case FontFamilyNameKind::FullName: return _("Full name");
+		case FontFamilyNameKind::PostScript: return _("PostScript name");
+		default: return _("Platform alias");
 	}
 }
 FontFaceDialogSelection Seed(std::string face, int size) {
@@ -144,6 +145,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 								   std::function<void(std::optional<FontFaceDialogSelection>)> completed, FontCatalogMode catalog_mode)
 	: model(std::make_shared<FontFamilySelectionModel const>(std::move(model))), selection(std::move(initial)), hooks(std::move(hooks)), resolver(CreatePlatformFontVariantResolver()), completed(std::move(completed)) {
 	window = std::make_unique<PickerWindow>();
+	BindLocalization(*static_cast<PickerWindow *>(window.get()));
 	auto *layout = static_cast<PickerWindow *>(window.get());
 	font_group = layout->fontGroup;
 	information_group = layout->informationGroup;
@@ -266,10 +268,10 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 	connections.Listen(GetButton(FontPickerAction::CopyInformation)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		auto writer = GetCurrentController()->ClipboardService()->WriteClipboard();
 		if (!writer)
-			throw std::runtime_error("Clipboard writer unavailable");
+			throw std::runtime_error(_("Clipboard writer unavailable"));
 		writer->SetText(information->GetText());
 		if (!writer->Submit())
-			throw std::runtime_error("Clipboard write failed");
+			throw std::runtime_error(_("Clipboard write failed"));
 	});
 	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.ctrl || args.shift || args.alt || args.osSuper)
@@ -419,35 +421,35 @@ void FontPickerDialog::SyncControls(bool changed_family) {
 	vertical->SetEnabled(capable);
 	vertical->SetSelected(!FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).first.empty());
 	bool uncertain = record && std::ranges::any_of(record->variant_profile.outcomes, [](auto const& outcome) { return outcome.status != FontVariantStatus::Canonical; });
-	status->SetText(FontFamilyCatalog::ExceedsGdiFaceNameLimit(selection.face_name) ? L"Exceeds GDI face limit (31)" : !record                                           ? L"The selected name is not a confirmed font family alias."
-																												   : !record->variant_profile.automatic_pinning_reliable ? L"This variant profile is report-only; automatic pinning is disabled."
-																												   : uncertain                                           ? L"Some requested variants are unknown, noncanonical, or synthetic."
-																																										 : L"");
+	status->SetText(FontFamilyCatalog::ExceedsGdiFaceNameLimit(selection.face_name) ? Tr("Exceeds GDI face limit (31)") : !record                                           ? Tr("The selected name is not a confirmed font family alias.")
+																													  : !record->variant_profile.automatic_pinning_reliable ? Tr("This variant profile is report-only; automatic pinning is disabled.")
+																													  : uncertain                                           ? Tr("Some requested variants are unknown, noncanonical, or synthetic.")
+																																											: L"");
 	if (!size_spinner->GetValid())
-		status->SetText(L"Font size must be an integer from 0 to 10000.");
+		status->SetText(Tr("Font size must be an integer from 0 to 10000."));
 	status->SetVisible(status->GetText().Length() > 0);
 	status->GetBoundsComposition()->GetParent()->SetMinSizeLimitation(status->GetVisible() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
-	std::string text = "Selected ASS name: " + selection.face_name + "\n";
+	std::string text = _("Selected ASS name: ") + selection.face_name + "\n";
 	if (model->catalog) {
 		auto match = selection.selected_family_id && model->ResolveChoice(*selection.selected_family_id) ? FontFamilyMatchKind::Exact : model->catalog->Resolve(selection.face_name).match;
-		text += "Catalog match: " + ToNarrow(MatchLabel(match)) + "\n";
+		text += _("Catalog match: ") + ToNarrow(MatchLabel(match)) + "\n";
 	}
 	else
-		text += "Catalog match: Font catalog unavailable\n";
+		text += _("Catalog match: Font catalog unavailable\n");
 	auto display = [this](std::string const& name) { return FontFamilyCatalog::JoinVerticalPrefix(!FontFamilyCatalog::SplitVerticalPrefix(selection.face_name).first.empty(), FontFamilyCatalog::SplitVerticalPrefix(name).second); };
 	if (record) {
-		text += "Localized family name: " + display(record->localized_family_name) + "\nEnglish Win32 family name: " + (record->english_win32_family_name.empty() ? "Not available" : display(record->english_win32_family_name)) + "\n";
+		text += _("Localized family name: ") + display(record->localized_family_name) + _("\nEnglish Win32 family name: ") + (record->english_win32_family_name.empty() ? _("Not available") : display(record->english_win32_family_name)) + "\n";
 		if (selection.effective_weight == 400 || selection.effective_weight == 700) {
 			auto const& outcome = record->variant_profile.For(selection.effective_weight == 700, selection.italic);
-			text += "Variant status: " + ToNarrow(StatusLabel(outcome.status)) + "\n";
+			text += _("Variant status: ") + ToNarrow(StatusLabel(outcome.status)) + "\n";
 			if (outcome.realized_weight > 0)
-				text += "Realized weight: " + std::to_string(outcome.realized_weight) + "\n";
+				text += _("Realized weight: ") + std::to_string(outcome.realized_weight) + "\n";
 			if (outcome.role != FontVariantRole::Unknown)
-				text += "Physical style: " + ToNarrow(VariantLabel(outcome.role)) + "\n";
+				text += _("Physical style: ") + ToNarrow(VariantLabel(outcome.role)) + "\n";
 		}
 		else
-			text += "Variant status: Numeric weight preserved; automatic pinning disabled\nRequested weight: " + std::to_string(selection.effective_weight) + "\n";
-		text += "Known font names:\n";
+			text += _("Variant status: Numeric weight preserved; automatic pinning disabled\nRequested weight: ") + std::to_string(selection.effective_weight) + "\n";
+		text += _("Known font names:\n");
 		std::set<std::pair<std::string, std::string>> seen;
 		for (auto const& name : record->names)
 			if (seen.emplace(name.value, name.locale).second) {

@@ -1,4 +1,5 @@
 #include "font_portability_audit_dialog.h"
+#include "localization.h"
 #include "AegisubFontPortabilityAudit.h"
 #include "ass_file.h"
 #include "ass_dialogue.h"
@@ -49,143 +50,143 @@ FontVariantAuditProfileProvider MakeLiveProfileProvider(
 
 std::string MatchKindText(FontFamilyMatchKind kind) {
 	switch (kind) {
-		case FontFamilyMatchKind::None: return "No match";
-		case FontFamilyMatchKind::Exact: return "Exact";
-		case FontFamilyMatchKind::CaseInsensitiveExact: return "Case-insensitive exact";
-		case FontFamilyMatchKind::Ambiguous: return "Ambiguous";
+		case FontFamilyMatchKind::None: return _("No match");
+		case FontFamilyMatchKind::Exact: return _("Exact");
+		case FontFamilyMatchKind::CaseInsensitiveExact: return _("Case-insensitive exact");
+		case FontFamilyMatchKind::Ambiguous: return _("Ambiguous");
 	}
-	return "Unknown";
+	return _("Unknown");
 }
 
 std::string NameKindText(FontFamilyNameKind kind) {
 	switch (kind) {
-		case FontFamilyNameKind::Win32Family: return "Win32 family";
-		case FontFamilyNameKind::TypographicFamily: return "Typographic family";
-		case FontFamilyNameKind::FullName: return "Full name";
-		case FontFamilyNameKind::PostScript: return "PostScript";
-		case FontFamilyNameKind::PlatformAlias: return "Platform alias";
+		case FontFamilyNameKind::Win32Family: return _("Win32 family");
+		case FontFamilyNameKind::TypographicFamily: return _("Typographic family");
+		case FontFamilyNameKind::FullName: return _("Full name");
+		case FontFamilyNameKind::PostScript: return _("PostScript");
+		case FontFamilyNameKind::PlatformAlias: return _("Platform alias");
 	}
-	return "Unknown";
+	return _("Unknown");
 }
 
 std::string NameReasonText(std::string const& reason) {
 	if (reason == "font_family_catalog_unavailable")
-		return "The installed font family catalog is unavailable.";
+		return _("The installed font family catalog is unavailable.");
 	if (reason == "ambiguous_family_alias")
-		return "The name matches more than one installed font family.";
+		return _("The name matches more than one installed font family.");
 	if (reason == "unrecognized_family_name")
-		return "The name is not a confirmed Win32 family name for an installed font.";
+		return _("The name is not a confirmed Win32 family name for an installed font.");
 	if (reason == "english_win32_name_unavailable")
-		return "This family has no English Win32 family name.";
+		return _("This family has no English Win32 family name.");
 	if (reason == "preferred_family_name_unavailable")
-		return "The selected target name is unavailable for this family.";
+		return _("The selected target name is unavailable for this family.");
 	if (reason == "gdi_family_name_too_long")
-		return "The target name exceeds the GDI family-name length limit.";
+		return _("The target name exceeds the GDI family-name length limit.");
 	if (reason == "noncanonical_family_name_case")
-		return "The family name uses noncanonical letter case.";
+		return _("The family name uses noncanonical letter case.");
 	if (reason == "localized_win32_family_alias")
-		return "Replace the localized Win32 family name with its English form.";
+		return _("Replace the localized Win32 family name with its English form.");
 	if (reason == "english_win32_family_alias")
-		return "Replace the English Win32 family name with its localized form.";
+		return _("Replace the English Win32 family name with its localized form.");
 	if (reason == "win32_family_alias")
-		return "Replace this confirmed Win32 family alias with the selected target name.";
+		return _("Replace this confirmed Win32 family alias with the selected target name.");
 	return reason;
 }
 
 std::string NameSourceText(FontNameSourceLocation const& source) {
 	if (source.kind == FontNameSourceKind::Style)
-		return std::string("Style") + std::string(" \"") + source.style + std::string("\"");
+		return std::string(_("Style")) + std::string(" \"") + source.style + std::string("\"");
 
-	auto text = source.comment ? std::string("Comment line ") : std::string("Dialogue line ");
+	auto text = source.comment ? std::string(_("Comment line ")) : std::string(_("Dialogue line "));
 	text += std::to_string(source.line);
 	text += ", \\fn #";
 	text += std::to_string(source.override_index + 1);
 	if (!source.style.empty())
-		text += std::string(" (") + std::string("style") + std::string(" \"") + source.style + std::string("\")");
+		text += std::string(" (") + _("style") + std::string(" \"") + source.style + std::string("\")");
 	return text;
 }
 
 std::string ClassificationText(FontVariantAuditClassification classification) {
 	switch (classification) {
 		case FontVariantAuditClassification::ImplicitBoldFallback:
-			return "Implicit Bold fallback";
+			return _("Implicit Bold fallback");
 		case FontVariantAuditClassification::ImplicitItalicFallback:
-			return "Implicit Italic fallback";
+			return _("Implicit Italic fallback");
 		case FontVariantAuditClassification::ImplicitBoldItalicFallback:
-			return "Implicit Bold Italic fallback";
+			return _("Implicit Bold Italic fallback");
 		case FontVariantAuditClassification::NonCanonical:
-			return "Noncanonical variant";
+			return _("Noncanonical variant");
 		case FontVariantAuditClassification::Synthetic:
-			return "Synthetic variant";
+			return _("Synthetic variant");
 		case FontVariantAuditClassification::Unknown:
-			return "Unknown variant";
+			return _("Unknown variant");
 	}
-	return "Unknown variant";
+	return _("Unknown variant");
 }
 
 std::string StatusText(FontVariantStatus status) {
 	switch (status) {
-		case FontVariantStatus::Canonical: return "Canonical";
-		case FontVariantStatus::NonCanonical: return "Noncanonical";
-		case FontVariantStatus::Synthetic: return "Synthetic";
-		case FontVariantStatus::Unknown: return "Unknown";
+		case FontVariantStatus::Canonical: return _("Canonical");
+		case FontVariantStatus::NonCanonical: return _("Noncanonical");
+		case FontVariantStatus::Synthetic: return _("Synthetic");
+		case FontVariantStatus::Unknown: return _("Unknown");
 	}
-	return "Unknown";
+	return _("Unknown");
 }
 
 std::string RoleText(FontVariantRole role) {
 	switch (role) {
-		case FontVariantRole::Regular: return "Regular";
-		case FontVariantRole::Bold: return "Bold";
-		case FontVariantRole::Italic: return "Italic";
-		case FontVariantRole::BoldItalic: return "Bold Italic";
-		case FontVariantRole::Unknown: return "Unknown";
+		case FontVariantRole::Regular: return _("Regular");
+		case FontVariantRole::Bold: return _("Bold");
+		case FontVariantRole::Italic: return _("Italic");
+		case FontVariantRole::BoldItalic: return _("Bold Italic");
+		case FontVariantRole::Unknown: return _("Unknown");
 	}
-	return "Unknown";
+	return _("Unknown");
 }
 
 std::string VariantSourceText(FontVariantAuditSource const& source) {
 	if (source.kind == FontVariantAuditSourceKind::Style) {
-		auto text = std::string("Style") + std::string(" \"") + source.style + std::string("\"");
+		auto text = std::string(_("Style")) + std::string(" \"") + source.style + std::string("\"");
 		if (source.line > 0)
-			text += std::format(" (line {})", source.line);
+			text += FormatTr(" (line {})", source.line);
 		return text;
 	}
 
-	auto text = source.comment ? std::string("Comment line ") : std::string("Dialogue line ");
+	auto text = source.comment ? std::string(_("Comment line ")) : std::string(_("Dialogue line "));
 	text += std::to_string(source.line);
 	text += ", \\fn #";
 	text += std::to_string(source.fn_override_index + 1);
 	if (!source.style.empty())
-		text += std::string(" (") + std::string("style") + std::string(" \"") + source.style + std::string("\")");
+		text += std::string(" (") + _("style") + std::string(" \"") + source.style + std::string("\")");
 	return text;
 }
 
 std::string VariantReasonText(std::string const& reason) {
 	if (reason == "implicit_bold_fallback")
-		return "The Normal request resolves to the family's native Bold face.";
+		return _("The Normal request resolves to the family's native Bold face.");
 	if (reason == "implicit_italic_fallback")
-		return "The non-Italic request resolves to the family's native Italic face.";
+		return _("The non-Italic request resolves to the family's native Italic face.");
 	if (reason == "implicit_bold_italic_fallback")
-		return "The ordinary request resolves to the family's native Bold Italic face.";
+		return _("The ordinary request resolves to the family's native Bold Italic face.");
 	if (reason == "explicit_variant_override_preserved")
-		return "An explicit \\b or \\i override is preserved unless replacement is enabled.";
+		return _("An explicit \\b or \\i override is preserved unless replacement is enabled.");
 	if (reason == "numeric_weight_report_only")
-		return "An exact numeric \\b weight cannot be verified from the RBIZ family profile.";
+		return _("An exact numeric \\b weight cannot be verified from the RBIZ family profile.");
 	if (reason == "transform_variant_report_only")
-		return "Font state originating in a transform is report-only.";
+		return _("Font state originating in a transform is report-only.");
 	if (reason == "synthetic_variant")
-		return "The active font backend synthesizes this requested variant.";
+		return _("The active font backend synthesizes this requested variant.");
 	if (reason == "noncanonical_variant")
-		return "The selected backend result cannot be represented safely as an RBIZ fix.";
+		return _("The selected backend result cannot be represented safely as an RBIZ fix.");
 	if (reason == "variant_profile_unavailable")
-		return "The installed family has no reliable variant profile for this request.";
+		return _("The installed family has no reliable variant profile for this request.");
 	if (reason == "font_family_catalog_unavailable")
-		return "The installed font family catalog is unavailable.";
+		return _("The installed font family catalog is unavailable.");
 	if (reason == "ambiguous_family_alias")
-		return "The font name matches more than one installed family.";
+		return _("The font name matches more than one installed family.");
 	if (reason == "unrecognized_family_name")
-		return "The font name does not resolve to an installed family.";
+		return _("The font name does not resolve to an installed family.");
 	return reason;
 }
 
@@ -194,6 +195,7 @@ std::string VariantReasonText(std::string const& reason) {
 FontPortabilityAuditDialog::FontPortabilityAuditDialog(SubtitleDocument& document, FontPortabilityAuditFilter filter, std::function<bool()> can_apply, std::function<void()> completed)
 	: document(document), completed(std::move(completed)), can_apply(std::move(can_apply)) {
 	auto layout = std::make_unique<AuditWindow>();
+	BindLocalization(*layout);
 #define MAP(name) controls.emplace(#name, layout->name);
 	MAP(filter)
 	MAP(filterItems)
@@ -211,8 +213,8 @@ FontPortabilityAuditDialog::FontPortabilityAuditDialog(SubtitleDocument& documen
 	window = std::move(layout);
 	notifications = CreateNotificationSink(*window, activation.GetLifetime());
 	auto *view = static_cast<AuditWindow *>(window.get());
-	for (auto const *label : {"All findings", "Family names", "Variants"})
-		view->filterItems->GetItems().Add(Ptr(new list::TextItem(Wide(label))));
+	for (auto const& label : {Tr("All findings"), Tr("Family names"), Tr("Variants")})
+		view->filterItems->GetItems().Add(Ptr(new list::TextItem(label)));
 	view->filter->SetSelectedIndex(static_cast<int>(filter));
 	bool localized = true;
 	try {
@@ -337,12 +339,12 @@ void FontPortabilityAuditDialog::RebuildVisibleFindings() {
 	if (Includes(CurrentFilter(), true))
 		for (std::size_t i = 0; i < plan.names.changes.size(); ++i) {
 			auto const& change = plan.names.changes[i];
-			add(true, i, "[Family name] " + NameSourceText(change.source) + ": " + change.current_name + (change.recommended_name.empty() ? " [Needs review]" : " -> " + change.recommended_name));
+			add(true, i, _("[Family name] ") + NameSourceText(change.source) + ": " + change.current_name + (change.recommended_name.empty() ? _(" [Needs review]") : " -> " + change.recommended_name));
 		}
 	if (Includes(CurrentFilter(), false))
 		for (std::size_t i = 0; i < plan.variants.findings.size(); ++i) {
 			auto const& finding = plan.variants.findings[i];
-			add(false, i, "[Variant] " + VariantSourceText(finding.source) + ": " + finding.family + " - " + ClassificationText(finding.classification) + (finding.safe_to_apply ? "" : " [Review only]"));
+			add(false, i, _("[Variant] ") + VariantSourceText(finding.source) + ": " + finding.family + " - " + ClassificationText(finding.classification) + (finding.safe_to_apply ? "" : _(" [Review only]")));
 		}
 	if (!visible.empty())
 		view->findings->SetSelected(0, true);
@@ -354,13 +356,13 @@ void FontPortabilityAuditDialog::UpdateSummary() {
 	auto safe_names = std::ranges::count_if(plan.names.changes, [](auto const& c) { return c.safe_to_apply; });
 	auto safe_variants = std::ranges::count_if(plan.variants.findings, [](auto const& c) { return c.safe_to_apply; });
 	switch (CurrentFilter()) {
-		case FontPortabilityAuditFilter::Names: summary_text = std::format("Scanned names: {}    Safe changes: {}    Issues: {}", plan.names.scanned_name_count, safe_names, plan.names.changes.size() - safe_names); break;
-		case FontPortabilityAuditFilter::Variants: summary_text = std::format("Scanned styles: {}    Explicit font spans: {}    Safe fixes: {}    Review: {}", plan.variants.scanned_style_count, plan.variants.scanned_override_span_count, safe_variants, plan.variants.findings.size() - safe_variants); break;
-		case FontPortabilityAuditFilter::All: summary_text = std::format("Font names: {} findings, {} safe    Variants: {} findings, {} safe", plan.names.changes.size(), safe_names, plan.variants.findings.size(), safe_variants); break;
+		case FontPortabilityAuditFilter::Names: summary_text = FormatTr("Scanned names: {}    Safe changes: {}    Issues: {}", plan.names.scanned_name_count, safe_names, plan.names.changes.size() - safe_names); break;
+		case FontPortabilityAuditFilter::Variants: summary_text = FormatTr("Scanned styles: {}    Explicit font spans: {}    Safe fixes: {}    Review: {}", plan.variants.scanned_style_count, plan.variants.scanned_override_span_count, safe_variants, plan.variants.findings.size() - safe_variants); break;
+		case FontPortabilityAuditFilter::All: summary_text = FormatTr("Font names: {} findings, {} safe    Variants: {} findings, {} safe", plan.names.changes.size(), safe_names, plan.variants.findings.size(), safe_variants); break;
 	}
-	summary_text += std::format("\nSelected fixes: {}", selection.SelectedNameCount() + selection.SelectedVariantCount());
+	summary_text += FormatTr("\nSelected fixes: {}", selection.SelectedNameCount() + selection.SelectedVariantCount());
 	if (!plan.names.catalog_available || !plan.variants.catalog_available)
-		summary_text += "\nThe installed font family catalog is unavailable; changes cannot be applied.";
+		summary_text += _("\nThe installed font family catalog is unavailable; changes cannot be applied.");
 	auto *view = static_cast<AuditWindow *>(window.get());
 	view->summary->SetText(Wide(summary_text));
 	view->SetApplyEnabled(plan.names.catalog_available && plan.variants.catalog_available && selection.HasSelection());
@@ -380,13 +382,13 @@ void FontPortabilityAuditDialog::Apply() {
 	if (!open || !selection.HasSelection())
 		return;
 	if (!can_apply()) {
-		notifications->ShowError("Audit Font Portability", "The subtitle editor has pending or invalid input. No fixes were applied.");
+		notifications->ShowError(_("Audit Font Portability"), _("The subtitle editor has pending or invalid input. No fixes were applied."));
 		return;
 	}
 	auto resolver = CreatePlatformFontVariantResolver();
 	auto result = document.ApplyFontPortabilityAudit(plan, selection.SelectedNameIndices(), selection.SelectedVariantIndices(), CurrentOptions(), MakeLiveProfileProvider(*resolver, CurrentCatalog()), expected_revision);
 	if (!result.success) {
-		notifications->ShowError("Audit Font Portability", "The subtitles or installed font profile changed after the audit. No fixes were applied.\n\n" + result.error);
+		notifications->ShowError(_("Audit Font Portability"), _("The subtitles or installed font profile changed after the audit. No fixes were applied.\n\n") + result.error);
 		BuildInitialPlan();
 		return;
 	}
@@ -396,7 +398,7 @@ void FontPortabilityAuditDialog::UpdateDetails() {
 	auto const selected = static_cast<AuditWindow *>(window.get())->findings->GetSelectedItemIndex();
 	if (selected < 0 ||
 		static_cast<std::size_t>(selected) >= visible.size()) {
-		details_text = visible.empty() ? "No font portability findings." : "";
+		details_text = visible.empty() ? _("No font portability findings.") : "";
 		auto *details = static_cast<AuditWindow *>(window.get())->details;
 		details->LoadTextAndClearUndoRedo(Wide(details_text));
 		details->SetCaret(TextPos(0, 0), TextPos(0, 0));
@@ -408,27 +410,27 @@ void FontPortabilityAuditDialog::UpdateDetails() {
 	std::string text;
 	if (current.name) {
 		auto const& change = plan.names.changes[current.index];
-		text += "Category: Family name\n";
-		text += std::string("Source: ") + NameSourceText(change.source) + std::string("\n");
-		text += std::string("Current name: ") + change.current_name + std::string("\n");
-		text += std::string("Recommended name: ") +
-				(change.recommended_name.empty() ? std::string("Not available") : change.recommended_name) + std::string("\n");
-		text += std::string("Status: ") +
-				(change.safe_to_apply ? std::string("Safe to apply") : std::string("Review only")) + std::string("\n");
-		text += std::string("Match: ") + MatchKindText(change.match_kind) + std::string("\n");
-		text += std::string("Reason: ") + NameReasonText(change.reason_code) + std::string("\n");
-		text += std::string("Rule: ") + change.reason_code;
+		text += _("Category: Family name\n");
+		text += std::string(_("Source: ")) + NameSourceText(change.source) + std::string("\n");
+		text += std::string(_("Current name: ")) + change.current_name + std::string("\n");
+		text += std::string(_("Recommended name: ")) +
+				(change.recommended_name.empty() ? std::string(_("Not available")) : change.recommended_name) + std::string("\n");
+		text += std::string(_("Status: ")) +
+				(change.safe_to_apply ? std::string(_("Safe to apply")) : std::string(_("Review only"))) + std::string("\n");
+		text += std::string(_("Match: ")) + MatchKindText(change.match_kind) + std::string("\n");
+		text += std::string(_("Reason: ")) + NameReasonText(change.reason_code) + std::string("\n");
+		text += std::string(_("Rule: ")) + change.reason_code;
 
 		if (catalog && !catalog->empty()) {
 			auto const resolved = catalog->Resolve(change.current_name);
 			if (resolved.family) {
 				if (auto const *record = catalog->Find(*resolved.family)) {
-					text += std::string("\n\n") + std::string("Installed family information") + std::string("\n");
-					text += std::string("Localized family name: ") +
+					text += std::string("\n\n") + std::string(_("Installed family information")) + std::string("\n");
+					text += std::string(_("Localized family name: ")) +
 							std::string(record->localized_family_name) + std::string("\n");
-					text += std::string("English Win32 family name: ") +
+					text += std::string(_("English Win32 family name: ")) +
 							(record->english_win32_family_name.empty()
-								 ? std::string("Not available")
+								 ? std::string(_("Not available"))
 								 : std::string(record->english_win32_family_name));
 					for (auto const& name : record->names) {
 						text += std::string("\n") + NameKindText(name.kind);
@@ -442,29 +444,29 @@ void FontPortabilityAuditDialog::UpdateDetails() {
 	}
 	else {
 		auto const& finding = plan.variants.findings[current.index];
-		text += "Category: Variant\n";
-		text += std::string("Source: ") + VariantSourceText(finding.source) + std::string("\n");
-		text += std::string("Family: ") + finding.family + std::string("\n");
-		text += std::string("Classification: ") + ClassificationText(finding.classification) + std::string("\n");
-		text += std::string("Variant profile status: ") + StatusText(finding.status) + std::string("\n");
-		text += std::string("Physical role: ") + RoleText(finding.realized_role) + std::string("\n");
-		text += std::format("ASS request: weight {}, italic {}, size {:.2f}\n",
-							finding.requested_weight, finding.requested_italic ? std::string("yes") : std::string("no"),
-							finding.height);
+		text += _("Category: Variant\n");
+		text += std::string(_("Source: ")) + VariantSourceText(finding.source) + std::string("\n");
+		text += std::string(_("Family: ")) + finding.family + std::string("\n");
+		text += std::string(_("Classification: ")) + ClassificationText(finding.classification) + std::string("\n");
+		text += std::string(_("Variant profile status: ")) + StatusText(finding.status) + std::string("\n");
+		text += std::string(_("Physical role: ")) + RoleText(finding.realized_role) + std::string("\n");
+		text += FormatTr("ASS request: weight {}, italic {}, size {:.2f}\n",
+						 finding.requested_weight, finding.requested_italic ? _("yes") : _("no"),
+						 finding.height);
 		if (finding.pin_bold || finding.pin_italic) {
 			std::string fix;
 			if (finding.pin_bold)
 				fix += "\\b1";
 			if (finding.pin_italic)
 				fix += "\\i1";
-			text += std::string("Suggested fix: ") + fix + std::string("\n");
+			text += std::string(_("Suggested fix: ")) + fix + std::string("\n");
 		}
 		else
-			text += "Suggested fix: Report only\n";
-		text += std::string("Status: ") +
-				(finding.safe_to_apply ? std::string("Safe to apply") : std::string("Review only")) + std::string("\n");
-		text += std::string("Reason: ") + VariantReasonText(finding.reason_code) + std::string("\n");
-		text += std::string("Rule: ") + finding.reason_code;
+			text += _("Suggested fix: Report only\n");
+		text += std::string(_("Status: ")) +
+				(finding.safe_to_apply ? std::string(_("Safe to apply")) : std::string(_("Review only"))) + std::string("\n");
+		text += std::string(_("Reason: ")) + VariantReasonText(finding.reason_code) + std::string("\n");
+		text += std::string(_("Rule: ")) + finding.reason_code;
 	}
 
 	details_text = std::move(text);

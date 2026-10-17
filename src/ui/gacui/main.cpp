@@ -1,5 +1,6 @@
 #include "workspace_window.h"
 #include "runtime_host.h"
+#include "localization.h"
 #include "native_entry.h"
 #include "subtitle_document.h"
 #include "subtitle_loader.h"
@@ -312,6 +313,7 @@ void GuiMain() {
 
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
+	options.locale_host = aegisub::gacui::BuildGacuiRuntimeLocaleHost();
 	if (profile)
 		options.path_overrides = profile->PathOverrides();
 	options.main_queue_hooks = main_queue.Hooks();
@@ -327,7 +329,7 @@ void GuiMain() {
 		if (startup.automation_port)
 			ReportStartupFailure(error);
 		else
-			notifications->ShowError("Could not initialize runtime", error);
+			notifications->ShowError(_("Could not initialize runtime"), error);
 		return;
 	}
 

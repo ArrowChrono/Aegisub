@@ -1,4 +1,6 @@
 #include "search_replace_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "search_results_dialog.h"
 #include "AegisubSearchReplace.h"
 #include "ass_dialogue.h"
@@ -73,6 +75,7 @@ std::string Narrow(vl::WString const& text) {
 SearchReplaceDialog::SearchReplaceDialog(SubtitleDocument& document, std::shared_ptr<agi::NotificationSink> notifications, std::function<void()> applied, std::function<bool()> prepare)
 	: document(document), notifications(std::move(notifications)), applied(std::move(applied)), prepare(std::move(prepare)) {
 	auto layout = std::make_unique<SearchWindow>();
+	BindLocalization(*layout);
 	find_text = layout->findText;
 	replace_text = layout->replaceText;
 	find_items = layout->findItems;
@@ -239,7 +242,7 @@ void SearchReplaceDialog::Process(SearchOperation operation, bool last) {
 					agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { if (results && !results->IsOpen()) results.reset(); });
 				});
 			else
-				notifications->ShowInfo("Find and Replace", "No matches found.");
+				notifications->ShowInfo(_("Find and Replace"), _("No matches found."));
 		}
 		if (open && (!all || !results))
 			find_text->SetFocused();
@@ -247,12 +250,12 @@ void SearchReplaceDialog::Process(SearchOperation operation, bool last) {
 	catch (agi::Exception const& e) {
 		if (document.Revision() != revision_before)
 			refresh();
-		notifications->ShowError("Find and Replace", e.GetMessage());
+		notifications->ShowError(_("Find and Replace"), e.GetMessage());
 	}
 	catch (std::exception const& e) {
 		if (document.Revision() != revision_before)
 			refresh();
-		notifications->ShowError("Find and Replace", e.what());
+		notifications->ShowError(_("Find and Replace"), e.what());
 	}
 }
 void SearchReplaceDialog::Focus() {
@@ -279,7 +282,7 @@ void SearchReplaceDialog::Show(GuiWindow& parent, bool replace) {
 		Listen(owner->EnabledChanged, [this](auto *, auto&) { if (open && !closing) window->SetEnabled(owner->GetEnabled()); });
 	}
 	has_replace = replace;
-	window->SetText(replace ? L"Replace" : L"Find");
+	window->SetText(replace ? Tr("Replace") : Tr("Find"));
 	for (auto *control : {static_cast<GuiControl *>(replace_combo), static_cast<GuiControl *>(replace_label), static_cast<GuiControl *>(buttons.at("replaceNext")), static_cast<GuiControl *>(buttons.at("replaceAll"))})
 		control->SetVisible(replace);
 	auto selected = document.SelectedText();

@@ -1,4 +1,6 @@
 #include "styling_assistant_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubStylingAssistant.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -159,6 +161,7 @@ StylingAssistantDialog::StylingAssistantDialog(SubtitleDocument& document, std::
 											   std::function<bool()> prepare, std::function<void(bool)> project)
 	: document(document), hotkeys(std::move(hotkeys)), media(std::move(media)), command(std::move(command)), allowed(std::move(allowed)), prepare(std::move(prepare)), project(std::move(project)) {
 	auto layout = std::make_unique<StylingWindow>();
+	BindLocalization(*layout);
 	style_name = layout->styleName;
 	current_line = layout->currentLine;
 	styles = layout->styles;

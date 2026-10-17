@@ -1,4 +1,6 @@
 #include "workspace_window.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "subtitle_grid.h"
 #include "single_choice_dialog.h"
 #include "discord_presence_session.h"
@@ -68,7 +70,7 @@ class DetachedVideoWindow final : public generated::DetachedVideoWindow {
 	}
 
 	public:
-	explicit DetachedVideoWindow(std::function<void()> moved) : moved(std::move(moved)) {}
+	explicit DetachedVideoWindow(std::function<void()> moved) : moved(std::move(moved)) { BindLocalization(*this); }
 };
 
 void HideVideoHost(GuiWindow& host) {
@@ -88,7 +90,7 @@ void SizeVideoHost(GuiWindow& host, Size requested, bool grow_only) {
 	MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
 	if (!GetWindowRect(handle, &outer) || !GetClientRect(handle, &client) ||
 		!GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor))
-		throw std::runtime_error("Could not determine the video host's available work area");
+		throw std::runtime_error(_("Could not determine the video host's available work area"));
 	auto const current = host.GetClientSize();
 	auto const logical = grow_only ? Size(std::max(current.x, requested.x), std::max(current.y, requested.y)) : requested;
 	auto desired = native->Convert(logical);
@@ -107,7 +109,7 @@ void SizeVideoHost(GuiWindow& host, Size requested, bool grow_only) {
 	auto const x = std::clamp<vl::vint>(outer.left, monitor.rcWork.left, monitor.rcWork.right - width);
 	auto const y = std::clamp<vl::vint>(outer.top, monitor.rcWork.top, monitor.rcWork.bottom - height);
 	if (!SetWindowPos(handle, nullptr, static_cast<int>(x), static_cast<int>(y), static_cast<int>(width), static_cast<int>(height), SWP_NOACTIVATE | SWP_NOZORDER))
-		throw std::runtime_error("Could not resize the video host within its work area");
+		throw std::runtime_error(_("Could not resize the video host within its work area"));
 }
 }
 
@@ -523,17 +525,17 @@ void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
 	bool const idle = automation_initialized && !automation->Busy() && !editor->CommandsBlocked();
 	auto *debug_service = config::automation_debug_service;
 	bool const debug_enabled = debug_service && debug_service->IsEnabled();
-	std::string debug_label = debug_enabled ? "Live Debug: Enabled" : (debug_service ? "Live Debug: Disabled" : "Live Debug: Unavailable");
+	std::string debug_label = debug_enabled ? _("Live Debug: Enabled") : (debug_service ? _("Live Debug: Disabled") : _("Live Debug: Unavailable"));
 	if (debug_enabled) {
 		auto const endpoint = debug_service->GetEndpoint();
 		if (endpoint.available)
 			debug_label += " (" + endpoint.host + ":" + std::to_string(endpoint.port) + ")";
 	}
-	automation_menu_rows = {{.id = "am/manager", .name = "Automation Manager...", .help = "Manage local and autoload scripts", .enabled = idle},
-							{.id = "am/reload", .name = "Reload All Scripts", .help = "Reload local and autoload scripts", .enabled = idle}};
+	automation_menu_rows = {{.id = "am/manager", .name = _("Automation Manager..."), .help = _("Manage local and autoload scripts"), .enabled = idle},
+							{.id = "am/reload", .name = _("Reload All Scripts"), .help = _("Reload local and autoload scripts"), .enabled = idle}};
 	automation_menu_rows.push_back({.id = "am/debug/toggle",
 									.name = std::move(debug_label),
-									.help = "Enable or disable live automation debug mode in the running Aegisub process",
+									.help = _("Enable or disable live automation debug mode in the running Aegisub process"),
 									.enabled = idle && debug_service && !video->IsDialogOpen() && !video->Snapshot().opening && !audio->Snapshot().opening,
 									.checked = debug_enabled});
 	if (idle && (validate || automation_validation_pending)) {
@@ -541,7 +543,7 @@ void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
 		automation_validation_pending = false;
 	}
 	if (automation_macros.empty())
-		automation_menu_rows.push_back({.id = "", .name = "No automation macros loaded", .help = "", .enabled = false});
+		automation_menu_rows.push_back({.id = "", .name = _("No automation macros loaded"), .help = "", .enabled = false});
 	for (auto row : automation_macros) {
 		row.enabled = row.enabled && idle && editor->CanRunAutomation() && !video->Snapshot().opening && !video->Snapshot().scenechange_pending && !video->Snapshot().keypoint_pending && !audio->Snapshot().opening;
 		automation_menu_rows.push_back(std::move(row));
@@ -569,7 +571,7 @@ std::pair<GuiWindow *, agi::ui::WeakLifetime> WorkspaceWindow::AutomationOwner(A
 	if (anchor.native_parent) {
 		auto *dialog = editor->GetExportDialog();
 		if (!dialog || !dialog->IsOpen() || dialog->GetWindow() != anchor.native_parent)
-			throw agi::UserCancelException("Automation owner is no longer available");
+			throw agi::UserCancelException(_("Automation owner is no longer available"));
 		owner = dialog->GetWindow();
 		lifetime = dialog->GetLifetime();
 	}
@@ -586,7 +588,7 @@ std::pair<GuiWindow *, agi::ui::WeakLifetime> WorkspaceWindow::AutomationOwner(A
 		lifetime = dialog->GetLifetime();
 	}
 	if (lifetime.expired() || !owner->GetEnabled())
-		throw agi::UserCancelException("Automation owner is unavailable");
+		throw agi::UserCancelException(_("Automation owner is unavailable"));
 	return {owner, lifetime};
 }
 
@@ -689,7 +691,7 @@ void WorkspaceWindow::ShowAlignToVideo() {
 	fps.CheckedTimeAtFrame(frame, agi::vfr::EXACT);
 	auto preview = video->AlignmentPreviewFrame(frame);
 	if (!preview)
-		throw agi::InvalidInputException("Could not retrieve a CPU-readable frame for key-point alignment.");
+		throw agi::InvalidInputException(_("Could not retrieve a CPU-readable frame for key-point alignment."));
 	auto const revision = document.Revision();
 	auto const line_id = document.ActiveLine()->Id;
 	auto const text = document.ActiveText();
@@ -700,7 +702,7 @@ void WorkspaceWindow::ShowAlignToVideo() {
 				return false;
 			auto const& current = video->Snapshot();
 			if (!current.loaded || current.opening || current.source_generation != source_generation || current.timing_revision != timing_revision) {
-				align_dialog->Finish("The video has changed. Reopen the align tool and select the key point again.");
+				align_dialog->Finish(_("The video has changed. Reopen the align tool and select the key point again."));
 				return false;
 			}
 			KeyPointRangeScanRequest request{.frame = frame, .x = parameters.x, .y = parameters.y,
@@ -723,14 +725,14 @@ void WorkspaceWindow::ShowAlignToVideo() {
 						auto const& current = video->Snapshot();
 						if (!current.loaded || current.source_generation != source_generation || current.timing_revision != timing_revision ||
 							completion.source_generation != source_generation || completion.timing_revision != timing_revision)
-							throw agi::InvalidInputException("The video has changed. Reopen the align tool and select the key point again.");
+							throw agi::InvalidInputException(_("The video has changed. Reopen the align tool and select the key point again."));
 						if (!completion.result || completion.result->status != KeyPointRangeScanStatus::Success) {
 							auto const status = completion.result ? completion.result->status : KeyPointRangeScanStatus::InvalidRequest;
 							throw agi::InvalidInputException(status == KeyPointRangeScanStatus::AnchorMismatch
-								? "Selected position and color are not within tolerance!"
-								: status == KeyPointRangeScanStatus::FrameUnavailable
-								? "Could not retrieve a CPU-readable frame for key-point alignment."
-								: "Could not scan the requested key point range.");
+																 ? _("Selected position and color are not within tolerance!")
+															 : status == KeyPointRangeScanStatus::FrameUnavailable
+																 ? _("Could not retrieve a CPU-readable frame for key-point alignment.")
+																 : _("Could not scan the requested key point range."));
 						}
 						auto const& scan = *completion.result;
 						auto const timing = align_video_fade::BuildAssFadeTiming(fps, scan.left, scan.right, scan.fade_in_end, scan.fade_out_start, scan.fade_in_detected, scan.fade_out_detected);
@@ -745,7 +747,9 @@ void WorkspaceWindow::ShowAlignToVideo() {
 					}
 					catch (agi::Exception const& error) { align_dialog->Finish(error.GetMessage()); }
 					catch (std::exception const& error) { align_dialog->Finish(error.what()); }
-					catch (...) { align_dialog->Finish("Could not align the subtitle to the video."); }
+					catch (...) {
+						align_dialog->Finish(_("Could not align the subtitle to the video."));
+					}
 				}); }, [this, weak, intent] { if (!weak.expired() && intent == align_intent) editor->RefreshVideoCommandState(); }, report_error);
 	align_dialog->Show(window);
 	editor->RefreshVideoCommandState();
@@ -1020,16 +1024,16 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 	if (!change_video && !change_audio && !change_timecodes && !change_keyframes)
 		return;
 	if (mode == 2) {
-		std::string message = "Do you want to load/unload the associated files?\n";
+		std::string message = _("Do you want to load/unload the associated files?\n");
 		if (change_audio)
-			message += media.audio.empty() ? "\nUnload audio" : "\nLoad audio file: " + agi::fs::PathToString(media.audio);
+			message += media.audio.empty() ? _("\nUnload audio") : FormatTr("\nLoad audio file: {}", agi::fs::PathToString(media.audio));
 		if (change_video)
-			message += media.video.empty() ? "\nUnload video" : "\nLoad video file: " + agi::fs::PathToString(media.video);
+			message += media.video.empty() ? _("\nUnload video") : FormatTr("\nLoad video file: {}", agi::fs::PathToString(media.video));
 		if (change_timecodes)
-			message += wanted.timecodes.empty() ? "\nUnload timecodes" : "\nLoad timecodes file: " + agi::fs::PathToString(wanted.timecodes);
+			message += wanted.timecodes.empty() ? _("\nUnload timecodes") : FormatTr("\nLoad timecodes file: {}", agi::fs::PathToString(wanted.timecodes));
 		if (change_keyframes)
-			message += wanted.keyframes.empty() ? "\nUnload keyframes" : "\nLoad keyframes file: " + agi::fs::PathToString(wanted.keyframes);
-		if (timeline_interactions->Request({.title = "(Un)Load files?", .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+			message += wanted.keyframes.empty() ? _("\nUnload keyframes") : FormatTr("\nLoad keyframes file: {}", agi::fs::PathToString(wanted.keyframes));
+		if (timeline_interactions->Request({.title = _("(Un)Load files?"), .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
 			return;
 	}
 	if (weak.expired() || generation != timeline_document_generation)
@@ -1083,9 +1087,9 @@ void WorkspaceWindow::ContinueAssociatedFiles() {
 							  ? static_cast<VideoAspectMode>(accepted.aspect_mode)
 							  : VideoAspectMode::Default;
 		if (!video->SetAspectRatio(mode, accepted.aspect_ratio))
-			throw std::runtime_error("Could not restore the associated video's aspect ratio");
+			throw std::runtime_error(_("Could not restore the associated video's aspect ratio"));
 		if (accepted.zoom > 0 && !video->SetZoom(accepted.zoom))
-			throw std::runtime_error("Could not restore the associated video's zoom");
+			throw std::runtime_error(_("Could not restore the associated video's zoom"));
 	}
 	if (weak.expired() || generation != timeline_document_generation)
 		return;
@@ -1296,7 +1300,7 @@ void WorkspaceWindow::ChangeVideoHost(bool detached) {
 		docked_repaint.reset();
 	layout->SetMediaVisible(!detached, IsAudioVisible());
 	if (detached) {
-		detached_video->SetText(L"Video: " + vl::WString(video->Snapshot().path.filename().c_str()));
+		detached_video->SetText(AutomationCaption(FormatTr("Video: {}", agi::fs::PathToString(video->Snapshot().path.filename()))));
 		RestoreDetachedVideoPosition();
 		detached_video->ShowDeactivated();
 		CalculateHostLayout(*detached_video);
@@ -1314,10 +1318,10 @@ void WorkspaceWindow::ChangeVideoHost(bool detached) {
 		auto handle = windows::GetWindowsForm(detached_video->GetNativeWindow())->GetWindowHandle();
 		WINDOWPLACEMENT placement{.length = sizeof(WINDOWPLACEMENT)};
 		if (!GetWindowPlacement(handle, &placement))
-			throw std::runtime_error("Could not determine detached video placement");
+			throw std::runtime_error(_("Could not determine detached video placement"));
 		placement.showCmd = SW_SHOWMAXIMIZED;
 		if (!SetWindowPlacement(handle, &placement))
-			throw std::runtime_error("Could not maximize detached video");
+			throw std::runtime_error(_("Could not maximize detached video"));
 	}
 	if (media_commands)
 		media_commands->RefreshState();
@@ -1332,7 +1336,7 @@ void WorkspaceWindow::SaveDetachedVideoPosition() {
 	OPT_SET("Video/Detached/Maximized")->SetBool(IsZoomed(handle));
 	RECT bounds{};
 	if (!GetWindowRect(handle, &bounds))
-		throw std::runtime_error("Could not determine detached video position");
+		throw std::runtime_error(_("Could not determine detached video position"));
 	OPT_SET("Video/Detached/Last/X")->SetInt(bounds.left);
 	OPT_SET("Video/Detached/Last/Y")->SetInt(bounds.top);
 }
@@ -1342,10 +1346,10 @@ void WorkspaceWindow::RestoreDetachedVideoPosition() {
 	if (IsZoomed(handle) || IsIconic(handle)) {
 		WINDOWPLACEMENT placement{.length = sizeof(WINDOWPLACEMENT)};
 		if (!GetWindowPlacement(handle, &placement))
-			throw std::runtime_error("Could not determine detached video placement");
+			throw std::runtime_error(_("Could not determine detached video placement"));
 		placement.showCmd = SW_SHOWNOACTIVATE;
 		if (!SetWindowPlacement(handle, &placement))
-			throw std::runtime_error("Could not restore detached video");
+			throw std::runtime_error(_("Could not restore detached video"));
 	}
 	auto x = OPT_GET("Video/Detached/Last/X")->GetInt();
 	auto y = OPT_GET("Video/Detached/Last/Y")->GetInt();
@@ -1353,12 +1357,12 @@ void WorkspaceWindow::RestoreDetachedVideoPosition() {
 		RECT parent{}, bounds{};
 		auto parent_handle = windows::GetWindowsForm(window.GetNativeWindow())->GetWindowHandle();
 		if (!GetWindowRect(parent_handle, &parent) || !GetWindowRect(handle, &bounds))
-			throw std::runtime_error("Could not center detached video");
+			throw std::runtime_error(_("Could not center detached video"));
 		x = parent.left + ((parent.right - parent.left) - (bounds.right - bounds.left)) / 2;
 		y = parent.top + ((parent.bottom - parent.top) - (bounds.bottom - bounds.top)) / 2;
 	}
 	if (!SetWindowPos(handle, nullptr, static_cast<int>(x), static_cast<int>(y), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER))
-		throw std::runtime_error("Could not restore detached video position");
+		throw std::runtime_error(_("Could not restore detached video position"));
 	SizeVideoHost(*detached_video, detached_video->GetClientSize(), false);
 }
 
@@ -1370,7 +1374,7 @@ void WorkspaceWindow::RefreshMediaVisibility() {
 		else if (!video_detached && video->Snapshot().loaded && OPT_GET("Video/Detached/Enabled")->GetBool())
 			ChangeVideoHost(true);
 		if (video_detached && video->Snapshot().loaded)
-			detached_video->SetText(L"Video: " + vl::WString(video->Snapshot().path.filename().c_str()));
+			detached_video->SetText(AutomationCaption(FormatTr("Video: {}", agi::fs::PathToString(video->Snapshot().path.filename()))));
 	}
 	if (media_commands)
 		media_commands->RefreshState();

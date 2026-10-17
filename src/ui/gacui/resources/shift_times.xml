@@ -11,7 +11,15 @@
   <Folder name="Dialogs">
     <Instance name="ShiftTimesResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ShiftTimesWindow">
-        <Window Text="Shift Times" Font="size:12" ClientSize="x:700 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <Window ref.Name="self" Text-bind='self.Localize("Shift Times")' Font="size:12" ClientSize="x:700 y:430" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set PreferredMinSize="x:700 y:0" MinSizeLimitation="LimitToElementAndChildren"/>
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
@@ -21,14 +29,14 @@
                   <ez:Layout Padding="8" Border="false">
                     <ez:Row>
                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                        <GroupBox Text="Shift by">
+                        <GroupBox Text-bind='self.Localize("Shift by")'>
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                           <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
                             <ez:Layout Padding="5" Border="false">
                               <ez:Row>
                                 <ez:Column>
-                                  <RadioButton ref.Name="byTime" Text="Time:">
+                                  <RadioButton ref.Name="byTime" Text-bind='self.Localize("Time:")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                   </RadioButton>
                                 </ez:Column>
@@ -36,14 +44,14 @@
                                   <SinglelineTextBox ref.Name="timeInput" Enabled-bind="byTime.Selected" AcceptTabInput="false">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:150 y:28"/>
                                     <att.TooltipControl>
-                                      <Label Text="Enter time in h:mm:ss.cs notation"/>
+                                      <Label Text-bind='self.Localize("Enter time in h:mm:ss.cs notation")'/>
                                     </att.TooltipControl>
                                   </SinglelineTextBox>
                                 </ez:Column>
                               </ez:Row>
                               <ez:Row>
                                 <ez:Column>
-                                  <RadioButton ref.Name="byFrames" Text="Frames:">
+                                  <RadioButton ref.Name="byFrames" Text-bind='self.Localize("Frames:")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                   </RadioButton>
                                 </ez:Column>
@@ -51,7 +59,7 @@
                                   <SinglelineTextBox ref.Name="frameInput" Enabled-bind="byFrames.Selected" AcceptTabInput="false">
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:150 y:28"/>
                                     <att.TooltipControl>
-                                      <Label Text="Enter number of frames to shift by"/>
+                                      <Label Text-bind='self.Localize("Enter number of frames to shift by")'/>
                                     </att.TooltipControl>
                                   </SinglelineTextBox>
                                 </ez:Column>
@@ -61,18 +69,18 @@
                                   <ez:Layout Padding="0" Border="false">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <RadioButton ref.Name="forward" Text="Forward">
+                                        <RadioButton ref.Name="forward" Text-bind='self.Localize("Forward")'>
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                           <att.TooltipControl>
-                                            <Label Text="Make subtitles appear later"/>
+                                            <Label Text-bind='self.Localize("Make subtitles appear later")'/>
                                           </att.TooltipControl>
                                         </RadioButton>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <RadioButton ref.Name="backward" Text="Backward">
+                                        <RadioButton ref.Name="backward" Text-bind='self.Localize("Backward")'>
                                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                                           <att.TooltipControl>
-                                            <Label Text="Make subtitles appear earlier"/>
+                                            <Label Text-bind='self.Localize("Make subtitles appear earlier")'/>
                                           </att.TooltipControl>
                                         </RadioButton>
                                       </ez:Column>
@@ -87,28 +95,28 @@
                     </ez:Row>
                     <ez:Row>
                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                        <GroupBox Text="Affect">
+                        <GroupBox Text-bind='self.Localize("Affect")'>
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                           <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
                             <ez:Layout Padding="4" Border="false">
                               <ez:Row>
                                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                                  <RadioButton ref.Name="all" Text="All rows">
+                                  <RadioButton ref.Name="all" Text-bind='self.Localize("All rows")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                   </RadioButton>
                                 </ez:Column>
                               </ez:Row>
                               <ez:Row>
                                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                                  <RadioButton ref.Name="selected" Text="Selected rows">
+                                  <RadioButton ref.Name="selected" Text-bind='self.Localize("Selected rows")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                   </RadioButton>
                                 </ez:Column>
                               </ez:Row>
                               <ez:Row>
                                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                                  <RadioButton ref.Name="onward" Text="Selection onward">
+                                  <RadioButton ref.Name="onward" Text-bind='self.Localize("Selection onward")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                   </RadioButton>
                                 </ez:Column>
@@ -120,28 +128,28 @@
                     </ez:Row>
                     <ez:Row>
                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                        <GroupBox Text="Times">
+                        <GroupBox Text-bind='self.Localize("Times")'>
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                           <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
                             <ez:Layout Padding="4" Border="false">
                               <ez:Row>
                                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                                  <RadioButton ref.Name="both" Text="Start and End times">
+                                  <RadioButton ref.Name="both" Text-bind='self.Localize("Start and End times")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                   </RadioButton>
                                 </ez:Column>
                               </ez:Row>
                               <ez:Row>
                                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                                  <RadioButton ref.Name="start" Text="Start times only">
+                                  <RadioButton ref.Name="start" Text-bind='self.Localize("Start times only")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                   </RadioButton>
                                 </ez:Column>
                               </ez:Row>
                               <ez:Row>
                                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                                  <RadioButton ref.Name="end" Text="End times only">
+                                  <RadioButton ref.Name="end" Text-bind='self.Localize("End times only")'>
                                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
                                   </RadioButton>
                                 </ez:Column>
@@ -154,7 +162,7 @@
                   </ez:Layout>
                 </ez:Column>
                 <ez:Column CellOption="composeType:Percentage percentage:1">
-                  <GroupBox Text="Load from history">
+                  <GroupBox Text-bind='self.Localize("Load from history")'>
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                     <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
                     <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
@@ -168,7 +176,7 @@
                         </ez:Row>
                         <ez:Row>
                           <ez:Column CellOption="composeType:Percentage percentage:1">
-                            <Button ref.Name="clear" Text="Clear">
+                            <Button ref.Name="clear" Text-bind='self.Localize("Clear")'>
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
                             </Button>
                           </ez:Column>
@@ -183,19 +191,19 @@
                   <ez:Layout Padding="0" Border="false">
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column>
-                        <Button ref.Name="help" Text="Help">
+                        <Button ref.Name="help" Text-bind='self.Localize("Help")'>
                           <att.BoundsComposition-set PreferredMinSize="x:80 y:28"/>
                         </Button>
                       </ez:Column>
                       <ez:Column CellOption="composeType:Percentage percentage:1"/>
                       <ez:Column>
-                        <Button ref.Name="accept" Text="OK">
+                        <Button ref.Name="accept" Text-bind='self.Localize("OK")'>
                           <att.BoundsComposition-set PreferredMinSize="x:80 y:28"/>
                         </Button>
                       </ez:Column>
                       <ez:Column CellOption="composeType:Absolute absolute:4"/>
                       <ez:Column>
-                        <Button ref.Name="cancel" Text="Cancel">
+                        <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
                           <att.BoundsComposition-set PreferredMinSize="x:80 y:28"/>
                         </Button>
                       </ez:Column>

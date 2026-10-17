@@ -1,5 +1,6 @@
 add_library(aegisub_gacui_host STATIC
     runtime_host.cpp
+    localization.cpp
     ui_services.cpp
     row_clipboard.cpp
     paste_over_dialog.cpp
@@ -161,6 +162,37 @@ target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_color_layout)
 target_sources(aegisub_gacui_host INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_color_layout>)
 
+if(WITH_TRANSLATION)
+    find_package(Gettext REQUIRED)
+    file(STRINGS "${PROJECT_SOURCE_DIR}/po/LINGUAS" _gacui_linguas)
+    string(REPLACE " " ";" _gacui_linguas "${_gacui_linguas}")
+    set(_gacui_catalogs)
+    foreach(_language IN LISTS _gacui_linguas)
+        set(_catalog "${PROJECT_BINARY_DIR}/gacui-locales/${_language}/LC_MESSAGES/aegisub.mo")
+        add_custom_command(OUTPUT "${_catalog}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/gacui-locales/${_language}/LC_MESSAGES"
+            COMMAND "${GETTEXT_MSGFMT_EXECUTABLE}" --check-format -o "${_catalog}.tmp" "${PROJECT_SOURCE_DIR}/po/${_language}.po"
+            COMMAND ${CMAKE_COMMAND} -E rename "${_catalog}.tmp" "${_catalog}"
+            DEPENDS "${PROJECT_SOURCE_DIR}/po/${_language}.po"
+            VERBATIM)
+        list(APPEND _gacui_catalogs "${_catalog}")
+    endforeach()
+    add_custom_target(aegisub_gacui_catalogs DEPENDS ${_gacui_catalogs})
+else()
+    add_custom_target(aegisub_gacui_catalogs
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/gacui-locales")
+endif()
+function(aegisub_stage_gacui_catalogs target)
+    set(_staging_script "${CMAKE_CURRENT_BINARY_DIR}/${target}-catalogs-$<CONFIG>.cmake")
+    file(GENERATE OUTPUT "${_staging_script}"
+        CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_directory \"${PROJECT_BINARY_DIR}/gacui-locales\" \"$<TARGET_FILE_DIR:${target}>/locale\" RESULT_VARIABLE _result)\nif(NOT _result EQUAL 0)\n    message(FATAL_ERROR \"Could not stage GacUI catalogs\")\nendif()\n")
+    add_custom_target(${target}_catalogs
+        COMMAND ${CMAKE_COMMAND} -P "${_staging_script}"
+        DEPENDS aegisub_gacui_catalogs
+        VERBATIM)
+    add_dependencies(${target} ${target}_catalogs)
+endfunction()
+
 add_executable(AegisubGac WIN32 main.cpp)
 target_compile_features(AegisubGac PRIVATE cxx_std_20)
 target_compile_options(AegisubGac PRIVATE /W4 /utf-8)
@@ -171,6 +203,7 @@ if(AEGISUB_GACUI_AUTOMATION_TRIAL)
     target_compile_definitions(AegisubGac PRIVATE AEGISUB_GACUI_ENTRY_AUTOMATION=1)
 endif()
 aegisub_stage_libass_runtime(AegisubGac)
+aegisub_stage_gacui_catalogs(AegisubGac)
 aegisub_stage_xaudio2_runtime(AegisubGac)
 set_target_properties(AegisubGac PROPERTIES
     CXX_EXTENSIONS OFF

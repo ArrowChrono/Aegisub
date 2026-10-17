@@ -1,4 +1,6 @@
 #include "translation_assistant_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubTranslationAssistant.h"
 #include "ass_dialogue.h"
 #include "keyboard_shortcuts.h"
@@ -67,6 +69,7 @@ TranslationAssistantDialog::TranslationAssistantDialog(SubtitleDocument& documen
 													   std::shared_ptr<agi::hotkey::Hotkey> hotkeys, TranslationPlayback playback, std::function<void()> completed, std::function<bool(std::string const&, bool)> host_command)
 	: document(document), notifications(std::move(notifications)), hotkeys(std::move(hotkeys)), playback(std::move(playback)), completed(std::move(completed)), host_command(std::move(host_command)) {
 	auto layout = std::make_unique<TranslationWindow>();
+	BindLocalization(*layout);
 	original = layout->original;
 	translation = layout->translation;
 	line_number = layout->lineNumber;
@@ -119,7 +122,7 @@ void TranslationAssistantDialog::ObserveDocument() {
 		return;
 	}
 	revision = document.Revision();
-	line_number->SetText(L"Current line: " + itow(document.ActiveRow() + 1) + L"/" + itow(document.RowCount()));
+	line_number->SetText(Wide(FormatTr("Current line: {}/{}", document.ActiveRow() + 1, document.RowCount())));
 }
 void TranslationAssistantDialog::Reset(bool initial) {
 	auto const *line = document.ActiveLine();
@@ -135,7 +138,7 @@ void TranslationAssistantDialog::Reset(bool initial) {
 	if (blocks.empty() || BadBlock(block)) {
 		if (!Move(true)) {
 			if (initial) {
-				completion_notice = "There is nothing to translate in the file.";
+				completion_notice = _("There is nothing to translate in the file.");
 				Close();
 			}
 			else
@@ -189,7 +192,7 @@ bool TranslationAssistantDialog::Move(bool forward) {
 	}
 }
 void TranslationAssistantDialog::Display() {
-	line_number->SetText(L"Current line: " + itow(document.ActiveRow() + 1) + L"/" + itow(document.RowCount()));
+	line_number->SetText(Wide(FormatTr("Current line: {}/{}", document.ActiveRow() + 1, document.RowCount())));
 	WString text;
 	vint first = 0, last = 0;
 	for (std::size_t i = 0; i < blocks.size(); ++i) {
@@ -218,7 +221,7 @@ void TranslationAssistantDialog::Commit(bool advance) {
 	local = true;
 	auto restore = agi::make_scope_exit([&] { local = false; });
 	if (blocks.at(block)->GetType() != AssBlockType::PLAIN)
-		throw agi::InvalidInputException("Only plain ASS text blocks can be translated");
+		throw agi::InvalidInputException(_("Only plain ASS text blocks can be translated"));
 	*blocks.at(block) = AssDialogueBlockPlain(text);
 	document.ApplyTranslationBlocks(blocks, revision, line_id);
 	revision = document.Revision();
@@ -237,7 +240,7 @@ void TranslationAssistantDialog::InsertOriginal() {
 	translation->SetFocused();
 }
 void TranslationAssistantDialog::Finish() {
-	completion_notice = "No more lines to translate.";
+	completion_notice = _("No more lines to translate.");
 	Close();
 }
 void TranslationAssistantDialog::Close() {
@@ -295,10 +298,10 @@ bool TranslationAssistantDialog::Execute(std::string const& command, bool repeat
 			return false;
 	}
 	catch (agi::Exception const& error) {
-		error_notifications->ShowError("Translation Assistant", error.GetMessage());
+		error_notifications->ShowError(_("Translation Assistant"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		error_notifications->ShowError("Translation Assistant", error.what());
+		error_notifications->ShowError(_("Translation Assistant"), error.what());
 	}
 	return true;
 }
@@ -341,7 +344,7 @@ void TranslationAssistantDialog::Show(GuiWindow& parent) {
 			auto notice = std::move(completion_notice);
 			completion_notice.clear();
 			if (!notice.empty())
-				notifications->ShowInfo("Translation Assistant", notice);
+				notifications->ShowInfo(_("Translation Assistant"), notice);
 			pending = false;
 			if (completed)
 				completed();

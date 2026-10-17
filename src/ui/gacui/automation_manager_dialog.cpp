@@ -1,4 +1,5 @@
 #include "automation_manager_dialog.h"
+#include "localization.h"
 #include "AegisubAutomationManager.h"
 #include "keyboard_shortcuts.h"
 #include <GacUI.Windows.h>
@@ -44,10 +45,12 @@ void Center(GuiWindow& window, GuiWindow& owner) {
 AutomationManagerDialog::AutomationManagerDialog(AutomationManagerActions callbacks, std::function<void()> done)
 	: actions(std::move(callbacks)), completed(std::move(done)) {
 	auto layout = std::make_unique<ManagerWindow>();
+	BindLocalization(*layout);
 	list = layout->scripts;
 	controls = {{"scripts", list}, {"add", layout->add}, {"remove", layout->remove}, {"reload", layout->reload}, {"info", layout->info}, {"rescan", layout->rescan}, {"help", layout->help}, {"close", layout->close}, {"status", layout->status}};
 	window = std::move(layout);
 	auto details = std::make_unique<InfoWindow>();
+	BindLocalization(*details);
 	info_text = details->infoTextEditor;
 	controls.emplace("infoText", info_text);
 	controls.emplace("infoCopy", details->copy);
@@ -135,9 +138,9 @@ void AutomationManagerDialog::UpdateDisplay() {
 	layout->SetFailedSelection(row && !row->loaded);
 	std::string status = state.status;
 	if (row && !row->loaded)
-		status = "Failed to load: " + row->description.substr(0, row->description.find_first_of("\r\n"));
+		status = _("Failed to load: ") + row->description.substr(0, row->description.find_first_of("\r\n"));
 	else if (running || state.busy)
-		status = "Automation operation in progress";
+		status = _("Automation operation in progress");
 	layout->SetStatusText(Wide(status));
 }
 void AutomationManagerDialog::SetSnapshot(AutomationManagerSnapshot snapshot) {
@@ -152,8 +155,8 @@ void AutomationManagerDialog::SetSnapshot(AutomationManagerSnapshot snapshot) {
 	vl::vint select = -1;
 	for (auto const& row : state.rows) {
 		auto item = vl::Ptr(new list::ListViewItem);
-		item->SetText(row.is_global ? L"G" : L"L");
-		item->GetSubItems().Add(Wide(row.loaded ? row.name : "[Failed] " + row.name));
+		item->SetText(row.is_global ? Tr("Global") : Tr("Local"));
+		item->GetSubItems().Add(Wide(row.loaded ? row.name : _("[Failed] ") + row.name));
 		item->GetSubItems().Add(Wide(row.filename));
 		item->GetSubItems().Add(Wide(row.description.substr(0, row.description.find_first_of("\r\n"))));
 		auto index = list->GetItems().Add(item);
@@ -178,19 +181,19 @@ void AutomationManagerDialog::Run(std::function<void()> const& action) {
 		action();
 	}
 	catch (agi::Exception const& error) {
-		notifications->ShowError("Automation Manager", error.GetMessage());
+		notifications->ShowError(_("Automation Manager"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		notifications->ShowError("Automation Manager", error.what());
+		notifications->ShowError(_("Automation Manager"), error.what());
 	}
 	try {
 		Refresh();
 	}
 	catch (agi::Exception const& error) {
-		notifications->ShowError("Automation Manager", error.GetMessage());
+		notifications->ShowError(_("Automation Manager"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		notifications->ShowError("Automation Manager", error.what());
+		notifications->ShowError(_("Automation Manager"), error.what());
 	}
 	running = false;
 	UpdateDisplay();
@@ -220,7 +223,7 @@ void AutomationManagerDialog::CopyInfo() {
 	if (writer)
 		writer->SetText(info_text->GetText());
 	if (!writer || !writer->Submit()) {
-		notifications->ShowError("Automation Script Info", "Could not copy script information to the clipboard.");
+		notifications->ShowError(_("Automation Script Info"), _("Could not copy script information to the clipboard."));
 	}
 }
 void AutomationManagerDialog::Show(GuiWindow& owner) {

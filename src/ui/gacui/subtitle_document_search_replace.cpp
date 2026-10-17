@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "text_offsets.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -60,7 +61,7 @@ SearchResult SubtitleDocument::SearchReplace(SearchReplaceSettings const& settin
 				line->*field = prepared.get()->*field;
 				changed.push_back(line);
 			}
-			RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "replace");
+			RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, _("replace"));
 		}
 		cursor = {};
 		return result;
@@ -121,7 +122,7 @@ SearchResult SubtitleDocument::SearchReplace(SearchReplaceSettings const& settin
 						auto const& text = ActiveText();
 						text_selection = {.insertion_point = TextOffsetOf(text, static_cast<int>(replacement.end)), .selection_start = TextOffsetOf(text, static_cast<int>(replacement.start)), .selection_end = TextOffsetOf(text, static_cast<int>(replacement.end))};
 					}
-					RecordChange({rows[row]}, AssFile::COMMIT_DIAG_TEXT, "replace");
+					RecordChange({rows[row]}, AssFile::COMMIT_DIAG_TEXT, _("replace"));
 				}
 			}
 			else {

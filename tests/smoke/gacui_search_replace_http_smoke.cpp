@@ -6,6 +6,7 @@
 #include "ass_style_storage.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/runtime_host.h"
+#include "ui/gacui/localization.h"
 #include "ui/gacui/search_replace_dialog.h"
 #include "ui/gacui/search_results_dialog.h"
 #include "ui/gacui/ui_services.h"
@@ -144,6 +145,7 @@ class Fixture final : public INativeControllerListener {
 	int sequence = 0, generations = 0, captures = 0;
 
 	std::map<std::string, GuiButton *> commands;
+	std::string ui_language = "en_US";
 
 	std::vector<std::string> Events() const {
 		std::vector<std::string> v;
@@ -188,7 +190,8 @@ class Fixture final : public INativeControllerListener {
 		auto& dialogs = SearchReplaceDialogsPlugin::instance->dialogs;
 		bool message = dialogs.message && dialogs.message->GetOpening();
 		std::ostringstream out;
-		out << R"({"open":)" << (open ? "true" : "false") << R"(,"message":)" << (message ? "true" : "false")
+		out << R"({"ui_language":)" << Json(ui_language) << R"(,"configured_language":)" << Json(OPT_GET("App/Language")->GetString())
+			<< R"(,"open":)" << (open ? "true" : "false") << R"(,"message":)" << (message ? "true" : "false")
 			<< R"(,"message_request_active":)" << (dialogs.request_active ? "true" : "false")
 			<< R"(,"message_created":)" << dialogs.created << R"(,"message_returned":)" << dialogs.returned
 			<< R"(,"message_ok_clicked":)" << dialogs.ok_clicked << R"(,"message_last_result":)" << static_cast<int>(dialogs.last_result)
@@ -398,7 +401,11 @@ class Fixture final : public INativeControllerListener {
 		options.main_queue_hooks = queue.Hooks();
 		options.ui_timer_host = CreateUiTimerHost([this](auto const& f) { error = FailureText(f); });
 		options.initialize_commands = false;
-		options.initialize_ui_locale = false;
+		std::ifstream("ui-language.txt") >> ui_language;
+		Require(ui_language == "en_US" || ui_language == "zh_CN", "Unsupported search fixture language");
+		options.initialize_ui_locale = ui_language == "zh_CN";
+		if (options.initialize_ui_locale)
+			options.locale_host = BuildGacuiRuntimeLocaleHost();
 		options.register_automation_script_factory = false;
 		options.warm_subtitles_provider_font_cache = false;
 		options.register_export_filters = false;

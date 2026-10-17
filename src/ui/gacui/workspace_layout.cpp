@@ -1,4 +1,5 @@
 #include "workspace_layout.h"
+#include "localization.h"
 
 #include <algorithm>
 
@@ -19,11 +20,14 @@ constexpr vl::vint VideoMinWidth = 360;
 constexpr vl::vint EditorMinWidth = 620;
 }
 
+VideoContextMenu::VideoContextMenu() { BindLocalization(*this); }
+
 std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::GetButtons() const {
 	return {saveFrame, copyFrame, saveRawFrame, copyRawFrame, copyCoordinates, resetPan};
 }
 
 WorkspaceLayout::WorkspaceLayout() {
+	BindLocalization(*this);
 	// Native table splitters preserve the Absolute/Percentage contract, but only
 	// clamp panes to one pixel. Keep both editing controls and the grid usable.
 	for (auto *pane : {workTable, mediaTable, audioTable}) {

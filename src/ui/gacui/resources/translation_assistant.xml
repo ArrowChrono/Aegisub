@@ -12,21 +12,28 @@
     <Instance name="TranslationAssistantResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::TranslationAssistantWindow">
         <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+
 prop AudioReady : bool = false {}
 prop VideoReady : bool = false {}
 ]]></ref.Members>
-        <Window ref.Name="self" Text="Translation Assistant" Font="size:12" MaximizedBox="false" MinimizedBox="true" SizeBox="true" ClientSize="x:490 y:470">
+        <Window ref.Name="self" Text-bind='self.Localize("Translation Assistant")' Font="size:12" MaximizedBox="false" MinimizedBox="true" SizeBox="true" ClientSize="x:490 y:470">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:490 y:470"/>
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
           <ez:Layout Padding="5" Border="true">
             <ez:Row CellOption="composeType:Percentage percentage:1">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <GroupBox Text="Original">
+                <GroupBox Text-bind='self.Localize("Original")'>
                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                   <ez:Layout Padding="5" Border="false">
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                        <Label ref.Name="lineNumber" Text="Current line">
+                        <Label ref.Name="lineNumber" Text-bind='self.Localize("Current line")'>
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         </Label>
                       </ez:Column>
@@ -44,7 +51,7 @@ prop VideoReady : bool = false {}
             </ez:Row>
             <ez:Row CellOption="composeType:Percentage percentage:1">
               <ez:Column CellOption="composeType:Percentage percentage:1">
-                <GroupBox Text="Translation">
+                <GroupBox Text-bind='self.Localize("Translation")'>
                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                   <ez:Layout Padding="5" Border="false">
                     <ez:Row CellOption="composeType:Percentage percentage:1">
@@ -63,12 +70,12 @@ prop VideoReady : bool = false {}
                 <ez:Layout Padding="5" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:Percentage percentage:1">
-                      <GroupBox Text="Keys">
+                      <GroupBox Text-bind='self.Localize("Keys")'>
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         <ez:Layout Padding="5" Border="false">
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Accept changes">
+                              <Label Text-bind='self.Localize("Accept changes")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -80,7 +87,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Preview changes">
+                              <Label Text-bind='self.Localize("Preview changes")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -92,7 +99,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Previous line">
+                              <Label Text-bind='self.Localize("Previous line")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -104,7 +111,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Next line">
+                              <Label Text-bind='self.Localize("Next line")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -116,7 +123,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Insert original">
+                              <Label Text-bind='self.Localize("Insert original")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -128,7 +135,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Play video">
+                              <Label Text-bind='self.Localize("Play video")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -140,7 +147,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Play audio">
+                              <Label Text-bind='self.Localize("Play audio")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -152,7 +159,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <Label Text="Delete line">
+                              <Label Text-bind='self.Localize("Delete line")'>
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </Label>
                             </ez:Column>
@@ -164,7 +171,7 @@ prop VideoReady : bool = false {}
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                              <CheckBox ref.Name="preview" Text="Enable preview" Selected="true">
+                              <CheckBox ref.Name="preview" Text-bind='self.Localize("Enable preview")' Selected="true">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                               </CheckBox>
                             </ez:Column>
@@ -173,19 +180,19 @@ prop VideoReady : bool = false {}
                       </GroupBox>
                     </ez:Column>
                     <ez:Column CellOption="composeType:MinSize">
-                      <GroupBox Text="Actions">
+                      <GroupBox Text-bind='self.Localize("Actions")'>
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
                         <ez:Layout Padding="5" Border="true">
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column>
-                              <Button ref.Name="playAudio" Text="Play Audio" Enabled-bind="self.AudioReady">
+                              <Button ref.Name="playAudio" Text-bind='self.Localize("Play Audio")' Enabled-bind="self.AudioReady">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:100 y:30"/>
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column>
-                              <Button ref.Name="playVideo" Text="Play Video" Enabled-bind="self.VideoReady">
+                              <Button ref.Name="playVideo" Text-bind='self.Localize("Play Video")' Enabled-bind="self.VideoReady">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:100 y:30"/>
                               </Button>
                             </ez:Column>
@@ -203,13 +210,13 @@ prop VideoReady : bool = false {}
                 <ez:Layout Padding="5" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="help" Text="Help">
+                      <Button ref.Name="help" Text-bind='self.Localize("Help")'>
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:30"/>
                       </Button>
                     </ez:Column>
                     <ez:Column CellOption="composeType:Percentage percentage:1"/>
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="cancel" Text="Cancel">
+                      <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:30"/>
                       </Button>
                     </ez:Column>

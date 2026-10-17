@@ -1,4 +1,5 @@
 #include "karaoke_copier_dialog.h"
+#include "localization.h"
 #include "AegisubKaraokeCopier.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -218,7 +219,7 @@ class KaraokeCopierDialog::Session {
 		for (auto const& group : groups) {
 			if (!text.empty())
 				text += '\n';
-			text += (group.source.empty() ? "(empty)" : group.source) + "  ->  " + (group.target.empty() ? "(empty)" : group.target) + "  [" + std::to_string(group.duration) + " ms]";
+			text += (group.source.empty() ? _("(empty)") : group.source) + "  ->  " + (group.target.empty() ? _("(empty)") : group.target) + "  [" + std::to_string(group.duration) + _(" ms]");
 		}
 		return text;
 	}
@@ -227,7 +228,7 @@ class KaraokeCopierDialog::Session {
 		for (std::size_t i = source_begin; i < syllables.size(); ++i) {
 			if (i > source_begin)
 				text += " | ";
-			text += syllables[i].text.empty() ? "(empty)" : syllables[i].text;
+			text += syllables[i].text.empty() ? _("(empty)") : syllables[i].text;
 			if (i - source_begin + 1 == source_selected)
 				selected = text;
 		}
@@ -248,6 +249,7 @@ KaraokeCopierDialog::KaraokeCopierDialog(AssFile const& file,
 										 std::function<void(std::vector<std::pair<int, std::string>> const&)> apply,
 										 std::function<void()> completed) : session(std::make_unique<Session>(file)), apply(std::move(apply)), completed(std::move(completed)) {
 	auto layout = std::make_unique<CopierWindow>();
+	BindLocalization(*layout);
 #define MAP(name) controls.emplace(#name, layout->name);
 	MAP(sourceText)
 	MAP(targetText)
@@ -305,10 +307,10 @@ void KaraokeCopierDialog::Run(std::function<void()> const& action) {
 		action();
 	}
 	catch (agi::Exception const& error) {
-		notifications->ShowError("Kanji timing", error.GetMessage());
+		notifications->ShowError(_("Kanji timing"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		notifications->ShowError("Kanji timing", error.what());
+		notifications->ShowError(_("Kanji timing"), error.what());
 	}
 }
 void KaraokeCopierDialog::Refresh() {
@@ -340,11 +342,11 @@ void KaraokeCopierDialog::Start() {
 	if (target >= 0)
 		target_name = narrow(layout->targetStyleItems->GetItems().Get(target)->GetText());
 	if (source_name.empty() || target_name.empty()) {
-		notifications->ShowWarning("Error", "Select source and destination styles first.");
+		notifications->ShowWarning(_("Error"), _("Select source and destination styles first."));
 		return;
 	}
 	if (source_name == target_name) {
-		notifications->ShowWarning("Error", "The source and destination styles must be different.");
+		notifications->ShowWarning(_("Error"), _("The source and destination styles must be different."));
 		return;
 	}
 	session->Start(source_name, target_name, Interpolate());
@@ -352,7 +354,7 @@ void KaraokeCopierDialog::Start() {
 }
 void KaraokeCopierDialog::Link() {
 	if (!session->Link(Interpolate()))
-		notifications->ShowInfo("Kanji timing", "Select source syllables or target characters to link.");
+		notifications->ShowInfo(_("Kanji timing"), _("Select source syllables or target characters to link."));
 	Refresh();
 }
 void KaraokeCopierDialog::Accept() {
@@ -360,13 +362,13 @@ void KaraokeCopierDialog::Accept() {
 		return;
 	auto state = session->Observe();
 	if (state.source_remaining) {
-		notifications->ShowError("Kanji timing", "Group all of the source text.");
+		notifications->ShowError(_("Kanji timing"), _("Group all of the source text."));
 		return;
 	}
 	if (state.target_remaining) {
 		auto answer = GetCurrentController()->DialogService()->ShowMessageBox(
-			window->GetNativeWindow(), L"The unmatched destination text will be discarded. Accept this line anyway?",
-			L"Kanji timing", INativeDialogService::DisplayYesNo, INativeDialogService::DefaultSecond, INativeDialogService::IconWarning);
+			window->GetNativeWindow(), Tr("The unmatched destination text will be discarded. Accept this line anyway?"),
+			Tr("Kanji timing"), INativeDialogService::DisplayYesNo, INativeDialogService::DefaultSecond, INativeDialogService::IconWarning);
 		if (answer != INativeDialogService::SelectYes) {
 			controls.at("targetText")->SetFocused();
 			return;

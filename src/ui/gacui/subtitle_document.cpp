@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "save_every_change.h"
 #include "staged_subtitle_write.h"
 #include "text_offsets.h"
@@ -25,6 +26,7 @@
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/format.h>
 #include <libaegisub/path.h>
 #include <libaegisub/vfr.h>
 
@@ -72,7 +74,7 @@ void ValidateUtf8(std::string_view text) {
 		UChar32 character;
 		U8_NEXT(text.data(), offset, text.size(), character);
 		if (character <= 0)
-			throw agi::InvalidInputException("Subtitle text must be valid UTF-8 without NUL characters");
+			throw agi::InvalidInputException(_("Subtitle text must be valid UTF-8 without NUL characters"));
 	}
 }
 
@@ -96,17 +98,17 @@ std::string NormalizeDialogueText(std::string_view text) {
 struct StyleOverrideInfo {
 	char const *tag;
 	bool AssStyle::*field;
-	char const *description;
+	std::string description;
 };
 
 // The four edit-box toggles: the tag written, the style field whose value is
 // the state to invert, and the undo message the wx commands register.
 StyleOverrideInfo StyleOverrideDetails(StyleOverride style_override) {
 	switch (style_override) {
-		case StyleOverride::Bold: return {"\\b", &AssStyle::bold, "toggle bold"};
-		case StyleOverride::Italic: return {"\\i", &AssStyle::italic, "toggle italic"};
-		case StyleOverride::Underline: return {"\\u", &AssStyle::underline, "toggle underline"};
-		case StyleOverride::Strikeout: return {"\\s", &AssStyle::strikeout, "toggle strikeout"};
+		case StyleOverride::Bold: return {"\\b", &AssStyle::bold, _("toggle bold")};
+		case StyleOverride::Italic: return {"\\i", &AssStyle::italic, _("toggle italic")};
+		case StyleOverride::Underline: return {"\\u", &AssStyle::underline, _("toggle underline")};
+		case StyleOverride::Strikeout: return {"\\s", &AssStyle::strikeout, _("toggle strikeout")};
 	}
 	throw agi::InvalidInputException("Unknown subtitle style override");
 }
@@ -136,7 +138,7 @@ std::pair<std::string, int> EffectiveFontAt(AssFile const& file, subtitle_edit_o
 
 struct ColorSlotDetails {
 	subtitle_edit_ops::ColorEditTarget target;
-	char const *description;
+	std::string description;
 };
 
 // The four edit-box colour buttons. Primary keeps \c as its written name and
@@ -144,17 +146,17 @@ struct ColorSlotDetails {
 // accepts; the other slots have no alternate.
 ColorSlotDetails ColorSlotInfo(ColorSlot slot) {
 	switch (slot) {
-		case ColorSlot::Primary: return {{&AssStyle::primary, "\\c", "\\1c", "\\1a"}, "set subtitle primary color"};
-		case ColorSlot::Secondary: return {{&AssStyle::secondary, "\\2c", "", "\\2a"}, "set subtitle secondary color"};
-		case ColorSlot::Outline: return {{&AssStyle::outline, "\\3c", "", "\\3a"}, "set subtitle outline color"};
-		case ColorSlot::Shadow: return {{&AssStyle::shadow, "\\4c", "", "\\4a"}, "set subtitle shadow color"};
+		case ColorSlot::Primary: return {{&AssStyle::primary, "\\c", "\\1c", "\\1a"}, _("set subtitle primary color")};
+		case ColorSlot::Secondary: return {{&AssStyle::secondary, "\\2c", "", "\\2a"}, _("set subtitle secondary color")};
+		case ColorSlot::Outline: return {{&AssStyle::outline, "\\3c", "", "\\3a"}, _("set subtitle outline color")};
+		case ColorSlot::Shadow: return {{&AssStyle::shadow, "\\4c", "", "\\4a"}, _("set subtitle shadow color")};
 	}
 	throw agi::InvalidInputException("Unknown subtitle colour slot");
 }
 
 void ValidateTimingRange(std::int64_t start_ms, std::int64_t end_ms) {
 	if (start_ms < 0 || end_ms < start_ms || end_ms > std::numeric_limits<int>::max())
-		throw agi::InvalidInputException("Subtitle timing must be a nonnegative, ordered range of 32-bit milliseconds");
+		throw agi::InvalidInputException(_("Subtitle timing must be a nonnegative, ordered range of 32-bit milliseconds"));
 }
 
 AssFile::CompFunc SortComparator(SubtitleSortKey key) {
@@ -258,13 +260,13 @@ SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path co
 		auto const error = GetLastError();
 		if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_DELETE_PENDING)
 			return {};
-		throw agi::fs::FileSystemUnknownError("Opening the subtitle fingerprint failed (Win32 error " + std::to_string(error) + "): " + std::error_code(static_cast<int>(error), std::system_category()).message());
+		throw agi::fs::FileSystemUnknownError(agi::format(_("Opening the subtitle fingerprint failed (Win32 error %u): %s").c_str(), error, std::error_code(static_cast<int>(error), std::system_category()).message()));
 	}
 	std::unique_ptr<void, decltype(&CloseHandle)> input(handle, CloseHandle);
 	BY_HANDLE_FILE_INFORMATION metadata;
 	if (!GetFileInformationByHandle(input.get(), &metadata)) {
 		auto const error = GetLastError();
-		throw agi::fs::FileSystemUnknownError("Reading subtitle fingerprint metadata failed (Win32 error " + std::to_string(error) + "): " + std::error_code(static_cast<int>(error), std::system_category()).message());
+		throw agi::fs::FileSystemUnknownError(agi::format(_("Reading subtitle fingerprint metadata failed (Win32 error %u): %s").c_str(), error, std::error_code(static_cast<int>(error), std::system_category()).message()));
 	}
 	if (metadata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 		return {};
@@ -284,7 +286,7 @@ SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path co
 		DWORD count = 0;
 		if (!ReadFile(input.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) {
 			auto const error = GetLastError();
-			throw agi::fs::FileSystemUnknownError("Reading the subtitle fingerprint failed (Win32 error " + std::to_string(error) + "): " + std::error_code(static_cast<int>(error), std::system_category()).message());
+			throw agi::fs::FileSystemUnknownError(agi::format(_("Reading the subtitle fingerprint failed (Win32 error %u): %s").c_str(), error, std::error_code(static_cast<int>(error), std::system_category()).message()));
 		}
 		if (count == 0)
 			break;
@@ -303,7 +305,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
 	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt"))
-		throw agi::InvalidInputException("Choose an ASS, SSA or SRT subtitle file");
+		throw agi::InvalidInputException(_("Choose an ASS, SSA or SRT subtitle file"));
 	auto const detected_encoding = encoding.empty() ? CharSetDetect::GetEncoding(source_path, {}) : encoding;
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
@@ -317,7 +319,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 		if (stop.stop_requested())
 			throw agi::UserCancelException("Subtitle loading cancelled");
 		if (indexed_rows.size() == static_cast<std::size_t>(std::numeric_limits<int>::max()))
-			throw std::length_error("Subtitle document has too many rows");
+			throw std::length_error(_("Subtitle document has too many rows"));
 		line.Row = static_cast<int>(indexed_rows.size());
 		indexed_rows.push_back(&line);
 	}
@@ -326,7 +328,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	if (!indexed_rows.empty())
 		initial_selection.push_back(0);
 	if (loaded_fingerprint != Fingerprint(source_path, stop))
-		throw agi::InvalidInputException("The subtitle file changed while it was being loaded");
+		throw agi::InvalidInputException(_("The subtitle file changed while it was being loaded"));
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
 
@@ -391,7 +393,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded, bool restore_ui_state) {
 
 std::unique_ptr<AssFile> SubtitleDocument::CreateSaveSnapshot() const {
 	if (!file)
-		throw agi::InvalidInputException("No subtitle document is open");
+		throw agi::InvalidInputException(_("No subtitle document is open"));
 	auto snapshot = std::make_unique<AssFile>(*file);
 	if (font_preview_lines.empty())
 		return snapshot;
@@ -536,7 +538,7 @@ bool SubtitleDocument::UpdateText(std::string const& text, SubtitleTextSelection
 	for (auto const *line : changed)
 		const_cast<AssDialogue *>(line)->Text = normalized;
 	text_selection = after;
-	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "edit subtitle text", &text_commit_id);
+	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, _("edit subtitle text"), &text_commit_id);
 	// Keep the final caret bookmark current across coalesced updates.
 	UpdateHistoryBookmark();
 	last_text_edit = now;
@@ -580,7 +582,7 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 		subtitle_timing_ops::ApplyTimeRangeToSelection(selection, static_cast<int>(timing->first), static_cast<int>(timing->second));
 	text_selection = after;
 	int const type = (text_changed ? AssFile::COMMIT_DIAG_TEXT : 0) | (time_changed ? AssFile::COMMIT_DIAG_TIME : 0);
-	RecordChange(changed, type, text_changed ? (time_changed ? "edit subtitle text and timing" : "edit subtitle text") : "edit subtitle timing");
+	RecordChange(changed, type, text_changed ? (time_changed ? _("edit subtitle text and timing") : _("edit subtitle text")) : _("edit subtitle timing"));
 	return true;
 }
 
@@ -640,7 +642,7 @@ bool SubtitleDocument::ApplyTiming(std::int64_t start_ms, std::int64_t end_ms) {
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	subtitle_timing_ops::ApplyTimeRangeToSelection(selection, static_cast<int>(start_ms), static_cast<int>(end_ms));
-	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing");
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, _("edit subtitle timing"));
 	return true;
 }
 
@@ -657,7 +659,7 @@ bool SubtitleDocument::ApplyTiming(std::vector<SubtitleTimingEdit> const& edits,
 	for (auto const& edit : edits) {
 		ValidateTimingRange(edit.start_ms, edit.end_ms);
 		if (edit.row < 0 || edit.row >= RowCount() || !unique_rows.insert(edit.row).second)
-			throw agi::InvalidInputException("Audio timing edits require distinct existing rows");
+			throw agi::InvalidInputException(_("Audio timing edits require distinct existing rows"));
 		auto const *line = rows[static_cast<std::size_t>(edit.row)];
 		if (line->Start.GetMillisecond() != edit.start_ms || line->End.GetMillisecond() != edit.end_ms)
 			changed.push_back(line);
@@ -671,7 +673,7 @@ bool SubtitleDocument::ApplyTiming(std::vector<SubtitleTimingEdit> const& edits,
 		line->Start = static_cast<int>(edit.start_ms);
 		line->End = static_cast<int>(edit.end_ms);
 	}
-	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing", coalesce ? &timing_commit_id : nullptr);
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, _("edit subtitle timing"), coalesce ? &timing_commit_id : nullptr);
 	return true;
 }
 
@@ -733,7 +735,7 @@ bool SubtitleDocument::ApplyMetadata(SubtitleMetadataEdit const& edit, bool coal
 			for (std::size_t index = 0; index < 3; ++index)
 				line->Margin[index] = clamp_margin(edit.margins->at(index));
 	}
-	RecordChange(changed, AssFile::COMMIT_DIAG_META, "edit subtitle metadata", coalesce ? &metadata_commit_id : nullptr);
+	RecordChange(changed, AssFile::COMMIT_DIAG_META, _("edit subtitle metadata"), coalesce ? &metadata_commit_id : nullptr);
 	return true;
 }
 
@@ -917,7 +919,7 @@ bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selecti
 	if (permanent) {
 		font_preview_lines.clear();
 		if (!changed.empty()) {
-			RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "set subtitle font");
+			RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, _("set subtitle font"));
 			UpdateHistoryBookmark();
 		}
 		else if (!refresh.empty()) {
@@ -984,7 +986,7 @@ bool SubtitleDocument::ApplyFontOverride(std::string const& face, int point_size
 	int const new_start = TextOffsetOf(final_text, raw_start + active_shift);
 	int const new_end = TextOffsetOf(final_text, raw_end + active_shift);
 	text_selection = {.insertion_point = new_end, .selection_start = new_start, .selection_end = new_end};
-	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, "set subtitle font");
+	RecordChange(changed, AssFile::COMMIT_DIAG_TEXT, _("set subtitle font"));
 	UpdateHistoryBookmark();
 	return true;
 }
@@ -1117,7 +1119,7 @@ bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
 
 bool SubtitleDocument::SnapTimingToVideo(int frame, agi::vfr::Framerate const& fps, bool set_start) {
 	if (frame < 0 || frame == std::numeric_limits<int>::max() || !fps.IsLoaded())
-		throw agi::InvalidInputException("Snapping subtitle timing requires a valid video frame and timecodes");
+		throw agi::InvalidInputException(_("Snapping subtitle timing requires a valid video frame and timecodes"));
 	int const start = ProjectAssTimeForStorage(fps.TimeAtFrame(frame, agi::vfr::START), AssStorageTimeBoundary::Start, &fps);
 	int const end = ProjectAssTimeForStorage(fps.TimeAtFrame(frame, agi::vfr::END), AssStorageTimeBoundary::End, &fps);
 
@@ -1139,13 +1141,13 @@ bool SubtitleDocument::SnapTimingToVideo(int frame, agi::vfr::Framerate const& f
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	subtitle_timing_ops::SnapSelectionToVideoRange(selection, start, end, set_start);
-	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "edit subtitle timing");
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, _("edit subtitle timing"));
 	return true;
 }
 
 bool SubtitleDocument::SnapTimingToScene(int frame, int frame_count, std::vector<int> const& keyframes, agi::vfr::Framerate const& fps) {
 	if (frame < 0 || frame >= frame_count || !fps.IsLoaded())
-		throw agi::InvalidInputException("Snapping to a scene requires a valid video frame and timecodes");
+		throw agi::InvalidInputException(_("Snapping to a scene requires a valid video frame and timecodes"));
 	auto const range = subtitle_timing_ops::ComputeSceneSnapFrameRange(keyframes, frame, frame_count);
 	if (!range)
 		return false;
@@ -1164,13 +1166,13 @@ bool SubtitleDocument::SnapTimingToScene(int frame, int frame_count, std::vector
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	subtitle_timing_ops::ApplyTimeRangeToSelection(selection, start, end);
-	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "snap to scene");
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, _("snap to scene"));
 	return true;
 }
 
 bool SubtitleDocument::ShiftTimingToCurrentFrame(int frame, agi::vfr::Framerate const& fps) {
 	if (frame < 0 || frame == std::numeric_limits<int>::max() || !fps.IsLoaded())
-		throw agi::InvalidInputException("Shifting subtitle timing requires a valid video frame and timecodes");
+		throw agi::InvalidInputException(_("Shifting subtitle timing requires a valid video frame and timecodes"));
 	if (!ActiveLine() || selected_rows.empty())
 		return false;
 	std::vector<AssDialogue> prepared;
@@ -1197,14 +1199,14 @@ bool SubtitleDocument::ShiftTimingToCurrentFrame(int frame, agi::vfr::Framerate 
 		line->Start = prepared[i].Start;
 		line->End = prepared[i].End;
 	}
-	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, "shift to frame");
+	RecordChange(changed, AssFile::COMMIT_DIAG_TIME, _("shift to frame"));
 	return true;
 }
 
 bool SubtitleDocument::ApplyVideoAlignment(presentation::Revision expected_revision, int expected_line_id, int start_ms, int end_ms, std::string const& text) {
 	auto *line = const_cast<AssDialogue *>(ActiveLine());
 	if (!line || revision != expected_revision || line->Id != expected_line_id)
-		throw agi::InvalidInputException("The active subtitle has changed. Reopen the align tool and select the key point again.");
+		throw agi::InvalidInputException(_("The active subtitle has changed. Reopen the align tool and select the key point again."));
 	auto const start = agi::Time(start_ms);
 	auto const end = agi::Time(end_ms);
 	ValidateTimingRange(start.GetMillisecond(), end.GetMillisecond());
@@ -1222,7 +1224,7 @@ bool SubtitleDocument::ApplyVideoAlignment(presentation::Revision expected_revis
 		line->Text = prepared_text;
 		text_selection = {};
 	}
-	RecordChange({line}, AssFile::COMMIT_DIAG_TIME | (text_changed ? AssFile::COMMIT_DIAG_TEXT : 0), "Align to video by key point");
+	RecordChange({line}, AssFile::COMMIT_DIAG_TIME | (text_changed ? AssFile::COMMIT_DIAG_TEXT : 0), _("Align to video by key point"));
 	return true;
 }
 
@@ -1231,7 +1233,7 @@ bool SubtitleDocument::InsertLine(bool before) {
 	if (!active)
 		return false;
 	if (rows.size() == static_cast<std::size_t>(std::numeric_limits<int>::max()))
-		throw std::length_error("Subtitle document has too many rows");
+		throw std::length_error(_("Subtitle document has too many rows"));
 
 	int const duration = config::GetIntOptionOrDefault("Timing/Default Duration", 3000);
 	auto inserted = before ? subtitle_editor_ops::CreateLineBeforeActive(*active, file->Events, duration)
@@ -1245,7 +1247,7 @@ bool SubtitleDocument::InsertLine(bool before) {
 		++position;
 	file->Events.insert(position, *inserted);
 	auto *line = inserted.release();
-	RecordStructuralChange(*line, active->Id, "line insertion");
+	RecordStructuralChange(*line, active->Id, _("line insertion"));
 	return true;
 }
 
@@ -1260,7 +1262,7 @@ bool SubtitleDocument::DeleteSelectedLines() {
 	UpdateHistoryBookmark();
 	// Removed rows remain alive through commit, history and host notifications.
 	auto deleted = subtitle_editor_ops::DeleteSelectedLines(file->Events, selection);
-	RecordStructuralChange(*deleted.active_line, previous_active_id, "delete lines");
+	RecordStructuralChange(*deleted.active_line, previous_active_id, _("delete lines"));
 	return true;
 }
 
@@ -1268,7 +1270,7 @@ bool SubtitleDocument::DuplicateSelectedLines() {
 	if (selected_rows.empty())
 		return false;
 	if (selected_rows.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size())
-		throw std::length_error("Subtitle document has too many rows");
+		throw std::length_error(_("Subtitle document has too many rows"));
 	std::set<AssDialogue *> selection;
 	for (int row : selected_rows)
 		selection.insert(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
@@ -1284,7 +1286,7 @@ bool SubtitleDocument::DuplicateSelectedLines() {
 	active_row = duplicated.active_line->Row;
 	anchor_row = active_row;
 	text_selection = {};
-	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, "duplicate lines");
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, _("duplicate lines"));
 	if (previous_active_id != duplicated.active_line->Id)
 		active_line_changed();
 	return true;
@@ -1307,7 +1309,7 @@ bool SubtitleDocument::PasteLines(subtitle_clipboard::Data const& data) {
 	if (prepared.lines.empty())
 		return false;
 	if (prepared.lines.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size())
-		throw std::length_error("Subtitle document has too many rows");
+		throw std::length_error(_("Subtitle document has too many rows"));
 	rows.reserve(rows.size() + prepared.lines.size());
 	selected_rows.reserve(prepared.lines.size());
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
@@ -1328,7 +1330,7 @@ bool SubtitleDocument::PasteLines(subtitle_clipboard::Data const& data) {
 	for (std::size_t index = 0; index < prepared.lines.size(); ++index)
 		selected_rows.push_back(active_row + static_cast<int>(index));
 	text_selection = {};
-	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, "paste lines");
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, _("paste lines"));
 	if (previous_active_id != first->Id)
 		active_line_changed();
 	return true;
@@ -1372,7 +1374,7 @@ bool SubtitleDocument::PasteOverLines(subtitle_clipboard::Data const& data, std:
 		static_cast<AssDialogueBase&>(*target) = std::move(replacement);
 	if (active_text_changed)
 		text_selection = {};
-	RecordChange(changed, AssFile::COMMIT_DIAG_FULL, "paste over lines");
+	RecordChange(changed, AssFile::COMMIT_DIAG_FULL, _("paste over lines"));
 	return true;
 }
 
@@ -1397,7 +1399,7 @@ bool SubtitleDocument::MoveSelectedLines(bool up) {
 		return false;
 	RestoreBookmark(bookmark);
 	anchor_row = anchor ? anchor->Row : -1;
-	RecordChange({}, AssFile::COMMIT_ORDER, "move lines");
+	RecordChange({}, AssFile::COMMIT_ORDER, _("move lines"));
 	return true;
 }
 
@@ -1435,7 +1437,7 @@ bool SubtitleDocument::SortLines(SubtitleSortKey key, bool selected_only) {
 	file->Sort(compare, selection);
 	RestoreBookmark(bookmark);
 	anchor_row = anchor ? anchor->Row : -1;
-	RecordChange({}, AssFile::COMMIT_ORDER, "sort lines");
+	RecordChange({}, AssFile::COMMIT_ORDER, _("sort lines"));
 	return true;
 }
 
@@ -1523,7 +1525,7 @@ bool SubtitleDocument::ApplyScriptProperties(SubtitleScriptProperties const& pro
 	EnsureHistory();
 	for (auto const& [key, value] : properties)
 		file->SetScriptInfo(key, value);
-	RecordChange({}, AssFile::COMMIT_SCRIPTINFO, "property changes");
+	RecordChange({}, AssFile::COMMIT_SCRIPTINFO, _("property changes"));
 	return true;
 }
 
@@ -1588,7 +1590,7 @@ bool SubtitleDocument::PrepareCurrentFileWrite(std::optional<FileFingerprint>& e
 	if (unchanged)
 		return true;
 	if (!confirm_external_overwrite)
-		throw agi::InvalidInputException("The subtitle file changed on disk; reload it or Save As another file");
+		throw agi::InvalidInputException(_("The subtitle file changed on disk; reload it or Save As another file"));
 	if (automatic && external_prompt_ready && !external_prompt_ready()) {
 		automatic_save_deferred = true;
 		return false;
@@ -1600,9 +1602,9 @@ bool SubtitleDocument::PrepareCurrentFileWrite(std::optional<FileFingerprint>& e
 	if (!confirm_external_overwrite(current.exists))
 		return false;
 	if (filename != path || revision != version)
-		throw agi::InvalidInputException("The subtitle document changed while confirming the save; no file was written");
+		throw agi::InvalidInputException(_("The subtitle document changed while confirming the save; no file was written"));
 	if (Fingerprint(filename) != current)
-		throw agi::InvalidInputException("The subtitle file changed while the save was pending; no file was written");
+		throw agi::InvalidInputException(_("The subtitle file changed while the save was pending; no file was written"));
 	expected = current;
 	return true;
 }
@@ -1617,7 +1619,7 @@ void SubtitleDocument::ResumeAutomaticSave() {
 
 void SubtitleDocument::Save() {
 	if (!CanSave())
-		throw agi::InvalidInputException("Save As an .ass file is required for this document");
+		throw agi::InvalidInputException(_("Save As an .ass file is required for this document"));
 	SaveAs(filename);
 }
 
@@ -1627,9 +1629,9 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 	EndTimingEdit();
 	EndMetadataEdit();
 	if (!file)
-		throw agi::InvalidInputException("No subtitle document is open");
+		throw agi::InvalidInputException(_("No subtitle document is open"));
 	if (!agi::fs::HasExtension(path, "ass") && !agi::fs::HasExtension(path, "srt"))
-		throw agi::InvalidInputException("Choose an ASS or SRT destination");
+		throw agi::InvalidInputException(_("Choose an ASS or SRT destination"));
 	auto destination = path;
 	bool const overwrites_current = !filename.empty() && SameFile(destination, filename);
 	std::optional<FileFingerprint> expected;
@@ -1637,7 +1639,7 @@ void SubtitleDocument::SaveAs(agi::fs::path const& path) {
 		throw agi::UserCancelException("Subtitle save cancelled");
 	auto verify_current_file = [&] {
 		if (expected && *expected != Fingerprint(filename))
-			throw agi::InvalidInputException("The subtitle file changed while the save was pending; no file was written");
+			throw agi::InvalidInputException(_("The subtitle file changed while the save was pending; no file was written"));
 	};
 	verify_current_file();
 	RetireFontPreview();
@@ -1816,7 +1818,7 @@ bool SubtitleDocument::ApplyStyle(std::string const& original_name, AssStyle con
 		return false;
 	auto *original = file->GetStyle(original_name);
 	if (!original)
-		throw std::runtime_error("The style being edited no longer exists.");
+		throw std::runtime_error(_("The style being edited no longer exists."));
 	return ApplyStyleEntry(original, edited, rename_references);
 }
 
@@ -1826,7 +1828,7 @@ bool SubtitleDocument::ApplyManagedStyle(int index, AssStyle const& edited, bool
 	if (index == -1)
 		return ApplyStyleEntry(nullptr, edited, false);
 	if (index < 0 || std::cmp_greater_equal(index, file->Styles.size()))
-		throw std::runtime_error("The style being edited no longer exists.");
+		throw std::runtime_error(_("The style being edited no longer exists."));
 	auto position = file->Styles.begin();
 	std::advance(position, index);
 	return ApplyStyleEntry(&*position, edited, rename_references);
@@ -1838,7 +1840,7 @@ bool SubtitleDocument::ApplyStyleEntry(AssStyle *original, AssStyle const& edite
 	std::ranges::replace(staged.name, ',', ';');
 	auto *conflict = file->GetStyle(staged.name);
 	if (conflict && conflict != original)
-		throw std::runtime_error("There is already a style with this name. Please choose another name.");
+		throw std::runtime_error(_("There is already a style with this name. Please choose another name."));
 	staged.UpdateData();
 	if (original && staged.GetEntryData() == original->GetEntryData())
 		return false;
@@ -1860,7 +1862,7 @@ bool SubtitleDocument::ApplyStyleEntry(AssStyle *original, AssStyle const& edite
 		file->Styles.push_back(*insertion.release());
 	for (auto& [line, changed] : references)
 		static_cast<AssDialogueBase&>(*line) = changed;
-	RecordChange({}, AssFile::COMMIT_STYLES | (references.empty() ? 0 : AssFile::COMMIT_DIAG_FULL), "style change");
+	RecordChange({}, AssFile::COMMIT_STYLES | (references.empty() ? 0 : AssFile::COMMIT_DIAG_FULL), _("style change"));
 	return true;
 }
 }

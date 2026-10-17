@@ -11,14 +11,22 @@
   <Folder name="Dialogs">
     <Instance name="DummyVideoResource">
       <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::DummyVideoWindow">
-        <Window ref.Name="self" Text="Dummy video options" Font="size:12" ClientSize="x:460 y:280" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+<ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+]]></ref.Members>
+        <Window ref.Name="self" Text-bind="self.Localize(&quot;Dummy video options&quot;)" Font="size:12" ClientSize="x:460 y:280" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set PreferredMinSize="x:460 y:0" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <Bounds AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren">
             <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Absolute absolute:144">
-                  <Label Text="Video resolution:" Font="size:12">
+                  <Label Text-bind="self.Localize(&quot;Video resolution:&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                   </Label>
                 </ez:Column>
@@ -61,7 +69,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Absolute absolute:144">
-                  <Label Text="Color:" Font="size:12">
+                  <Label Text-bind="self.Localize(&quot;Color:&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                   </Label>
                 </ez:Column>
@@ -74,7 +82,7 @@
                         </common:ColorSwatchButton>
                       </ez:Column>
                       <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                        <CheckBox ref.Name="pattern" Text="Checkerboard pattern" Font="size:12">
+                        <CheckBox ref.Name="pattern" Text-bind="self.Localize(&quot;Checkerboard pattern&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                         </CheckBox>
                       </ez:Column>
@@ -84,7 +92,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Absolute absolute:144">
-                  <Label Text="Frame rate (fps):" Font="size:12">
+                  <Label Text-bind="self.Localize(&quot;Frame rate (fps):&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                   </Label>
                 </ez:Column>
@@ -96,7 +104,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellOption="composeType:Absolute absolute:144">
-                  <Label Text="Duration (frames):" Font="size:12">
+                  <Label Text-bind="self.Localize(&quot;Duration (frames):&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                   </Label>
                 </ez:Column>
@@ -108,7 +116,7 @@
               </ez:Row>
               <ez:Row CellOption="composeType:MinSize">
                 <ez:Column CellSpan="2" CellOption="composeType:MinSize">
-                  <Label ref.Name="duration" Text="Resulting duration:" Font="size:12">
+                  <Label ref.Name="duration" Text-bind="self.Localize(&quot;Resulting duration:&quot;)" Font="size:12">
                     <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
                   </Label>
                 </ez:Column>
@@ -118,19 +126,19 @@
                   <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellOption="composeType:MinSize">
-                        <Button ref.Name="help" Text="Help" Font="size:12">
+                        <Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
                         </Button>
                       </ez:Column>
                       <ez:Column CellOption="composeType:Percentage percentage:1.0">
                       </ez:Column>
                       <ez:Column CellOption="composeType:MinSize">
-                        <Button ref.Name="accept" Text="OK" Font="size:12">
+                        <Button ref.Name="accept" Text-bind="self.Localize(&quot;OK&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
                         </Button>
                       </ez:Column>
                       <ez:Column CellOption="composeType:MinSize">
-                        <Button ref.Name="cancel" Text="Cancel" Font="size:12">
+                        <Button ref.Name="cancel" Text-bind="self.Localize(&quot;Cancel&quot;)" Font="size:12">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28" />
                         </Button>
                       </ez:Column>

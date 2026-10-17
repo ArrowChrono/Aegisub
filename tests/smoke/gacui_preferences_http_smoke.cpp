@@ -48,6 +48,7 @@
 #include "ui/gacui/native_bitmaps.h"
 #include "libresrc/bitmap.h"
 #include "ui/gacui/runtime_host.h"
+#include "ui/gacui/localization.h"
 #include "ui/gacui/ui_services.h"
 #include <libaegisub/fs.h>
 #include <libaegisub/audio/provider.h>
@@ -65,6 +66,7 @@
 #include <string_view>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
@@ -407,6 +409,10 @@ class Fixture final : public INativeControllerListener {
 	Locale backend_locale_saved = Locale::UserDefault();
 	int backend_locale_sequence = 0;
 	std::string backend_locale_chord;
+	std::string requested_ui_language, startup_ui_language;
+	double preferences_ui_font_scale = 1;
+	std::map<GuiControl *, vint> preference_original_font_sizes;
+	std::map<GuiControl *, Size> preference_footer_text_minima;
 	MainQueue queue{[this](auto const& failure) { error = FixtureFailureText(failure); }};
 	AppRuntime runtime;
 	std::shared_ptr<GatedFontCatalogSource> font_catalog_source;
@@ -621,10 +627,88 @@ class Fixture final : public INativeControllerListener {
 		output << '}';
 		return positive;
 	}
+
+	void ScalePreferencesUiFont() {
+		if (!layout_matrix_mode || preferences_ui_font_scale == 1)
+			return;
+		std::vector<std::pair<GuiControl *, FontProperties>> originals;
+		std::vector<GuiControl *> pending{preferences->GetWindow()};
+		while (!pending.empty()) {
+			auto *control = pending.back();
+			pending.pop_back();
+			originals.emplace_back(control, control->GetDisplayFont());
+			for (vint i = 0; i < control->GetChildrenCount(); ++i)
+				pending.push_back(control->GetChild(i));
+		}
+		for (auto const& [control, original] : originals) {
+			preference_original_font_sizes.emplace(control, original.size);
+			auto scaled = original;
+			scaled.size = static_cast<vint>(std::ceil(original.size * preferences_ui_font_scale));
+			control->SetFont(scaled);
+		}
+	}
+	bool PreferencesUiFontSnapshot(std::ostream& output) {
+		bool ready = true;
+		output << R"(,"ui_font":{"scale":)" << preferences_ui_font_scale << R"(,"overridden_controls":)" << preference_original_font_sizes.size() << R"(,"samples":[)";
+		bool comma = false;
+		for (auto const *name : {"window", "pages", "validation", "restore", "accept", "cancel", "apply", "help", "mruLimitLabel"}) {
+			auto *control = std::string_view{name} == "window" ? preferences->GetWindow() : preferences->GetControl(name);
+			Require(control, "UI font sampling requires the actual owned control");
+			if (comma)
+				output << ',';
+			comma = true;
+			auto const original = preference_original_font_sizes.find(control);
+			Require(preferences_ui_font_scale == 1 || original != preference_original_font_sizes.end(), "UI font sample was not in the original two-pass control tree");
+			output << R"({"name":)" << Json(name) << R"(,"size":)" << control->GetDisplayFont().size << R"(,"original_size":)"
+				   << (original == preference_original_font_sizes.end() ? control->GetDisplayFont().size : original->second) << '}';
+		}
+		output << R"(],"footer_text":[)";
+		comma = false;
+		for (auto const *name : {"restore", "accept", "cancel", "apply", "help"}) {
+			auto *control = preferences->GetControl(name);
+			std::vector<GuiGraphicsComposition *> pending{control->GetBoundsComposition()};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				for (auto *child : node->Children())
+					pending.push_back(child);
+				auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>();
+				if (!label || label->GetText() != control->GetText())
+					continue;
+				Require(label->GetRenderer(), "Footer text requires its actual renderer");
+				auto measured = preference_footer_text_minima.find(control);
+				Size minimum;
+				if (measured == preference_footer_text_minima.end()) {
+					auto natural = elements::GuiSolidLabelElement::Create();
+					natural->SetFont(label->GetFont());
+					natural->SetText(label->GetText());
+					auto *renderer = natural->GetRenderer();
+					renderer->SetRenderTarget(elements::GetGuiGraphicsResourceManager()->GetRenderTarget(preferences->GetWindow()->GetNativeWindow()));
+					minimum = renderer->GetMinSize();
+					renderer->SetRenderTarget(nullptr);
+					if (minimum.x > 0 && minimum.y > 0)
+						preference_footer_text_minima.emplace(control, minimum);
+				}
+				else
+					minimum = measured->second;
+				ready = ready && minimum.x > 0 && minimum.y > 0;
+				if (comma)
+					output << ',';
+				comma = true;
+				auto const bounds = node->GetGlobalBounds();
+				output << R"({"name":)" << Json(name) << R"(,"text":)" << Json(Narrow(label->GetText())) << R"(,"font_size":)" << label->GetFont().size
+					   << R"(,"minimum":{"width":)" << minimum.x << R"(,"height":)" << minimum.y << R"(},"bounds":{"width":)" << bounds.Width() << R"(,"height":)" << bounds.Height() << "}}";
+			}
+		}
+		output << "]}";
+		return ready;
+	}
+
 	bool LayoutMatrix(std::ostream& output, GuiScrollContainer *page) {
 		bool positive = true;
 		output << R"(,"matrix":{"content":)";
 		positive = Geometry(output, page->GetContainerComposition()) && positive;
+		positive = PreferencesUiFontSnapshot(output) && positive;
 		auto const window_minimum = preferences->GetWindow()->GetBoundsComposition()->GetCachedMinSize();
 		auto *validation = preferences->GetControl("validation");
 		auto const validation_minimum = validation->GetBoundsComposition()->GetCachedMinSize();
@@ -645,7 +729,8 @@ class Fixture final : public INativeControllerListener {
 			if (renderer_comma)
 				output << ',';
 			renderer_comma = true;
-			output << R"({"text":)" << Json(Narrow(label->GetText())) << R"(,"minimum":)";
+			output << R"({"text":)" << Json(Narrow(label->GetText())) << R"(,"font_size":)" << label->GetFont().size
+				   << R"(,"wrap":)" << label->GetWrapLine() << R"(,"wrap_height":)" << label->GetWrapLineHeightCalculation() << R"(,"minimum":)";
 			if (auto *renderer = label->GetRenderer()) {
 				auto const minimum = renderer->GetMinSize();
 				output << R"({"width":)" << minimum.x << R"(,"height":)" << minimum.y << '}';
@@ -1037,6 +1122,9 @@ class Fixture final : public INativeControllerListener {
 		preferences = editor->GetPreferencesDialog();
 		if (preferences && !observed_preferences) {
 			observed_preferences = true;
+			preference_original_font_sizes.clear();
+			preference_footer_text_minima.clear();
+			ScalePreferencesUiFont();
 			CaptureKey(*preferences->GetWindow());
 			if (std::filesystem::exists("backup-mode.txt")) {
 				static_cast<GuiButton *>(preferences->GetControl("chooseBackupPath"))->BeforeClicked.AttachLambda([this](auto *, auto&) {
@@ -2164,9 +2252,17 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 		output << ']';
+		output << R"(,"ui_language":{"requested":)" << Json(requested_ui_language) << R"(,"configured":)" << Json(OPT_GET("App/Language")->GetString())
+			   << R"(,"startup":)" << Json(startup_ui_language) << '}';
 		if (backend_locale_mode) {
 			output << R"(,"backend_locale":{"locale":)" << Json(Narrow(GetApplication()->GetLocale().GetName()))
 				   << R"(,"saved_locale":)" << Json(Narrow(backend_locale_saved.GetName())) << R"(,"sequence":)" << backend_locale_sequence
+				   << R"(,"committed_mru":)" << OPT_GET("Limits/MRU")->GetInt()
+				   << R"(,"title":)" << Json(open ? Narrow(preferences->GetWindow()->GetText()) : "")
+				   << R"(,"apply":)" << Json(open ? Narrow(preferences->GetControl("apply")->GetText()) : "")
+				   << R"(,"cancel":)" << Json(open ? Narrow(preferences->GetControl("cancel")->GetText()) : "")
+				   << R"(,"accept":)" << Json(open ? Narrow(preferences->GetControl("accept")->GetText()) : "")
+				   << R"(,"files_label":)" << Json(open ? Narrow(preferences->GetControl("mruLimitLabel")->GetText()) : "")
 				   << R"(,"chord":)" << Json(backend_locale_chord) << R"(,"pending_mru":)" << Json(open ? Narrow(preferences->GetControl("previewValue006")->GetText()) : "") << R"(,"texts":[)";
 			if (open) {
 				for (auto const *name : {"previewLabel017", "previewLabel110", "previewLabel111", "previewLabel194", "previewLabel195", "previewLabel200", "previewLabel201", "previewLabel205", "previewLabel206", "previewLabel208", "previewLabel209", "previewLabel210"}) {
@@ -2184,6 +2280,18 @@ class Fixture final : public INativeControllerListener {
 			auto *popup = tooltip ? dynamic_cast<GuiWindow *>(tooltip->GetRelatedControlHost()) : nullptr;
 			bool const visible = popup && popup->GetNativeWindow() && popup->GetNativeWindow()->IsVisible() && GetApplication()->GetTooltipOwner() == caption;
 			auto const size = visible ? popup->GetNativeWindow()->GetClientSize() : NativeSize{};
+			output << R"(],"waveform_choices":[)";
+			if (open) {
+				auto *choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue042"));
+				Require(choice, "Backend locale waveform choice must be its actual ComboBox");
+				auto *items = dynamic_cast<GuiTextList *>(choice->GetContainedListControl());
+				Require(items, "Backend locale waveform choice must retain its actual TextList");
+				for (vint i = 0; i < items->GetItems().Count(); ++i) {
+					if (i)
+						output << ',';
+					output << Json(Narrow(items->GetItems()[i]->GetText()));
+				}
+			}
 			output << R"(],"tooltip":{"open":)" << visible << R"(,"owner":)" << Json(visible ? "previewLabel017" : "")
 				   << R"(,"text":)" << Json(visible ? Narrow(tooltip->GetText()) : "") << R"(,"title":)" << Json(visible ? Narrow(popup->GetText()) : "")
 				   << R"(,"width":)" << size.x.value << R"(,"height":)" << size.y.value << "}}";
@@ -2751,13 +2859,22 @@ class Fixture final : public INativeControllerListener {
 		options.main_queue_hooks = queue.Hooks();
 		options.ui_timer_host = CreateUiTimerHost([this](auto const& failure) { error = FixtureFailureText(failure); });
 		options.initialize_commands = false;
-		options.initialize_ui_locale = false;
+		options.initialize_ui_locale = true;
+		options.locale_host = BuildGacuiRuntimeLocaleHost();
 		options.register_automation_script_factory = false;
 		options.warm_subtitles_provider_font_cache = false;
 		options.register_export_filters = false;
 		options.install_png_handler = false;
+		if (layout_matrix_mode) {
+			std::ifstream("ui-font-scale.txt") >> preferences_ui_font_scale;
+			Require(preferences_ui_font_scale == 1 || preferences_ui_font_scale == 1.5, "UI layout font scale must be exactly one or one and a half");
+		}
+		std::ifstream("ui-language.txt") >> requested_ui_language;
+		Require(!requested_ui_language.empty(), "Preferences fixture requires an explicit startup language");
 		std::string failure;
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		startup_ui_language = OPT_GET("App/Language")->GetString();
+		backend_locale_saved = GetApplication()->GetLocale();
 		if (std::filesystem::exists("advanced-media-mode.txt") || std::filesystem::exists("advanced-provider-mode.txt"))
 			perf_trace::InitializeAt("advanced-media-perf", "preferences-native", "audio");
 		auto release_font_gate = agi::make_scope_exit([this] { if (font_catalog_source) font_catalog_source->Release(); });

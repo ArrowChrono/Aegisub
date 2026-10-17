@@ -1,4 +1,5 @@
 #include "workspace_media_commands.h"
+#include "localization.h"
 #include "audio_playback_section.h"
 #include "about_dialog.h"
 
@@ -335,26 +336,26 @@ class WorkspaceMediaCommands::Impl final {
 											 auto const found = commands.find(name);
 											 return found != commands.end() && !CommandsBlocked() && found->second.enabled();
 										 });
-		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, L"Cancel Open");
+		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, Tr("Cancel Open"));
 		BindItem(nullptr, "video/play", [this] {
 			if (PlayingVideo()) this->playback.Stop();
-			else { this->set_display(true, this->display_state().second); this->playback.Play(); } }, [this] { return PlayingVideo() || (VideoReady() && !this->audio.Snapshot().opening); }, false, {}, L"Play or Stop");
+			else { this->set_display(true, this->display_state().second); this->playback.Play(); } }, [this] { return PlayingVideo() || (VideoReady() && !this->audio.Snapshot().opening); }, false, {}, Tr("Play or Stop"));
 		BindItem(nullptr, "video/play/line", [this] {
-			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, L"Play Applied Line");
-		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, L"Stop");
-		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, L"Previous Frame");
-		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, L"Next Frame");
+			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
+		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
+		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, Tr("Previous Frame"));
+		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, Tr("Next Frame"));
 		for (auto const& [name, direction] : {std::pair{"video/frame/prev/large", -1}, {"video/frame/next/large", 1}})
 			BindItem(menu_view.media_items.at(name), name, [this, direction] { FastJumpVideo(direction); }, [this] { return VideoReady(); }, true);
 		for (auto const& [name, direction] : {std::pair{"video/zoom/in", 1}, {"video/zoom/out", -1}})
-			BindItem(nullptr, name, [this, direction] { this->video.SetZoom(std::max(kVideoZoomStep, this->video.GetZoom() + direction * kVideoZoomStep)); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, {}, direction > 0 ? L"Zoom In" : L"Zoom Out");
+			BindItem(nullptr, name, [this, direction] { this->video.SetZoom(std::max(kVideoZoomStep, this->video.GetZoom() + direction * kVideoZoomStep)); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, {}, direction > 0 ? Tr("Zoom In") : Tr("Zoom Out"));
 		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {
 			BindItem(menu_view.media_items.at(name), name, [this, zoom] { this->playback.Stop(); this->video.SetZoom(zoom); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, [this, zoom] { return this->video.GetZoom() == zoom; });
 		}
 		for (auto [name, mode] : {std::pair{"video/ar/default", VideoAspectMode::Default}, {"video/ar/full", VideoAspectMode::Fullscreen}, {"video/ar/wide", VideoAspectMode::Widescreen}, {"video/ar/cinematic", VideoAspectMode::Cinematic}}) {
 			BindItem(menu_view.media_items.at(name), name, [this, mode] {
                 this->playback.Stop();
-                if (!this->video.SetAspectRatio(mode)) throw std::runtime_error("Video aspect ratio exceeds the current viewport limits"); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this, mode] { return this->video.GetAspectMode() == mode; });
+                if (!this->video.SetAspectRatio(mode)) throw std::runtime_error(_("Video aspect ratio exceeds the current viewport limits")); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this, mode] { return this->video.GetAspectMode() == mode; });
 		}
 		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
 		BindItem(menu_view.media_items.at("video/opt/scale_with_dpi"), "video/opt/scale_with_dpi", [] { OPT_SET("Video/Scale with DPI")->SetBool(!OPT_GET("Video/Scale with DPI")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Scale with DPI")->GetBool(); });

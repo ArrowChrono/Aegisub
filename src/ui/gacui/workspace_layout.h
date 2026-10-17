@@ -15,6 +15,7 @@ namespace aegisub::gacui {
 
 class VideoContextMenu final : public generated::VideoContextMenu {
 	public:
+	VideoContextMenu();
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *GetMenu() const { return popup; }
 	[[nodiscard]] std::array<vl::presentation::controls::GuiMenuButton *, 6> GetButtons() const;
 };

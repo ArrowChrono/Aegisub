@@ -1,4 +1,5 @@
 #include "align_to_video_dialog.h"
+#include "localization.h"
 
 #include "AegisubAlignToVideo.h"
 #include "AegisubColorSwatch.h"
@@ -46,7 +47,7 @@ Ptr<INativeImage> PreviewImage(VideoFrame const& frame) {
 	if (!frame.width || !frame.height || frame.width > limit || frame.height > limit ||
 		frame.width > std::numeric_limits<std::size_t>::max() / 4 || frame.pitch < frame.width * 4 ||
 		frame.height > frame.data.size() / frame.pitch)
-		throw std::invalid_argument("Could not retrieve a BGRA preview frame for key-point alignment.");
+		throw std::invalid_argument(_("Could not retrieve a BGRA preview frame for key-point alignment."));
 	BITMAPINFO info{};
 	info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
 	info.bmiHeader.biWidth = static_cast<LONG>(frame.width);
@@ -57,7 +58,7 @@ Ptr<INativeImage> PreviewImage(VideoFrame const& frame) {
 	void *pixels = nullptr;
 	auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
 	if (!bitmap)
-		throw std::runtime_error("Could not create the key-point preview bitmap.");
+		throw std::runtime_error(_("Could not create the key-point preview bitmap."));
 	for (std::size_t y = 0; y < frame.height; ++y) {
 		auto row = frame.flipped ? frame.height - y - 1 : y;
 		auto *destination = static_cast<unsigned char *>(pixels) + y * frame.width * 4;
@@ -75,7 +76,7 @@ Ptr<INativeImage> PreviewImage(VideoFrame const& frame) {
 	}
 	DeleteObject(bitmap);
 	if (!image)
-		throw std::runtime_error("Could not load the key-point preview bitmap.");
+		throw std::runtime_error(_("Could not load the key-point preview bitmap."));
 	return image;
 }
 }
@@ -106,9 +107,10 @@ class AlignToVideoDialog::Impl {
 		 std::function<void()> closed, std::function<void(std::exception_ptr)> report)
 		: frame(std::move(preview)), accept(std::move(accept)), closed(std::move(closed)), report(std::move(report)) {
 		if (!frame)
-			throw std::invalid_argument("No preview frame is available for key-point alignment.");
+			throw std::invalid_argument(_("No preview frame is available for key-point alignment."));
 		native_image = PreviewImage(*frame);
 		window = std::make_unique<AlignWindow>();
+		BindLocalization(*window);
 		notifications = CreateNotificationSink(*window, activation.GetLifetime());
 		numbers = {window->x, window->y, window->tolerance};
 		std::array names{"x", "y", "tolerance"};
@@ -240,7 +242,7 @@ class AlignToVideoDialog::Impl {
 		if (!open || closing || window->GetScanning() || ChildOpen())
 			return;
 		try {
-			color_dialog = std::make_unique<ColorPickerDialog>(L"Select Color", color, [this, weak = activation.GetLifetime()](std::optional<agi::Color> picked) {
+			color_dialog = std::make_unique<ColorPickerDialog>(Tr("Select Color"), color, [this, weak = activation.GetLifetime()](std::optional<agi::Color> picked) {
 				if (weak.expired())
 					return;
 				if (picked) {
@@ -269,7 +271,7 @@ class AlignToVideoDialog::Impl {
 		Refresh();
 		if (value && open) {
 			scan_progress = std::make_unique<SceneChangeProgressDialog>(std::function<void()>{}, false,
-																		"Align subtitle to video", "Scanning for the key point range...");
+																		_("Align subtitle to video"), _("Scanning for the key point range..."));
 			scan_progress->Show(*window);
 		}
 	}
@@ -376,7 +378,7 @@ void AlignToVideoDialog::Finish(std::string const& error) {
 	if (error.empty())
 		impl->Close();
 	else
-		impl->notifications->ShowError("Align subtitle to video", error);
+		impl->notifications->ShowError(_("Align subtitle to video"), error);
 }
 void AlignToVideoDialog::Close() { impl->Close(); }
 bool AlignToVideoDialog::IsOpen() const { return impl->open || impl->pending; }

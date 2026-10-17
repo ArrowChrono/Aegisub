@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include <libaegisub/exception.h>
@@ -7,7 +8,7 @@ namespace aegisub::gacui {
 bool SubtitleDocument::ApplyTranslationBlocks(std::vector<std::unique_ptr<AssDialogueBlock>>& blocks, presentation::Revision expected_revision, int expected_line_id) {
 	auto *line = const_cast<AssDialogue *>(ActiveLine());
 	if (!line || line->Id != expected_line_id || revision != expected_revision)
-		throw agi::InvalidInputException("Subtitle state changed while translating; no subtitles were changed");
+		throw agi::InvalidInputException(_("Subtitle state changed while translating; no subtitles were changed"));
 	AssDialogue prepared(*line);
 	prepared.UpdateText(blocks);
 	if (prepared.Text.get() == line->Text.get())
@@ -16,7 +17,7 @@ bool SubtitleDocument::ApplyTranslationBlocks(std::vector<std::unique_ptr<AssDia
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	line->Text = prepared.Text;
-	RecordChange({line}, AssFile::COMMIT_DIAG_TEXT, "translation assistant");
+	RecordChange({line}, AssFile::COMMIT_DIAG_TEXT, _("translation assistant"));
 	return true;
 }
 }

@@ -12,23 +12,30 @@
     <Instance name="KaraokeCopierResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::KaraokeCopierWindow">
         <ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+
 prop HasPair : bool = false {}
 prop HasSelection : bool = false {}
 prop HasLinks : bool = false {}
 prop HasPrevious : bool = false {}
 ]]></ref.Members>
-        <Window ref.Name="self" Text="Kanji timing" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <Window ref.Name="self" Text-bind="self.Localize(&quot;Kanji timing&quot;)" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
           <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:700 y:0" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
           <ez:Layout Padding="8" Border="false">
             <ez:Row CellOption="composeType:MinSize">
               <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                <GroupBox Text="Text">
+                <GroupBox Text-bind="self.Localize(&quot;Text&quot;)">
                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                   <ez:Layout Padding="5" Border="false">
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellOption="composeType:MinSize">
-                        <Label Text="Source:">
+                        <Label Text-bind="self.Localize(&quot;Source:&quot;)">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                         </Label>
                       </ez:Column>
@@ -40,7 +47,7 @@ prop HasPrevious : bool = false {}
                     </ez:Row>
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellOption="composeType:MinSize">
-                        <Label Text="Target:">
+                        <Label Text-bind="self.Localize(&quot;Target:&quot;)">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                         </Label>
                       </ez:Column>
@@ -59,7 +66,7 @@ prop HasPrevious : bool = false {}
                     </ez:Row>
                     <ez:Row CellOption="composeType:MinSize">
                       <ez:Column CellSpan="2">
-                        <CheckBox ref.Name="interpolate" Text="Attempt to interpolate kanji">
+                        <CheckBox ref.Name="interpolate" Text-bind="self.Localize(&quot;Attempt to interpolate kanji&quot;)">
                           <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                         </CheckBox>
                       </ez:Column>
@@ -76,12 +83,12 @@ prop HasPrevious : bool = false {}
                       <ez:Layout Padding="0" Border="false">
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <GroupBox Text="Styles">
+                            <GroupBox Text-bind="self.Localize(&quot;Styles&quot;)">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               <ez:Layout Padding="5" Border="false">
                                 <ez:Row CellOption="composeType:MinSize">
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <Label Text="Source:">
+                                    <Label Text-bind="self.Localize(&quot;Source:&quot;)">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                     </Label>
                                   </ez:Column>
@@ -96,7 +103,7 @@ prop HasPrevious : bool = false {}
                                 </ez:Row>
                                 <ez:Row CellOption="composeType:MinSize">
                                   <ez:Column CellOption="composeType:MinSize">
-                                    <Label Text="Target:">
+                                    <Label Text-bind="self.Localize(&quot;Target:&quot;)">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                     </Label>
                                   </ez:Column>
@@ -115,18 +122,12 @@ prop HasPrevious : bool = false {}
                         </ez:Row>
                         <ez:Row CellOption="composeType:MinSize">
                           <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                            <GroupBox Text="Shortcut Keys">
+                            <GroupBox Text-bind="self.Localize(&quot;Shortcut Keys&quot;)">
                               <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                               <ez:Layout Padding="6" Border="false">
                                 <ez:Row CellOption="composeType:MinSize">
                                   <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                    <Label>
-                                      <att.Text><![CDATA[When Source or Target has focus:
-Right / Left: increase / decrease target selection
-Up / Down: increase / decrease source selection
-Enter: Link source; accept or confirm unlinked tail
-Backspace: Unlink last
-Escape: Close and apply accepted lines]]></att.Text>
+                                    <Label Text-bind="self.Localize(&quot;When Source or Target has focus:\nRight / Left: increase / decrease target selection\nUp / Down: increase / decrease source selection\nEnter: Link source; accept or confirm unlinked tail\nBackspace: Unlink last\nEscape: Close and apply accepted lines&quot;)">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                     </Label>
                                   </ez:Column>
@@ -138,54 +139,54 @@ Escape: Close and apply accepted lines]]></att.Text>
                       </ez:Layout>
                     </ez:Column>
                     <ez:Column CellOption="composeType:MinSize">
-                      <GroupBox Text="Commands">
+                      <GroupBox Text-bind="self.Localize(&quot;Commands&quot;)">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                         <ez:Layout Padding="5" Border="false">
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="start" Text="Start!" Enabled="true">
+                              <Button ref.Name="start" Text-bind="self.Localize(&quot;Start!&quot;)" Enabled="true">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="link" Text="Link" Enabled-bind="self.HasPair and self.HasSelection">
+                              <Button ref.Name="link" Text-bind="self.Localize(&quot;Link&quot;)" Enabled-bind="self.HasPair and self.HasSelection">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="unlink" Text="Unlink" Enabled-bind="self.HasLinks">
+                              <Button ref.Name="unlink" Text-bind="self.Localize(&quot;Unlink&quot;)" Enabled-bind="self.HasLinks">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="skipSource" Text="Skip Source Line" Enabled-bind="self.HasPair">
+                              <Button ref.Name="skipSource" Text-bind="self.Localize(&quot;Skip Source Line&quot;)" Enabled-bind="self.HasPair">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="skipTarget" Text="Skip Target Line" Enabled-bind="self.HasPair">
+                              <Button ref.Name="skipTarget" Text-bind="self.Localize(&quot;Skip Target Line&quot;)" Enabled-bind="self.HasPair">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="previous" Text="Go Back a Line" Enabled-bind="self.HasPrevious">
+                              <Button ref.Name="previous" Text-bind="self.Localize(&quot;Go Back a Line&quot;)" Enabled-bind="self.HasPrevious">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
                           </ez:Row>
                           <ez:Row CellOption="composeType:MinSize">
                             <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                              <Button ref.Name="accept" Text="Accept Line" Enabled-bind="self.HasPair">
+                              <Button ref.Name="accept" Text-bind="self.Localize(&quot;Accept Line&quot;)" Enabled-bind="self.HasPair">
                                 <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                               </Button>
                             </ez:Column>
@@ -202,13 +203,13 @@ Escape: Close and apply accepted lines]]></att.Text>
                 <ez:Layout Padding="5" Border="false">
                   <ez:Row CellOption="composeType:MinSize">
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="help" Text="Help">
+                      <Button ref.Name="help" Text-bind="self.Localize(&quot;Help&quot;)">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                       </Button>
                     </ez:Column>
                     <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                     <ez:Column CellOption="composeType:MinSize">
-                      <Button ref.Name="close" Text="Close" Enabled="true">
+                      <Button ref.Name="close" Text-bind="self.Localize(&quot;Close&quot;)" Enabled="true">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:85 y:28" />
                       </Button>
                     </ez:Column>

@@ -1,4 +1,5 @@
 #include "discord_presence_session.h"
+#include "translation_service.h"
 
 #include <utility>
 
@@ -107,16 +108,16 @@ struct DiscordPresenceSession::Impl {
 
 	[[nodiscard]] std::string GetStatus() const {
 		if (stopped || !OPT_GET("Discord/Enabled")->GetBool())
-			return "Disconnected";
+			return _("Disconnected");
 		if (!discord_presence::ParseApplicationId(OPT_GET("Discord/Application ID")->GetString()))
-			return "Enter a valid Discord Application ID";
-		return client ? client->GetStatus() : "Waiting for a subtitle session";
+			return _("Enter a valid Discord Application ID");
+		return client ? _(client->GetStatus()) : _("Waiting for a subtitle session");
 	}
 #else
 	Impl(SubtitleDocument&, std::shared_ptr<UiTimerHost>, std::string) {}
 	void Activate() {}
 	void Shutdown() {}
-	[[nodiscard]] std::string GetStatus() const { return "Unavailable"; }
+	[[nodiscard]] std::string GetStatus() const { return _("Unavailable"); }
 #endif
 };
 

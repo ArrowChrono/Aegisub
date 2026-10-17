@@ -1,4 +1,6 @@
 #include "shift_times_dialog.h"
+#include "localization.h"
+#include "translation_service.h"
 #include "AegisubShiftTimes.h"
 #include "timing_text_input.h"
 #include "keyboard_shortcuts.h"
@@ -57,29 +59,31 @@ std::string Utf8(WString const& text) {
 	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 }
 std::string HistoryText(ShiftHistoryEntry const& entry) {
-	auto filename = entry.filename.empty() ? "unsaved" : entry.filename;
+	auto filename = entry.filename.empty() ? _("unsaved") : entry.filename;
 	auto amount = FormatShiftHistoryAmount(entry);
 	if (!entry.by_time)
-		amount += " frames";
-	std::string rows = entry.mode == 0 ? "all" : entry.mode == 1 ? "sel "
-																 : "";
+		amount = FormatTr("{} frames", amount);
+	std::string rows = entry.mode == 0 ? _("all") : entry.mode == 1 ? _("sel ")
+																	: "";
+	bool first = true;
 	for (auto const& [start, end] : entry.selected_blocks) {
 		if (entry.mode == 2) {
-			rows = "from " + std::to_string(start) + " onward";
+			rows = FormatTr("from {} onward", start);
 			break;
 		}
 		if (entry.mode == 1) {
-			if (rows != "sel ")
+			if (!first)
 				rows += ';';
+			first = false;
 			rows += std::to_string(start);
 			if (end != start)
 				rows += '-' + std::to_string(end);
 		}
 	}
-	return filename + ", " + amount + (entry.backward ? " backward, " : " forward, ") +
-		   (entry.fields == 0 ? "s+e, " : entry.fields == 1 ? "s, "
-															: "e, ") +
-		   rows;
+	return FormatTr("{}, {}, {}, {}, {}", filename, amount, entry.backward ? _("backward") : _("forward"),
+					entry.fields == 0 ? _("s+e") : entry.fields == 1 ? _("s")
+																	 : _("e"),
+					rows);
 }
 }
 ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&, agi::vfr::Framerate const&)> apply, std::function<void()> completed, std::function<void(std::exception_ptr)> report)
@@ -87,6 +91,7 @@ ShiftTimesDialog::ShiftTimesDialog(std::function<void(ShiftTimesSettings const&,
 	window = std::make_unique<ShiftWindow>();
 	notifications = CreateNotificationSink(*window, activation.GetLifetime());
 	auto *layout = static_cast<ShiftWindow *>(window.get());
+	BindLocalization(*layout);
 	units = {layout->byTime, layout->byFrames};
 	directions = {layout->forward, layout->backward};
 	modes = {layout->all, layout->selected, layout->onward};
@@ -272,7 +277,7 @@ void ShiftTimesDialog::SaveHistory(std::string const& filename, ShiftTimesResult
 	}
 	catch (agi::fs::FileSystemError const& e) {
 		LOG_E("gacui/shift_times/history") << e.GetMessage();
-		notifications->ShowError("Shift history", "Subtitles were shifted, but shift history could not be saved.");
+		notifications->ShowError(_("Shift history"), _("Subtitles were shifted, but shift history could not be saved."));
 	}
 }
 void ShiftTimesDialog::PersistOptions() {
@@ -321,7 +326,7 @@ void ShiftTimesDialog::Show(GuiWindow& parent) {
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { if (previous_focus) owner->GetGraphicsHost()->SetFocus(previous_focus); pending = false; if (completed) completed(); });
 	});
 	if (!history_writable)
-		notifications->ShowWarning("Shift history", "Shift history could not be loaded. It will not be overwritten. Clear history to start a new history file.");
+		notifications->ShowWarning(_("Shift history"), _("Shift history could not be loaded. It will not be overwritten. Clear history to start a new history file."));
 	time->SetFocused();
 }
 ShiftTimesDialog::~ShiftTimesDialog() {

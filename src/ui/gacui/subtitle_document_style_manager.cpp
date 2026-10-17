@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
@@ -51,7 +52,7 @@ bool SubtitleDocument::CleanStyleManagerStyles(presentation::Revision expected_r
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	ass_style_resolution::ApplyStyleCleanPlan(plan);
-	RecordChange({}, AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL, "style clean");
+	RecordChange({}, AssFile::COMMIT_STYLES | AssFile::COMMIT_DIAG_FULL, _("style clean"));
 	return true;
 }
 std::string SubtitleDocument::StyleManagerCatalog() const { return file ? file->Properties.style_storage : std::string{}; }

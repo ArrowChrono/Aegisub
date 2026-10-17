@@ -6,7 +6,15 @@
   </Folder></Folder>
   <Folder name="Dialogs"><Instance name="TextImportOptionsResource">
     <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::TextImportOptionsWindow">
-      <Window Text="Text import options" Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Text import options")' Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:420 y:0"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <ez:Layout Padding="8" Border="true">
@@ -14,11 +22,11 @@
             <ez:Column CellOption="composeType:Percentage percentage:1.0">
               <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
                 <ez:Row CellOption="composeType:MinSize">
-                  <ez:Column CellOption="composeType:MinSize"><Label Text="Actor separator:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column>
+                  <ez:Column CellOption="composeType:MinSize"><Label Text-bind='self.Localize("Actor separator:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column>
                   <ez:Column CellOption="composeType:Percentage percentage:1.0"><SinglelineTextBox ref.Name="actorSeparator" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:220 y:26"/></SinglelineTextBox></ez:Column>
                 </ez:Row>
                 <ez:Row CellOption="composeType:MinSize">
-                  <ez:Column CellOption="composeType:MinSize"><Label Text="Comment starter:"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column>
+                  <ez:Column CellOption="composeType:MinSize"><Label Text-bind='self.Localize("Comment starter:")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></ez:Column>
                   <ez:Column CellOption="composeType:Percentage percentage:1.0"><SinglelineTextBox ref.Name="commentStarter" AcceptTabInput="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:220 y:26"/></SinglelineTextBox></ez:Column>
                 </ez:Row>
               </ez:Layout>
@@ -27,7 +35,7 @@
           <ez:Row CellOption="composeType:MinSize">
             <ez:Column CellOption="composeType:Percentage percentage:1.0">
               <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                <CheckBox ref.Name="includeBlank" Text="Include blank lines"><att.BoundsComposition-set AlignmentToParent="left:-1 top:0 right:0 bottom:0"/></CheckBox>
+                <CheckBox ref.Name="includeBlank" Text-bind='self.Localize("Include blank lines")'><att.BoundsComposition-set AlignmentToParent="left:-1 top:0 right:0 bottom:0"/></CheckBox>
               </Bounds>
             </ez:Column>
           </ez:Row>
@@ -36,8 +44,8 @@
               <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="8" Border="false">
                 <ez:Row CellOption="composeType:MinSize">
                   <ez:Column CellOption="composeType:Percentage percentage:1.0"/>
-                  <ez:Column CellOption="composeType:Absolute absolute:80"><Button ref.Name="accept" Text="OK"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28"/></Button></ez:Column>
-                  <ez:Column CellOption="composeType:Absolute absolute:80"><Button ref.Name="cancel" Text="Cancel"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28"/></Button></ez:Column>
+                  <ez:Column CellOption="composeType:Absolute absolute:80"><Button ref.Name="accept" Text-bind='self.Localize("OK")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28"/></Button></ez:Column>
+                  <ez:Column CellOption="composeType:Absolute absolute:80"><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:80 y:28"/></Button></ez:Column>
                 </ez:Row>
               </ez:Layout>
             </ez:Column>

@@ -1,4 +1,5 @@
 #include "font_collector_dialog.h"
+#include "localization.h"
 #include "AegisubFontCollector.h"
 #include "ass_file.h"
 #include "font_collector_unicode.h"
@@ -117,37 +118,37 @@ std::string FormatCodepoints(std::string_view text) {
 std::string FormatEvent(FontCollectorEvent const& event) {
 	switch (event.type) {
 		case FontCollectorEventType::FontBackendInfo:
-			return "Font provider: " + event.message + "\n";
+			return _("Font provider: ") + event.message + "\n";
 		case FontCollectorEventType::UpdatingFontCache:
-			return "Updating font cache.\n";
+			return _("Updating font cache.\n");
 		case FontCollectorEventType::FontCacheError:
-			return "Font cache error: " + event.message + "\n";
+			return _("Font cache error: ") + event.message + "\n";
 		case FontCollectorEventType::ParsingFile:
-			return "Parsing file.\n";
+			return _("Parsing file.\n");
 		case FontCollectorEventType::StyleMissing:
-			return "Missing style: '" + event.style + "'" +
-				   (event.lines.empty() ? "" : " on lines: " + FormatLines(event.lines)) + "\n";
+			return _("Missing style: '") + event.style + "'" +
+				   (event.lines.empty() ? "" : _(" on lines: ") + FormatLines(event.lines)) + "\n";
 		case FontCollectorEventType::SearchingForFontFiles:
-			return "Searching for font files.\n";
+			return _("Searching for font files.\n");
 		case FontCollectorEventType::FontMissing:
-			return "Missing font: '" + event.face + "'\n";
+			return _("Missing font: '") + event.face + "'\n";
 		case FontCollectorEventType::FontFound:
 			if (event.message == "memory")
-				return "Found font: '" + event.face + "' in memory.\n";
-			return "Found font: '" + event.face + "' at '" + agi::fs::PathToString(event.path) + "'" +
+				return _("Found font: '") + event.face + _("' in memory.\n");
+			return _("Found font: '") + event.face + _("' at '") + agi::fs::PathToString(event.path) + "'" +
 				   (event.message.empty() ? "" : " [" + event.message + "]") + "\n";
 		case FontCollectorEventType::FakeBold:
-			return "Synthetic bold required for '" + event.face + "'" +
-				   (event.requested_weight ? " (requested weight " + std::to_string(event.requested_weight) + ")" : "") + "\n";
+			return _("Synthetic bold required for '") + event.face + "'" +
+				   (event.requested_weight ? _(" (requested weight ") + std::to_string(event.requested_weight) + ")" : "") + "\n";
 		case FontCollectorEventType::FakeItalic:
-			return "Synthetic italic required for '" + event.face + "'\n";
+			return _("Synthetic italic required for '") + event.face + "'\n";
 		case FontCollectorEventType::MissingGlyphs:
-			return std::format("Missing glyphs in '{}': {}\n  {}\n  {}\n",
-							   event.face, event.count, event.message, FormatCodepoints(event.message));
+			return FormatTr("Missing glyphs in '{}': {}\n  {}\n  {}\n",
+							event.face, event.count, event.message, FormatCodepoints(event.message));
 		case FontCollectorEventType::Usage: {
 			std::string result;
 			if (!event.styles.empty()) {
-				result += "Used in styles:\n";
+				result += _("Used in styles:\n");
 				for (auto const& style : event.styles) {
 					result += "  - ";
 					result += style;
@@ -155,26 +156,26 @@ std::string FormatEvent(FontCollectorEvent const& event) {
 				}
 			}
 			if (!event.lines.empty())
-				result += "Used on lines: " + FormatLines(event.lines) + "\n";
+				result += _("Used on lines: ") + FormatLines(event.lines) + "\n";
 			return result;
 		}
 		case FontCollectorEventType::SearchComplete:
-			return "Search complete.\n";
+			return _("Search complete.\n");
 		case FontCollectorEventType::AllFontsFound:
-			return "All fonts found.\n";
+			return _("All fonts found.\n");
 		case FontCollectorEventType::FontsMissing:
-			return "Fonts missing: " + std::to_string(event.count) + "\n";
+			return _("Fonts missing: ") + std::to_string(event.count) + "\n";
 		case FontCollectorEventType::FontsMissingGlyphs:
-			return "Fonts with missing glyphs: " + std::to_string(event.count) + "\n";
-		case FontCollectorEventType::CollectionCopyingFontsToFolder: return "Copying fonts to folder...\n";
-		case FontCollectorEventType::CollectionCopyingFontsToArchive: return "Copying fonts to archive...\n";
-		case FontCollectorEventType::CollectionFailedCreateDirectory: return "Failed to create directory '" + agi::fs::PathToString(event.path) + "': " + event.message + "\n";
-		case FontCollectorEventType::CollectionFailedOpen: return "Failed to open " + agi::fs::PathToString(event.path) + "\n";
-		case FontCollectorEventType::CollectionCopied: return "Copied " + agi::fs::PathToString(event.path) + "\n";
-		case FontCollectorEventType::CollectionAlreadyExists: return agi::fs::PathToString(event.path.filename()) + " already exists on destination.\n";
-		case FontCollectorEventType::CollectionFailedCopy: return "Failed to copy " + agi::fs::PathToString(event.path) + "\n";
-		case FontCollectorEventType::CollectionDoneAllCopied: return "Done. All fonts copied.\n";
-		case FontCollectorEventType::CollectionDoneSomeNotCopied: return "Done. Some fonts could not be copied.\n";
+			return _("Fonts with missing glyphs: ") + std::to_string(event.count) + "\n";
+		case FontCollectorEventType::CollectionCopyingFontsToFolder: return _("Copying fonts to folder...\n");
+		case FontCollectorEventType::CollectionCopyingFontsToArchive: return _("Copying fonts to archive...\n");
+		case FontCollectorEventType::CollectionFailedCreateDirectory: return _("Failed to create directory '") + agi::fs::PathToString(event.path) + "': " + event.message + "\n";
+		case FontCollectorEventType::CollectionFailedOpen: return _("Failed to open ") + agi::fs::PathToString(event.path) + "\n";
+		case FontCollectorEventType::CollectionCopied: return _("Copied ") + agi::fs::PathToString(event.path) + "\n";
+		case FontCollectorEventType::CollectionAlreadyExists: return agi::fs::PathToString(event.path.filename()) + _(" already exists on destination.\n");
+		case FontCollectorEventType::CollectionFailedCopy: return _("Failed to copy ") + agi::fs::PathToString(event.path) + "\n";
+		case FontCollectorEventType::CollectionDoneAllCopied: return _("Done. All fonts copied.\n");
+		case FontCollectorEventType::CollectionDoneSomeNotCopied: return _("Done. Some fonts could not be copied.\n");
 		case FontCollectorEventType::CollectionNewline: return "\n";
 	}
 	return {};
@@ -186,6 +187,7 @@ FontCollectorDialog::FontCollectorDialog(std::shared_ptr<AssFile const> snapshot
 										 std::function<void()> completed)
 	: snapshot(std::move(snapshot)), script_path(std::move(script_path)), completed(std::move(completed)) {
 	window = std::make_unique<CollectorWindow>();
+	BindLocalization(*static_cast<CollectorWindow *>(window.get()));
 	auto *layout = static_cast<CollectorWindow *>(window.get());
 	modes = {layout->mode0, layout->mode1, layout->mode2, layout->mode3};
 	matchers = {layout->matcher0, layout->matcher1};
@@ -253,7 +255,7 @@ void FontCollectorDialog::Refresh(bool normalize) {
 	for (std::size_t i = 0; i < matchers.size(); ++i)
 		matchers[i]->SetSelected(static_cast<int>(matcher) == static_cast<int>(i));
 	destination_label->SetEnabled(!running && mode == FontCollectionMode::CopyToFolder);
-	destination_label->SetText(mode == FontCollectionMode::CopyToFolder ? L"Choose the folder where fonts will be collected. It will be created if needed." : L"N/A");
+	destination_label->SetText(mode == FontCollectionMode::CopyToFolder ? Tr("Choose the folder where fonts will be collected. It will be created if needed.") : Tr("N/A"));
 	if (normalize && mode == FontCollectionMode::CopyToFolder) {
 		auto text = Utf8(destination->GetText());
 		if (text.ends_with(".zip"))
@@ -265,15 +267,15 @@ void FontCollectorDialog::Browse() {
 		return;
 	try {
 		auto files = CreateFileDialogService(*window, activation.GetLifetime());
-		auto selected = files->RequestSelectDirectory({.title = "Select folder to save fonts on", .default_path = agi::fs::PathToString(Decode(Utf8(destination->GetText())))});
+		auto selected = files->RequestSelectDirectory({.title = _("Select folder to save fonts on"), .default_path = agi::fs::PathToString(Decode(Utf8(destination->GetText())))});
 		if (!selected.empty())
 			destination->SetText(Wide(Encode(selected)));
 	}
 	catch (agi::Exception const& error) {
-		CreateNotificationSink(*window, activation.GetLifetime())->ShowError("Fonts Collector", error.GetMessage());
+		CreateNotificationSink(*window, activation.GetLifetime())->ShowError(_("Fonts Collector"), error.GetMessage());
 	}
 	catch (std::exception const& error) {
-		CreateNotificationSink(*window, activation.GetLifetime())->ShowError("Fonts Collector", error.what());
+		CreateNotificationSink(*window, activation.GetLifetime())->ShowError(_("Fonts Collector"), error.what());
 	}
 }
 void FontCollectorDialog::Start() {
@@ -290,20 +292,20 @@ void FontCollectorDialog::Start() {
 			if (mode == FontCollectionMode::CopyToScriptFolder && target.empty())
 				target = std::filesystem::current_path();
 			if (target.empty())
-				throw std::runtime_error("Invalid destination.");
+				throw std::runtime_error(_("Invalid destination."));
 			auto result = PrepareFontCollectionDestination(mode, target);
 			if (result.invalid_destination || result.error != FontCollectionDestinationError::None)
-				throw std::runtime_error("Could not create destination folder.");
+				throw std::runtime_error(_("Could not create destination folder."));
 		}
 		if (mode == FontCollectionMode::CopyToFolder)
 			OPT_SET("Path/Fonts Collector Destination")->SetString(!text.empty() && text.front() == '?' ? text : Encode(target));
 	}
 	catch (agi::Exception const& error) {
-		CreateNotificationSink(*window, activation.GetLifetime())->ShowError("Fonts Collector", error.GetMessage());
+		CreateNotificationSink(*window, activation.GetLifetime())->ShowError(_("Fonts Collector"), error.GetMessage());
 		return;
 	}
 	catch (std::exception const& error) {
-		CreateNotificationSink(*window, activation.GetLifetime())->ShowError("Fonts Collector", error.what());
+		CreateNotificationSink(*window, activation.GetLifetime())->ShowError(_("Fonts Collector"), error.what());
 		return;
 	}
 	messages.clear();
@@ -333,11 +335,11 @@ void FontCollectorDialog::Start() {
 			failure = error.what();
 		}
 		catch (...) {
-			failure = "Unknown collection error.";
+			failure = _("Unknown collection error.");
 		}
 		agi::ui::MainAsyncIfAlive(lifetime, [this, failure] {
 			if (!failure.empty())
-				Append("Collection failed: " + failure + "\n", 2);
+				Append(_("Collection failed: ") + failure + "\n", 2);
 			running = false;
 			EnableClose(*window, true);
 			Refresh();

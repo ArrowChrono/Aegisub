@@ -36,6 +36,8 @@ param(
     [switch] $AudioDisplay,
     [switch] $AudioBackend,
     [switch] $BackendLocale,
+    [ValidateSet('en_US', 'zh_CN', 'zz_ZZ')] [string] $UiLanguage = 'en_US',
+    [ValidateSet(1, 1.5)] [double] $UiFontScale = 1,
     [switch] $AudioOverlayFont,
     [switch] $AudioOverlayNative,
     [switch] $AudioSeconds,
@@ -58,6 +60,8 @@ if ($AudioOverlayNative -and !$AudioOverlayFont) { throw 'AudioOverlayNative req
 if ($CommandsBarLegacy -and !$CommandsBar) { throw 'CommandsBarLegacy requires CommandsBar.' }
 if ($DiscordLifecycle -and !$Discord) { throw 'DiscordLifecycle requires Discord.' }
 if ($NotificationOwner -and !$Backup) { throw 'NotificationOwner requires Backup and runs only its focused notification lifecycle subset.' }
+if ($UiaWorkflow -and $UiLanguage -cne 'en_US') { throw 'The existing real-menu UIA workflow requires its explicit English label contract.' }
+if ($UiFontScale -ne 1 -and !$LayoutMatrix) { throw 'A UI font override is allowed only in the owned layout matrix fixture.' }
 $Transport = 'http'
 
 $Scenario = $(if ($UiaWorkflow) {'preferences-uia-workflow'} elseif ($LayoutMatrix) {'preferences-layout'} elseif ($NotificationOwner) {'notification-owner-lifecycle'} elseif ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioSeconds) {$(if($AudioSecondsNative){'audio-seconds-native'}else{'audio-seconds-skia'})} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($BackendLocale) {'backend-locale-preferences-workflow'} elseif ($AudioBackend) {'audio-backend-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($Toolbar) {'toolbar-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
@@ -81,7 +85,7 @@ if (!$Worker) {
     $start.RedirectStandardError = $true
     foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $PSCommandPath,
             '-Executable', $executablePath, '-ArtifactsRoot', $artifactsPath,
-            '-Port', [string]$Port, '-RunDirectory', $RunDirectory, '-Worker')) {
+            '-Port', [string]$Port, '-UiLanguage', $UiLanguage, '-UiFontScale', $UiFontScale.ToString([Globalization.CultureInfo]::InvariantCulture), '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
     if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
@@ -152,7 +156,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($AudioColorsUnlisted) {120000} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {320000} elseif ($AudioColorsUnlisted) {120000} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -171,7 +175,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($AudioColorsUnlisted) {120} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {320} elseif ($AudioColorsUnlisted) {120} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -199,16 +203,16 @@ if (!$Worker) {
     if ($BackendLocale -and !$timedOut -and $exitCode -eq 0) {
         $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
         $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
-        foreach($field in @('status','normal_exit','case_count','expected_case_count','case_ids','assertions','document_baseline','initial_locale','restored_locale','screenshots')) {
+        foreach($field in @('status','normal_exit','case_count','expected_case_count','case_ids','assertions','document_baseline','initial_locale','restored_locale','screenshots','requested_language','effective_language','uia_operations')) {
             if(@($parsed.PSObject.Properties.Name) -cnotcontains $field) {throw "Backend locale result is missing its required field: $field"}
         }
         foreach($field in @('worker_exit_code','timed_out','timeout_seconds','request_timeout_seconds')) {
             if(@($supervisor.PSObject.Properties.Name) -cnotcontains $field) {throw "Backend locale supervisor is missing its required field: $field"}
         }
-        $expected=@('BackendLocaleEnglishNative','BackendLocaleChineseNative','BackendLocaleFallbackNative','BackendLocaleRestoredNative')
-        if($parsed.status -cne 'passed' -or $parsed.normal_exit -isnot [bool] -or !$parsed.normal_exit -or $parsed.case_count -ne 4 -or $parsed.expected_case_count -ne 4 -or ($parsed.case_ids -join ',') -cne ($expected -join ',') -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or @($parsed.case_ids | Sort-Object -Unique).Count -ne 4 -or $parsed.document_baseline -cne 'unloaded' -or $parsed.initial_locale -isnot [string] -or $parsed.initial_locale.Length -eq 0 -or $parsed.restored_locale -isnot [string] -or $parsed.initial_locale -cne $parsed.restored_locale -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -isnot [bool] -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120 -or $supervisor.request_timeout_seconds -ne 5) {throw 'Backend locale supervisor requires four exact report-safe cases, restored initial locale, normal fixture exit and unchanged 110/120/5-second budgets.'}
-        $captures=@('BackendLocaleEnglishNative:preferences','BackendLocaleEnglishNative:tooltip-popup','BackendLocaleChineseNative:preferences','BackendLocaleChineseNative:tooltip-popup')
-        if((@($parsed.screenshots | ForEach-Object {$_.case+':'+$_.kind}) -join ',') -cne ($captures -join ',') -or @($parsed.screenshots | Where-Object {$_.source -cne 'direct2d-final-composition' -or $_.width -le 0 -or $_.height -le 0 -or $_.native_triggers -le 0 -or $_.native_key_ups -le 0}).Count) {throw 'Backend locale supervisor requires exact English and Chinese Preferences and real tooltip-popup native final compositions.'}
+        $expected=@('BackendLocaleStartupNative','BackendLocaleSdkEnglishIsolatedNative','BackendLocaleSdkChineseIsolatedNative','BackendLocaleSdkFallbackIsolatedNative','BackendLocaleSdkRestoredNative','BackendLocaleApplyNative','BackendLocaleCancelNative','BackendLocaleReopenNative')
+        if($parsed.status -cne 'passed' -or $parsed.normal_exit -isnot [bool] -or !$parsed.normal_exit -or $parsed.case_count -ne 8 -or $parsed.expected_case_count -ne 8 -or ($parsed.case_ids -join ',') -cne ($expected -join ',') -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or @($parsed.case_ids | Sort-Object -Unique).Count -ne 8 -or $parsed.document_baseline -cne 'unloaded' -or $parsed.initial_locale -isnot [string] -or $parsed.initial_locale.Length -eq 0 -or $parsed.restored_locale -isnot [string] -or $parsed.initial_locale -cne $parsed.restored_locale -or $parsed.requested_language -cne $UiLanguage -or $parsed.effective_language -cne $(if($UiLanguage -ceq 'zh_CN'){'zh_CN'}else{'en_US'}) -or $parsed.uia_operations -ne 11 -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -isnot [bool] -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120 -or $supervisor.request_timeout_seconds -ne 5) {throw 'Backend locale supervisor requires eight exact report-safe cases, eleven real UIA operations, immutable startup language and restored SDK locale, normal fixture exit and unchanged 110/120/5-second budgets.'}
+        $captures=@('BackendLocaleStartupNative:preferences','BackendLocaleStartupNative:tooltip-popup')
+        if((@($parsed.screenshots | ForEach-Object {$_.case+':'+$_.kind}) -join ',') -cne ($captures -join ',') -or @($parsed.screenshots | Where-Object {$_.source -cne 'direct2d-final-composition' -or $_.width -le 0 -or $_.height -le 0 -or $_.native_triggers -le 0 -or $_.native_key_ups -le 0}).Count) {throw 'Backend locale supervisor requires exact startup-language Preferences and real tooltip-popup native final compositions.'}
         foreach($capture in $parsed.screenshots) {
             foreach($field in @('case','kind','image','state','width','height','source','window_title','native_triggers','native_key_ups')) {
                 if(@($capture.PSObject.Properties.Name) -cnotcontains $field) {throw "Backend locale capture is missing its required field: $field"}
@@ -332,6 +336,7 @@ $preferencesDesktop = @'
         if (end <= 0) throw new InvalidOperationException(phase + ": desktop identity is empty or unterminated");
         return new string(value, 0, end);
     }
+    public string ExpectedPreferencesTitle { get; set; } = "Preferences";
     public void SelectPreferences() {
         IntPtr found = IntPtr.Zero;
         uint foundThread = 0;
@@ -342,7 +347,7 @@ $preferencesDesktop = @'
             uint threadId = GetWindowThreadProcessId(window, out processId);
             var text = new char[256];
             if (processId == Process.Id && IsWindowVisible(window) != 0
-                && new string(text, 0, GetWindowTextW(window, text, text.Length)) == "Preferences") {
+                && new string(text, 0, GetWindowTextW(window, text, text.Length)) == ExpectedPreferencesTitle) {
                 found = window;
                 foundThread = threadId;
                 matches++;
@@ -370,7 +375,7 @@ $preferencesDesktop = @'
             uint threadId = GetWindowThreadProcessId(window, out processId);
             var text = new char[256];
             if (processId == Process.Id && IsWindowVisible(window) != 0
-                && new string(text, 0, GetWindowTextW(window, text, text.Length)) == "Preferences") {
+                && new string(text, 0, GetWindowTextW(window, text, text.Length)) == ExpectedPreferencesTitle) {
                 matches++;
                 if (window == resizeWindow && threadId == preferencesThread) sameIdentity = true;
             }
@@ -547,6 +552,9 @@ Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences.ass.in' -Destinat
 New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user') -Force | Out-Null
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-config.json.in' -Destination (Join-Path $outputPath 'profile/user/config.json')
 $initialAudioConfig=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json
+$initialAudioConfig | Add-Member -NotePropertyName App -NotePropertyValue ([pscustomobject]@{Language=$UiLanguage}) -Force
+[IO.File]::WriteAllText((Join-Path $outputPath 'ui-language.txt'),$UiLanguage)
+[IO.File]::WriteAllText((Join-Path $outputPath 'ui-font-scale.txt'),$UiFontScale.ToString([Globalization.CultureInfo]::InvariantCulture))
 $initialAudioConfig.Audio | Add-Member -NotePropertyName 'Lock Scroll on Cursor' -NotePropertyValue $true -Force
 # Only Skia rendering scenarios opt in; other profiles retain the shared false default.
 if ($AudioDisplay -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or ($AudioOverlayFont -and !$AudioOverlayNative) -or ($AudioSeconds -and !$AudioSecondsNative)) {
@@ -657,7 +665,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($AudioColorsUnlisted) {110} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {300} elseif ($AudioColorsUnlisted) {110} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     $failure = Join-Path $outputPath 'fixture-result.txt'
     if (Test-Path -LiteralPath $failure) {
         $failureText = Read-SharedText $failure
@@ -983,10 +991,20 @@ function Contains-Bounds($Outer, $Inner) {
     return $Inner.x2 -gt $Inner.x1 -and $Inner.y2 -gt $Inner.y1 -and
         $Inner.x1 -ge $Outer.x1 -and $Inner.y1 -ge $Outer.y1 -and $Inner.x2 -le $Outer.x2 -and $Inner.y2 -le $Outer.y2
 }
+function Expected-PreferencesCaption([string] $Source) {
+    if($UiLanguage -cne 'zh_CN') { return $Source }
+    $chinese=@{
+        General='通用'; 'Default styles'='默认样式'; Discord='Discord'; Audio='音频'; Video='视频'; 'Visual Tools'='可视化工具';
+        Interface='界面'; Colors='颜色'; 'Commands Bar'='命令栏'; Hotkeys='热键'; Backup='备份'; Automation='自动化'; Advanced='高级';
+        'Recently Used Lists'='最近使用过的列表'; 'ASS Font Names'='ASS 字体名称'; 'Edit Box'='编辑框'; 'Character Counter'='字数统计器'
+    }
+    if(!$chinese.ContainsKey($Source)) { throw "The independent Chinese Preferences caption oracle has no source key: $Source" }
+    return $chinese[$Source]
+}
 function Check-Layout($State, [int] $Page) {
     if (!$State.layout_ready) { throw 'Layout oracle requires two consecutive positive stable native geometry frames.' }
     $l = $State.layout
-    $title = @('General', 'Interface')[$Page]
+    $title = Expected-PreferencesCaption (@('General', 'Interface')[$Page])
     $tag = $(if ($Page -eq 1) {6} else {0})
     if ($l.selected_page -ne $tag -or $l.tree_tag -ne $tag -or $l.tree_text -cne $title -or
         $l.generalPage.visible -ne ($Page -eq 0) -or $l.interfacePage.visible -ne ($Page -eq 1)) {
@@ -998,7 +1016,7 @@ function Check-Layout($State, [int] $Page) {
         throw 'Tree and selected page are clipped or overlap.'
     }
     $groups = $(if ($Page -eq 0) {@('recentGroup','fontNamesGroup')} else {@('editGroup','counterGroup')})
-    $titles = @{recentGroup='Recently Used Lists'; fontNamesGroup='ASS Font Names'; editGroup='Edit Box'; counterGroup='Character Counter'}
+    $titles = @{recentGroup=(Expected-PreferencesCaption 'Recently Used Lists'); fontNamesGroup=(Expected-PreferencesCaption 'ASS Font Names'); editGroup=(Expected-PreferencesCaption 'Edit Box'); counterGroup=(Expected-PreferencesCaption 'Character Counter')}
     $members = @{recentGroup=@('findHistory','historyUp','historyDown'); fontNamesGroup=@('localized','contains','expand','compact'); editGroup=@('fontFace','fontSize','fontUp','fontDown','chooseFont'); counterGroup=@('ignoreWhitespace','ignorePunctuation')}
     $previousBottom = $pageBounds.y1
     foreach ($group in $groups) {
@@ -1064,7 +1082,7 @@ function Select-Page([int] $Page) {
 }
 function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
-    $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video')
+    $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video') | ForEach-Object { Expected-PreferencesCaption $_ }
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
     $editable += 'previewValue001','previewValue002','previewValue003','previewValue005','previewValue006','previewValue086','previewValue117','previewValue057','previewValue050','previewValue059','previewValue062'
     $editable += 'previewValue106','previewValue107','previewValue108','previewValue109'
@@ -1111,7 +1129,7 @@ function Check-Readonly($State) {
 function Select-Preview([string] $Id, [int] $Tag, [string] $Label) {
     Click "page:$Id"
     $state=Wait-State {param($s) $s.layout_ready -and $s.layout.selected_page -eq $Tag -and $s.layout.tree_tag -eq $Tag}
-    if ($state.layout.tree_text -cne $Label) { throw 'Actual readonly tree selection has the wrong stable-tag caption.' }
+    if ($state.layout.tree_text -cne (Expected-PreferencesCaption $Label)) { throw 'Actual readonly tree selection has the wrong stable-tag caption.' }
     Check-Readonly $state
     return $state
 }
@@ -3813,7 +3831,7 @@ function Run-Srt {
 . (Join-Path $repo 'tests/smoke/gacui_discord_preferences_http_scenario.ps1')
 Initialize-DiscordFixture
 if($BackendLocale) {
-    [IO.File]::WriteAllText((Join-Path $outputPath 'backend-locale-mode.txt'),'real locale changes and actual UI property observations')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'backend-locale-mode.txt'),'immutable startup language versus SDK locale changes and actual UI properties')
     [IO.File]::WriteAllText((Join-Path $outputPath 'commands-bar-mode.txt'),'native final composition capture only')
 }
 . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
@@ -3821,6 +3839,7 @@ if($BackendLocale) {
 if ($LayoutMatrix) { [IO.File]::WriteAllText((Join-Path $outputPath 'layout-matrix-mode.txt'),'actual active-page layout geometry') }
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    $session.ExpectedPreferencesTitle=$(if($UiLanguage -ceq 'zh_CN'){'偏好'}else{'Preferences'})
     if ($LayoutMatrix) { Run-LayoutMatrix; return }
     if ($UiaWorkflow) { Run-UiaWorkflow; return }
     if ($Discord) { Run-Discord; return }

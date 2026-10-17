@@ -1,4 +1,5 @@
 #include "subtitle_document.h"
+#include "translation_service.h"
 #include "ass_attachment.h"
 #include "ass_file.h"
 #include <libaegisub/fs.h>
@@ -33,13 +34,13 @@ bool SubtitleDocument::DeleteAttachments(std::vector<int> indices) {
 	auto const duplicates = std::ranges::unique(indices);
 	indices.erase(duplicates.begin(), duplicates.end());
 	if (indices.front() < 0 || static_cast<std::size_t>(indices.back()) >= file->Attachments.size())
-		throw std::out_of_range("Attachment selection is no longer valid");
+		throw std::out_of_range(_("Attachment selection is no longer valid"));
 	RetireFontPreview();
 	EnsureHistory();
 	UpdateHistoryBookmark();
 	for (auto index : indices | std::views::reverse)
 		file->Attachments.erase(file->Attachments.begin() + index);
-	RecordChange({}, AssFile::COMMIT_ATTACHMENT, "remove attachment");
+	RecordChange({}, AssFile::COMMIT_ATTACHMENT, _("remove attachment"));
 	return true;
 }
 }
