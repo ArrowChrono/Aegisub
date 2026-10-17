@@ -246,6 +246,7 @@ try {
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
+        'PASS WorkspaceNativeResizePreservesAdjustedSplitterTracks',
         'PASS WorkspaceNativeSplittersResizeIndependentRegions',
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceWxMainToolbarInventoryAndDisabledNativeInput',

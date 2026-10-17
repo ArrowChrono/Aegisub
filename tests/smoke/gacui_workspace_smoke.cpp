@@ -2633,6 +2633,27 @@ class WorkspaceSmoke {
 		Require(width_drag[0].Width() > main_drag[0].Width() && width_drag[2].Width() < main_drag[2].Width() &&
 					width_drag[3] == main_drag[3] && width_drag[1].Height() == main_drag[1].Height(),
 				"The video width splitter changed independent vertical partitions");
+		auto const adjusted_upper = layout->GetWorkTable()->GetRowOption(0).absolute;
+		auto const adjusted_audio = layout->GetAudioTable()->GetRowOption(0).absolute;
+		auto const adjusted_video = layout->GetMediaTable()->GetColumnOption(0).absolute;
+		std::ofstream resize_trace("splitter-resize.tsv");
+		resize_trace << "client-height\tupper-height\taudio-height\tvideo-width\n";
+		for (auto const height : {1160, 1100, 1040}) {
+			window->SetClientSize(Size(1100, height));
+			CheckDisplayGeometry(true, true);
+			auto const resized = WorkspaceGeometry();
+			resize_trace << height << '\t' << layout->GetWorkTable()->GetRowOption(0).absolute << '\t'
+						 << layout->GetAudioTable()->GetRowOption(0).absolute << '\t' << layout->GetMediaTable()->GetColumnOption(0).absolute << '\n';
+			Require(window->GetClientSize() == Size(1100, height) &&
+						layout->GetWorkTable()->GetRowOption(0).absolute == adjusted_upper &&
+						layout->GetAudioTable()->GetRowOption(0).absolute == adjusted_audio &&
+						layout->GetMediaTable()->GetColumnOption(0).absolute == adjusted_video &&
+						resized[0] == width_drag[0] && resized[1] == width_drag[1] && resized[2] == width_drag[2],
+					"Ordinary unclamped resize reset user-adjusted splitter tracks or pane geometry");
+		}
+		resize_trace.close();
+		Require(static_cast<bool>(resize_trace), "Could not retain splitter resize geometry evidence");
+		Pass("WorkspaceNativeResizePreservesAdjustedSplitterTracks");
 		window->SetClientSize(Size(1200, 1160));
 		CheckDisplayGeometry(true, true);
 		auto before_resize_drag = WorkspaceGeometry();
