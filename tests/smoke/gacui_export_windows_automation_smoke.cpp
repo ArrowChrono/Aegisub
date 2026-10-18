@@ -491,7 +491,12 @@ class Fixture final : public INativeControllerListener {
 	}
 	void Target(std::ostream& output, char const *name, GuiWindow& window, GuiGraphicsComposition *node) const {
 		Require(node != nullptr, "Actual target composition is absent");
-		Require(window.GetOpening() && window.GetNativeWindow() && window.GetNativeWindow()->IsVisible() && node->GetRelatedControlHost() == &window, "Target is not in its actual open native host");
+		auto *actual_host = node->GetRelatedControlHost();
+		Require(window.GetOpening() && window.GetNativeWindow() && window.GetNativeWindow()->IsVisible() && actual_host == &window,
+				("Target is not in its actual open native host: " + std::string(name) + " expected=" + Narrow(window.GetText()) +
+				 " actual=" + (actual_host ? Narrow(actual_host->GetText()) : "<none>") + " file-loading=" +
+				 std::to_string(dialogs.file_model && dialogs.file_model->GetIsLoadingFiles()))
+					.c_str());
 		auto b = node->GetGlobalBounds();
 		Require(b.Width() > 0 && b.Height() > 0,
 				("Actual target geometry is empty: " + std::string(name) + " [" + std::to_string(b.x1) + "," + std::to_string(b.y1) + "," + std::to_string(b.x2) + "," + std::to_string(b.y2) + "] in " + Narrow(window.GetText())).c_str());
@@ -1116,11 +1121,13 @@ class Fixture final : public INativeControllerListener {
 			emit("message_no", WindowButton(host, "No"));
 			emit("message_cancel", WindowButton(host, "Cancel"));
 		}
-		else if (ready && file_open && !dialogs.file_model->GetIsLoadingFiles()) {
-			emit("fileName", FileNameBox());
-			emit("fileSave", WindowButton(host, "Save"));
-			emit("fileOpen", WindowButton(host, "Open"));
-			emit("fileCancel", WindowButton(host, "Cancel"));
+		else if (ready && file_open) {
+			if (!dialogs.file_model->GetIsLoadingFiles()) {
+				emit("fileName", FileNameBox());
+				emit("fileSave", WindowButton(host, "Save"));
+				emit("fileOpen", WindowButton(host, "Open"));
+				emit("fileCancel", WindowButton(host, "Cancel"));
+			}
 		}
 		else if (ready && ebu_open) {
 			for (auto const& [name, control] : ebu_controls)
