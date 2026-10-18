@@ -2095,6 +2095,26 @@ function Run-Autosave {
         $snapshot=Autosave-Snapshot $s; $store=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
         $null=Autosave-Quiet $directory 0 $snapshot
         $null=Open-Preferences; $s=Autosave-Form $true '1' '?user/pending-recovery'
+        $session.SelectPreferences();$autosaveWindow=$session.Windows()[0].Bounds
+        $autosaveHeight=$autosaveWindow.Bottom-$autosaveWindow.Top
+        $session.Resize(520,$autosaveHeight)
+        $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.client_width -eq 520 -and $s.fields.autosaveInterval -ceq '1' -and $s.fields.autosavePath -ceq '?user/pending-recovery'}
+        $narrowGeometry=[ordered]@{client_width=$s.layout.client_width;client_height=$s.layout.client_height;viewport=$s.layout.viewport.bounds;controls=[ordered]@{};footer=[ordered]@{}}
+        foreach($name in @('autosaveEnabled','autosaveInterval','autosaveUp','autosaveDown','autosavePath','chooseAutosavePath','autosaveOnEveryChange')) {
+            $s=Ensure-Target $name;$bounds=$s.targets.$name.bounds
+            if(!$bounds -or $bounds.x2 -le $bounds.x1 -or $bounds.y2 -le $bounds.y1 -or !(Contains-Bounds $s.layout.viewport.bounds $bounds)) {throw 'Narrow autosave controls must remain fully reachable within their actual page viewport.'}
+            $narrowGeometry.controls[$name]=$bounds
+        }
+        if([Math]::Abs($s.targets.autosaveInterval.bounds.x1-$s.targets.autosavePath.bounds.x1) -gt 1) {throw 'Narrow autosave interval and path editors must retain their actual left alignment.'}
+        foreach($name in @('restore','accept','cancel','apply','help')) {
+            $bounds=$s.targets.$name.bounds
+            if(!$bounds -or $bounds.x2 -le $bounds.x1 -or $bounds.y2 -le $bounds.y1 -or $bounds.x1 -lt 0 -or $bounds.x2 -gt $s.layout.client_width -or $bounds.y1 -lt $s.layout.viewport.bounds.y2 -or $bounds.y2 -gt $s.layout.client_height) {throw 'Narrow autosave footer controls must remain reachable below the actual page viewport.'}
+            $narrowGeometry.footer[$name]=$bounds
+        }
+        $narrowGeometry | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath 'autosave-narrow-form-geometry.json') -Encoding utf8NoBOM
+        $null=Backup-Capture 'autosave-narrow-enabled-form' 'autosaveEnabled'
+        $session.Resize(650,$autosaveHeight)
+        $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.client_width -eq 650 -and $s.fields.autosaveInterval -ceq '1' -and $s.fields.autosavePath -ceq '?user/pending-recovery'}
         $intervalBounds=$s.targets.autosaveInterval.bounds; $pathBounds=$s.targets.autosavePath.bounds
         $intervalWidth=$intervalBounds.x2-$intervalBounds.x1; $pathWidth=$pathBounds.x2-$pathBounds.x1
         [ordered]@{interval_editor=$intervalBounds;path_editor=$pathBounds;interval_width=$intervalWidth;path_width=$pathWidth;left_difference=[Math]::Abs($intervalBounds.x1-$pathBounds.x1)} |
