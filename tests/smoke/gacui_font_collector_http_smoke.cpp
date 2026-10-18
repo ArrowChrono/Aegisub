@@ -120,6 +120,7 @@ class Fixture final : public INativeControllerListener {
 		if (open)
 			Hook(*dialog);
 		auto& host = open ? *dialog->GetWindow() : owner;
+		host.ForceCalculateSizeImmediately();
 		auto minimum = host.GetNativeWindow()->Convert(host.GetBoundsComposition()->GetCachedMinSize());
 		auto client = host.GetNativeWindow()->GetClientSize();
 		bool ready = client.x.value >= minimum.x.value && client.y.value >= minimum.y.value;
