@@ -188,15 +188,18 @@ function Run-AdvancedMedia {
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $null=AdvancedMedia-Page
     foreach($case in @(@('previewValue202','0'),@('previewValue202','1001'),@('previewValue202','bad'),@('previewValue203','0'),@('previewValue203','101'),@('previewValue203','3.5'),@('previewValue202',''),@('previewValue203',''))) {
+        $restored=$(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
         Text $case[0] $case[1]; Key $case[0] 'Enter'
         $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $case[1]}
         Click 'apply'; Click 'accept'; $s=Wait-State {param($s) $s.open -and !$s.fields.accept_enabled}
         AdvancedMedia-Values $s $unknown 137 7
         if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $configBefore) {throw 'Rejected buffer boundary changed persisted configuration bytes.'}
         Preferences-Evidence ('AdvancedMediaInvalidBufferRejected'+$case[0]+$(if($case[1] -ceq '') {'Empty'} elseif($case[1] -ceq '0') {'BelowMinimum'} elseif($case[1] -in @('1001','101')) {'AboveMaximum'} else {'NonInteger'})) $s
-        Text $case[0] $(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
+        Text $case[0] $restored
+        $s=Wait-State {param($s) $s.layout_ready -and $s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $restored}
     }
     foreach($case in @(@('previewValue202','1'),@('previewValue202','1000'),@('previewValue203','1'),@('previewValue203','100'))) {
+        $restored=$(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
         Text $case[0] $case[1]
         $s=Wait-State {param($s) $s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $case[1]}
         Key $case[0] $(if($case[1] -ceq '1') {'Down'} else {'Up'})
@@ -204,7 +207,8 @@ function Run-AdvancedMedia {
         $s=Wait-State {param($s) $s.capture_native.key_ups -gt $before}
         if(@($s.previews | Where-Object name -ceq $case[0])[0].value -cne $case[1]) {throw 'Buffer spinner crossed its exact accepted boundary.'}
         Preferences-Evidence ('AdvancedMediaAcceptedBoundary'+$case[0]+$(if($case[1] -ceq '1') {'Minimum'} else {'Maximum'})) $s
-        Text $case[0] $(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
+        Text $case[0] $restored
+        $s=Wait-State {param($s) $s.layout_ready -and $s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $restored}
     }
     $s=CommandsBar-Capture 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' 'previewValue202'
     Preferences-Evidence 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' $s

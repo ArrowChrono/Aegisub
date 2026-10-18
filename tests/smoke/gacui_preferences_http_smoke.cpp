@@ -2183,6 +2183,8 @@ class Fixture final : public INativeControllerListener {
 			layout << R"("generation":)" << preferences->ShowGeneration() << R"(,"selected_page":)" << preferences->SelectedPage() << R"(,"tree_index":)" << pages->GetSelectedItemIndex()
 				   << R"(,"tree_tag":)" << (selected ? vl::reflection::description::UnboxValue<vint>(selected->tag) : -1)
 				   << R"(,"tree_text":)" << Json(selected ? Narrow(selected->text) : "") << R"(,"client_width":)" << size.x << R"(,"client_height":)" << size.y;
+			layout << R"(,"validation_visible":)" << preferences->GetControl("validation")->GetVisible()
+				   << R"(,"validation_text":)" << Json(Narrow(preferences->GetControl("validation")->GetText()));
 			auto *active_page = ActivePage();
 			layout << R"(,"scroll_x":)" << active_page->GetViewPosition().x << R"(,"scroll_y":)" << active_page->GetViewPosition().y << R"(,"content_height":)" << active_page->GetContainerComposition()->GetGlobalBounds().Height() << R"(,"viewport":)";
 			layout_positive = Geometry(layout, active_page->GetContainerComposition()->GetParent()) && layout_positive;
