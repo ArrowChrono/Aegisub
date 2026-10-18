@@ -1,5 +1,6 @@
 #include "progress_dialog.h"
 
+#include "AegisubProgress.h"
 #include "event_connections.h"
 #include "localization.h"
 #include "runtime_host.h"
@@ -27,6 +28,16 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+class ProgressWindow final : public generated::ProgressWindow {
+	public:
+	using generated::ProgressWindow::cancel;
+	using generated::ProgressWindow::logEditor;
+	using generated::ProgressWindow::message;
+	using generated::ProgressWindow::progress;
+	using generated::ProgressWindow::progressLabel;
+	using generated::ProgressWindow::title;
+};
 
 vl::WString ToGac(std::string const& value) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(value.data()), static_cast<vl::vint>(value.size())));
@@ -243,39 +254,16 @@ class ProgressDialog::Impl {
 	Impl(GuiWindow& owner, agi::ui::WeakLifetime lifetime, std::string title, std::string message)
 		: owner(owner), owner_lifetime(std::move(lifetime)), initial_title(std::move(title)), initial_message(std::move(message)) {
 		VerifyUiThread();
-		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		auto layout = std::make_unique<ProgressWindow>();
+		BindLocalization(*layout);
+		this->title = layout->title;
+		this->message = layout->message;
+		progress_label = layout->progressLabel;
+		progress = layout->progress;
+		log_editor = layout->logEditor;
+		cancel = layout->cancel;
+		window = std::move(layout);
 		window->SetText(ToGac(initial_title));
-		window->SetClientSize(Size(640, 460));
-		window->GetBoundsComposition()->SetPreferredMinSize(Size(640, 460));
-		window->SetMaximizedBox(false);
-		window->SetMinimizedBox(false);
-		auto add_label = [&](int top, int height) {
-			auto *label = new GuiLabel(theme::ThemeName::Label);
-			label->GetBoundsComposition()->SetAlignmentToParent(Margin(12, top, 12, -1));
-			label->GetBoundsComposition()->SetPreferredMinSize(Size(0, height));
-			window->AddChild(label);
-			return label;
-		};
-		this->title = add_label(12, 28);
-		this->message = add_label(48, 36);
-		progress_label = add_label(92, 24);
-		progress_label->SetText(Tr("Working..."));
-		progress = new GuiScroll(theme::ThemeName::ProgressBar);
-		progress->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 92, 12, -1));
-		progress->GetBoundsComposition()->SetPreferredMinSize(Size(0, 24));
-		progress->SetTotalSize(1000);
-		progress->SetPageSize(0);
-		progress->SetAutoFocus(false);
-		window->AddChild(progress);
-		log_editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
-		log_editor->SetEditMode(GuiDocumentEditMode::Selectable);
-		log_editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 128, 12, 56));
-		window->AddChild(log_editor);
-		cancel = new GuiButton(theme::ThemeName::Button);
-		cancel->SetText(Tr("Cancel"));
-		cancel->GetBoundsComposition()->SetAlignmentToParent(Margin(-1, -1, 12, 12));
-		cancel->GetBoundsComposition()->SetPreferredMinSize(Size(110, 32));
-		window->AddChild(cancel);
 		connections.Listen(cancel->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 			if (joined)
 				Close();

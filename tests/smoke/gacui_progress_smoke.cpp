@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -76,6 +77,31 @@ void Click(GuiButton *button) {
 	button->BeforeClicked.Execute(args);
 	button->Clicked.Execute(args);
 	button->AfterClicked.Execute(args);
+}
+void NativeClick(GuiWindow& window, GuiButton *button, char const *artifact) {
+	window.ForceCalculateSizeImmediately();
+	auto *composition = button->GetBoundsComposition();
+	auto bounds = composition->GetGlobalBounds();
+	auto client = window.GetContainerComposition()->GetGlobalBounds();
+	auto *root = window.GetGraphicsHost()->GetMainComposition();
+	auto root_bounds = root->GetGlobalBounds();
+	Point center((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2);
+	auto *hit = root->FindVisibleComposition(Point(center.x - root_bounds.x1, center.y - root_bounds.y1), true);
+	bool hits_button = false;
+	for (auto *node = hit; node; node = node->GetParent())
+		hits_button = hits_button || node == composition;
+	std::ofstream layout(artifact);
+	layout << "button=" << Text(button->GetText()) << " client=" << client.x1 << ',' << client.y1 << ',' << client.x2 << ',' << client.y2
+		   << " bounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+		   << " center=" << center.x << ',' << center.y << " hits-button=" << hits_button << '\n';
+	layout.close();
+	Require(static_cast<bool>(layout), "Cannot write progress native input hit-test evidence");
+	Require(button->GetEnabled() && composition->GetEventuallyVisible() && button->GetRelatedControlHost() == &window,
+			"Progress native input addressed a disabled, hidden or foreign control");
+	Require(client.Width() > 0 && client.Height() > 0 && bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2 && hits_button,
+			"Progress native button is clipped or cannot receive input through its actual host");
+	smoke::OwnedKeyIo io(window);
+	io.Run(vl::WString(L"!LeftClick:") + vl::itow(center.x) + L"," + vl::itow(center.y));
 }
 class Gate {
 	std::mutex mutex;
@@ -188,22 +214,33 @@ class ProgressSmoke {
 	void Pass(char const *name) { report << "PASS " << name << '\n'
 										 << std::flush; }
 	void Restored(ProgressDialog const& dialog) { Require(owner->GetEnabled() && !dialog.GetWindow()->GetOpening(), "Run returned before modal owner restoration"); }
-	void Layout(ProgressDialog& dialog) {
+	void Layout(ProgressDialog& dialog, char const *artifact) {
 		auto *window = dialog.GetWindow();
+		Size smaller_log;
+		for (auto size : std::array{Size(640, 460), Size(800, 600)}) {
+			window->SetClientSize(size);
+			window->ForceCalculateSizeImmediately();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto client = window->GetContainerComposition()->GetGlobalBounds();
+			std::vector<Rect> seen;
+			for (auto *control : std::array<GuiControl *, 6>{dialog.GetTitleLabel(), dialog.GetMessageLabel(), dialog.GetProgress(), dialog.GetProgressLabel(), dialog.GetLogEditor(), dialog.GetCancelButton()}) {
+				if (!control->GetVisible())
+					continue;
+				auto box = control->GetBoundsComposition()->GetGlobalBounds();
+				Require(box.Width() > 0 && box.Height() > 0 && box.x1 >= client.x1 && box.y1 >= client.y1 && box.x2 <= client.x2 && box.y2 <= client.y2, "Progress native control clipped outside declared client size");
+				for (auto const& old : seen)
+					Require(std::max(box.x1, old.x1) >= std::min(box.x2, old.x2) || std::max(box.y1, old.y1) >= std::min(box.y2, old.y2), "Progress native controls overlap");
+				seen.push_back(box);
+			}
+			auto log_size = dialog.GetLogEditor()->GetBoundsComposition()->GetGlobalBounds().GetSize();
+			if (size == Size(640, 460))
+				smaller_log = log_size;
+			else
+				Require(log_size.x > smaller_log.x && log_size.y > smaller_log.y, "Progress log did not expand with the resized client area");
+		}
 		window->SetClientSize(Size(640, 460));
 		window->ForceCalculateSizeImmediately();
-		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-		auto client = window->GetContainerComposition()->GetGlobalBounds();
-		std::vector<Rect> seen;
-		for (auto *control : std::array<GuiControl *, 6>{dialog.GetTitleLabel(), dialog.GetMessageLabel(), dialog.GetProgress(), dialog.GetProgressLabel(), dialog.GetLogEditor(), dialog.GetCancelButton()}) {
-			if (!control->GetVisible())
-				continue;
-			auto box = control->GetBoundsComposition()->GetGlobalBounds();
-			Require(box.Width() > 0 && box.Height() > 0 && box.x1 >= client.x1 && box.y1 >= client.y1 && box.x2 <= client.x2 && box.y2 <= client.y2, "Progress native control clipped outside declared client size");
-			for (auto const& old : seen)
-				Require(std::max(box.x1, old.x1) >= std::min(box.x2, old.x2) || std::max(box.y1, old.y1) >= std::min(box.y2, old.y2), "Progress native controls overlap");
-			seen.push_back(box);
-		}
+		smoke::CaptureWindow(*window, artifact);
 	}
 	void TooltipLifetime();
 	void WorkerState();
@@ -384,8 +421,14 @@ void ProgressSmoke::WorkerState() {
   Require(std::this_thread::get_id()==ui_thread&&agi::dispatch::IsMainThread(),"Progress observer ran off UI thread");
   Require(dialog.GetWindow()->GetOpening()&&!owner->GetEnabled(),"Worker lacks actual modal progress owner");
   Require(dialog.GetTitleLabel()->GetText()==L"Indexing 字幕 🌏"&&dialog.GetWindow()->GetText()==L"Indexing 字幕 🌏","Worker title did not update native title and label");
-  if(seen==0){Require(!dialog.GetProgress()->GetVisible()&&dialog.GetProgressLabel()->GetVisible(),"SetIndeterminate did not show native Working state");Layout(dialog);}
-  else if(seen==1)Require(dialog.GetProgress()->GetVisible()&&!dialog.GetProgressLabel()->GetVisible()&&dialog.GetProgress()->GetPosition()==375,"3/8 did not reach determinate native progress");
+  if (seen == 0) {
+	  Require(!dialog.GetProgress()->GetVisible() && dialog.GetProgressLabel()->GetVisible(), "SetIndeterminate did not show native Working state");
+	  Layout(dialog, "progress-indeterminate.bmp");
+  }
+  else if (seen == 1) {
+	  Require(dialog.GetProgress()->GetVisible() && !dialog.GetProgressLabel()->GetVisible() && dialog.GetProgress()->GetPosition() == 375, "3/8 did not reach determinate native progress");
+	  Layout(dialog, "progress-determinate.bmp");
+  }
   else if(seen==2)Require(!dialog.GetProgress()->GetVisible(),"Nonpositive progress total did not become indeterminate");
   else Require(dialog.GetProgress()->GetVisible()&&dialog.GetProgress()->GetPosition()==(seen==3?0:1000),"Out-of-range progress did not clamp to native bounds");
   gates[static_cast<std::size_t>(seen++)].Release(); }, release);
@@ -435,13 +478,15 @@ void ProgressSmoke::RetainedLogs() {
 		Require(!returned && !owner->GetEnabled() && dialog.GetWindow()->GetOpening(), "Logged task returned before acknowledgement");
 		Require(Text(dialog.GetLogEditor()->GetText()) == "first 字幕\r\nsecond 🌏\r\n" || Text(dialog.GetLogEditor()->GetText()) == "first 字幕\nsecond 🌏\n", "Native log lost ordering, Unicode or final updates");
 		Require(dialog.GetLogEditor()->GetEditMode() == GuiDocumentEditMode::Selectable, "Progress output is editable");
+		if (completed_observations == 0)
+			Layout(dialog, "progress-completed-log.bmp");
 		// Observe retained completion on two distinct timer ticks before Close.
 		// After our acknowledgement, owner restoration is expected, not a failure.
 		if (++completed_observations < 2)
 			return;
 		++acknowledgement_count;
 		record("before-click");
-		Click(dialog.GetCancelButton());
+		NativeClick(*dialog.GetWindow(), dialog.GetCancelButton(), "progress-native-close-layout.txt");
 		record("after-click"); }, [&] { CancelWindow(dialog.GetWindow()); });
 	dialog.Run([&](agi::ProgressSink *sink) {sink->Log("first 字幕\n");sink->Log("second 🌏\n");finished=true; });
 	returned = true;
@@ -465,7 +510,7 @@ void ProgressSmoke::CancelAndClose() {
 		auto release = [&] {entered.Release();exit.Release();CancelWindow(dialog.GetWindow()); };
 		auto cleanup = agi::make_scope_exit([&] { release(); });
 		Watch watch(timers, [&] {
-   if(stage==1&&!requested){requested=true;if(window_close)dialog.GetWindow()->Close();else Click(dialog.GetCancelButton());entered.Release();}
+   if(stage==1&&!requested){requested=true;if(window_close)dialog.GetWindow()->Close();else NativeClick(*dialog.GetWindow(),dialog.GetCancelButton(),"progress-native-cancel-layout.txt");entered.Release();}
    if(stage==2&&!held){Require(dialog.GetWindow()->GetOpening()&&!owner->GetEnabled()&&!finished,"Cancel/close destroyed active worker UI");Require(!dialog.GetCancelButton()->GetEnabled()&&dialog.GetCancelButton()->GetText()==L"Cancelling...","Cancellation did not disable repeated requests");GuiRequestEventArgs request(dialog.GetWindow()->GetBoundsComposition());dialog.GetWindow()->WindowClosing.Execute(request);Require(request.cancel,"Second native close did not protect running worker");held=true;exit.Release();} }, release);
 		bool cancelled = false;
 		try {

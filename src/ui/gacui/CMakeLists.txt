@@ -99,6 +99,19 @@ set_target_properties(aegisub_gacui_paste_over_layout PROPERTIES
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_paste_over_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_paste_over_layout>)
 
+add_library(aegisub_gacui_progress_layout OBJECT)
+target_link_libraries(aegisub_gacui_progress_layout PUBLIC aegisub_gacui_runtime)
+
+aegisub_add_gacui_resource(aegisub_gacui_progress_layout
+    resources/progress.xml AegisubProgress)
+
+target_compile_options(aegisub_gacui_progress_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_progress_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_progress_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_progress_layout>)
+
 add_library(aegisub_gacui_grid_row_layout OBJECT)
 target_link_libraries(aegisub_gacui_grid_row_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_grid_row_layout

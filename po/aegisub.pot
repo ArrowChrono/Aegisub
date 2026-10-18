@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-18 09:51+0800\n"
+"POT-Creation-Date: 2026-10-18 10:23+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -950,8 +950,7 @@ msgstr ""
 #: ../src/lua_workspace_frame.cpp:2050 ../src/lua_workspace_frame.cpp:2080
 #: ../src/ui/gacui/audio_window.cpp:96
 #: ../src/ui/gacui/automation_parameter_dialog.cpp:262
-#: ../src/ui/gacui/progress_dialog.cpp:275
-#: ../src/ui/gacui/progress_dialog.cpp:328
+#: ../src/ui/gacui/progress_dialog.cpp:316
 #: ../src/ui/gacui/resources/align_to_video.xml:7
 #: ../src/ui/gacui/resources/color_picker.xml:18
 #: ../src/ui/gacui/resources/dummy_video.xml:10
@@ -961,6 +960,7 @@ msgstr ""
 #: ../src/ui/gacui/resources/font_portability_audit.xml:11
 #: ../src/ui/gacui/resources/paste_over.xml:19
 #: ../src/ui/gacui/resources/preferences.xml:569
+#: ../src/ui/gacui/resources/progress.xml:2
 #: ../src/ui/gacui/resources/resample.xml:17
 #: ../src/ui/gacui/resources/scenechange_progress.xml:1
 #: ../src/ui/gacui/resources/search_replace.xml:13
@@ -2292,7 +2292,7 @@ msgstr ""
 #: ../src/dialog_progress.cpp:198 ../src/dialog_style_manager.cpp:371
 #: ../src/ui/gacui/audio_window.cpp:240
 #: ../src/ui/gacui/automation_parameter_dialog.cpp:260
-#: ../src/ui/gacui/progress_dialog.cpp:160
+#: ../src/ui/gacui/progress_dialog.cpp:171
 #: ../src/ui/gacui/resources/attachment_manager.xml:7
 #: ../src/ui/gacui/resources/automation_manager.xml:11
 #: ../src/ui/gacui/resources/automation_manager.xml:14
@@ -5827,7 +5827,7 @@ msgstr ""
 msgid "T&ext"
 msgstr ""
 
-#: ../src/dialog_progress.cpp:269 ../src/ui/gacui/progress_dialog.cpp:111
+#: ../src/dialog_progress.cpp:269 ../src/ui/gacui/progress_dialog.cpp:122
 #: ../src/ui/gacui/scenechange_progress_dialog.cpp:100
 #: ../src/ui/gacui/scenechange_progress_dialog.cpp:118
 msgid "Cancelling..."
@@ -10939,7 +10939,7 @@ msgstr ""
 msgid "Playing"
 msgstr ""
 
-#: ../src/ui/gacui/audio_window.cpp:569 ../src/ui/gacui/progress_dialog.cpp:162
+#: ../src/ui/gacui/audio_window.cpp:569 ../src/ui/gacui/progress_dialog.cpp:173
 msgid "Finished"
 msgstr ""
 
@@ -12405,13 +12405,13 @@ msgstr ""
 msgid "Unavailable — option missing"
 msgstr ""
 
-#: ../src/ui/gacui/progress_dialog.cpp:162
+#: ../src/ui/gacui/progress_dialog.cpp:173
 msgid "Failed"
 msgstr ""
 
-#: ../src/ui/gacui/progress_dialog.cpp:262
-#: ../src/ui/gacui/progress_dialog.cpp:330
+#: ../src/ui/gacui/progress_dialog.cpp:318
 #: ../src/ui/gacui/scenechange_progress_dialog.cpp:109
+#: ../src/ui/gacui/resources/progress.xml:1
 msgid "Working..."
 msgstr ""
 

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubProgress</Text><Text name="CppResource">AegisubProgressResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="ProgressResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ProgressWindow">
+      <ref.Members><![CDATA[
+        static func DefaultLocalize(text:string):string { return text; }
+        var localize : func(string):string = DefaultLocalize;
+        func GetLocalize() : func(string):string { return localize; }
+        func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+        event LocalizeChanged();
+        prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+      ]]></ref.Members>
+      <Window ref.Name="self" ClientSize="x:640 y:460" MaximizedBox="false" MinimizedBox="false">
+        <att.BoundsComposition-set PreferredMinSize="x:640 y:460"/>
+        <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
+          <ez:Layout Padding="8" Border="false">
+            <ez:Top>
+              <Label ref.Name="title">
+                <att.BoundsComposition-set PreferredMinSize="x:0 y:28"/>
+              </Label>
+            </ez:Top>
+            <ez:Top>
+              <Label ref.Name="message">
+                <att.BoundsComposition-set PreferredMinSize="x:0 y:36"/>
+              </Label>
+            </ez:Top>
+            <ez:Top>
+              <Bounds PreferredMinSize="x:0 y:24" MinSizeLimitation="LimitToElementAndChildren">
+                <Label ref.Name="progressLabel" Text-bind='self.Localize("Working...")'>
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
+                </Label>
+                <ProgressBar ref.Name="progress" TotalSize="1000" PageSize="0" AutoFocus="false">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
+                </ProgressBar>
+              </Bounds>
+            </ez:Top>
+            <ez:Fill>
+              <MultilineTextBox ref.Name="logEditor" EditMode="Selectable"/>
+            </ez:Fill>
+            <ez:Bottom>
+              <ez:Right>
+                <Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'>
+                  <att.BoundsComposition-set PreferredMinSize="x:110 y:32"/>
+                </Button>
+              </ez:Right>
+            </ez:Bottom>
+          </ez:Layout>
+        </Bounds>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>
