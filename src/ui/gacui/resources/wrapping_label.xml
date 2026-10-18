@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Xml name="Metadata"><ResourceMetadata Name="AegisubWrappingLabel" Version="1.0" /></Xml>
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubWrappingLabel</Text>
+      <Text name="CppResource">AegisubWrappingLabelResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Templates">
+    <Instance name="WrappingLabelTemplateResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WrappingLabelTemplate">
+        <ref.Members><![CDATA[
+var normalTheme : GuiLabelTemplate^ = cast GuiLabelTemplate^ ITheme::GetCurrentTheme().CreateStyle(ThemeName::Label)(null);
+func GetThemeTextColor() : Color { return normalTheme.DefaultTextColor; }
+prop ThemeTextColor : Color {GetThemeTextColor}
+]]></ref.Members>
+        <LabelTemplate ref.Name="self" DefaultTextColor-bind="self.ThemeTextColor" MinSizeLimitation="LimitToElementAndChildren">
+          <SolidLabel Text-bind="self.Text" Font-bind="self.Font" Color-bind="self.TextColor" WrapLine="true" WrapLineHeightCalculation="true" />
+        </LabelTemplate>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

@@ -159,6 +159,7 @@ class StyleWindow final : public generated::StyleEditorWindow {
 	EXPOSE(encodingItems);
 	EXPOSE(previewText);
 	EXPOSE(previewColor);
+	EXPOSE(validation);
 	EXPOSE(previewBox);
 	EXPOSE(previewImage);
 	EXPOSE(accept);
@@ -220,6 +221,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	MAP(encoding);
 	MAP(encodingItems);
 	MAP(previewText);
+	MAP(validation);
 	controls.emplace("previewColor", layout->previewColor->GetButton());
 	MAP(accept);
 	MAP(cancel);
@@ -407,52 +409,58 @@ void StyleEditorDialog::LoadControls() {
 }
 
 bool StyleEditorDialog::ReadControls() {
-	auto number = [this](char const *name, std::string const& label, double& value) {
+	struct ValidationIssue {
+		std::string field;
+		std::string message;
+	};
+	std::optional<ValidationIssue> issue;
+	auto number = [this, &issue](char const *name, std::string const& label, double& value) {
 		auto *spinner = dynamic_cast<generated::NumericSpinner *>(GetControl(std::string(name) + "Spinner"));
-		if (!spinner->GetValid())
-			throw std::runtime_error(FormatTr("{}: value outside allowed range or precision", label));
+		if (!spinner || !spinner->ConfigurationValid())
+			throw vl::Error(L"Invalid Style Editor numeric spinner settings.");
+		if (!spinner->GetValid()) {
+			if (!issue)
+				issue = ValidationIssue{.field = name, .message = FormatTr("{}: value outside allowed range or precision", label)};
+			return;
+		}
 		value = spinner->GetParsedValue().Value();
 	};
-	try {
-		AssStyle draft(work);
-		draft.name = Narrow(Text(*this, "name")->GetText());
-		std::ranges::replace(draft.name, ',', ';');
-		draft.font = Narrow(Text(*this, "family")->GetText());
-		number("fontsize", _("Font size"), draft.fontsize);
-		number("outlineWidth", _("Outline"), draft.outline_w);
-		number("shadowWidth", _("Shadow"), draft.shadow_w);
-		number("scalex", _("Scale X"), draft.scalex);
-		number("scaley", _("Scale Y"), draft.scaley);
-		number("spacing", _("Spacing"), draft.spacing);
-		number("angle", _("Rotation"), draft.angle);
-		for (int i = 0; i < 3; ++i) {
-			double margin = 0;
-			auto field = "margin" + std::to_string(i);
-			number(field.c_str(), i == 0 ? _("Left margin") : i == 1 ? _("Right margin")
-																	 : _("Vertical margin"),
-				   margin);
-			draft.Margin[static_cast<std::size_t>(i)] = static_cast<int>(margin);
-		}
-		draft.bold = Check(*this, "bold")->GetSelected();
-		draft.italic = Check(*this, "italic")->GetSelected();
-		draft.underline = Check(*this, "underline")->GetSelected();
-		draft.strikeout = Check(*this, "strikeout")->GetSelected();
-		draft.borderstyle = Check(*this, "opaque")->GetSelected() ? 3 : 1;
-		for (int i = 1; i <= 9; ++i)
-			if (Check(*this, "align" + std::to_string(i))->GetSelected())
-				draft.alignment = i;
-		auto index = Combo(*this, "encoding")->GetSelectedIndex();
-		draft.encoding = index >= 0 && std::cmp_less(index, std::size(Encodings)) ? Encodings[index] : 0;
-		work = draft;
-		GetControl("accept")->SetEnabled(true);
-		GetControl("apply")->SetEnabled(true);
-		return true;
+	AssStyle draft(work);
+	draft.name = Narrow(Text(*this, "name")->GetText());
+	std::ranges::replace(draft.name, ',', ';');
+	draft.font = Narrow(Text(*this, "family")->GetText());
+	number("fontsize", _("Font size"), draft.fontsize);
+	number("outlineWidth", _("Outline"), draft.outline_w);
+	number("shadowWidth", _("Shadow"), draft.shadow_w);
+	number("scalex", _("Scale X"), draft.scalex);
+	number("scaley", _("Scale Y"), draft.scaley);
+	number("spacing", _("Spacing"), draft.spacing);
+	number("angle", _("Rotation"), draft.angle);
+	for (int i = 0; i < 3; ++i) {
+		double margin = 0;
+		auto field = "margin" + std::to_string(i);
+		number(field.c_str(), i == 0 ? _("Left margin") : i == 1 ? _("Right margin")
+																 : _("Vertical margin"),
+			   margin);
+		draft.Margin[static_cast<std::size_t>(i)] = static_cast<int>(margin);
 	}
-	catch (std::exception const&) {
-		GetControl("accept")->SetEnabled(false);
-		GetControl("apply")->SetEnabled(false);
+	draft.bold = Check(*this, "bold")->GetSelected();
+	draft.italic = Check(*this, "italic")->GetSelected();
+	draft.underline = Check(*this, "underline")->GetSelected();
+	draft.strikeout = Check(*this, "strikeout")->GetSelected();
+	draft.borderstyle = Check(*this, "opaque")->GetSelected() ? 3 : 1;
+	for (int i = 1; i <= 9; ++i)
+		if (Check(*this, "align" + std::to_string(i))->GetSelected())
+			draft.alignment = i;
+	auto index = Combo(*this, "encoding")->GetSelectedIndex();
+	draft.encoding = index >= 0 && std::cmp_less(index, std::size(Encodings)) ? Encodings[index] : 0;
+	auto *layout = static_cast<StyleWindow *>(window.get());
+	layout->SetValidationText(issue ? Wide(issue->message) : vl::WString());
+	layout->SetInvalidField(issue ? Wide(issue->field) : vl::WString());
+	if (issue)
 		return false;
-	}
+	work = draft;
+	return true;
 }
 
 void StyleEditorDialog::CommitFamilyChoice(vl::vint index) {

@@ -9,18 +9,6 @@
     </Folder>
   </Folder>
   <Folder name="Dialogs">
-    <Instance name="WrappingLabelTemplateResource">
-      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WrappingLabelTemplate">
-        <ref.Members><![CDATA[
-var normalTheme : GuiLabelTemplate^ = cast GuiLabelTemplate^ ITheme::GetCurrentTheme().CreateStyle(ThemeName::Label)(null);
-func GetThemeTextColor() : Color { return normalTheme.DefaultTextColor; }
-prop ThemeTextColor : Color {GetThemeTextColor}
-]]></ref.Members>
-        <LabelTemplate ref.Name="self" DefaultTextColor-bind="self.ThemeTextColor" MinSizeLimitation="LimitToElementAndChildren">
-          <SolidLabel Text-bind="self.Text" Font-bind="self.Font" Color-bind="self.TextColor" WrapLine="true" WrapLineHeightCalculation="true" />
-        </LabelTemplate>
-      </Instance>
-    </Instance>
     <Instance name="PreferencesResource">
       <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::PreferencesWindow">
         <ref.Members><![CDATA[

@@ -82,6 +82,8 @@ aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/color_swatch.xml AegisubColorSwatch)
 aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/toolbar_icon.xml AegisubToolbarIcon)
+aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
+    resources/wrapping_label.xml AegisubWrappingLabel)
 target_compile_options(aegisub_gacui_common_widgets_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_common_widgets_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
@@ -251,7 +253,7 @@ target_link_libraries(aegisub_gacui_gl_surface PUBLIC aegisub_core aegisub_gacui
 add_library(aegisub_gacui_style_layout OBJECT)
 target_link_libraries(aegisub_gacui_style_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_style_layout
-    resources/style_editor.xml AegisubStyleEditor DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
+    resources/style_editor.xml AegisubStyleEditor DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch AegisubWrappingLabel)
 target_compile_options(aegisub_gacui_style_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_style_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
@@ -498,7 +500,7 @@ target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_karao
 
 add_library(aegisub_gacui_preferences_layout OBJECT)
 target_link_libraries(aegisub_gacui_preferences_layout PUBLIC aegisub_gacui_runtime)
-aegisub_add_gacui_resource(aegisub_gacui_preferences_layout resources/preferences.xml AegisubPreferences DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch)
+aegisub_add_gacui_resource(aegisub_gacui_preferences_layout resources/preferences.xml AegisubPreferences DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch AegisubWrappingLabel)
 target_compile_options(aegisub_gacui_preferences_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_preferences_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_preferences_layout)

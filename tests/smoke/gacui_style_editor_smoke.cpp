@@ -1,3 +1,4 @@
+#include "AegisubIntegerSpinner.h"
 #include "gacui_owned_io.h"
 #include "gacui_layout_capture.h"
 #include "app_runtime.h"
@@ -9,6 +10,7 @@
 #include "options.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
+#include "ui/gacui/localization.h"
 #include "ui/gacui/row_clipboard.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/style_editor_dialog.h"
@@ -43,6 +45,14 @@ std::string Describe(std::exception_ptr const& error) {
 	}
 	catch (agi::Exception const& e) {
 		return e.GetMessage();
+	}
+	catch (vl::Error const& e) {
+		auto bytes = vl::wtou8(vl::WString(e.Description()));
+		return "vl::Error: " + std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length()));
+	}
+	catch (vl::Exception const& e) {
+		auto bytes = vl::wtou8(e.Message());
+		return "vl::Exception: " + std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length()));
 	}
 	catch (std::exception const& e) {
 		return e.what();
@@ -298,6 +308,142 @@ class StyleSmoke {
 		Dialog().GetWindow()->ForceCalculateSizeImmediately();
 		smoke::FlushOwnedWindowTasks(*Dialog().GetWindow());
 		queue.Flush();
+		auto numeric_snapshot = [&] {
+			auto const& draft = Dialog().Draft();
+			return std::array<double, 10>{draft.fontsize, static_cast<double>(draft.Margin[0]), static_cast<double>(draft.Margin[1]), static_cast<double>(draft.Margin[2]), draft.outline_w, draft.shadow_w, draft.scalex, draft.scaley, draft.angle, draft.spacing};
+		};
+		auto validation_state = [&](wchar_t const *expected) {
+			auto *validation = dynamic_cast<GuiLabel *>(Dialog().GetControl("validation"));
+			Require(validation, "Style numeric validation must have a visible-field error label");
+			bool valid = *expected == L'\0';
+			Require(validation->GetText() == expected && validation->GetBoundsComposition()->GetEventuallyVisible() == !valid, "Style numeric validation did not present the exact first field error or clear it after repair");
+			Require(Dialog().GetControl("accept")->GetEnabled() == valid && Dialog().GetControl("apply")->GetEnabled() == valid, "Style OK/Apply state disagrees with complete numeric draft validity");
+			Require(!owner->GetEnabled() && Lines(document) == baseline && !document.CanUndo() && dialogs->notifications.empty(), "Numeric validation changed owner modality, document, history or emitted a notification");
+			if (!valid) {
+				Dialog().GetWindow()->ForceCalculateSizeImmediately();
+				auto bounds = validation->GetBoundsComposition()->GetGlobalBounds();
+				auto size = Dialog().GetWindow()->GetClientSize();
+				Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= size.x && bounds.y2 <= size.y, "Style numeric validation is empty or cropped outside the client");
+				for (auto *parent = validation->GetBoundsComposition()->GetParent(); parent; parent = parent->GetParent()) {
+					auto clip = parent->GetGlobalBounds();
+					Require(bounds.x1 >= clip.x1 && bounds.y1 >= clip.y1 && bounds.x2 <= clip.x2 && bounds.y2 <= clip.y2, "Style numeric validation is clipped by an ancestor");
+				}
+			}
+		};
+		auto numeric_revision = document.Revision();
+		auto complete_numeric = numeric_snapshot();
+		Type("fontsize", L"-");
+		Type("angle", L"1.");
+		Type("margin2", L"1.5");
+		validation_state(L"Font size: value outside allowed range or precision");
+		Require(Dialog().GetControl("fontsize")->GetText() == L"-" && Dialog().GetControl("angle")->GetText() == L"1." && Dialog().GetControl("margin2")->GetText() == L"1.5" && numeric_snapshot() == complete_numeric, "Multiple invalid fields replaced raw input or partially published numeric work");
+		auto const complete_name = Dialog().Draft().name;
+		auto const complete_underline = Dialog().Draft().underline;
+		auto const raw_name = Dialog().GetControl("name")->GetText();
+		auto *underline = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("underline"));
+		Require(underline, "Style underline must be a native selectable control");
+		auto const raw_underline = underline->GetSelected();
+		Type("name", L"Uncommitted invalid style");
+		Click("underline");
+		validation_state(L"Font size: value outside allowed range or precision");
+		Require(underline->GetSelected() != raw_underline && Dialog().GetControl("name")->GetText() == L"Uncommitted invalid style" && Dialog().Draft().name == complete_name && Dialog().Draft().underline == complete_underline && numeric_snapshot() == complete_numeric, "Name or checkbox edit published an incomplete style while numeric fields remained invalid");
+		smoke::CaptureAllocation(*Dialog().GetWindow(), "style-editor-multiple-invalid.bmp");
+		Type("fontsize", L"55.5");
+		validation_state(L"Rotation: value outside allowed range or precision");
+		Require(numeric_snapshot() == complete_numeric && Dialog().GetControl("angle")->GetText() == L"1." && Dialog().GetControl("margin2")->GetText() == L"1.5", "Repairing the first field published an incomplete numeric snapshot or rewrote later errors");
+		Type("angle", L"20.5");
+		validation_state(L"Vertical margin: value outside allowed range or precision");
+		Require(numeric_snapshot() == complete_numeric && Dialog().GetControl("fontsize")->GetText() == L"55.5" && Dialog().GetControl("margin2")->GetText() == L"1.5", "Repairing rotation published work before the integer margin was valid");
+		Type("name", raw_name.Buffer());
+		Click("underline");
+		validation_state(L"Vertical margin: value outside allowed range or precision");
+		Require(Dialog().GetControl("name")->GetText() == raw_name && underline->GetSelected() == raw_underline && Dialog().Draft().name == complete_name && Dialog().Draft().underline == complete_underline && numeric_snapshot() == complete_numeric, "Restoring raw nonnumeric controls bypassed the remaining numeric validation");
+		Type("margin2", L"-32");
+		validation_state(L"");
+		Require(Dialog().Draft().fontsize == 55.5 && Dialog().Draft().angle == 20.5 && Dialog().Draft().Margin[2] == -32 && document.Revision() == numeric_revision, "Complete numeric repair did not atomically publish all repaired values without history");
+		smoke::CaptureAllocation(*Dialog().GetWindow(), "style-editor-numeric-repaired.bmp");
+		Pass("StyleEditorFirstNumericErrorAndAtomicDraftRepair");
+		auto preview_text = Dialog().GetControl("previewText")->GetText();
+		Click("previewText");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Ctrl+A");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Delete");
+		queue.Flush();
+		Require(Dialog().GetControl("previewText")->GetText() == L"", "Numeric boundary fixture did not clear preview glyphs");
+		struct NumericContract {
+			char const *name;
+			double minimum, maximum, step;
+			int places;
+			wchar_t const *lower, *upper;
+		};
+		std::array<NumericContract, 10> const numeric_contracts{{
+			{.name = "fontsize", .minimum = 0, .maximum = 10000, .step = 1, .places = 1, .lower = L"0", .upper = L"10000"},
+			{.name = "margin0", .minimum = -10000, .maximum = 10000, .step = 1, .places = 0, .lower = L"-10000", .upper = L"10000"},
+			{.name = "margin1", .minimum = -10000, .maximum = 10000, .step = 1, .places = 0, .lower = L"-10000", .upper = L"10000"},
+			{.name = "margin2", .minimum = -10000, .maximum = 10000, .step = 1, .places = 0, .lower = L"-10000", .upper = L"10000"},
+			{.name = "outlineWidth", .minimum = 0, .maximum = 1000, .step = 0.1, .places = 1, .lower = L"0", .upper = L"1000"},
+			{.name = "shadowWidth", .minimum = 0, .maximum = 1000, .step = 0.1, .places = 1, .lower = L"0", .upper = L"1000"},
+			{.name = "scalex", .minimum = 0, .maximum = 10000, .step = 0.1, .places = 1, .lower = L"0", .upper = L"10000"},
+			{.name = "scaley", .minimum = 0, .maximum = 10000, .step = 0.1, .places = 1, .lower = L"0", .upper = L"10000"},
+			{.name = "angle", .minimum = -360, .maximum = 360, .step = 0.1, .places = 1, .lower = L"-360", .upper = L"360"},
+			{.name = "spacing", .minimum = 0, .maximum = 1000, .step = 0.1, .places = 1, .lower = L"0", .upper = L"1000"},
+		}};
+		for (std::size_t i = 0; i < numeric_contracts.size(); ++i) {
+			auto const& contract = numeric_contracts[i];
+			auto *spinner = dynamic_cast<generated::NumericSpinner *>(Dialog().GetControl(std::string(contract.name) + "Spinner"));
+			Require(spinner && spinner->ConfigurationValid() && spinner->GetMinimum() == contract.minimum && spinner->GetMaximum() == contract.maximum && spinner->GetStepValue() == contract.step && spinner->GetDecimalPlaces() == contract.places, "Compiled style numeric contract changed for " + std::string(contract.name));
+			auto restore = Dialog().GetControl(contract.name)->GetText();
+			Type(contract.name, contract.lower);
+			validation_state(L"");
+			Require(numeric_snapshot()[i] == contract.minimum, "Legal lower boundary was not published for " + std::string(contract.name));
+			Type(contract.name, contract.upper);
+			validation_state(L"");
+			Require(numeric_snapshot()[i] == contract.maximum, "Legal upper boundary was not published for " + std::string(contract.name));
+			Type(contract.name, restore.Buffer());
+		}
+		struct InvalidNumericInput {
+			char const *name;
+			wchar_t const *text, *error;
+		};
+		for (auto const& input : {
+				 InvalidNumericInput{.name = "fontsize", .text = L"-0.1", .error = L"Font size: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "scalex", .text = L"10000.1", .error = L"Scale X: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "outlineWidth", .text = L"1000.1", .error = L"Outline: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "angle", .text = L"-360.1", .error = L"Rotation: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "angle", .text = L"360.1", .error = L"Rotation: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "margin0", .text = L"-10001", .error = L"Left margin: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "margin1", .text = L"10001", .error = L"Right margin: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "spacing", .text = L"1.25", .error = L"Spacing: value outside allowed range or precision"},
+				 InvalidNumericInput{.name = "margin2", .text = L"2.5", .error = L"Vertical margin: value outside allowed range or precision"},
+			 }) {
+			auto restore = Dialog().GetControl(input.name)->GetText();
+			Type(input.name, input.text);
+			validation_state(input.error);
+			Require(Dialog().GetControl(input.name)->GetText() == input.text, "Out-of-range or overprecision input lost its raw draft");
+			Type(input.name, restore.Buffer());
+			validation_state(L"");
+		}
+		Require(document.Revision() == numeric_revision, "Numeric boundary editing created history");
+		Type("previewText", preview_text.Buffer());
+		Pass("StyleEditorTenNumericContractsAndBoundaryInputs");
+		Type("angle", L"1.");
+		Click("scalex");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Ctrl+A");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Delete");
+		queue.Flush();
+		Require(Dialog().GetControl("scalex")->GetText() == L"", "Scale empty-input fixture did not clear its native editor");
+		Click("fontsize");
+		Require(Dialog().GetControl("scalex")->GetText() == L"100.0", "Empty scale did not restore its XML default on blur; raw=" + Narrow(Dialog().GetControl("scalex")->GetText()));
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Ctrl+A");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Delete");
+		queue.Flush();
+		Require(Dialog().GetControl("fontsize")->GetText() == L"", "Font-size empty-input fixture did not clear its native editor");
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Enter");
+		queue.Flush();
+		Require(Dialog().IsOpen() && Dialog().GetControl("fontsize")->GetText() == L"48.0", "Enter did not restore empty font size without accepting another invalid field; raw=" + Narrow(Dialog().GetControl("fontsize")->GetText()));
+		validation_state(L"Rotation: value outside allowed range or precision");
+		Type("angle", L"20.5");
+		validation_state(L"");
+		Pass("StyleEditorEmptyBlurAndEnterKeepNumericDefaults");
 		Type("fontsize", L"not a number");
 		Require(!Dialog().GetControl("accept")->GetEnabled() && !Dialog().GetControl("apply")->GetEnabled() && dialogs->notifications.empty(), "Invalid numeric draft did not silently disable acceptance");
 		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Enter");
@@ -389,8 +535,16 @@ class StyleSmoke {
 			Require(committed[i].id == baseline[i].id && committed[i].start == baseline[i].start && committed[i].end == baseline[i].end && committed[i].margins == baseline[i].margins, "Style edit silently resampled dialogues");
 		Require(document.SelectedRows() == selected && document.ActiveLine()->Id == active && document.TextSelection().insertion_point == caret.insertion_point, "Style edit lost active line, selected identities or caret");
 		Type("fontsize", L"99");
+		auto applied_revision = document.Revision();
+		auto complete_after_apply = numeric_snapshot();
+		Type("fontsize", L"-");
+		Type("angle", L"1.");
+		auto *after_apply_validation = Dialog().GetControl("validation");
+		Require(after_apply_validation && after_apply_validation->GetText() == L"Font size: value outside allowed range or precision" && after_apply_validation->GetBoundsComposition()->GetEventuallyVisible() && !Dialog().GetControl("accept")->GetEnabled() && !Dialog().GetControl("apply")->GetEnabled(), "Invalid edit after Apply did not expose its field error and block acceptance");
+		Require(numeric_snapshot() == complete_after_apply && document.Revision() == applied_revision && Lines(document) == committed && document.ActiveStyle()->fontsize == 45.5 && document.ActiveStyle()->angle == 12.5 && !owner->GetEnabled(), "Invalid edit after Apply leaked into the committed style, dialogue history or owner modality");
 		Close("cancel");
-		Require(document.ActiveStyle()->fontsize == 45.5, "Cancel rolled back Apply or leaked later draft");
+		Require(document.ActiveStyle()->fontsize == 45.5 && document.ActiveStyle()->angle == 12.5 && document.Revision() == applied_revision && Lines(document) == committed && owner->GetEnabled(), "Cancel rolled back Apply, leaked later invalid draft or failed to restore its owner");
+		Pass("StyleEditorInvalidDraftAfterApplyCancelKeepsAppliedTransaction");
 		Pass("StyleEditorNativeControlsPreviewApplyCancelPreserveDialogueState");
 		Require(document.Undo() && Lines(document) == baseline && document.ActiveStyle()->name == "Default" && !document.IsModified(), "One undo did not restore combined style/reference transaction and saved checkpoint");
 		Require(document.Redo() && Lines(document) == committed && document.ActiveStyle()->name == "Renamed;Style", "Redo did not restore combined style/reference transaction");
@@ -705,6 +859,47 @@ class StyleSmoke {
 		managed_editor.reset();
 		queue.Flush();
 	}
+	void LocalizedValidation() {
+		auto const baseline = Lines(document);
+		auto const revision = document.Revision();
+		auto const modified = document.IsModified();
+		auto const undo = document.CanUndo();
+		auto const redo = document.CanRedo();
+		{
+			auto locale_host = BuildGacuiRuntimeLocaleHost();
+			auto restore_language = agi::make_scope_exit([&] { locale_host.initialize_language("en_US"); });
+			Require(locale_host.has_language("zh_CN"), "Localized style validation requires the real staged zh_CN catalog");
+			locale_host.initialize_language("zh_CN");
+			Open();
+			Require(Dialog().GetWindow()->GetText() == L"样式编辑器" && Dialog().GetControl("cancel")->GetText() == L"取消", "Localized style dialog did not load the real Chinese catalog");
+			auto numeric_snapshot = [&] {
+				auto const& draft = Dialog().Draft();
+				return std::array<double, 10>{draft.fontsize, static_cast<double>(draft.Margin[0]), static_cast<double>(draft.Margin[1]), static_cast<double>(draft.Margin[2]), draft.outline_w, draft.shadow_w, draft.scalex, draft.scaley, draft.angle, draft.spacing};
+			};
+			auto const complete_numeric = numeric_snapshot();
+			Type("fontsize", L"-");
+			Type("angle", L"1.");
+			auto *validation = dynamic_cast<GuiLabel *>(Dialog().GetControl("validation"));
+			Require(validation && validation->GetText() == L"字体大小：数值超出允许范围或精度" && validation->GetBoundsComposition()->GetEventuallyVisible(), "Chinese validation did not identify the exact first field and reason");
+			Require(Dialog().GetControl("fontsize")->GetText() == L"-" && Dialog().GetControl("angle")->GetText() == L"1." && numeric_snapshot() == complete_numeric && !Dialog().GetControl("accept")->GetEnabled() && !Dialog().GetControl("apply")->GetEnabled(), "Localized invalid drafts were rewritten, partially published or accepted");
+			Type("fontsize", L"55.5");
+			Require(validation->GetText() == L"旋转：数值超出允许范围或精度" && validation->GetBoundsComposition()->GetEventuallyVisible() && Dialog().GetControl("fontsize")->GetText() == L"55.5" && Dialog().GetControl("angle")->GetText() == L"1." && numeric_snapshot() == complete_numeric && !Dialog().GetControl("accept")->GetEnabled() && !Dialog().GetControl("apply")->GetEnabled(), "Chinese validation did not advance to rotation while preserving the last complete draft");
+			Dialog().GetWindow()->ForceCalculateSizeImmediately();
+			auto bounds = validation->GetBoundsComposition()->GetGlobalBounds();
+			auto size = Dialog().GetWindow()->GetClientSize();
+			Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= size.x && bounds.y2 <= size.y, "Chinese validation text is empty or outside the native client");
+			for (auto *parent = validation->GetBoundsComposition()->GetParent(); parent; parent = parent->GetParent()) {
+				auto clip = parent->GetGlobalBounds();
+				Require(bounds.x1 >= clip.x1 && bounds.y1 >= clip.y1 && bounds.x2 <= clip.x2 && bounds.y2 <= clip.y2, "Chinese validation text is clipped by an ancestor");
+			}
+			smoke::CaptureAllocation(*Dialog().GetWindow(), "style-editor-zh-cn-validation.bmp");
+			Require(!owner->GetEnabled() && Lines(document) == baseline && document.Revision() == revision && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo, "Chinese invalid editing changed owner modality or document history");
+			Close("cancel");
+			Require(owner->GetEnabled() && Lines(document) == baseline && document.Revision() == revision && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo, "Chinese invalid-draft Cancel applied or reverted document state");
+		}
+		Require(Tr("Cancel") == L"Cancel", "Localized validation leaked its language to later smoke scenarios");
+		Pass("StyleEditorLocalizedValidationPreservesRawDraftAndCancel");
+	}
 	void Run() {
 		smoke::RequireIsolatedKeyDesktop();
 		Require(static_cast<bool>(report), "Cannot create style editor result");
@@ -736,6 +931,7 @@ class StyleSmoke {
 			try {
 				Scenario();
 				VisibilityLayouts();
+				LocalizedValidation();
 				ManagedScenario();
 				PrimaryEntryAndLocation();
 				Require(errors.empty(), "Unexpected style editor runtime error");

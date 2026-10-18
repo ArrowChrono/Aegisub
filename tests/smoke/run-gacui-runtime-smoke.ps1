@@ -289,10 +289,15 @@ try {
         'PASS CustomFontEditorOwnerTeardownPreservesPreviewAndPendingCommit',
         'STATUS passed'
     ) } elseif ($Suite -eq 'style-editor') { @(
+        'PASS StyleEditorFirstNumericErrorAndAtomicDraftRepair',
+        'PASS StyleEditorTenNumericContractsAndBoundaryInputs',
+        'PASS StyleEditorEmptyBlurAndEnterKeepNumericDefaults',
+        'PASS StyleEditorInvalidDraftAfterApplyCancelKeepsAppliedTransaction',
         'PASS StyleEditorNativeControlsPreviewApplyCancelPreserveDialogueState',
         'PASS StyleEditorRenameUndoRedoPreserveBookmarksAndSavedCheckpoint',
         'PASS StyleEditorConflictAndRenameNoRespectWxChoices',
         'PASS StyleEditorRejectsChangedDocumentAuthority',
+        'PASS StyleEditorLocalizedValidationPreservesRawDraftAndCancel',
         'PASS StyleEditorManagedNewCopyAndExactDuplicateTransactions',
         'PASS StyleEditorPrimaryXmlEntryAndPhysicalLocationPersistence',
         'STATUS passed'

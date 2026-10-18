@@ -16,6 +16,8 @@
           var localize : func(string):string = DefaultLocalize;
 func GetLocalize() : func(string):string { return localize; }
 func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+prop InvalidField : string = "" {}
+prop ValidationText : string = "" {}
 event LocalizeChanged();
 prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
         ]]></ref.Members>
@@ -573,6 +575,11 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                 </ez:Layout>
               </ez:Column>
             </ez:Row>
+            <ez:Row>
+              <ez:Column CellSpan="2">
+                <Label ref.Name="validation" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind="self.ValidationText" Visible-bind='self.InvalidField != ""' Font="size:12" />
+              </ez:Column>
+            </ez:Row>
             <ez:Row CellOption="composeType:Absolute absolute:30">
               <ez:Column CellSpan="2">
                 <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
@@ -580,7 +587,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     <ez:Layout Padding="5" Border="false">
                       <ez:Row CellOption="composeType:Absolute absolute:28">
                         <ez:Column>
-                          <Button ref.Name="accept" Text-bind='self.Localize("OK")' Font="size:12">
+                          <Button ref.Name="accept" Enabled-bind='self.InvalidField == ""' Text-bind='self.Localize("OK")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                           </Button>
                         </ez:Column>
@@ -590,7 +597,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           </Button>
                         </ez:Column>
                         <ez:Column>
-                          <Button ref.Name="apply" Text-bind='self.Localize("Apply")' Font="size:12">
+                          <Button ref.Name="apply" Enabled-bind='self.InvalidField == ""' Text-bind='self.Localize("Apply")' Font="size:12">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:75 y:23" />
                           </Button>
                         </ez:Column>
