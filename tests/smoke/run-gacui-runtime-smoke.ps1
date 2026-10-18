@@ -135,10 +135,124 @@ $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n
 if ($definitions.Count -ne 1) { throw 'The existing isolated-desktop helper could not be located unambiguously.' }
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
 
+function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, $RemainingMilliseconds) {
+    $ackPath = Join-Path $outputPath ('toolbar-probe-' + $Phase + '.ack')
+    try {
+        $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
+        if ($request.phase -cne $Phase -or $request.window.pid -ne $Session.Process.Id -or
+                $request.window.hwnd -le 0 -or !$request.window.desktopName -or !$request.window.title) {
+            throw 'The toolbar UIA request does not identify the owned process and phase.'
+        }
+        $targets = @($request.targets)
+        if ($targets.Count -ne 7 -or @($targets.name | Sort-Object -Unique).Count -ne 7) {
+            throw 'The toolbar UIA request must identify seven distinct native controls.'
+        }
+        $rectangles = foreach ($target in $targets) {
+            $bounds = @($target.nativeScreenBounds)
+            if ($bounds.Count -ne 4 -or $target.selected -isnot [bool] -or $target.visuallyEnabled -isnot [bool]) {
+                throw 'The toolbar UIA request is missing native bounds or literal state.'
+            }
+            foreach ($coordinate in $bounds) {
+                if ($coordinate -isnot [long] -and $coordinate -isnot [int]) { throw 'Native toolbar coordinates must be integers.' }
+            }
+            $bounds -join ','
+        }
+        if (@($rectangles | Sort-Object -Unique).Count -ne 7) { throw 'Native toolbar screen rectangles must be distinct.' }
+        $probePath = Join-Path $outputPath ('toolbar-uia-' + $Phase + '.json')
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = 'powershell.exe'
+        $start.WorkingDirectory = $repo
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-File',
+                (Join-Path $repo 'tests/smoke/assert-gacui-isolated-desktop-uia.ps1'),
+                '-NativeWindowHandle', [string]$request.window.hwnd, '-ExpectedProcessId', [string]$Session.Process.Id,
+                '-DesktopName', $request.window.desktopName, '-ExpectedWindowName', $request.window.title,
+                '-OutputPath', $probePath, '-Action', 'InspectButtonBounds', '-Value', ($rectangles -join ';'))) {
+            $start.ArgumentList.Add($argument)
+        }
+        $probe = [Diagnostics.Process]::new()
+        $probe.StartInfo = $start
+        $started = $false
+        try {
+            if (!$probe.Start()) { throw 'Could not start the isolated toolbar UIA observer.' }
+            $started = $true
+            $stdout = $probe.StandardOutput.ReadToEndAsync()
+            $stderr = $probe.StandardError.ReadToEndAsync()
+            $finished = $probe.WaitForExit([Math]::Min(8000, $RemainingMilliseconds))
+            if (!$finished) {
+                $probe.Kill($true)
+                if (!$probe.WaitForExit(2000)) { throw 'The timed-out toolbar UIA observer did not terminate.' }
+            }
+            if (!$stdout.Wait(1000) -or !$stderr.Wait(1000)) { throw 'Collecting toolbar UIA output exceeded its deadline.' }
+            [IO.File]::WriteAllText((Join-Path $outputPath ('toolbar-uia-' + $Phase + '.stdout.log')), $stdout.Result)
+            [IO.File]::WriteAllText((Join-Path $outputPath ('toolbar-uia-' + $Phase + '.stderr.log')), $stderr.Result)
+            if (!$finished) { throw 'The isolated toolbar UIA observer exceeded eight seconds.' }
+            if ($probe.ExitCode -ne 0) { throw 'The isolated toolbar UIA observer failed; inspect its JSON and stderr artifacts.' }
+        } finally {
+            if ($started -and !$probe.HasExited) { $probe.Kill($true); $null = $probe.WaitForExit(2000) }
+            $probe.Dispose()
+        }
+        $result = Get-Content -LiteralPath $probePath -Raw | ConvertFrom-Json
+        $actual = @($result.observation.Action.Targets)
+        if ($result.status -cne 'passed' -or $result.observation.Action.Completed -ne $true -or $actual.Count -ne 7) {
+            throw 'The isolated toolbar UIA observer did not complete all seven native targets.'
+        }
+        $runtimeIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        for ($index = 0; $index -lt $targets.Count; ++$index) {
+            $expected = $targets[$index]
+            $state = $actual[$index]
+            if ($state.ControlType -cne 'ControlType.Button' -or $state.Enabled -ne $expected.visuallyEnabled -or
+                    $state.InvokePatternAvailable -ne $true -or $state.TogglePatternAvailable -ne $false -or
+                    $state.SelectionItemPatternAvailable -ne $false -or @($state.RuntimeId).Count -eq 0 -or
+                    !$runtimeIds.Add(($state.RuntimeId -join ','))) {
+                throw ('The native toolbar UIA identity or enabled state differs for ' + $expected.name)
+            }
+            if (@($state.Bounds).Count -ne 4) { throw 'The toolbar UIA screen rectangle is missing.' }
+            for ($coordinate = 0; $coordinate -lt 4; ++$coordinate) {
+                if ($state.Bounds[$coordinate] -ne $expected.nativeScreenBounds[$coordinate]) {
+                    throw ('The toolbar UIA screen rectangle changed while observing ' + $expected.name)
+                }
+            }
+        }
+        [IO.File]::WriteAllText(($ackPath + '.tmp'), 'PASS')
+        Move-Item -LiteralPath ($ackPath + '.tmp') -Destination $ackPath
+    } catch {
+        [IO.File]::WriteAllText(($ackPath + '.tmp'), ('FAIL ' + $_.Exception.Message))
+        Move-Item -LiteralPath ($ackPath + '.tmp') -Destination $ackPath
+        throw
+    }
+}
+
 $session = $null
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
-    $exitCode = $session.WaitForExit(($TimeoutSeconds - 10) * 1000)
+    if ($Suite -eq 'workspace') {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $phases = @('initial', 'opposite', 'disabled')
+        $phaseIndex = 0
+        while (!$session.Process.HasExited) {
+            $remaining = ($TimeoutSeconds - 10) * 1000 - [int]$watch.ElapsedMilliseconds
+            if ($remaining -le 0) { throw 'The runtime process exceeded its total deadline.' }
+            if ($phaseIndex -lt $phases.Count) {
+                $phase = $phases[$phaseIndex]
+                $requestPath = Join-Path $outputPath ('toolbar-probe-' + $phase + '.json')
+                if (Test-Path -LiteralPath $requestPath) {
+                    Invoke-ToolbarUiaProbe $requestPath $phase $session $remaining
+                    ++$phaseIndex
+                }
+            }
+            Start-Sleep -Milliseconds 10
+        }
+        $remaining = ($TimeoutSeconds - 10) * 1000 - [int]$watch.ElapsedMilliseconds
+        if ($remaining -le 0) { throw 'The runtime process exceeded its total deadline.' }
+        $exitCode = $session.WaitForExit($remaining)
+        if ($exitCode -eq 0 -and $phaseIndex -ne $phases.Count) { throw 'The workspace did not complete all three isolated toolbar UIA observations.' }
+    } else {
+        $exitCode = $session.WaitForExit(($TimeoutSeconds - 10) * 1000)
+    }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
     $expected = if ($Suite -eq 'runtime') { @(
@@ -267,6 +381,7 @@ try {
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',
         'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
+        'PASS WorkspaceNativeSelectableToolbarInputPreservesState',
         'PASS WorkspaceDisplayModesPreserveDocumentDraftAndVideo',
         'PASS WorkspaceRejectsAlreadyQueuedSubtitlePacketAfterNewEdit',
         'PASS WorkspaceClearsRestoresAndPreservesLatestSubtitlePixelsAcrossVideoReopen',

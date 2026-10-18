@@ -1044,14 +1044,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                 </FlowItem>
                                 <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
                                   <ToolstripButton ref.Name="videoAutoscroll" AutoSelection="false">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26">
-                                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="videoAutoscroll.Selected" TransparentToMouse="true">
-                                        <SolidBackground Color="#47627A"/>
-                                      </Bounds>
-                                      <Bounds AlignmentToParent="left:4 top:5 right:4 bottom:5" TransparentToMouse="true">
-                                        <ImageFrame ref.Name="videoImage3" Stretch="true" Enabled-bind="videoAutoscroll.VisuallyEnabled"/>
-                                      </Bounds>
-                                    </att.BoundsComposition-set>
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26"/>
+                                    <att.ContainerComposition-set>
+                                      <ImageFrame ref.Name="videoImage3" Stretch="true" Enabled-bind="videoAutoscroll.VisuallyEnabled"/>
+                                    </att.ContainerComposition-set>
                                     <att.TooltipControl>
                                       <Label Text-bind="self.Localize(&quot;Toggle automatically seeking video to the start time of selected lines&quot;)"/>
                                     </att.TooltipControl>
@@ -1287,14 +1283,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                       </Cell>
                                       <Cell Site="row:1 column:0 columnSpan:2">
                                         <ToolstripButton ref.Name="audioToggleLink" AutoSelection="false">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
-                                            <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleLink.Selected" TransparentToMouse="true">
-                                              <SolidBackground Color="#47627A"/>
-                                            </Bounds>
-                                            <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
-                                              <ImageFrame ref.Name="audioImage20" Stretch="true" Enabled-bind="audioToggleLink.VisuallyEnabled"/>
-                                            </Bounds>
-                                          </att.BoundsComposition-set>
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                                          <att.ContainerComposition-set>
+                                            <ImageFrame ref.Name="audioImage20" Stretch="true" Enabled-bind="audioToggleLink.VisuallyEnabled"/>
+                                          </att.ContainerComposition-set>
                                           <att.TooltipControl>
                                             <Label>
                                               <att.Text-bind>self.Localize("Link vertical zoom and playback volume")</att.Text-bind>
@@ -1541,14 +1533,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
                                     <ToolstripButton ref.Name="audioToggleAutoCommit" AutoSelection="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
-                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleAutoCommit.Selected" TransparentToMouse="true">
-                                          <SolidBackground Color="#47627A"/>
-                                        </Bounds>
-                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
-                                          <ImageFrame ref.Name="audioImage14" Stretch="true" Enabled-bind="audioToggleAutoCommit.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="audioImage14" Stretch="true" Enabled-bind="audioToggleAutoCommit.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
                                       <att.TooltipControl>
                                         <Label>
                                           <att.Text-bind>self.Localize("Automatically commit timing edits")</att.Text-bind>
@@ -1558,14 +1546,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
                                     <ToolstripButton ref.Name="audioToggleAutoNext" AutoSelection="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
-                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleAutoNext.Selected" TransparentToMouse="true">
-                                          <SolidBackground Color="#47627A"/>
-                                        </Bounds>
-                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
-                                          <ImageFrame ref.Name="audioImage15" Stretch="true" Enabled-bind="audioToggleAutoNext.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="audioImage15" Stretch="true" Enabled-bind="audioToggleAutoNext.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
                                       <att.TooltipControl>
                                         <Label>
                                           <att.Text-bind>self.Localize("Move to next line after Commit")</att.Text-bind>
@@ -1575,14 +1559,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
                                     <ToolstripButton ref.Name="audioToggleAutoScroll" AutoSelection="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
-                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleAutoScroll.Selected" TransparentToMouse="true">
-                                          <SolidBackground Color="#47627A"/>
-                                        </Bounds>
-                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
-                                          <ImageFrame ref.Name="audioImage16" Stretch="true" Enabled-bind="audioToggleAutoScroll.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="audioImage16" Stretch="true" Enabled-bind="audioToggleAutoScroll.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
                                       <att.TooltipControl>
                                         <Label>
                                           <att.Text-bind>self.Localize("Automatically follow active line")</att.Text-bind>
@@ -1592,14 +1572,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
                                     <ToolstripButton ref.Name="audioToggleSpectrum" AutoSelection="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
-                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleSpectrum.Selected" TransparentToMouse="true">
-                                          <SolidBackground Color="#47627A"/>
-                                        </Bounds>
-                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
-                                          <ImageFrame ref.Name="audioImage17" Stretch="true" Enabled-bind="audioToggleSpectrum.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="audioImage17" Stretch="true" Enabled-bind="audioToggleSpectrum.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
                                       <att.TooltipControl>
                                         <Label>
                                           <att.Text-bind>self.Localize("Switch waveform / spectrum")</att.Text-bind>
@@ -1609,14 +1585,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
                                     <ToolstripButton ref.Name="audioToggleMedusa" AutoSelection="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24">
-                                        <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="audioToggleMedusa.Selected" TransparentToMouse="true">
-                                          <SolidBackground Color="#47627A"/>
-                                        </Bounds>
-                                        <Bounds AlignmentToParent="left:4 top:4 right:4 bottom:4" TransparentToMouse="true">
-                                          <ImageFrame ref.Name="audioImage18" Stretch="true" Enabled-bind="audioToggleMedusa.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="audioImage18" Stretch="true" Enabled-bind="audioToggleMedusa.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
                                       <att.TooltipControl>
                                         <Label>
                                           <att.Text-bind>self.Localize("Use audio timing hotkeys outside the Audio Box")</att.Text-bind>

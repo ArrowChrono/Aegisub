@@ -52,6 +52,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -354,6 +355,26 @@ Dialogue: 0,0:00:01.00,0:00:02.80,Default,,0,0,0,,{\an7\pos(30,110)\fs36\c&H00FF
 			  << luma << chroma;
 	}
 	Require(static_cast<bool>(video), "Could not write the workspace video fixture");
+	std::ofstream audio("toolbar-audio.wav", std::ios::binary);
+	auto integer = [&](std::uint32_t value, int bytes) {
+		for (int index = 0; index < bytes; ++index)
+			audio.put(static_cast<char>(value >> (index * 8)));
+	};
+	audio << "RIFF";
+	integer(36 + 48000, 4);
+	audio << "WAVEfmt ";
+	integer(16, 4);
+	integer(1, 2);
+	integer(1, 2);
+	integer(8000, 4);
+	integer(16000, 4);
+	integer(2, 2);
+	integer(16, 2);
+	audio << "data";
+	integer(48000, 4);
+	for (int sample = 0; sample < 24000; ++sample)
+		integer(sample % 32 < 16 ? 4096 : static_cast<std::uint16_t>(-4096), 2);
+	Require(static_cast<bool>(audio), "Could not write the toolbar PCM fixture");
 }
 
 std::size_t LitPixels(std::vector<unsigned char> const& pixels) {
@@ -3154,6 +3175,315 @@ class WorkspaceSmoke {
 		Pass("WorkspaceCompiledAudioMountKeepsExistingControlEvents");
 	}
 
+	void NativeSelectableToolbarInput() {
+		using aegisub::gacui::AudioAction;
+		auto const video_visible = workspace->IsVideoVisible();
+		auto const audio_visible = workspace->IsAudioVisible();
+		workspace->SetDisplayMode(true, true);
+		window->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		auto const audio_view = layout->GetAudioPanelView();
+		auto const video_view = layout->GetVideoPanelView();
+		auto find_image = [&](auto&& self, GuiGraphicsComposition *node, elements::GuiImageFrameElement *image) -> GuiGraphicsComposition * {
+			if (node->GetOwnedElement().Obj() == image)
+				return node;
+			for (vl::vint index = 0; index < node->Children().Count(); ++index)
+				if (auto *found = self(self, node->Children().Get(index), image))
+					return found;
+			return nullptr;
+		};
+		auto hit = [&](GuiButton *button, Point point) {
+			auto *root = window->GetGraphicsHost()->GetMainComposition();
+			auto bounds = root->GetGlobalBounds();
+			auto *node = root->FindVisibleComposition(Point(point.x - bounds.x1, point.y - bounds.y1), true);
+			for (; node; node = node->GetParent())
+				if (node == button->GetBoundsComposition())
+					return true;
+			return false;
+		};
+		std::ofstream inventory("selectable-toolbar-native-layout.tsv");
+		inventory << "name\tbutton-bounds\tpreferred-min\ticon-bounds\ttransparent\ticon-hit\tdecoration-hit\thost\tenabled\tvisually-enabled\timage-enabled\n";
+		std::string invalid_geometry;
+		auto inspect = [&](char const *name, GuiButton *button, elements::GuiImageFrameElement *image, vl::vint height, bool stretch) {
+			auto *toggle = dynamic_cast<GuiToolstripButton *>(button);
+			auto *icon = find_image(find_image, button->GetBoundsComposition(), image);
+			Require(toggle && !toggle->GetAutoSelection() && !toggle->GetAutoFocus() && image && image->GetImage() &&
+						button->GetText().Length() == 0 && button->GetTooltipControl() && button->GetRelatedControlHost() == window.get() && icon,
+					"Selectable toolbar lost its declared control, passive icon, tooltip or native host");
+			auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			auto inner = icon->GetGlobalBounds();
+			auto minimum = button->GetBoundsComposition()->GetPreferredMinSize();
+			bool const icon_hit = hit(button, Point((inner.x1 + inner.x2) / 2, (inner.y1 + inner.y2) / 2));
+			bool const decoration_hit = hit(button, Point(bounds.x1 + 2, bounds.y1 + 2));
+			inventory << name << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\t'
+					  << minimum.x << ',' << minimum.y << '\t' << inner.x1 << ',' << inner.y1 << ',' << inner.x2 << ',' << inner.y2 << '\t'
+					  << icon->GetTransparentToMouse() << '\t' << icon_hit << '\t' << decoration_hit << '\t' << (button->GetRelatedControlHost() == window.get()) << '\t'
+					  << button->GetEnabled() << '\t' << button->GetVisuallyEnabled() << '\t' << image->GetEnabled() << '\n'
+					  << std::flush;
+			if (!(bounds.Width() >= 24 && (stretch || bounds.Width() == 24) && bounds.Height() == height && inner.Width() == bounds.Width() - 8 && inner.Height() == 16 &&
+				  inner.x1 - bounds.x1 == 4 && inner.y1 - bounds.y1 == (height - 16) / 2 && icon->GetTransparentToMouse() && icon_hit && decoration_hit))
+				invalid_geometry += std::string(name) + ' ';
+		};
+		inspect("video-autoscroll", video_view.autoscroll, video_view.images[3], 26, false);
+		for (auto const& [action, image] : std::array{
+				 std::pair{AudioAction::ToggleAutoCommit, 14}, std::pair{AudioAction::ToggleAutoNext, 15},
+				 std::pair{AudioAction::ToggleAutoScroll, 16}, std::pair{AudioAction::ToggleSpectrum, 17},
+				 std::pair{AudioAction::ToggleMedusa, 18}, std::pair{AudioAction::ToggleLink, 20}})
+			inspect(("audio-" + std::to_string(image)).c_str(), workspace->Audio().GetButton(action), audio_view.images[image], 24, action == AudioAction::ToggleLink);
+		Require(static_cast<bool>(inventory), "Cannot write selectable toolbar native geometry");
+		Require(invalid_geometry.empty(), "Selectable toolbar changed its video/audio sizing, inset or hit-test ownership: " + invalid_geometry);
+		int rebuilds = 0;
+		auto reinstall = [&](GuiSelectableButton *button, elements::GuiImageFrameElement *image) {
+			auto factory = button->GetControlTemplate();
+			if (!factory)
+				return;
+			auto *container = button->GetContainerComposition();
+			auto *owner = find_image(find_image, button->GetBoundsComposition(), image);
+			auto bitmap = image->GetImage();
+			auto *parent = button->GetParent();
+			auto *help = button->GetTooltipControl();
+			auto selected = button->GetSelected();
+			auto enabled = button->GetEnabled();
+			for (int round = 0; round < 2; ++round) {
+				button->SetControlTemplate(factory);
+				window->ForceCalculateSizeImmediately();
+				Require(button->GetContainerComposition() == container && find_image(find_image, button->GetBoundsComposition(), image) == owner &&
+							image->GetImage() == bitmap && button->GetParent() == parent && button->GetTooltipControl() == help &&
+							button->GetSelected() == selected && button->GetEnabled() == enabled && button->GetRelatedControlHost() == window.get(),
+						"Toolbar template reinstall lost stable content, state, tooltip or ownership");
+				++rebuilds;
+			}
+		};
+		reinstall(video_view.autoscroll, video_view.images[3]);
+		for (auto const& [action, image] : std::array{
+				 std::pair{AudioAction::ToggleAutoCommit, 14}, std::pair{AudioAction::ToggleAutoNext, 15},
+				 std::pair{AudioAction::ToggleAutoScroll, 16}, std::pair{AudioAction::ToggleSpectrum, 17},
+				 std::pair{AudioAction::ToggleMedusa, 18}, std::pair{AudioAction::ToggleLink, 20}})
+			reinstall(static_cast<GuiSelectableButton *>(workspace->Audio().GetButton(action)), audio_view.images[image]);
+		std::ofstream rebuild_trace("selectable-toolbar-template-rebuilds.txt");
+		rebuild_trace << "explicit-template-rebuilds=" << rebuilds << '\n';
+		rebuild_trace.close();
+		Require(static_cast<bool>(rebuild_trace) && (rebuilds == 0 || rebuilds == 14), "Toolbar template coverage is partial or cannot be recorded");
+		auto probe = [&](char const *phase) {
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			windows::WindowsAutomationService service;
+			Require(service.Available() && service.CanDumpControlTree(), "Native Controls service is unavailable for toolbar inspection");
+			auto stem = std::string("toolbar-probe-") + phase;
+			std::ofstream controls(stem + "-controls.json", std::ios::binary);
+			controls << FromGac(service.DumpControlTree());
+			controls.close();
+			Require(static_cast<bool>(controls), "Cannot write native toolbar Controls snapshot");
+			auto *native = window->GetNativeWindow();
+			auto hwnd = windows::GetWindowsForm(native)->GetWindowHandle();
+			std::array<wchar_t, 256> desktop{};
+			DWORD needed = 0;
+			Require(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, desktop.data(), sizeof(desktop), &needed) != FALSE,
+					"Cannot read native toolbar desktop identity");
+			std::ofstream state(stem + ".tmp", std::ios::binary);
+			state << "{\"phase\":" << std::quoted(phase) << R"(,"window":{"hwnd":)" << reinterpret_cast<std::uintptr_t>(hwnd)
+				  << ",\"pid\":" << GetCurrentProcessId() << ",\"desktopName\":" << std::quoted(FromGac(vl::WString(desktop.data())))
+				  << ",\"title\":" << std::quoted(FromGac(native->GetTitle())) << "},\"targets\":[";
+			bool first_target = true;
+			auto target = [&](char const *name, GuiSelectableButton *button) {
+				auto *composition = button->GetBoundsComposition();
+				auto full = composition->GetGlobalBounds();
+				auto bounds = full;
+				for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent()) {
+					auto clip = parent->GetGlobalBounds();
+					bounds.x1 = std::max(bounds.x1, clip.x1);
+					bounds.y1 = std::max(bounds.y1, clip.y1);
+					bounds.x2 = std::min(bounds.x2, clip.x2);
+					bounds.y2 = std::min(bounds.y2, clip.y2);
+				}
+				Require(bounds.Width() > 0 && bounds.Height() > 0, "Toolbar UIA target is fully clipped");
+				auto origin = native->GetClientBoundsInScreen().LeftTop();
+				auto position = native->Convert(bounds.LeftTop());
+				auto size = native->Convert(bounds.GetSize());
+				if (!first_target)
+					state << ',';
+				first_target = false;
+				state << "{\"name\":" << std::quoted(name) << ",\"logicalFullBounds\":[" << full.x1 << ',' << full.y1 << ',' << full.x2 << ',' << full.y2
+					  << "],\"logicalClippedBounds\":[" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+					  << "],\"nativeScreenBounds\":[" << origin.x.value + position.x.value << ',' << origin.y.value + position.y.value << ','
+					  << origin.x.value + position.x.value + size.x.value << ',' << origin.y.value + position.y.value + size.y.value << "],\"selected\":" << (button->GetSelected() ? "true" : "false")
+					  << ",\"enabled\":" << (button->GetEnabled() ? "true" : "false") << ",\"visuallyEnabled\":" << (button->GetVisuallyEnabled() ? "true" : "false") << '}';
+			};
+			target("video-autoscroll", video_view.autoscroll);
+			for (auto const& [action, name] : std::array{
+					 std::pair{AudioAction::ToggleAutoCommit, "audio-autocommit"}, std::pair{AudioAction::ToggleAutoNext, "audio-autonext"},
+					 std::pair{AudioAction::ToggleAutoScroll, "audio-autoscroll"}, std::pair{AudioAction::ToggleSpectrum, "audio-spectrum"},
+					 std::pair{AudioAction::ToggleMedusa, "audio-medusa"}, std::pair{AudioAction::ToggleLink, "audio-link"}})
+				target(name, static_cast<GuiSelectableButton *>(workspace->Audio().GetButton(action)));
+			state << "]}";
+			state.close();
+			Require(static_cast<bool>(state) && MoveFileExW(ToGac(stem + ".tmp").Buffer(), ToGac(stem + ".json").Buffer(), MOVEFILE_REPLACE_EXISTING) != FALSE,
+					"Cannot publish toolbar UIA inspection rendezvous");
+			auto const deadline = Clock::now() + std::chrono::seconds(12);
+			for (;;) {
+				std::ifstream acknowledgement(stem + ".ack", std::ios::binary);
+				if (acknowledgement) {
+					std::string answer;
+					std::getline(acknowledgement, answer, '\0');
+					Require(answer == "PASS", "Toolbar UIA inspection failed: " + answer);
+					break;
+				}
+				Require(Clock::now() < deadline, "Toolbar UIA inspection exceeded its finite rendezvous");
+				Require(GetApplication()->RunOneCycle(), "Workspace closed during toolbar UIA inspection");
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		};
+		auto roi = [&](GuiButton *button, std::string const& name) {
+			io->Run(L"!MouseMove:1,1");
+			Require(window->GetGraphicsHost()->SetFocus(workspace->Editor().GetTextEditor()->GetFocusableComposition()),
+					"Could not park focus for native toolbar capture");
+			aegisub::gacui::smoke::CaptureWindow(*window, name);
+			std::ifstream input(name, std::ios::binary);
+			BITMAPFILEHEADER file{};
+			BITMAPINFOHEADER info{};
+			input.read(reinterpret_cast<char *>(&file), sizeof(file));
+			input.read(reinterpret_cast<char *>(&info), sizeof(info));
+			Require(input && file.bfType == 0x4d42 && info.biBitCount == 32 && info.biCompression == BI_RGB && info.biHeight < 0,
+					"Native toolbar capture is not the final top-down BGRA composition");
+			auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			auto *native = window->GetNativeWindow();
+			auto first = native->Convert(Point(bounds.x1, bounds.y1));
+			auto last = native->Convert(Point(bounds.x2, bounds.y2));
+			Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= info.biWidth && last.y.value <= -info.biHeight,
+					"Selectable toolbar ROI escapes its native capture");
+			std::vector<unsigned char> pixels;
+			for (auto y = first.y.value; y < last.y.value; ++y)
+				for (auto x = first.x.value; x < last.x.value; ++x) {
+					auto logical = native->Convert(NativePoint(x, y));
+					if (logical.x >= bounds.x1 + 4 && logical.x < bounds.x2 - 4 && logical.y >= bounds.y1 + 4 && logical.y < bounds.y2 - 4)
+						continue;
+					input.seekg(static_cast<std::streamoff>(file.bfOffBits) + (static_cast<std::streamoff>(y) * info.biWidth + x) * 4);
+					std::array<char, 4> pixel{};
+					input.read(pixel.data(), pixel.size());
+					for (int channel = 0; channel < 3; ++channel)
+						pixels.push_back(static_cast<unsigned char>(pixel[channel]));
+				}
+			Require(input && !pixels.empty(), "Cannot read native toolbar decoration ROI");
+			return pixels;
+		};
+		auto const revision = document.Revision();
+		auto const committed = document.CommittedRevision();
+		auto const rows = document.SelectedRows();
+		auto const active = document.ActiveRow();
+		auto const text = document.ActiveText();
+		auto const undo = document.CanUndo(), redo = document.CanRedo();
+		auto const video_generation = workspace->Video().Snapshot().source_generation;
+		std::ofstream input_trace("selectable-toolbar-native-input.tsv");
+		input_trace << "loaded\toption\tstep\texpected-count\tclicks\tchanges\texpected-selected\toption-selected\tbutton-selected\tfocus-target\tfocus-neutral\timage-same\taudio-generation\texpected-audio-generation\tvideo-generation\texpected-video-generation\trevision\texpected-revision\tcommitted\texpected-committed\trows-same\tactive-same\ttext-same\tundo-same\tredo-same\n";
+		auto exercise = [&](bool loaded) {
+			auto const generation = workspace->Audio().Snapshot().source_generation;
+			Require(workspace->Audio().Snapshot().loaded == loaded, "Selectable toolbar scenario has the wrong audio state");
+			std::size_t index = 0;
+			for (auto const& [action, option] : std::array{
+					 std::pair{AudioAction::ToggleAutoCommit, "Audio/Auto/Commit"},
+					 std::pair{AudioAction::ToggleAutoNext, "Audio/Next Line on Commit"},
+					 std::pair{AudioAction::ToggleAutoScroll, "Audio/Auto/Scroll"}}) {
+				auto *button = static_cast<GuiSelectableButton *>(workspace->Audio().GetButton(action));
+				auto *image = audio_view.images[14 + index++];
+				auto bitmap = image->GetImage();
+				auto const original = OPT_GET(option)->GetBool();
+				int clicks = 0;
+				int changes = 0;
+				agi::signal::Connection changed = OPT_SUB(option, [&](auto const&) { ++changes; });
+				auto clicked = button->Clicked.AttachLambda([&](auto *, GuiEventArgs&) { ++clicks; });
+				auto detach = agi::make_scope_exit([&] { button->Clicked.Detach(clicked); });
+				auto assert_state = [&](int count, bool selected, char const *step) {
+					input_trace << loaded << '\t' << option << '\t' << step << '\t' << count << '\t' << clicks << '\t' << changes << '\t'
+								<< selected << '\t' << OPT_GET(option)->GetBool() << '\t' << button->GetSelected() << '\t'
+								<< (window->GetGraphicsHost()->GetFocusedComposition() == button->GetFocusableComposition()) << '\t'
+								<< (window->GetGraphicsHost()->GetFocusedComposition() == window->GetGraphicsHost()->GetMainComposition()) << '\t' << (image->GetImage() == bitmap) << '\t'
+								<< workspace->Audio().Snapshot().source_generation << '\t' << generation << '\t' << workspace->Video().Snapshot().source_generation << '\t' << video_generation << '\t'
+								<< document.Revision() << '\t' << revision << '\t' << document.CommittedRevision() << '\t' << committed << '\t' << (document.SelectedRows() == rows) << '\t'
+								<< (document.ActiveRow() == active) << '\t' << (document.ActiveText() == text) << '\t' << (document.CanUndo() == undo) << '\t' << (document.CanRedo() == redo) << '\n'
+								<< std::flush;
+					Require(static_cast<bool>(input_trace), "Cannot write selectable toolbar native input evidence");
+					Require(clicks == count && changes == count && OPT_GET(option)->GetBool() == selected && button->GetSelected() == selected &&
+								image->GetImage() == bitmap && button->GetRelatedControlHost() == window.get() &&
+								workspace->Audio().Snapshot().source_generation == generation && workspace->Audio().Snapshot().loaded == loaded &&
+								workspace->Video().Snapshot().source_generation == video_generation && document.Revision() == revision &&
+								document.CommittedRevision() == committed && document.SelectedRows() == rows && document.ActiveRow() == active &&
+								document.ActiveText() == text && document.CanUndo() == undo && document.CanRedo() == redo,
+							std::string("Native selectable toolbar input duplicated, lost selection or altered document/media identity: ") + option + " " + step);
+				};
+				Require(button->GetEnabled() && button->GetVisuallyEnabled(), "Audio auto options were disabled without a loaded source");
+				std::vector<unsigned char> before;
+				if (!loaded && index == 1) {
+					before = roi(button, "toolbar-auto-initial.bmp");
+					probe("initial");
+				}
+				NativeToolbarClick(button);
+				assert_state(1, !original, "icon-click");
+				if (!loaded && index == 1) {
+					auto opposite = roi(button, "toolbar-auto-opposite.bmp");
+					Require(before.size() == opposite.size() && before != opposite, "Selected toolbar decoration did not change actual native pixels");
+					probe("opposite");
+				}
+				auto bounds = button->GetBoundsComposition()->GetGlobalBounds();
+				io->Run(vl::WString(L"!LeftClick:") + vl::itow(bounds.x1 + 2) + L"," + vl::itow(bounds.y1 + 2));
+				assert_state(2, original, "decoration-click");
+				Require(window->GetGraphicsHost()->SetFocus(button->GetFocusableComposition()), "Could not focus inherited native toolbar key target");
+				io->Run(L"!KeyPress:Space");
+				assert_state(3, !original, "space");
+				if (loaded)
+					Require(window->GetGraphicsHost()->GetFocusedComposition() == workspace->Audio().Waveform().GetComposition(), "Loaded audio toolbar did not restore waveform focus after Space");
+				Require(window->GetGraphicsHost()->SetFocus(button->GetFocusableComposition()), "Could not refocus native toolbar Enter target");
+				io->Run(L"!KeyPress:Enter");
+				assert_state(4, original, "enter");
+				if (loaded)
+					Require(window->GetGraphicsHost()->GetFocusedComposition() == workspace->Audio().Waveform().GetComposition(), "Loaded audio toolbar did not restore waveform focus after Enter");
+				button->SetEnabled(false);
+				NativeToolbarClick(button);
+				auto neutral_focus = [&] {
+					auto *host = window->GetGraphicsHost();
+					auto *neutral = host->GetMainComposition();
+					Require(host->SetFocus(neutral), "Could not park disabled toolbar keys outside editable controls");
+					button->SetFocused();
+					Require(host->GetFocusedComposition() == neutral, "Disabled toolbar accepted native control focus");
+				};
+				neutral_focus();
+				io->Run(L"!KeyPress:Space");
+				io->Run(L"!KeyPress:Enter");
+				assert_state(4, original, "disabled");
+				Require(!button->GetVisuallyEnabled() && !image->GetEnabled(), "Disabled toolbar did not disable its passive image");
+				if (!loaded && index == 1) {
+					static_cast<void>(roi(button, "toolbar-auto-disabled.bmp"));
+					probe("disabled");
+				}
+				button->SetEnabled(true);
+				auto *parent = button->GetParent();
+				Require(parent && parent->GetEnabled(), "Toolbar ancestor was already disabled");
+				parent->SetEnabled(false);
+				NativeToolbarClick(button);
+				neutral_focus();
+				io->Run(L"!KeyPress:Space");
+				io->Run(L"!KeyPress:Enter");
+				assert_state(4, original, "ancestor-disabled");
+				Require(!button->GetVisuallyEnabled() && !image->GetEnabled(), "Disabled toolbar ancestor did not propagate to its image");
+				parent->SetEnabled(true);
+				Require(button->GetVisuallyEnabled() && image->GetEnabled(), "Toolbar did not restore native input and image after re-enabling");
+				NativeToolbarClick(button);
+				assert_state(5, !original, "restore-first");
+				NativeToolbarClick(button);
+				assert_state(6, original, "restore-second");
+			}
+		};
+		exercise(false);
+		workspace->Audio().Open("toolbar-audio.wav", "PCM");
+		queue.Until([&] { return !workspace->Audio().Snapshot().opening; });
+		Require(workspace->Audio().Snapshot().loaded && workspace->Audio().Snapshot().error.empty(), "Toolbar PCM source did not load");
+		exercise(true);
+		workspace->Audio().Close();
+		queue.Until([&] { return !workspace->Audio().Snapshot().loaded; });
+		workspace->SetDisplayMode(video_visible, audio_visible);
+		Require(errors.empty(), "Selectable toolbar scenario reported a runtime error");
+		Pass("WorkspaceNativeSelectableToolbarInputPreservesState");
+	}
+
 	void NativeDisplayMode(bool video, bool audio) {
 		auto click = [](aegisub::gacui::smoke::OwnedKeyIo& target, GuiControl *control) {
 			auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
@@ -3575,6 +3905,7 @@ class WorkspaceSmoke {
 			EditBoxFontFollowsOptions();
 			TooltipsWrapAndRefitToTheirText();
 			AudioMountEvent();
+			NativeSelectableToolbarInput();
 			DisplayModesPreserveWorkspace();
 			RejectQueuedOldOverlay();
 			ClearRestoreAndReopenOverlay();

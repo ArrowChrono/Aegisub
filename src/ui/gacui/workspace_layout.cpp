@@ -1,6 +1,8 @@
 #include "workspace_layout.h"
 #include "localization.h"
 
+#include <AegisubToolbarIcon.h>
+
 #include <algorithm>
 
 namespace aegisub::gacui {
@@ -28,6 +30,19 @@ std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::Get
 
 WorkspaceLayout::WorkspaceLayout() {
 	BindLocalization(*this);
+	auto theme_factory = theme::GetCurrentTheme()->CreateStyle(theme::ThemeName::ToolstripButton);
+	for (auto *button : {videoAutoscroll, audioToggleLink, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa}) {
+		auto const inset = button == videoAutoscroll ? Margin(4, 5, 4, 5) : Margin(4, 4, 4, 4);
+		button->SetControlTemplate([theme_factory, inset](vl::reflection::description::Value const& value) -> templates::GuiControlTemplate * {
+			auto *theme = dynamic_cast<templates::GuiToolstripButtonTemplate *>(theme_factory(value));
+			if (!theme)
+				throw vl::Error(L"Workspace requires a toolstrip button theme.");
+			auto *layout = new generated::ToolbarIconButtonTemplate;
+			layout->SetIconInset(inset);
+			layout->InstallTheme(theme);
+			return layout;
+		});
+	}
 	// Native table splitters preserve the Absolute/Percentage contract, but only
 	// clamp panes to one pixel. Keep both editing controls and the grid usable.
 	for (auto *pane : {workTable, mediaTable, audioTable}) {

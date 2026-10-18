@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string] $DesktopName,
     [Parameter(Mandatory=$true)][string] $OutputPath,
     [ValidateNotNullOrEmpty()][string] $ExpectedWindowName='Preferences',
-    [ValidateSet('Read','WaitForMenuEnabled','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','SelectRootTreeItem','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
+    [ValidateSet('Read','InspectButtonBounds','WaitForMenuEnabled','Invoke','ExpandMenu','InvokeMenu','Toggle','SetValue','Select','SelectRootTreeItem','AssertValue','AssertToggle','AssertEnabled')][string] $Action='Read',
     [string] $Name,
     [string] $Value,
     [string] $Label,
@@ -66,6 +66,8 @@ public static class IsolatedDesktopUia {
     public sealed class ElementState {
         public string Name;
         public string ControlType;
+        public double[] Bounds;
+        public int[] RuntimeId;
         public bool Enabled;
         public bool ValuePatternAvailable;
         public string Value;
@@ -86,6 +88,10 @@ public static class IsolatedDesktopUia {
         public string NotReady;
         public string ExpansionError;
     }
+    public sealed class ButtonBoundsObservation {
+        public string Name;
+        public double[] Bounds;
+    }
     public sealed class ActionObservation {
         public string Action;
         public string TargetName;
@@ -100,6 +106,8 @@ public static class IsolatedDesktopUia {
         public ElementState Before;
         public ElementState After;
         public ElementState ParentAfter;
+        public ElementState[] Targets;
+        public ButtonBoundsObservation[] ButtonCandidates;
         public ReadinessSample[] ReadinessSamples;
         public bool Completed;
     }
@@ -220,6 +228,47 @@ public static class IsolatedDesktopUia {
     }
     static void Perform(AutomationElement root, Observation observation, string action, string name, string value, string label, string group) {
         if (action == "Read") return;
+        if (action == "InspectButtonBounds") {
+            ActionObservation inspection=new ActionObservation { Action=action };
+            observation.Action=inspection;
+            if (String.IsNullOrEmpty(value)) throw new ArgumentException("Button inspection requires screen rectangles");
+            AutomationElementCollection buttons=root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+            List<ElementState> targets=new List<ElementState>();
+            foreach (string rectangle in value.Split(';')) {
+                string[] coordinates=rectangle.Split(',');
+                if (coordinates.Length != 4) throw new ArgumentException("Button screen rectangles require four coordinates");
+                int[] expected=new int[4];
+                for (int i=0; i<4; ++i) expected[i]=Int32.Parse(coordinates[i], System.Globalization.CultureInfo.InvariantCulture);
+                if (expected[2] <= expected[0] || expected[3] <= expected[1]) throw new ArgumentException("Button screen rectangle must be nonempty");
+                AutomationElement matchedButton=null;
+                int matches=0;
+                foreach (AutomationElement button in buttons) {
+                    System.Windows.Rect actual=button.Current.BoundingRectangle;
+                    if (actual.Left == expected[0] && actual.Top == expected[1] && actual.Right == expected[2] && actual.Bottom == expected[3]) {
+                        matchedButton=button;
+                        ++matches;
+                    }
+                }
+                if (matches != 1) {
+                    List<ButtonBoundsObservation> candidates=new List<ButtonBoundsObservation>();
+                    foreach (AutomationElement candidate in buttons) {
+                        AutomationElement.AutomationElementInformation information=candidate.Current;
+                        System.Windows.Rect candidateBounds=information.BoundingRectangle;
+                        candidates.Add(new ButtonBoundsObservation { Name=information.Name, Bounds=new double[] { candidateBounds.Left, candidateBounds.Top, candidateBounds.Right, candidateBounds.Bottom } });
+                    }
+                    inspection.ButtonCandidates=candidates.ToArray();
+                    throw new InvalidOperationException("Expected exactly one button at screen rectangle " + rectangle + "; actual count=" + matches);
+                }
+                ElementState state=State(matchedButton);
+                System.Windows.Rect bounds=matchedButton.Current.BoundingRectangle;
+                state.Bounds=new double[] { bounds.Left, bounds.Top, bounds.Right, bounds.Bottom };
+                state.RuntimeId=matchedButton.GetRuntimeId();
+                targets.Add(state);
+                inspection.Targets=targets.ToArray();
+            }
+            inspection.Completed=true;
+            return;
+        }
         if (action == "WaitForMenuEnabled") { WaitForMenuEnabled(root,observation,name,label); return; }
         AutomationElement scope = String.IsNullOrEmpty(group) ? root : Unique(root, ControlType.Group, group);
         AutomationElement target;

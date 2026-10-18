@@ -80,6 +80,8 @@ aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/integer_spinner.xml AegisubIntegerSpinner)
 aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/color_swatch.xml AegisubColorSwatch)
+aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
+    resources/toolbar_icon.xml AegisubToolbarIcon)
 target_compile_options(aegisub_gacui_common_widgets_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_common_widgets_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
@@ -269,7 +271,7 @@ target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_
 add_library(aegisub_gacui_workspace_layout OBJECT)
 target_link_libraries(aegisub_gacui_workspace_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_workspace_layout
-    resources/workspace.xml AegisubWorkspace)
+    resources/workspace.xml AegisubWorkspace DEPENDENCIES AegisubToolbarIcon)
 target_compile_options(aegisub_gacui_workspace_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_workspace_layout PROPERTIES
     CXX_CLANG_TIDY ""
