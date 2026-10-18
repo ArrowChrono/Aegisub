@@ -25,6 +25,52 @@ store and implements the scoped option actions. The implementation does not buil
 controls imperatively, invoke reflection at runtime, or add a generic widget
 framework.
 
+## Current draft and persistence boundaries (P5/P6)
+
+The P5 refactor separates view adaptation from the pending settings snapshot;
+it does not expand the editable option inventory or change option defaults.
+`preferences.xml` keeps scalar raw text, selections and flags in generated
+observable properties. Its guarded change handlers raise `DraftChanged`, and the
+view adapter requests a refresh without maintaining a parallel C++ event mapping
+for every scalar field. Incomplete or invalid numeric text remains visible.
+
+`PreferencesDialog::CaptureDraft` starts from the loaded `baseline` and delegates
+to twelve page-specific capture functions. The resulting `PreferencesDraft`
+contains typed `PreferencesOptions`, field/page/reason issues and the font-field
+validity needed by picker enablement. Capability-gated values preserve their
+baseline when the relevant backend is unavailable. Colours, provider catalogs,
+command rows, hotkeys and native pickers retain their explicit adapters; they are
+not forced into a generic form generator.
+
+`Refresh` derives validity, dirty state and dependent availability from this one
+captured draft. The first issue supplies the localized page, field caption and
+reason shown by XML. Preferences uses the shared `wrapping_label.xml` template so
+the hint's measured wrapped height participates in the footer layout; it does not
+use a second validity calculation solely for the acceptance buttons. Invalid
+drafts cannot publish partially parsed settings.
+
+Apply/OK consume the valid captured options through the existing hotkey and
+`WritePreferencesOptions` adapters. After a successful write the snapshot becomes
+the new baseline; the existing changed notification and optional close follow.
+The write adapter remains responsible for changed-key publication and config
+Flush. This preserves the existing application order and error boundary, not a
+new all-or-nothing transaction spanning hotkeys and every config write.
+
+Cancel/Escape/native close do not write the pending scalar settings; the next
+Show reloads stored options. They do not undo an earlier successful Apply.
+Confirmed Restore Defaults remains an immediate scoped reset and Flush followed
+by close/reopen with the selected page retained, rather than an editable draft
+which Cancel could roll back. The read/write/reset functions in
+`preferences_options.cpp` are the authoritative supported configuration boundary.
+
+P5/P6 closeout is limited to the actual Windows configurations and scenarios
+recorded for those phases. An earlier independent external-file-replacement IO
+failure remains recorded with unknown root cause; later passing runs do not erase
+it. Other platforms, languages, themes, DPI configurations and whole-application
+accessibility are not implied by these results. P7's final combined regression
+must be recorded against its final resources, not inferred from the historical
+feature acceptance sections below.
+
 ## Navigation and layout
 
 The tree has the following source-derived hierarchy and order:
@@ -71,13 +117,15 @@ The left tree and right page tracks are isolated from the footer in nested XML
 layouts. Restore Defaults is on the left; OK, Cancel, Apply, and Help are on the
 right. The dialog is resizable. Help retains the wx Options-page mapping.
 
-## Foundational editable option scope and activation
+## Foundational editable option scope and activation (historical)
 
 No option key or configuration default is added or changed. Existing values,
 including invalid legacy seeds, are displayed without silently clamping them.
 
-The table records the foundational controls; later feature sections describe
-the additional supported scopes.
+The table records the original General/Interface two-page, nine-key editable
+increment, not today's full supported scope. The initial readonly counts and
+Apply/Restore counts in the following foundational sections also belong to that
+increment; later feature sections describe the additional supported scopes.
 
 | Page | Existing key | Consumer and activation |
 | --- | --- | --- |
@@ -96,7 +144,7 @@ preferences must not reload actor, effect, layer, or margin drafts. This scope
 does not add updater, toolbar, Undo-limit, or other unrelated backend consumption
 chains.
 
-## Readonly inventory and source conditions
+## Readonly inventory and source conditions (foundational history)
 
 `src/ui/gacui/preferences_placeholders.cpp` is the authoritative inventory:
 fifteen page descriptors and 213 field descriptors, with original source labels,
@@ -185,7 +233,7 @@ continues to use the existing custom FontPickerDialog, not a system chooser;
 its result stages the form without persisting it. Empty font face preserves the
 existing default-font behavior. An invalid picker result is displayed as invalid,
 not clamped or written.
-## Apply, Cancel, and Restore boundaries
+## Apply, Cancel, and Restore boundaries (foundational history)
 
 Edits are pending until Apply or OK. Apply writes and Flushes exactly the nine
 live options; OK applies then closes. Cancel or Escape discards only uncommitted
@@ -204,7 +252,7 @@ Flush errors are reported and keep the dialog open. As with wx, in-memory writes
 or reset may already have happened before disk Flush fails; no fictional rollback
 or transaction is claimed. Deferred reopen is weak-lifetime guarded.
 
-## Validation status and required artifacts
+## Validation status and required artifacts (foundational history)
 
 The current RelWithDebInfo build passed twelve bounded native HTTP groups in
 62.575 seconds, including configurable integer/decimal controls, fifteen-page

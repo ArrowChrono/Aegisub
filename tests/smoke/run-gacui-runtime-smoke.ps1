@@ -372,6 +372,7 @@ try {
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
+        'PASS WorkspaceNativeSingleChoiceScrollReopenAndCompletion',
         'PASS WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft',
         'PASS WorkspaceTimecodesDraftPreservation',
         'PASS WorkspaceNativeVisibleSelectionPreservesHistoryAndDraft',
@@ -401,6 +402,7 @@ try {
         'PASS VideoJumpPreservesCancelMaskModesAndWxRangeClamping',
         'PASS VideoJumpStopsPlaybackAndGuardsDetachedModalLifecycle',
         'PASS VideoJumpRejectsStaleAcceptanceAndReleasesSourceShutdownAuthority',
+        'PASS VideoJumpNativeFormGeometryPreservesLabelsEditorsAndFooter',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',

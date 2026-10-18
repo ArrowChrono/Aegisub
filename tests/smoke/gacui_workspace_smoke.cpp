@@ -3001,10 +3001,16 @@ class WorkspaceSmoke {
 	void NativeTrackChoiceInteraction() {
 		auto const revision = document.Revision();
 		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow(), anchor = document.AnchorRow();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
 		auto owner_handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
 		auto *restore_focus = workspace->Editor().GetTextEditor()->GetFocusableComposition();
-		auto begin = [&](int count, int default_choice) {
-			Require(window->GetGraphicsHost()->SetFocus(restore_focus), "Could not establish track-dialog return focus");
+		auto unchanged_document = [&] {
+			Require(document.Revision() == revision && document.SelectedRows() == selected && document.ActiveRow() == active &&
+						document.AnchorRow() == anchor && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo && errors.empty(),
+					"Track interaction changed the subtitle document, selection or history, or reported an unexpected error");
+		};
+		auto make_request = [](int count, int default_choice) {
 			agi::SingleChoiceInteractionRequest request;
 			request.title = "Select a video track";
 			request.message = "Choose a video track to open:";
@@ -3012,7 +3018,48 @@ class WorkspaceSmoke {
 			request.request_id = "track_choice.video";
 			for (int index = 0; index < count; ++index)
 				request.choices.push_back("Track " + std::to_string(index + 1) + " — 中文 / 日本語 / café");
-			choice_scenario->Arm(std::move(request));
+			return request;
+		};
+		auto contained = [](aegisub::gacui::SingleChoiceDialog& dialog) {
+			auto const client = dialog.GetWindow()->GetContainerComposition()->GetGlobalBounds();
+			auto const list = dialog.GetChoices()->GetBoundsComposition()->GetGlobalBounds();
+			auto const accept = dialog.GetAcceptButton()->GetBoundsComposition()->GetGlobalBounds();
+			auto const cancel = dialog.GetCancelButton()->GetBoundsComposition()->GetGlobalBounds();
+			auto inside = [&](Rect bounds) {
+				return bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2;
+			};
+			Require(inside(list) && inside(accept) && inside(cancel) && list.y2 <= accept.y1 && list.y2 <= cancel.y1 && accept.x2 <= cancel.x1,
+					"Track choice list or footer is clipped or overlaps another active control");
+		};
+		std::ofstream scroll_trace("track-choice-scroll-state.tsv");
+		scroll_trace << "phase\tselection\tview-top\tview-bottom\ttotal-height\trow-top\trow-bottom\tviewport-top\tviewport-bottom\n";
+		enum class ScrollPosition : std::uint8_t { Visible,
+												   Top,
+												   Bottom };
+		auto scroll_state = [&](aegisub::gacui::SingleChoiceDialog& dialog, char const *phase, int selection, ScrollPosition position, bool clipped_caption = false) {
+			dialog.GetWindow()->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*dialog.GetWindow());
+			auto *list = dialog.GetChoices();
+			auto const view = list->GetViewBounds();
+			auto const total = list->GetArranger()->GetTotalSize();
+			auto *style = list->GetArranger()->GetVisibleStyle(selection);
+			Require(style, "Selected scroll-list track has no rendered item bounds");
+			auto const row = style->GetGlobalBounds();
+			auto const viewport = list->GetContainerComposition()->GetGlobalBounds();
+			scroll_trace << phase << '\t' << list->GetSelectedItemIndex() << '\t' << view.y1 << '\t' << view.y2 << '\t' << total.y
+						 << '\t' << row.y1 << '\t' << row.y2 << '\t' << viewport.y1 << '\t' << viewport.y2 << '\n'
+						 << std::flush;
+			Require(list->GetSelectedItemIndex() == selection && view.Height() > 0 && view.Height() < total.y && list->GetVerticalScroll()->GetEnabled() &&
+						row.Width() > 0 && row.Height() > 0 && row.y1 >= viewport.y1 && row.y2 <= viewport.y2 &&
+						(clipped_caption ? row.x1 <= viewport.x1 && row.x2 >= viewport.x2 : row.x1 >= viewport.x1 && row.x2 <= viewport.x2),
+					"Native list navigation lost its selected row or did not keep it fully inside the scrolling viewport");
+			Require(position == ScrollPosition::Visible || (position == ScrollPosition::Bottom ? view.y1 > 0 && view.y2 == total.y && list->GetVerticalScroll()->GetPosition() == list->GetVerticalScroll()->GetMaxPosition() : view.y1 == 0),
+					"Native list navigation did not reach the requested real scroll endpoint");
+			contained(dialog);
+		};
+		auto begin = [&](int count, int default_choice) {
+			Require(window->GetGraphicsHost()->SetFocus(restore_focus), "Could not establish track-dialog return focus");
+			choice_scenario->Arm(make_request(count, default_choice));
 			dialogs->open_path = "workspace.y4m";
 			Click(VideoAction::Open);
 			queue.Until([&] { auto *dialog = workspace->Video().GetChoiceDialog(); return dialog && dialog->IsOpen(); });
@@ -3034,6 +3081,7 @@ class WorkspaceSmoke {
 			Require(!workspace->Video().GetButton(VideoAction::ChooseTrack)->GetVisible(), "Modal choice retained the inline Use track button");
 			Require(dialog->GetChoices()->GetItems().Count() == count && dialog->GetChoices()->GetSelectedItemIndex() == std::clamp(default_choice, 0, count - 1),
 					"Track choice lost items or its clamped default selection");
+			contained(*dialog);
 			return dialog;
 		};
 		auto pump_close = [&](aegisub::gacui::SingleChoiceDialog& dialog) {
@@ -3052,7 +3100,7 @@ class WorkspaceSmoke {
 			queue.Until([&] { return !workspace->Video().Snapshot().opening; });
 			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
 			Require(window->GetGraphicsHost()->GetFocusedComposition() == restore_focus, "Track dialog failed to restore the prior editor focus");
-			Require(document.Revision() == revision && document.SelectedRows() == selected && errors.empty(), "Track interaction changed the subtitle document or reported an unexpected error");
+			unchanged_document();
 		};
 		auto *choice_small = begin(3, 1);
 		Require(choice_small->GetChoices()->GetView() == TextListView::Radio, "Small wx-style track choices did not use radio presentation");
@@ -3082,6 +3130,12 @@ class WorkspaceSmoke {
 		aegisub::gacui::smoke::CaptureWindow(*choice_large->GetWindow(), "track-choice-scroll.bmp");
 		aegisub::gacui::smoke::OwnedKeyIo large_io(*choice_large->GetWindow());
 		large_io.Run(L"!KeyPress:Home");
+		scroll_state(*choice_large, "provider-home", 0, ScrollPosition::Top);
+		large_io.Run(L"!KeyPress:End");
+		scroll_state(*choice_large, "provider-end", 14, ScrollPosition::Bottom);
+		aegisub::gacui::smoke::CaptureWindow(*choice_large->GetWindow(), "track-choice-scroll-end.bmp");
+		large_io.Run(L"!KeyPress:Home");
+		scroll_state(*choice_large, "provider-home-restored", 0, ScrollPosition::Top);
 		large_io.Run(L"!KeyPress:Down");
 		choice_large->GetWindow()->ForceCalculateSizeImmediately();
 		auto *list_style = choice_large->GetChoices()->GetArranger()->GetVisibleStyle(1);
@@ -3144,6 +3198,155 @@ class WorkspaceSmoke {
 		workspace->Video().Seek(0);
 		WaitFrame(before, 0);
 		Require(Capture() == initial_pixels, "Successful reopen did not clear transient feedback and restore the original canvas");
+		auto const direct_source = workspace->Video().Snapshot();
+		auto const direct_accepted = workspace->Video().DebugAcceptedFrameCount();
+		auto const direct_pixels = Capture();
+		auto const direct_viewport = viewport_pixels(direct_pixels, workspace->Video().DebugSurfaceSnapshot());
+		auto unchanged_source = [&] {
+			auto const& state = workspace->Video().Snapshot();
+			auto pixels = Capture();
+			Require(state.loaded && !state.opening && state.source_generation == direct_source.source_generation && state.path == direct_source.path &&
+						state.displayed_frame == direct_source.displayed_frame && workspace->Video().DebugAcceptedFrameCount() == direct_accepted &&
+						viewport_pixels(pixels, workspace->Video().DebugSurfaceSnapshot()) == direct_viewport,
+					"Standalone track choice changed the accepted source, frame or composited viewport");
+			unchanged_document();
+		};
+		struct CompletionCase {
+			char const *phase;
+			int count;
+			int default_choice;
+			bool accept;
+			bool long_text = false;
+		};
+		std::ofstream completion_trace("track-choice-completion.tsv");
+		completion_trace << "phase\tcallbacks\tresult\towner-enabled\tframe\tsource-generation\n";
+		std::ofstream long_trace("track-choice-long-text.tsv");
+		long_trace << "phase\tselection\tclient-width\tviewport-width\tcaption-min-width\tvisible-caption-width\tmessage-min-width\tmessage-width\n";
+		for (auto const& test : std::array<CompletionCase, 4>{{{.phase = "accept-last", .count = 15, .default_choice = 0, .accept = true},
+															   {.phase = "reopen-cancel", .count = 15, .default_choice = 4, .accept = false},
+															   {.phase = "empty-cancel", .count = 0, .default_choice = 0, .accept = false},
+															   {.phase = "long-text-cancel", .count = 15, .default_choice = 4, .accept = false, .long_text = true}}}) {
+			Require(window->GetGraphicsHost()->SetFocus(restore_focus), "Could not establish standalone choice return focus");
+			int callbacks = 0;
+			std::optional<int> result;
+			{
+				auto request = make_request(test.count, test.default_choice);
+				if (test.long_text) {
+					request.message = "Choose the video track whose language, description and edition match this project:";
+					for (auto& caption : request.choices)
+						caption += " — An extended video track description with original language and alternate edition details, followed by accessibility and mastering notes, ending with a horizontally reachable suffix: END OF TRACK";
+				}
+				aegisub::gacui::SingleChoiceDialog dialog(request, [&](std::optional<int> choice) {
+					++callbacks;
+					result = choice;
+				});
+				dialog.Show(*window);
+				queue.Flush();
+				dialog.GetWindow()->ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*dialog.GetWindow());
+				auto handle = windows::GetWindowsForm(dialog.GetWindow()->GetNativeWindow())->GetWindowHandle();
+				Require(dialog.IsOpen() && !IsWindowEnabled(owner_handle) && GetWindow(handle, GW_OWNER) == owner_handle && callbacks == 0 &&
+							dialog.GetChoices()->GetItems().Count() == test.count,
+						"Standalone choice did not establish its native modal owner, initial items or pending callback");
+				aegisub::gacui::smoke::CaptureWindow(*dialog.GetWindow(), std::string("track-choice-") + test.phase + ".bmp");
+				contained(dialog);
+				aegisub::gacui::smoke::OwnedKeyIo input(*dialog.GetWindow());
+				if (test.long_text) {
+					auto find_text = [&](auto&& self, GuiGraphicsComposition *node, vl::WString const& text) -> GuiGraphicsComposition * {
+						if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && label->GetText() == text)
+							return node;
+						for (vl::vint index = 0; index < node->Children().Count(); ++index)
+							if (auto *found = self(self, node->Children().Get(index), text))
+								return found;
+						return nullptr;
+					};
+					auto *message = find_text(find_text, dialog.GetWindow()->GetBoundsComposition(), ToGac(request.message));
+					Require(message, "The long choice prompt lost its actual text element");
+					auto const message_min = message->GetOwnedElement()->GetRenderer()->GetMinSize();
+					auto const message_bounds = message->GetGlobalBounds();
+					auto const client = dialog.GetWindow()->GetContainerComposition()->GetGlobalBounds();
+					auto *list = dialog.GetChoices();
+					auto const list_bounds = list->GetBoundsComposition()->GetGlobalBounds();
+					auto *style = list->GetArranger()->GetVisibleStyle(test.default_choice);
+					Require(style, "Long track selection has no realized row");
+					auto *caption = find_text(find_text, style, ToGac(request.choices[test.default_choice]));
+					Require(caption, "The long track caption lost its actual text element");
+					auto label = caption->GetOwnedElement().Cast<elements::GuiSolidLabelElement>();
+					auto const caption_min = label->GetRenderer()->GetMinSize();
+					auto const viewport = list->GetContainerComposition()->GetGlobalBounds();
+					auto const caption_bounds = caption->GetGlobalBounds();
+					auto const visible_width = std::min(caption_bounds.x2, viewport.x2) - std::max(caption_bounds.x1, viewport.x1);
+					long_trace << "initial" << '\t' << list->GetSelectedItemIndex() << '\t' << client.Width() << '\t' << viewport.Width()
+							   << '\t' << caption_min.x << '\t' << visible_width << '\t' << message_min.x << '\t' << message_bounds.Width() << '\n'
+							   << std::flush;
+					Require(message->GetEventuallyVisible() && message_min.x > 0 && message_min.y > 0 && message_bounds.Height() >= message_min.y &&
+								message_bounds.x1 >= client.x1 && message_bounds.x2 <= client.x2 && message_bounds.y1 >= client.y1 && message_bounds.y2 <= list_bounds.y1,
+							"Long choice prompt is hidden or overlaps the list");
+					Require(!label->GetEllipse() && !label->GetWrapLine() && !label->GetMultiline() && caption_min.x > viewport.Width() && visible_width > 0 &&
+								visible_width < caption_min.x && !list->GetHorizontalScroll()->GetEnabled() && list->GetHorizontalScroll()->GetPosition() == 0 &&
+								list->GetItems().Get(test.default_choice)->GetText() == ToGac(request.choices[test.default_choice]),
+							"Long track text changed its native single-line clipping contract");
+					scroll_state(dialog, test.phase, test.default_choice, ScrollPosition::Visible, true);
+					auto size = dialog.GetWindow()->GetClientSize();
+					size.x += caption_min.x - visible_width + 32;
+					dialog.GetWindow()->SetClientSize(size);
+					aegisub::gacui::smoke::CaptureWindow(*dialog.GetWindow(), "track-choice-long-text-expanded.bmp");
+					contained(dialog);
+					style = list->GetArranger()->GetVisibleStyle(test.default_choice);
+					Require(style, "Resizing the long track choice lost its selected row");
+					caption = find_text(find_text, style, ToGac(request.choices[test.default_choice]));
+					Require(caption, "Resizing the long track choice lost its actual caption");
+					auto const expanded_viewport = list->GetContainerComposition()->GetGlobalBounds();
+					auto const expanded_caption = caption->GetGlobalBounds();
+					auto const expanded_message = message->GetGlobalBounds();
+					auto const expanded_visible = std::min(expanded_caption.x2, expanded_viewport.x2) - std::max(expanded_caption.x1, expanded_viewport.x1);
+					long_trace << "expanded" << '\t' << list->GetSelectedItemIndex() << '\t' << dialog.GetWindow()->GetClientSize().x << '\t' << expanded_viewport.Width()
+							   << '\t' << caption_min.x << '\t' << expanded_visible << '\t' << message_min.x << '\t' << expanded_message.Width() << '\n'
+							   << std::flush;
+					Require(expanded_viewport.Width() > viewport.Width() && expanded_visible > visible_width && expanded_visible >= caption_min.x &&
+								expanded_caption.x1 >= expanded_viewport.x1 && expanded_caption.x1 + caption_min.x <= expanded_viewport.x2 &&
+								expanded_message.Width() >= message_min.x && expanded_message.Height() >= message_min.y &&
+								list->GetSelectedItemIndex() == test.default_choice && !list->GetHorizontalScroll()->GetEnabled(),
+							"Native resize did not expose the complete long caption and prompt while preserving selection");
+					input.Run(L"!KeyPress:End");
+					scroll_state(dialog, "long-text-bottom", 14, ScrollPosition::Bottom, true);
+				}
+				else if (test.count) {
+					scroll_state(dialog, test.phase, test.default_choice, ScrollPosition::Visible);
+					input.Run(L"!KeyPress:Home");
+					scroll_state(dialog, "standalone-home", 0, ScrollPosition::Top);
+					Require(dialog.GetAcceptButton()->GetEnabled(), "A valid reopened choice did not enable OK");
+					input.Run(L"!KeyPress:End");
+					scroll_state(dialog, test.accept ? "accept-last-end" : "reopen-cancel-end", 14, ScrollPosition::Bottom);
+				}
+				else {
+					Require(dialog.GetChoices()->GetSelectedItemIndex() == -1 && !dialog.GetAcceptButton()->GetEnabled(), "Empty choices selected a stale row or enabled OK");
+					input.Run(L"!KeyPress:Enter");
+					queue.Flush();
+					Require(dialog.IsOpen() && !IsWindowEnabled(owner_handle) && callbacks == 0 && !dialog.GetAcceptButton()->GetEnabled(),
+							"Enter accepted an empty choice or released its native modal owner");
+				}
+				auto *button = test.accept ? dialog.GetAcceptButton() : dialog.GetCancelButton();
+				auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+				input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+				pump_close(dialog);
+				for (int drain = 0; drain < 2; ++drain) {
+					queue.Flush();
+					aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				}
+				Require(!dialog.IsOpen() && callbacks == 1 && result == (test.accept ? std::optional<int>(14) : std::nullopt),
+						"Native choice Accept or Cancel did not finish exactly once with its selected index or cancellation");
+				Require(IsWindowEnabled(owner_handle) && window->GetGraphicsHost()->GetFocusedComposition() == restore_focus,
+						"Standalone choice failed to restore its native owner and previous focus");
+			}
+			queue.Flush();
+			Require(callbacks == 1, "Destroying a completed choice invoked its callback again");
+			unchanged_source();
+			completion_trace << test.phase << '\t' << callbacks << '\t' << result.value_or(-1) << '\t' << IsWindowEnabled(owner_handle)
+							 << '\t' << workspace->Video().Snapshot().displayed_frame << '\t' << workspace->Video().Snapshot().source_generation << '\n'
+							 << std::flush;
+		}
+		Pass("WorkspaceNativeSingleChoiceScrollReopenAndCompletion");
 	}
 
 	void AudioMountEvent() {

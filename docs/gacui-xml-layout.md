@@ -6,13 +6,98 @@
 GacUI Lite 宿主使用。XML 不承担媒体控制器、Presentation 或业务状态管理。
 不移动现有源文件，也不引入运行时 XML 解释器、C# 或跨语言 UI 层。
 
-本接入基于 `vendor/gacui` 固定版本 Release 1.4.1.2。
+初次接入时使用 `vendor/gacui` 的 Release 1.4.1.2；这是历史基线，
+不代表当前 vendor 版本。当前构建以仓库实际锁定的 vendor 源码为准。
 上游 `Tutorial/GacUI_HelloWorlds/CppXml` 示例已经使用
 `VCZH_DEBUG_NO_REFLECTION` 和 GacUILite 编译 XML 生成的 C++；生成的反射
 实现不需要编入 Lite 应用。
 
-当前接口只支持自包含 XML、`ref.CodeBehind="false"` 和单一目标位宽，
-不处理外部文件资源、跨资源依赖、RPC 或双架构合并。
+当前接口支持自包含 XML、`ref.CodeBehind="false"`、显式声明的跨资源
+依赖和单一目标位宽。不处理 `content="File"` / `content="Link"`
+外部文件资源、RPC 或双架构合并。
+
+## Guidelines 整理的当前边界
+
+P1–P6 的整理限定于应用层 XML、普通布局、呈现状态和共享外观，不是全量
+MVVM 重写，也不把媒体、文档和异步生命周期转交给 XML：
+
+- P1 修正 EazyLayout 的对齐、间距和最小尺寸语义。普通 resize 不重建
+  布局，工作区 splitter 的当前尺寸仍由原宿主管理。
+- P2 为当前可见文案接入既有本地化来源；XML 的 `Localize` 和 C++ 的
+  翻译设施沿用同一语言策略，不新增平行字典。
+- P3 将 Paste Over 和通用进度框的固定控件树迁入 XML；取消、关闭、
+  工作任务完成和宿主退出仍遵守原来的所有权与生命周期边界。
+- P4 将工具栏的选中背景、图标和启用态复用到 `toolbar_icon.xml` 模板，
+  不增加第二套命令状态或重复派发操作。
+- P5 将 Preferences 的原始输入、按页捕获的 typed draft、baseline 与
+  持久化适配分开；详见 [Preferences](gacui-preferences-port.md)。
+- P6 将 Preferences 和 Style Editor 的首个无效字段及原因呈现到视图，
+  由同一校验结果控制接受按钮；详见 [Style Editor](gacui-style-editor.md)。
+
+这些阶段的完成结论仅适用于各阶段实际验收的 Windows 配置。历史上
+原生剪贴板环境前置失败、一次独立外部文件替换 IO 失败仍保留在验收记录中；
+不把局部通过或之后的成功运行解释为所有历史运行全绿，也不宣称其他平台、
+语言、主题、DPI 或全应用 accessibility 已全部覆盖。
+
+### P7 普通 Table 的渐进整理
+
+本批仅将 `video_jump.xml` 和 `single_choice.xml` 的普通表单与按钮区改用
+EazyLayout。生成类、命名控件、控件顺序、本地化绑定、输入与选择契约，
+以及 C++ 事件、关闭和回调所有权均保持原边界，没有改动业务适配器。
+
+两者的外侧 inset 分别由独立 Bounds 保持为 12 和 10，内部间距分别为
+6 和 8；按钮区独立使用 8 的间距，不将会被 EazyLayout 覆盖的
+`AlignmentToParent` 当作外侧 inset。输入、标签和按钮使用内容最小尺寸，
+保留编辑器 30 高、按钮 80×30 的 preferred minimum，而不再用固定行列
+截断内容。Jump 的剩余空白行仍伸缩；Single Choice 的两种候选 TextList
+仍放在同一个 Bounds payload 内，显示切换与滚动策略继续由原 adapter 负责。
+
+当前 SDK 的普通 TextList 将自然宽度的单行 caption 裁切到 viewport，
+不按 caption 宽度提供水平滚动。P7 保留这个行为；长文本回归实际扩大
+原生窗口，验证完整提示和 caption 后缀进入 viewport，随后继续选择和取消，
+而不是为迁移增加一套滚动实现。测试配置中初始提示的自然 minimum 为 600、
+实际宽为 599；旧 Table 对照得到完全相同的结果。这是保留的初始尺寸限制，
+不是本次迁移的修复项，也不把扩大窗口后的完整显示当作初始尺寸已修复。
+
+以下 Table 有具体几何或运行时契约，不属于本批机械替换范围：
+
+| 资源 | 保留理由 |
+| --- | --- |
+| `video_details.xml` | `DetailsWindow::HideOptional` 使用命名 `fields` 的 `SetRowOption` 将不可用信息行收为零高 |
+| `automation_parameter.xml` | 参数模型在运行时配置命名 `fields` / `footer` 的行列、跨格和按钮 |
+| `style_manager.xml` | 次级窗口命名 `messageCell` / `entryCell` 随输入、选择、预览模式切换最小尺寸约束 |
+| `subtitle_properties.xml` | 多行共享标签列，PlayRes/LayoutRes 与视频按钮组成嵌套几何，不是独立的一列表单 |
+| `color_picker.xml` | 自绘 spectrum/slider、条件 alpha 区域和 palette 共同约束二维几何 |
+| `workspace.xml` | splitter、媒体挂载区及隐藏后的零尺寸行列属于实际运行时几何状态 |
+
+保留不表示这些资源永远不能迁移；后续需要针对相应契约单独设计和验收。
+
+### P7 验收（2026-10-19）
+
+在既有 Windows x64 / RelWithDebInfo 配置中，重建实际应用及相关 consumers，
+22 个唯一 CTest 名称通过、无失败或跳过；不是重跑整个历史 GUI 测试集合：
+
+- `gacui_video_jump_smoke` 验证 VFR/CFR 联动、非法输入、接受前不 seek、
+  确认/取消、实际解码像素及 detached / stale-source / teardown 契约；
+  `VideoJumpNativeFormGeometryPreservesLabelsEditorsAndFooter` 同时检查两个
+  标签、编辑器、按钮的 minimum、祖先 containment 和不重叠。
+- `gacui_workspace_smoke` 的
+  `WorkspaceNativeSingleChoiceScrollReopenAndCompletion` 覆盖 radio / text
+  列表、原生 Home/End 的纵向滚动边界、重复打开、空列表拒绝接受、长文本
+  裁切与扩大窗口后完整显示，以及精确一次 completion、owner / focus / 来源
+  像素 / 文档历史不变。最终原生截图与几何数据已一并核对。
+- 组合回归包括 Preferences 的编辑、Apply/Cancel、UIA、窄窗口、语言回退与
+  双语大字体，Style Editor/Manager、进度框、Paste Over、字体收集和导出；
+  普通非 trial shipping EXE 的英文、中文 UIA 两项也通过。
+- `test-aegisub` 完整 C++ 测试实际运行 2876 项：2853 通过、23 项按既有
+  配置跳过、0 失败。两个修改的测试 CPP 使用独立编译数据库检查；不以
+  编译成功替代上述运行证据。
+
+汇总、JUnit、原生 TSV 和截图由构建 artifacts 保留在
+`build-dir/artifacts/gacui-guidelines/p7` 及各测试 fixture 下。新增测试的
+render 时序、初始滚动预期、长文本错误预期和旧 Table 对照失败均保留，
+不把它们改写为最终测试全程无失败；既有平台、主题、DPI 与 accessibility
+覆盖边界仍适用。
 
 ## 第一步：工作区接入（历史）
 
@@ -163,7 +248,7 @@ GacGen 的编译依赖不传播到核心库或应用链接依赖中。工具是
 调用形式：
 
 ```cmake
-aegisub_add_gacui_resource(target xml name)
+aegisub_add_gacui_resource(target xml name [DEPENDENCIES resource_name ...])
 ```
 
 XML 中的 `GacGenConfig/Cpp` 必须与 `name` 参数一致。例如：
@@ -188,6 +273,22 @@ XML 中的 `GacGenConfig/Cpp` 必须与 `name` 参数一致。例如：
 碰巧提取。共享布局应使用 OBJECT target，把其对象显式传播到宿主和
 相关 smoke 可执行文件；单个可执行文件也可以直接使用资源接口。
 
+### 跨资源依赖
+
+先声明依赖资源，再在使用方列出其资源名。例如共享 `integer_spinner.xml`
+声明为 `AegisubIntegerSpinner` 后，表单通过 `DEPENDENCIES
+AegisubIntegerSpinner` 引入。共享资源应提供具名的
+`GacGenConfig/Metadata`（如 `ResourceMetadata Name="AegisubIntegerSpinner"`），
+而不是仅靠生成的 C++ 类名连接。`CMakeLists.txt` 中的资源名、XML metadata
+和生成配置名称必须一致。
+
+`RunGacuiCodegen.cmake` 为使用方的 staging XML 注入具名 metadata 的
+Dependencies、依赖头文件和资源映射，调用 GacGen `/P32` 或 `/P64`。
+使用方不要同时手写这份由 runner 管理的 metadata。CMake 同时建立生成
+顺序和依赖 stamp；运行时仍需保留依赖资源的 OBJECT 注册对象，不可只
+在编译期找到头文件就视为资源已注册。当前 Style Editor 和 Preferences
+共同依赖 NumericSpinner、ColorSwatch 和 WrappingLabel 资源。
+
 ## 产物与增量依赖
 
 所有 staging、日志和生成文件位于构建目录的
@@ -205,7 +306,8 @@ XML 中的 `GacGenConfig/Cpp` 必须与 `name` 参数一致。例如：
 - `Resource.xml.log/`、`stdout.log`、`stderr.log`：编译器诊断；
 - `codegen.stamp`：仅在验证成功后写入。
 
-生成步骤依赖 XML、GacGen target、对应位宽的反射元数据和项目调用脚本。
+生成步骤依赖 XML、GacGen target、对应位宽的反射元数据、项目调用脚本，
+以及显式资源依赖的生成 stamp。
 输入未改变且产物完整时不重新生成；缺少已声明产物时会重新执行。
 无需把任何生成文件提交到源码目录，也不要格式化上游生成的 C++。
 
@@ -215,7 +317,7 @@ XML 中的 `GacGenConfig/Cpp` 必须与 `name` 参数一致。例如：
 只清理构建目录中该资源的专属产物目录。旧文件不能充当本次生成成功
 的证据。
 
-GacGen 子进程有 **120 秒总超时**；超时和非零退出码均导致构建失败。
+GacGen 子进程有 **300 秒总超时**；超时和非零退出码均导致构建失败。
 由于上游编译器可能在记录资源错误后仍返回零，调用脚本还会检查
 `Errors.txt`，并要求本次生成的六个 C++/头文件全部存在且非空，
 最后才写入 stamp。失败时保留本次日志供诊断，不降级使用旧布局。

@@ -213,6 +213,7 @@ class JumpSmoke {
 	std::vector<std::string> errors;
 	std::ofstream report{"video-jump-result.txt"};
 	std::ofstream trace{"video-jump-state.tsv"};
+	std::ofstream geometry{"video-jump-layout.tsv"};
 	std::uint64_t revision = 0;
 	std::string initial_text;
 	std::string failure;
@@ -271,6 +272,42 @@ class JumpSmoke {
 		}
 		auto& dialog = Dialog();
 		dialog.GetWindow()->ForceCalculateSizeImmediately();
+		auto const client = dialog.GetWindow()->GetContainerComposition()->GetGlobalBounds();
+		std::vector<GuiControl *> controls{dialog.GetFrameInput(), dialog.GetTimeInput(), dialog.GetAcceptButton(), dialog.GetCancelButton()};
+		std::vector<GuiGraphicsComposition *> pending{dialog.GetWindow()->GetContainerComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (auto *label = dynamic_cast<GuiLabel *>(node->GetAssociatedControl()))
+				controls.push_back(label);
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		Require(controls.size() == 6, "Jump form lost its two field labels");
+		std::vector<Rect> bounds(controls.size());
+		for (std::size_t index = 0; index < controls.size(); ++index) {
+			auto *composition = controls[index]->GetBoundsComposition();
+			bounds[index] = composition->GetGlobalBounds();
+			auto const minimum = composition->GetCachedMinSize();
+			auto const box = bounds[index];
+			geometry << index << '\t' << box.x1 << '\t' << box.y1 << '\t' << box.x2 << '\t' << box.y2 << '\t' << minimum.x << '\t' << minimum.y << '\n'
+					 << std::flush;
+			Require(controls[index]->GetEnabled() && composition->GetEventuallyVisible() && box.Width() > 0 && box.Height() > 0 &&
+						box.Width() >= minimum.x && box.Height() >= minimum.y && box.x1 >= client.x1 && box.y1 >= client.y1 && box.x2 <= client.x2 && box.y2 <= client.y2,
+					"Jump label, editor or footer is disabled, clipped or smaller than its content minimum");
+			for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent()) {
+				auto const clip = parent->GetGlobalBounds();
+				Require(box.x1 >= clip.x1 && box.y1 >= clip.y1 && box.x2 <= clip.x2 && box.y2 <= clip.y2, "Jump label, editor or footer is clipped by its layout owner");
+			}
+		}
+		Require(bounds[0].y2 <= bounds[1].y1 && bounds[1].y2 <= bounds[2].y1 && bounds[1].y2 <= bounds[3].y1 && bounds[2].x2 <= bounds[3].x1,
+				"Jump time/frame editors or footer overlap after layout calculation");
+		for (std::size_t index = 4; index < bounds.size(); ++index) {
+			auto const label = bounds[index];
+			Require((label.y1 >= bounds[0].y1 && label.y2 <= bounds[0].y2 && label.x2 <= bounds[0].x1) ||
+						(label.y1 >= bounds[1].y1 && label.y2 <= bounds[1].y2 && label.x2 <= bounds[1].x1),
+					"Jump field label is outside its input row or overlaps the editor");
+		}
 		Require(dialog.GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow() && dialog.GetWindow()->GetGraphicsHost()->GetFocusedComposition() == dialog.GetFrameInput()->GetFocusableComposition() && dialog.GetFrameInput()->GetSelectionText() == dialog.GetFrameInput()->GetText(), "Jump initial owner, focus or select-all differs from wx");
 		trace << "show\t" << Video().Snapshot().source_generation << '\t' << Video().Snapshot().requested_frame << '\t' << workspace->IsVideoDetached() << '\t' << Commands().GetMenuItem("video/jump")->GetEnabled() << '\n'
 			  << std::flush;
@@ -435,6 +472,7 @@ void JumpSmoke::Scenarios() {
 	queue.Flush();
 	Require(!IsWindow(handle) && window->GetEnabled(), "Workspace teardown retained Jump HWND or disabled owner");
 	report << "PASS VideoJumpRejectsStaleAcceptanceAndReleasesSourceShutdownAuthority\n"
+		   << "PASS VideoJumpNativeFormGeometryPreservesLabelsEditorsAndFooter\n"
 		   << std::flush;
 }
 

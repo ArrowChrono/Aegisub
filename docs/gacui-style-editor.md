@@ -63,9 +63,31 @@ native close discard changes made since the most recent successful Apply; they d
 not undo an earlier Apply. A callback returning false or throwing keeps the dialog
 open. Apply errors use the existing NotificationSink, with the exact Style name
 conflict title/message for the defined duplicate-name error. Numeric invalid drafts
-silently disable acceptance and never notify on each keystroke. The callback can
+show the first invalid field and its localized range/precision reason in the dialog,
+without notifying through a modal sink on each keystroke. The callback can
 therefore serve current-script, new/copied or stored styles
 without the dialog assuming ownership of a storage entry.
+
+### Numeric validation presentation (P6)
+
+`ReadControls` builds a candidate `AssStyle` from the current work copy and collects
+the first invalid NumericSpinner as a field identifier plus a localized reason
+message. It publishes these through the generated `InvalidField` and `ValidationText`
+properties. XML binds the validation label's visibility and both OK/Apply enabled
+states to `InvalidField`; there is no independent acceptance-validity flag to drift
+from the displayed error. Correcting the final invalid field clears the message.
+
+The hint uses the shared `wrapping_label.xml` resource's
+`WrappingLabelTemplate`: it wraps using the label's current font and theme text
+colour, and its measured height participates in layout. Preferences consumes the
+same resource rather than maintaining another wrapping template.
+
+An invalid expected draft leaves all typed text and the previous work copy intact;
+neither a partial style nor a partial preview is published. A missing spinner or
+invalid spinner configuration is an internal invariant failure and still throws,
+not a user validation message or a silently repaired value. Numeric precision,
+empty-input defaults, ranges, colour drafts, publication callbacks and owned-dialog
+lifetime remain unchanged by this presentation refactor.
 
 `EditorWindow::OpenStyleEditor` captures document revision and the original style
 name. A changed document invalidates publication. Names normalize commas to
@@ -162,10 +184,14 @@ The rapid-reopen cleanup boundary is protected by instance identity; the current
 suite covers ordinary owned close/reopen, not a deterministically forced gap
 between the two deferred completion jobs.
 
-The current strict-precision numeric migration passed nine bounded native HTTP groups,
+The earlier strict-precision numeric migration passed nine bounded native HTTP groups,
 including legacy-invalid colour display, real arrow/key stepping, isolated empty-default
 commits, legal Enter acceptance, and exact two-step style Undo/Redo. The current result is
 `build-gacui/artifacts/gacui-automation-style-http-a1fd0129ce4d4b39b4e86054e84ab18c`.
 Saved colour swatches refresh independently of numeric validity; invalid fields do not
 hide existing colour information. The related Style Editor, Style Manager and media-menu
-gates also passed.
+gates also passed. This is that migration's historical evidence, not evidence for
+every subsequent layout or validation change. P6 adds the field/reason presentation
+described above; P7's final combination gate must be recorded against its actual
+final resources. No all-platform, all-language, all-theme or all-DPI parity is
+claimed here.

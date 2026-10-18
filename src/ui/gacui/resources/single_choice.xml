@@ -17,23 +17,24 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
       <Window ref.Name="self" ClientSize="x:420 y:300" MaximizedBox="false" MinimizedBox="false" SizeBox="false">
         <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
         <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
-        <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="8" AlignmentToParent="left:10 top:10 right:10 bottom:10">
-          <att.Rows><CellOption>composeType:MinSize</CellOption><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:30</CellOption></att.Rows>
-          <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
-          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:0"><Label ref.Name="message"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Label></Cell>
-          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:1 column:0">
-            <TextList ref.Name="radioChoices" View="Radio" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></TextList>
-            <TextList ref.Name="listChoices" View="Text" MultiSelect="false" Visible="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></TextList>
-          </Cell>
-          <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:2 column:0">
-            <Table MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="8" AlignmentToParent="left:0 top:0 right:0 bottom:0">
-              <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows>
-              <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption><CellOption>composeType:Absolute absolute:80</CellOption><CellOption>composeType:Absolute absolute:80</CellOption></att.Columns>
-              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:1"><Button ref.Name="accept" Text-bind='self.Localize("OK")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
-              <Cell MinSizeLimitation="LimitToElementAndChildren" Site="row:0 column:2"><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></Button></Cell>
-            </Table>
-          </Cell>
-        </Table>
+        <Bounds MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:10 top:10 right:10 bottom:10">
+          <ez:Layout Padding="8" Border="false">
+            <ez:Row><ez:Column CellOption="composeType:Percentage percentage:1"><Label ref.Name="message"/></ez:Column></ez:Row>
+            <ez:Row CellOption="composeType:Percentage percentage:1"><ez:Column>
+              <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                <TextList ref.Name="radioChoices" View="Radio" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></TextList>
+                <TextList ref.Name="listChoices" View="Text" MultiSelect="false" Visible="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></TextList>
+              </Bounds>
+            </ez:Column></ez:Row>
+            <ez:Row><ez:Column>
+              <ez:Layout Padding="8" Border="false"><ez:Row>
+                <ez:Column CellOption="composeType:Percentage percentage:1"/>
+                <ez:Column><Button ref.Name="accept" Text-bind='self.Localize("OK")'><att.BoundsComposition-set PreferredMinSize="x:80 y:30"/></Button></ez:Column>
+                <ez:Column><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set PreferredMinSize="x:80 y:30"/></Button></ez:Column>
+              </ez:Row></ez:Layout>
+            </ez:Column></ez:Row>
+          </ez:Layout>
+        </Bounds>
       </Window>
     </Instance>
   </Instance></Folder>
