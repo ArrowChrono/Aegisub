@@ -3,29 +3,42 @@ function Invoke-IsolatedDesktopUia([long] $Handle, [string] $Title, [string] $De
     $start=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
     $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    foreach($arg in @('-NoProfile','-NonInteractive','-Mta','-File',
-        (Join-Path $repo 'tests/smoke/assert-gacui-isolated-desktop-uia.ps1'),
-        '-NativeWindowHandle',[string]$Handle,'-ExpectedProcessId',[string]$session.Process.Id,
-        '-DesktopName',$Desktop,'-ExpectedWindowName',$Title,'-OutputPath',(Join-Path $outputPath "$Artifact.json"),'-Action',$Action)) {$start.ArgumentList.Add($arg)}
-    foreach($pair in @(@('Name',$Name),@('Value',$Value),@('Label',$Label),@('Group',$Group))) {
-        if($pair[1].Length) {$start.ArgumentList.Add('-'+$pair[0]);$start.ArgumentList.Add($pair[1])}
-    }
+    $parameters=[ordered]@{NativeWindowHandle=[string]$Handle;ExpectedProcessId=[string]$session.Process.Id;
+        DesktopName=$Desktop;ExpectedWindowName=$Title;OutputPath=(Join-Path $outputPath "$Artifact.json");
+        Action=$Action;Name=$Name;Value=$Value;Label=$Label;Group=$Group}
+    $literal={param([string] $Text) "'"+$Text.Replace("'","''")+"'"}
+    $command='& '+(& $literal (Join-Path $repo 'tests/smoke/assert-gacui-isolated-desktop-uia.ps1'))
+    foreach($parameter in $parameters.GetEnumerator()) {$command+=' -'+$parameter.Key+' '+(& $literal ([string]$parameter.Value))}
+    foreach($arg in @('-NoProfile','-NonInteractive','-Mta','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))) {$start.ArgumentList.Add($arg)}
     $client=[Diagnostics.Process]::new();$client.StartInfo=$start
+    $invocation=[ordered]@{action=$Action;parameters=$parameters;arguments=@($start.ArgumentList);started=$false;process_id=$null;timed_out=$false;has_exited=$false;exit_code=$null;output_drained=$false}
     try {
         if(!$client.Start()) {throw 'Isolated-desktop UIA client did not start.'}
+        $invocation.started=$true;$invocation.process_id=$client.Id
+        $invocation | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath "$Artifact.invocation.json") -Encoding utf8NoBOM
         $stdout=$client.StandardOutput.ReadToEndAsync();$stderr=$client.StandardError.ReadToEndAsync()
         if(!$client.WaitForExit(10000)) {
+            $invocation.timed_out=$true
             $client.Kill($true)
             if(!$client.WaitForExit(2000)) {throw 'Timed-out UIA client did not terminate.'}
-            throw 'Isolated-desktop UIA client exceeded ten seconds.'
         }
+        if(![Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($stdout,$stderr)).Wait(2000)) {throw 'Exited UIA client output did not drain within two seconds.'}
+        $invocation.output_drained=$true
         $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath "$Artifact.stdout.log") -Encoding utf8NoBOM
         $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath "$Artifact.stderr.log") -Encoding utf8NoBOM
+        if($invocation.timed_out) {throw 'Isolated-desktop UIA client exceeded ten seconds.'}
         if($client.ExitCode -ne 0) {throw "Isolated-desktop UIA $Action failed; inspect $Artifact evidence."}
         $report=Get-Content -Raw (Join-Path $outputPath "$Artifact.json") | ConvertFrom-Json
         if($report.status -cne 'passed') {throw 'UIA report did not confirm its concrete assertions.'}
         return $report
-    } finally {$client.Dispose()}
+    } finally {
+        if($invocation.started) {
+            $invocation.has_exited=$client.HasExited
+            if($client.HasExited) {$invocation.exit_code=$client.ExitCode}
+        }
+        $invocation | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath "$Artifact.invocation.json") -Encoding utf8NoBOM
+        $client.Dispose()
+    }
 }
 function Invoke-PreferencesUia([string] $Action, [string] $Name='', [string] $Value='', [string] $Label='', [switch] $Owner, [string] $Group='') {
     $script:uiaSequence++
