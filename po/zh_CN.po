@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Aegisub 3.2\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-18 02:55+0800\n"
+"POT-Creation-Date: 2026-10-18 09:51+0800\n"
 "PO-Revision-Date: 2018-03-05 02:00+0800\n"
 "Last-Translator: ComputerFan <diannaomi97@gmail.com>\n"
 "Language-Team: Vmoe Fansub <vmoe@vmoe.info>\n"
@@ -939,7 +939,6 @@ msgstr ""
 #: ../src/lua_workspace_frame.cpp:2050 ../src/lua_workspace_frame.cpp:2080
 #: ../src/ui/gacui/audio_window.cpp:96
 #: ../src/ui/gacui/automation_parameter_dialog.cpp:262
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
 #: ../src/ui/gacui/progress_dialog.cpp:275
 #: ../src/ui/gacui/progress_dialog.cpp:328
 #: ../src/ui/gacui/resources/align_to_video.xml:7
@@ -949,6 +948,7 @@ msgstr ""
 #: ../src/ui/gacui/resources/export.xml:18
 #: ../src/ui/gacui/resources/font_picker.xml:15
 #: ../src/ui/gacui/resources/font_portability_audit.xml:11
+#: ../src/ui/gacui/resources/paste_over.xml:19
 #: ../src/ui/gacui/resources/preferences.xml:569
 #: ../src/ui/gacui/resources/resample.xml:17
 #: ../src/ui/gacui/resources/scenechange_progress.xml:1
@@ -1803,7 +1803,7 @@ msgstr "特效(&E)"
 #: ../src/dialog_paste_over.cpp:74 ../src/grid_column.cpp:258
 #: ../src/grid_column.cpp:259 ../src/subs_edit_box.cpp:252
 #: ../src/ui/gacui/editor_window.cpp:346
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
+#: ../src/ui/gacui/resources/paste_over.xml:12
 #: ../src/ui/gacui/resources/search_replace.xml:18
 #: ../src/ui/gacui/resources/select_lines.xml:14
 #: ../src/ui/gacui/resources/workspace.xml:48
@@ -1844,9 +1844,8 @@ msgstr "层(&L)"
 
 #: ../src/command/grid.cpp:471 ../src/command/grid.cpp:484
 #: ../src/dialog_paste_over.cpp:66 ../src/grid_column.cpp:165
-#: ../src/ui/gacui/editor_window.cpp:347
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
-#: ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/editor_window.cpp:347 ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/resources/paste_over.xml:4
 #: ../src/ui/gacui/resources/workspace.xml:49
 #: ../src/ui/gacui/resources/workspace.xml:56
 msgid "Layer"
@@ -4684,9 +4683,9 @@ msgstr "将此已确认的 Win32 字体家族别名替换为所选目标名称�
 #: ../src/grid_column.cpp:243 ../src/ui/gacui/editor_window.cpp:344
 #: ../src/ui/gacui/font_portability_audit_dialog.cpp:98
 #: ../src/ui/gacui/font_portability_audit_dialog.cpp:150
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
 #: ../src/ui/gacui/search_results_dialog.cpp:91
 #: ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/resources/paste_over.xml:7
 #: ../src/ui/gacui/resources/search_replace.xml:16
 #: ../src/ui/gacui/resources/select_lines.xml:12
 msgid "Style"
@@ -5314,10 +5313,10 @@ msgstr "汉字计时器"
 
 #: ../src/dialog_kara_timing_copy.cpp:476 ../src/dialog_paste_over.cpp:75
 #: ../src/grid_column.cpp:416 ../src/grid_column.cpp:417
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
 #: ../src/ui/gacui/subtitle_grid.cpp:101
 #: ../src/ui/gacui/resources/karaoke_copier.xml:2
+#: ../src/ui/gacui/resources/paste_over.xml:13
+#: ../src/ui/gacui/resources/paste_over.xml:17
 #: ../src/ui/gacui/resources/search_replace.xml:15
 #: ../src/ui/gacui/resources/select_lines.xml:11
 msgid "Text"
@@ -5417,7 +5416,7 @@ msgid "The unmatched destination text will be discarded. Accept this line anyway
 msgstr "未匹配的目标文本将被丢弃。仍要接受此行吗？"
 
 #: ../src/dialog_log.cpp:456 ../src/ui/gacui/log_viewer_dialog.cpp:274
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
+#: ../src/ui/gacui/resources/paste_over.xml:14
 #: ../src/ui/gacui/resources/search_replace.xml:24
 #: ../src/ui/gacui/resources/timing_processor.xml:3
 msgid "All"
@@ -5703,7 +5702,7 @@ msgstr ""
 msgid "The model or direction changed; run Analyze before Apply or preview."
 msgstr ""
 
-#: ../src/dialog_paste_over.cpp:57 ../src/ui/gacui/paste_over_dialog.cpp:20
+#: ../src/dialog_paste_over.cpp:57 ../src/ui/gacui/resources/paste_over.xml:1
 msgid "Select Fields to Paste Over"
 msgstr "选择要粘贴的字段"
 
@@ -5716,16 +5715,15 @@ msgid "Please select the fields that you want to paste over:"
 msgstr "请选择想要粘贴的字段："
 
 #: ../src/dialog_paste_over.cpp:65 ../src/ui/gacui/editor_window.cpp:766
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
+#: ../src/ui/gacui/resources/paste_over.xml:3
 #: ../src/ui/gacui/resources/workspace.xml:245
 msgid "Comment"
 msgstr "注释"
 
 #: ../src/dialog_paste_over.cpp:70 ../src/grid_column.cpp:274
 #: ../src/grid_column.cpp:275 ../src/subs_edit_box.cpp:247
-#: ../src/ui/gacui/editor_window.cpp:345
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
-#: ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/editor_window.cpp:345 ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/resources/paste_over.xml:8
 #: ../src/ui/gacui/resources/search_replace.xml:17
 #: ../src/ui/gacui/resources/select_lines.xml:13
 msgid "Actor"
@@ -6332,7 +6330,8 @@ msgstr "仅开始时间(&S)"
 msgid "&End times only"
 msgstr "仅结束时间(&E)"
 
-#: ../src/dialog_shift_times.cpp:150 ../src/ui/gacui/paste_over_dialog.cpp:43
+#: ../src/dialog_shift_times.cpp:150
+#: ../src/ui/gacui/resources/paste_over.xml:16
 #: ../src/ui/gacui/resources/shift_times.xml:15
 msgid "Times"
 msgstr "时间"
@@ -9945,12 +9944,12 @@ msgid "Layer number"
 msgstr "层次编号"
 
 #: ../src/subs_edit_box.cpp:287 ../src/ui/gacui/editor_window.cpp:342
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
+#: ../src/ui/gacui/resources/paste_over.xml:5
 msgid "Start time"
 msgstr "开始时间"
 
 #: ../src/subs_edit_box.cpp:288 ../src/ui/gacui/editor_window.cpp:343
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
+#: ../src/ui/gacui/resources/paste_over.xml:6
 msgid "End time"
 msgstr "结束时间"
 
@@ -12100,33 +12099,6 @@ msgstr " | 第 {} 个匹配，共 {} 个"
 msgid "Could not initialize runtime"
 msgstr "无法初始化运行时"
 
-#: ../src/ui/gacui/paste_over_dialog.cpp:29
-msgid "Choose fields to replace in the target rows:"
-msgstr "请选择要替换目标行的字段："
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-msgid "Margin left"
-msgstr "左边距"
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-msgid "Margin right"
-msgstr "右边距"
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-msgid "Margin vertical"
-msgstr "垂直边距"
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
-#: ../src/ui/gacui/preferences_dialog.cpp:1645
-#: ../src/ui/gacui/resources/search_replace.xml:25
-#: ../src/ui/gacui/resources/timing_processor.xml:4
-msgid "None"
-msgstr "无"
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
-msgid "Paste over"
-msgstr "覆盖粘贴"
-
 #: ../src/ui/gacui/periodic_autosave.cpp:66
 #, c-format
 msgid "Invalid autosave configuration: %s"
@@ -12229,6 +12201,13 @@ msgstr "选择自动保存文件夹"
 #: ../src/ui/gacui/preferences_dialog.cpp:1332
 msgid "No host label available"
 msgstr "无可用宿主标签"
+
+#: ../src/ui/gacui/preferences_dialog.cpp:1645
+#: ../src/ui/gacui/resources/paste_over.xml:15
+#: ../src/ui/gacui/resources/search_replace.xml:25
+#: ../src/ui/gacui/resources/timing_processor.xml:4
+msgid "None"
+msgstr "无"
 
 #: ../src/ui/gacui/preferences_dialog.cpp:1799
 msgid "Enter a non-zero decimal Discord Application ID."
@@ -14233,6 +14212,26 @@ msgstr "返回上一行"
 #: ../src/ui/gacui/resources/karaoke_copier.xml:18
 msgid "Accept Line"
 msgstr "接受此行"
+
+#: ../src/ui/gacui/resources/paste_over.xml:2
+msgid "Choose fields to replace in the target rows:"
+msgstr "请选择要替换目标行的字段："
+
+#: ../src/ui/gacui/resources/paste_over.xml:9
+msgid "Margin left"
+msgstr "左边距"
+
+#: ../src/ui/gacui/resources/paste_over.xml:10
+msgid "Margin right"
+msgstr "右边距"
+
+#: ../src/ui/gacui/resources/paste_over.xml:11
+msgid "Margin vertical"
+msgstr "垂直边距"
+
+#: ../src/ui/gacui/resources/paste_over.xml:18
+msgid "Paste over"
+msgstr "覆盖粘贴"
 
 #: ../src/ui/gacui/resources/preferences.xml:4
 msgid "Discord"

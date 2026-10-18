@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubPasteOver</Text><Text name="CppResource">AegisubPasteOverResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="PasteOverResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::PasteOverWindow">
+      <ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+      ]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Select Fields to Paste Over")' ClientSize="x:400 y:500" SizeBox="false" MaximizedBox="false" MinimizedBox="false">
+        <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren" PreferredMinSize="x:400 y:500"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <Bounds AlignmentToParent="left:12 top:12 right:12 bottom:12" MinSizeLimitation="LimitToElementAndChildren">
+          <ez:Layout Padding="8" Border="false">
+            <ez:Top><Label Text-bind='self.Localize("Choose fields to replace in the target rows:")'/></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldComment" Text-bind='self.Localize("Comment")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldLayer" Text-bind='self.Localize("Layer")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldStart" Text-bind='self.Localize("Start time")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldEnd" Text-bind='self.Localize("End time")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldStyle" Text-bind='self.Localize("Style")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldActor" Text-bind='self.Localize("Actor")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldMarginLeft" Text-bind='self.Localize("Margin left")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldMarginRight" Text-bind='self.Localize("Margin right")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldMarginVertical" Text-bind='self.Localize("Margin vertical")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldEffect" Text-bind='self.Localize("Effect")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top><CheckBox ref.Name="fieldText" Text-bind='self.Localize("Text")'><att.BoundsComposition-set PreferredMinSize="x:0 y:24"/></CheckBox></ez:Top>
+            <ez:Top>
+              <ez:Left><Button ref.Name="allPreset" Text-bind='self.Localize("All")'><att.BoundsComposition-set PreferredMinSize="x:84 y:30"/></Button></ez:Left>
+              <ez:Left><Button ref.Name="nonePreset" Text-bind='self.Localize("None")'><att.BoundsComposition-set PreferredMinSize="x:84 y:30"/></Button></ez:Left>
+              <ez:Left><Button ref.Name="timesPreset" Text-bind='self.Localize("Times")'><att.BoundsComposition-set PreferredMinSize="x:84 y:30"/></Button></ez:Left>
+              <ez:Left><Button ref.Name="textPreset" Text-bind='self.Localize("Text")'><att.BoundsComposition-set PreferredMinSize="x:84 y:30"/></Button></ez:Left>
+            </ez:Top>
+            <ez:Bottom>
+              <ez:Right><Button ref.Name="apply" Text-bind='self.Localize("Paste over")'><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Right>
+              <ez:Right><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set PreferredMinSize="x:96 y:30"/></Button></ez:Right>
+            </ez:Bottom>
+          </ez:Layout>
+        </Bounds>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

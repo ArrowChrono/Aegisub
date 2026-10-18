@@ -2,6 +2,8 @@
 
 #include "localization.h"
 
+#include "AegisubPasteOver.h"
+
 #include <GacUI.Windows.h>
 #undef GetMessage
 
@@ -12,45 +14,53 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+class PasteWindow final : public generated::PasteOverWindow {
+	public:
+	void FitClientSize(Size size) {
+		auto *native = GetNativeWindow();
+		if (!native)
+			return;
+		auto target = native->Convert(size);
+		auto rounded = native->Convert(target);
+		if (rounded.x < size.x)
+			++target.x.value;
+		if (rounded.y < size.y)
+			++target.y.value;
+		if (native->GetClientSize() != target)
+			native->SetClientSize(target);
+	}
+	void UpdateClientSizeAfterRendering(Size, Size size) override { FitClientSize(size); }
+	using generated::PasteOverWindow::allPreset;
+	using generated::PasteOverWindow::apply;
+	using generated::PasteOverWindow::cancel;
+	using generated::PasteOverWindow::fieldActor;
+	using generated::PasteOverWindow::fieldComment;
+	using generated::PasteOverWindow::fieldEffect;
+	using generated::PasteOverWindow::fieldEnd;
+	using generated::PasteOverWindow::fieldLayer;
+	using generated::PasteOverWindow::fieldMarginLeft;
+	using generated::PasteOverWindow::fieldMarginRight;
+	using generated::PasteOverWindow::fieldMarginVertical;
+	using generated::PasteOverWindow::fieldStart;
+	using generated::PasteOverWindow::fieldStyle;
+	using generated::PasteOverWindow::fieldText;
+	using generated::PasteOverWindow::nonePreset;
+	using generated::PasteOverWindow::textPreset;
+	using generated::PasteOverWindow::timesPreset;
+};
 }
 
 PasteOverDialog::PasteOverDialog(std::vector<bool> const& initial,
 								 std::function<void(std::optional<std::vector<bool>>)> completed)
-	: window(std::make_unique<GuiWindow>(theme::ThemeName::Window)), completed(std::move(completed)) {
-	window->SetText(Tr("Select Fields to Paste Over"));
-	// The themed title bar is inside GacUI's client area. Leave room for it as
-	// well as the field list, presets and a separate bottom action row.
-	window->SetClientSize(Size(400, 500));
-	window->GetBoundsComposition()->SetPreferredMinSize(Size(400, 500));
-	window->SetSizeBox(false);
-	window->SetMaximizedBox(false);
-	window->SetMinimizedBox(false);
-	auto *label = new GuiLabel(theme::ThemeName::Label);
-	label->SetText(Tr("Choose fields to replace in the target rows:"));
-	label->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 12, 12, -1));
-	window->AddChild(label);
-	std::array names{Tr("Comment"), Tr("Layer"), Tr("Start time"), Tr("End time"), Tr("Style"), Tr("Actor"),
-					 Tr("Margin left"), Tr("Margin right"), Tr("Margin vertical"), Tr("Effect"), Tr("Text")};
-	for (std::size_t i = 0; i < fields.size(); ++i) {
-		auto *field = new GuiSelectableButton(theme::ThemeName::CheckBox);
-		field->SetText(names.at(i));
-		field->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 44 + static_cast<int>(i) * 28, 12, -1));
-		field->GetBoundsComposition()->SetPreferredMinSize(Size(0, 26));
-		window->AddChild(field);
-		fields[i] = field;
-	}
+	: completed(std::move(completed)) {
+	auto layout = std::make_unique<PasteWindow>();
+	BindLocalization(*layout);
+	fields = {layout->fieldComment, layout->fieldLayer, layout->fieldStart, layout->fieldEnd, layout->fieldStyle, layout->fieldActor,
+			  layout->fieldMarginLeft, layout->fieldMarginRight, layout->fieldMarginVertical, layout->fieldEffect, layout->fieldText};
+	buttons = {layout->allPreset, layout->nonePreset, layout->timesPreset, layout->textPreset, layout->apply, layout->cancel};
+	window = std::move(layout);
 	SetFields(paste_over_policy::NormalizeFields(initial));
-	std::array button_names{Tr("All"), Tr("None"), Tr("Times"), Tr("Text"), Tr("Paste over"), Tr("Cancel")};
-	for (std::size_t i = 0; i < buttons.size(); ++i) {
-		auto *button = new GuiButton(theme::ThemeName::Button);
-		button->SetText(button_names.at(i));
-		button->GetBoundsComposition()->SetPreferredMinSize(Size(i < 4 ? 84 : 96, 30));
-		button->GetBoundsComposition()->SetAlignmentToParent(i < 4
-																 ? Margin(12 + static_cast<int>(i) * 92, 366, -1, -1)
-																 : Margin(-1, -1, i == 4 ? 116 : 12, 12));
-		window->AddChild(button);
-		buttons[i] = button;
-	}
 	connections.Listen(GetButton(PasteOverAction::All)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildAllFields(true)); });
 	connections.Listen(GetButton(PasteOverAction::None)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildAllFields(false)); });
 	connections.Listen(GetButton(PasteOverAction::Times)->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { SetFields(paste_over_policy::BuildTimesFields()); });
@@ -63,6 +73,8 @@ PasteOverDialog::PasteOverDialog(std::vector<bool> const& initial,
 			Cancel();
 		}
 	});
+	window->ForceCalculateSizeImmediately();
+	static_cast<PasteWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
 }
 
 PasteOverDialog::~PasteOverDialog() {

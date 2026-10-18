@@ -370,6 +370,7 @@ try {
         'PASS PasteOverModelMapsExactFieldsAndPreservesDestinationIdentity',
         'PASS PasteOverModelFallbackAndNoOpsDoNotCreateHistory',
         'PASS PasteOverNativeDialogPresetsCancelAndClosePreserveState',
+        'PASS PasteOverNativeMixedFieldsPreserveUncheckedContent',
         'PASS PasteOverNativeApplyUpdatesCellsMediaAndSharedHistory',
         'PASS PasteOverMismatchConfirmationUsesActualTargetCounts',
         'PASS PasteOverGuardsDraftsLoadsAndReentrantIntent',

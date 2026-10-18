@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-18 02:55+0800\n"
+"POT-Creation-Date: 2026-10-18 09:51+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -950,7 +950,6 @@ msgstr ""
 #: ../src/lua_workspace_frame.cpp:2050 ../src/lua_workspace_frame.cpp:2080
 #: ../src/ui/gacui/audio_window.cpp:96
 #: ../src/ui/gacui/automation_parameter_dialog.cpp:262
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
 #: ../src/ui/gacui/progress_dialog.cpp:275
 #: ../src/ui/gacui/progress_dialog.cpp:328
 #: ../src/ui/gacui/resources/align_to_video.xml:7
@@ -960,6 +959,7 @@ msgstr ""
 #: ../src/ui/gacui/resources/export.xml:18
 #: ../src/ui/gacui/resources/font_picker.xml:15
 #: ../src/ui/gacui/resources/font_portability_audit.xml:11
+#: ../src/ui/gacui/resources/paste_over.xml:19
 #: ../src/ui/gacui/resources/preferences.xml:569
 #: ../src/ui/gacui/resources/resample.xml:17
 #: ../src/ui/gacui/resources/scenechange_progress.xml:1
@@ -1846,7 +1846,7 @@ msgstr ""
 #: ../src/dialog_paste_over.cpp:74 ../src/grid_column.cpp:258
 #: ../src/grid_column.cpp:259 ../src/subs_edit_box.cpp:252
 #: ../src/ui/gacui/editor_window.cpp:346
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
+#: ../src/ui/gacui/resources/paste_over.xml:12
 #: ../src/ui/gacui/resources/search_replace.xml:18
 #: ../src/ui/gacui/resources/select_lines.xml:14
 #: ../src/ui/gacui/resources/workspace.xml:48
@@ -1887,9 +1887,8 @@ msgstr ""
 
 #: ../src/command/grid.cpp:471 ../src/command/grid.cpp:484
 #: ../src/dialog_paste_over.cpp:66 ../src/grid_column.cpp:165
-#: ../src/ui/gacui/editor_window.cpp:347
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
-#: ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/editor_window.cpp:347 ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/resources/paste_over.xml:4
 #: ../src/ui/gacui/resources/workspace.xml:49
 #: ../src/ui/gacui/resources/workspace.xml:56
 msgid "Layer"
@@ -4736,9 +4735,9 @@ msgstr ""
 #: ../src/grid_column.cpp:243 ../src/ui/gacui/editor_window.cpp:344
 #: ../src/ui/gacui/font_portability_audit_dialog.cpp:98
 #: ../src/ui/gacui/font_portability_audit_dialog.cpp:150
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
 #: ../src/ui/gacui/search_results_dialog.cpp:91
 #: ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/resources/paste_over.xml:7
 #: ../src/ui/gacui/resources/search_replace.xml:16
 #: ../src/ui/gacui/resources/select_lines.xml:12
 msgid "Style"
@@ -5377,10 +5376,10 @@ msgstr ""
 
 #: ../src/dialog_kara_timing_copy.cpp:476 ../src/dialog_paste_over.cpp:75
 #: ../src/grid_column.cpp:416 ../src/grid_column.cpp:417
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
 #: ../src/ui/gacui/subtitle_grid.cpp:101
 #: ../src/ui/gacui/resources/karaoke_copier.xml:2
+#: ../src/ui/gacui/resources/paste_over.xml:13
+#: ../src/ui/gacui/resources/paste_over.xml:17
 #: ../src/ui/gacui/resources/search_replace.xml:15
 #: ../src/ui/gacui/resources/select_lines.xml:11
 msgid "Text"
@@ -5473,7 +5472,7 @@ msgid ""
 msgstr ""
 
 #: ../src/dialog_log.cpp:456 ../src/ui/gacui/log_viewer_dialog.cpp:274
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
+#: ../src/ui/gacui/resources/paste_over.xml:14
 #: ../src/ui/gacui/resources/search_replace.xml:24
 #: ../src/ui/gacui/resources/timing_processor.xml:3
 msgid "All"
@@ -5771,7 +5770,7 @@ msgstr ""
 msgid "The model or direction changed; run Analyze before Apply or preview."
 msgstr ""
 
-#: ../src/dialog_paste_over.cpp:57 ../src/ui/gacui/paste_over_dialog.cpp:20
+#: ../src/dialog_paste_over.cpp:57 ../src/ui/gacui/resources/paste_over.xml:1
 msgid "Select Fields to Paste Over"
 msgstr ""
 
@@ -5784,16 +5783,15 @@ msgid "Please select the fields that you want to paste over:"
 msgstr ""
 
 #: ../src/dialog_paste_over.cpp:65 ../src/ui/gacui/editor_window.cpp:766
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
+#: ../src/ui/gacui/resources/paste_over.xml:3
 #: ../src/ui/gacui/resources/workspace.xml:245
 msgid "Comment"
 msgstr ""
 
 #: ../src/dialog_paste_over.cpp:70 ../src/grid_column.cpp:274
 #: ../src/grid_column.cpp:275 ../src/subs_edit_box.cpp:247
-#: ../src/ui/gacui/editor_window.cpp:345
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
-#: ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/editor_window.cpp:345 ../src/ui/gacui/subtitle_grid.cpp:101
+#: ../src/ui/gacui/resources/paste_over.xml:8
 #: ../src/ui/gacui/resources/search_replace.xml:17
 #: ../src/ui/gacui/resources/select_lines.xml:13
 msgid "Actor"
@@ -6414,7 +6412,8 @@ msgstr ""
 msgid "&End times only"
 msgstr ""
 
-#: ../src/dialog_shift_times.cpp:150 ../src/ui/gacui/paste_over_dialog.cpp:43
+#: ../src/dialog_shift_times.cpp:150
+#: ../src/ui/gacui/resources/paste_over.xml:16
 #: ../src/ui/gacui/resources/shift_times.xml:15
 msgid "Times"
 msgstr ""
@@ -10119,12 +10118,12 @@ msgid "Layer number"
 msgstr ""
 
 #: ../src/subs_edit_box.cpp:287 ../src/ui/gacui/editor_window.cpp:342
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
+#: ../src/ui/gacui/resources/paste_over.xml:5
 msgid "Start time"
 msgstr ""
 
 #: ../src/subs_edit_box.cpp:288 ../src/ui/gacui/editor_window.cpp:343
-#: ../src/ui/gacui/paste_over_dialog.cpp:32
+#: ../src/ui/gacui/resources/paste_over.xml:6
 msgid "End time"
 msgstr ""
 
@@ -12271,33 +12270,6 @@ msgstr ""
 msgid "Could not initialize runtime"
 msgstr ""
 
-#: ../src/ui/gacui/paste_over_dialog.cpp:29
-msgid "Choose fields to replace in the target rows:"
-msgstr ""
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-msgid "Margin left"
-msgstr ""
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-msgid "Margin right"
-msgstr ""
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:33
-msgid "Margin vertical"
-msgstr ""
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
-#: ../src/ui/gacui/preferences_dialog.cpp:1645
-#: ../src/ui/gacui/resources/search_replace.xml:25
-#: ../src/ui/gacui/resources/timing_processor.xml:4
-msgid "None"
-msgstr ""
-
-#: ../src/ui/gacui/paste_over_dialog.cpp:43
-msgid "Paste over"
-msgstr ""
-
 #: ../src/ui/gacui/periodic_autosave.cpp:66
 #, c-format
 msgid "Invalid autosave configuration: %s"
@@ -12399,6 +12371,13 @@ msgstr ""
 
 #: ../src/ui/gacui/preferences_dialog.cpp:1332
 msgid "No host label available"
+msgstr ""
+
+#: ../src/ui/gacui/preferences_dialog.cpp:1645
+#: ../src/ui/gacui/resources/paste_over.xml:15
+#: ../src/ui/gacui/resources/search_replace.xml:25
+#: ../src/ui/gacui/resources/timing_processor.xml:4
+msgid "None"
 msgstr ""
 
 #: ../src/ui/gacui/preferences_dialog.cpp:1799
@@ -14436,6 +14415,26 @@ msgstr ""
 
 #: ../src/ui/gacui/resources/karaoke_copier.xml:18
 msgid "Accept Line"
+msgstr ""
+
+#: ../src/ui/gacui/resources/paste_over.xml:2
+msgid "Choose fields to replace in the target rows:"
+msgstr ""
+
+#: ../src/ui/gacui/resources/paste_over.xml:9
+msgid "Margin left"
+msgstr ""
+
+#: ../src/ui/gacui/resources/paste_over.xml:10
+msgid "Margin right"
+msgstr ""
+
+#: ../src/ui/gacui/resources/paste_over.xml:11
+msgid "Margin vertical"
+msgstr ""
+
+#: ../src/ui/gacui/resources/paste_over.xml:18
+msgid "Paste over"
 msgstr ""
 
 #: ../src/ui/gacui/resources/preferences.xml:4

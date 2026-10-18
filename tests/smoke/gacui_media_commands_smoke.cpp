@@ -2650,6 +2650,20 @@ void MediaSmoke::VideoContextShortcuts() {
 	no_execution("modal-open");
 	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
 	dialog->GetWindow()->ForceCalculateSizeImmediately();
+	auto *cancel = dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition();
+	auto bounds = cancel->GetGlobalBounds();
+	auto client = dialog->GetWindow()->GetClientSize();
+	auto *hit = dialog->GetWindow()->GetGraphicsHost()->GetMainComposition()->FindVisibleComposition(
+		Point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2), true);
+	bool hits_cancel = false;
+	for (auto *node = hit; node; node = node->GetParent())
+		hits_cancel = hits_cancel || node == cancel;
+	std::ofstream cancel_layout("paste-context-cancel-layout.txt");
+	cancel_layout << "client=" << client.x << ',' << client.y << " cancel=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+				  << " hits-cancel=" << hits_cancel << '\n';
+	Require(static_cast<bool>(cancel_layout), "Could not write initial Paste Over native hit-test evidence");
+	Require(bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y && hits_cancel,
+			"Initial Paste Over Cancel is clipped or cannot receive native input before its first render");
 	Click(modal_io, dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
 	DrainClose(*dialog->GetWindow());
 	Require(Editor().CommandsBlocked(), "Context modal completion did not retain pending callback boundary");

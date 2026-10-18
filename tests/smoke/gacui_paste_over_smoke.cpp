@@ -659,6 +659,8 @@ void PasteOverSmoke::DialogPresets() {
 	for (auto *control : controls) {
 		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
 		auto name = FromGac(control->GetText());
+		Require(control->GetEnabled() && control->GetBoundsComposition()->GetEventuallyVisible() && control->GetRelatedControlHost() == dialog->GetWindow(),
+				std::string("Native Paste Over control is not reachable in its dialog: ").append(name));
 		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= client.x1 && bounds.y1 >= client.y1 && bounds.x2 <= client.x2 && bounds.y2 <= client.y2,
 				std::string("Native Paste Over control clips outside its declared client layout: ").append(name).append(describe_bounds(bounds)).append(" client=").append(describe_bounds(client)));
 		for (auto const& [previous_name, previous] : seen)
@@ -774,6 +776,41 @@ void PasteOverSmoke::ApplyAndHistory() {
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
 	Require(Lines(document) == original && !document.CanUndo(), "No-op native applies inserted hidden history steps");
+	Open();
+	clipboard->data = SourceData();
+	original = Lines(document);
+	reads = clipboard->reads;
+	Menu();
+	dialog = Dialog();
+	Click(dialog->GetButton(PasteOverAction::None));
+	std::vector<bool> mixed(11, false);
+	for (std::size_t index : {1u, 3u, 5u, 7u, 9u}) {
+		Click(dialog->GetField(index));
+		mixed[index] = true;
+	}
+	Mask(mixed);
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Close(PasteOverAction::Apply);
+	WaitFrame(before, 25);
+	expected = original;
+	expected[0].layer = 9;
+	expected[0].end = 2789;
+	expected[0].actor = "Source A";
+	expected[0].margins[1] = 92;
+	expected[0].effect = "source-a";
+	expected[1].layer = 8;
+	expected[1].end = 4591;
+	expected[1].actor = "Source B";
+	expected[1].margins[1] = 82;
+	expected[1].effect = "source-b";
+	Require(Lines(document) == expected && clipboard->reads == reads + 1 && OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool() == mixed,
+			"Mixed native fields changed unchecked content, unrelated rows or transport/persistence");
+	Grid();
+	before = workspace->Video().DebugAcceptedFrameCount();
+	Click(EditorAction::Undo);
+	WaitFrame(before, 25);
+	Require(Lines(document) == original && !document.CanUndo(), "Mixed native fields did not undo as one exact transaction");
+	Pass("PasteOverNativeMixedFieldsPreserveUncheckedContent");
 	Open();
 	clipboard->data = SourceData();
 	original = Lines(document);
