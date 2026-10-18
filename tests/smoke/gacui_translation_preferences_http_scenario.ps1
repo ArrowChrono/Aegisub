@@ -68,7 +68,7 @@ function TranslationPreferences-Capture([string] $Id) {
     $colors=[Collections.Generic.HashSet[uint32]]::new()
     for($i=54;$i -lt $pixels.Length -and $colors.Count -lt 2;$i+=4) {$null=$colors.Add([BitConverter]::ToUInt32($pixels,$i))}
     if($colors.Count -lt 2) {throw 'Translation assistant capture has no usable surface content.'}
-    $result.screenshots += [ordered]@{case=$Id;image=$image;state=$Id+'.json';width=$width;height=$height;source=$s.capture_native.source;window_title=$title}
+    $result.screenshots += [ordered]@{case=$Id;image=$image;state=(Preferences-EvidenceFile $Id);width=$width;height=$height;source=$s.capture_native.source;window_title=$title}
     return $s
 }
 function TranslationPreferences-Open {

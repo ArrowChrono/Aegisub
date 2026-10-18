@@ -1,5 +1,10 @@
+function Preferences-EvidenceFile([string] $Id) {
+    return 'evidence/'+$Id+'.json'
+}
 function Preferences-Evidence([string] $Id,$State) {
-    $State | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath ($Id+'.json')) -Encoding utf8NoBOM
+    $file=Join-Path $outputPath (Preferences-EvidenceFile $Id)
+    $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+    $State | ConvertTo-Json -Depth 40 | Set-Content $file -Encoding utf8NoBOM
     $result.assertions += $Id
 }
 function Preferences-ConfigDiff([string] $Before,[string] $After) {

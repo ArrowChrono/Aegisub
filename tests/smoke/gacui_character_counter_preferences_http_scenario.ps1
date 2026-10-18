@@ -156,7 +156,7 @@ function CharacterCounter-Capture($State,[string] $Id) {
     Copy-Item -LiteralPath $path -Destination (Join-Path $outputPath ($Id+'.bmp'))
     $bytes=[IO.File]::ReadAllBytes($path)
     if($bytes.Length -lt 54 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77 -or [BitConverter]::ToUInt16($bytes,28) -ne 32 -or [BitConverter]::ToInt32($bytes,18) -ne $s.capture_native.width -or [Math]::Abs([BitConverter]::ToInt32($bytes,22)) -ne $s.capture_native.height -or $bytes.Length -ne (54+[int64]$s.capture_native.width*$s.capture_native.height*4)) {throw 'Fresh Character Counter capture is not the complete actual renderer BGRA texture.'}
-    $result.screenshots+=@([ordered]@{case=$Id;image=$Id+'.bmp';state=$Id+'.json';source=$s.capture_native.source;width=$s.capture_native.width;height=$s.capture_native.height})
+    $result.screenshots+=@([ordered]@{case=$Id;image=$Id+'.bmp';state=(Preferences-EvidenceFile $Id);source=$s.capture_native.source;width=$s.capture_native.width;height=$s.capture_native.height})
     return $s
 }
 function CharacterCounter-Pixels($State,[string] $Id,[int] $Limit,[int] $Warning,[int] $Error,[bool] $Decimal,[bool] $Whitespace=$true,[bool] $Punctuation=$true,[switch] $RequireCorpus) {

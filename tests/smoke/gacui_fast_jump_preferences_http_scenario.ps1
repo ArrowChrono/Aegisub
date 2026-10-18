@@ -100,7 +100,7 @@ function FastJump-Capture([string] $Id,[string] $Target='videoDisplay') {
     $colors=[Collections.Generic.HashSet[uint32]]::new()
     for($i=54;$i -lt $pixels.Length -and $colors.Count -lt 2;$i+=4) {$null=$colors.Add([BitConverter]::ToUInt32($pixels,$i))}
     if($colors.Count -lt 2) {throw 'Fast jump capture contains no usable surface content.'}
-    $result.screenshots += [ordered]@{case=$Id;image=$image;state=$Id+'.json';width=$width;height=$height;source=$s.capture_native.source;window_title=$title}
+    $result.screenshots += [ordered]@{case=$Id;image=$image;state=(Preferences-EvidenceFile $Id);width=$width;height=$height;source=$s.capture_native.source;window_title=$title}
     return $s
 }
 function Run-FastJump {
@@ -139,7 +139,7 @@ function Run-FastJump {
     $f=$s.fields.fast_jump_step
     if($f.text -cne '10' -or $f.minimum -ne 0 -or $f.maximum -ne 2147483647 -or $f.step -ne 1 -or !$f.valid -or !$f.up -or !$f.down) {throw 'Actual fast jump spinner must expose inclusive 0..INT_MAX with unit preference steps.'}
     $s=Capture-Layout $s
-    $result.screenshots += [ordered]@{case='FastJumpNativeSpinnerAndComplexOwner';image='preferences-'+$s.captureDone+'.bmp';state='FastJumpNativeSpinnerAndComplexOwner.json'}
+    $result.screenshots += [ordered]@{case='FastJumpNativeSpinnerAndComplexOwner';image='preferences-'+$s.captureDone+'.bmp';state=(Preferences-EvidenceFile 'FastJumpNativeSpinnerAndComplexOwner')}
     FastJump-Case 'FastJumpNativeSpinnerAndComplexOwner' $s
     foreach($entry in @(@('Negative','-1'),@('AboveMaximum','2147483648'),@('NonNumeric','oopsΩ'),@('Fraction','1.5'),@('Overflow','9223372036854775808'))) {
         Text 'previewValue057' $entry[1]

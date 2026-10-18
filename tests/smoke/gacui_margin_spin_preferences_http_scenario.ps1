@@ -80,7 +80,7 @@ function Run-MarginSpin {
     $s=Capture-Layout $s
     $baselineImage='preferences-'+$s.captureDone+'.bmp'
     if(!(Test-Path -LiteralPath (Join-Path $outputPath $baselineImage))) {throw 'Margin baseline capture did not create its BMP artifact.'}
-    $result.screenshots += [ordered]@{case='MarginSpinNativeSpinnerAndComplexOwnerBaseline';image=$baselineImage;state='MarginSpinNativeSpinnerAndComplexOwnerBaseline.json'}
+    $result.screenshots += [ordered]@{case='MarginSpinNativeSpinnerAndComplexOwnerBaseline';image=$baselineImage;state=(Preferences-EvidenceFile 'MarginSpinNativeSpinnerAndComplexOwnerBaseline')}
     MarginSpin-Case 'MarginSpinNativeSpinnerAndComplexOwnerBaseline' $s
     foreach($case in @(@('Negative','-1'),@('Zero','0'),@('AboveMaximum','10001'),@('NonNumeric','oopsΩ'),@('Fraction','1.5'),@('Overflow','9223372036854775808'))) {
         Text 'previewValue086' $case[1]

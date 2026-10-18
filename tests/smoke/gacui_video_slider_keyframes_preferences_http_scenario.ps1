@@ -126,6 +126,8 @@ function VideoSlider-PaintFence {
     return Wait-State {param($s) $s.captureDone -eq ($before.captureDone+1) -and $s.capture_native.source -ceq 'direct2d-final-composition' -and $s.capture_native.title -ceq $title -and ((!$s.video.loaded -and !$s.video_slider.control_visible) -or ($s.video.loaded -and $s.video_slider.drawn -eq $s.video_slider.revision -and $s.video_slider.painted_position -eq $s.video_slider.position -and $s.video_slider.position -eq $s.video.requested))}
 }
 function VideoSlider-Native([string] $Id,[int[]] $Frames,[bool] $Visible=$true) {
+    $pixelFile=Join-Path $outputPath (Preferences-EvidenceFile ($Id+'Pixels'))
+    $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($pixelFile))
     $s=VideoSlider-PaintFence
     $image='preferences-'+$s.captureDone+'.bmp';$bytes=[IO.File]::ReadAllBytes((Join-Path $outputPath $image))
     if($bytes.Length -lt 54 -or [BitConverter]::ToUInt16($bytes,0) -ne 19778 -or [BitConverter]::ToUInt16($bytes,28) -ne 32) {throw 'Slider native final composition is not a complete 32-bit BMP.'}
@@ -147,8 +149,8 @@ function VideoSlider-Native([string] $Id,[int[]] $Frames,[bool] $Visible=$true) 
             if($measured.Count) {throw 'Native final owner capture retains keyframe-colored pixels in the former tracker tick row after video close.'}
             $formerRegion=@($left,$top,$right,$bottom)
         }
-        [ordered]@{image=$image;source=$s.capture_native.source;actual_control_visible=$p.control_visible;actual_control_enabled=$p.control_enabled;own_paint_count=$p.paints;own_drawn_revision=$p.drawn;requested_revision=$p.revision;former_tick_region=$formerRegion;measured_former_row_pixels=$measured;note=if($p.paints -eq 0) {'Tracker has never been visible or painted; final owner capture and actual hidden composition are the evidence, not a fabricated marker paint.'} else {'Tracker is hidden; final owner capture proves former tick pixels are absent. Last own-paint revision is retained honestly.'}} | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath ($Id+'Pixels.json')) -Encoding utf8NoBOM
-        $result.screenshots += [ordered]@{case=$Id;image=$image;state=$Id+'.json';pixels=$Id+'Pixels.json';source=$s.capture_native.source}
+        [ordered]@{image=$image;source=$s.capture_native.source;actual_control_visible=$p.control_visible;actual_control_enabled=$p.control_enabled;own_paint_count=$p.paints;own_drawn_revision=$p.drawn;requested_revision=$p.revision;former_tick_region=$formerRegion;measured_former_row_pixels=$measured;note=if($p.paints -eq 0) {'Tracker has never been visible or painted; final owner capture and actual hidden composition are the evidence, not a fabricated marker paint.'} else {'Tracker is hidden; final owner capture proves former tick pixels are absent. Last own-paint revision is retained honestly.'}} | ConvertTo-Json -Depth 10 | Set-Content $pixelFile -Encoding utf8NoBOM
+        $result.screenshots += [ordered]@{case=$Id;image=$image;state=(Preferences-EvidenceFile $Id);pixels=(Preferences-EvidenceFile ($Id+'Pixels'));source=$s.capture_native.source}
         return $s
     }
     $b=$p.bounds;$h=$p.handle
@@ -178,8 +180,8 @@ function VideoSlider-Native([string] $Id,[int[]] $Frames,[bool] $Visible=$true) 
             if([Math]::Abs([int]$bytes[$i]-64) -gt 1 -or [Math]::Abs([int]$bytes[$i+1]-191) -gt 1 -or [Math]::Abs([int]$bytes[$i+2]-255) -gt 1) {throw 'Native final slider tick is not a complete one-device-pixel column.'}
         }
     }
-    [ordered]@{image=$image;source=$s.capture_native.source;expected_pixels=$expected;measured_pixels=$actual;thumb_exclusion=@($thumbLeft,$thumbRight);tick_y=@($p.pixel_top,$p.pixel_bottom);input_frames=$Frames;frame_count=$s.video.frames;bounds=$b;handle=$h;scale_x=$p.scale_x;scale_y=$p.scale_y} | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath ($Id+'Pixels.json')) -Encoding utf8NoBOM
-    $result.screenshots += [ordered]@{case=$Id;image=$image;state=$Id+'.json';pixels=$Id+'Pixels.json';source=$s.capture_native.source}
+    [ordered]@{image=$image;source=$s.capture_native.source;expected_pixels=$expected;measured_pixels=$actual;thumb_exclusion=@($thumbLeft,$thumbRight);tick_y=@($p.pixel_top,$p.pixel_bottom);input_frames=$Frames;frame_count=$s.video.frames;bounds=$b;handle=$h;scale_x=$p.scale_x;scale_y=$p.scale_y} | ConvertTo-Json -Depth 10 | Set-Content $pixelFile -Encoding utf8NoBOM
+    $result.screenshots += [ordered]@{case=$Id;image=$image;state=(Preferences-EvidenceFile $Id);pixels=(Preferences-EvidenceFile ($Id+'Pixels'));source=$s.capture_native.source}
     return $s
 }
 function Run-VideoSliderKeyframes {

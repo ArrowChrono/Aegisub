@@ -36,7 +36,11 @@ function CommandsBar-Capture([string] $Id,[string] $Target) {
     for($i=54;$i -lt $pixels.Length -and $colors.Count -lt 2;$i+=4) {$null=$colors.Add([BitConverter]::ToUInt32($pixels,$i))}
     if($colors.Count -lt 2) {throw 'Renderer capture has no usable surface content.'}
     Srt-Unchanged $s $snapshot
-    $result.screenshots += [ordered]@{case=$Id;image=$image;state=$Id+'.json';width=$width;height=$height;source=$s.capture_native.source;window_title=$title}
+    $stateFile=Preferences-EvidenceFile ($Id+'Capture')
+    $statePath=Join-Path $outputPath $stateFile
+    $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($statePath))
+    $s | ConvertTo-Json -Depth 40 | Set-Content $statePath -Encoding utf8NoBOM
+    $result.screenshots += [ordered]@{case=$Id;image=$image;state=$stateFile;width=$width;height=$height;source=$s.capture_native.source;window_title=$title}
     return $s
 }
 function CommandsBar-Geometry($s) {
