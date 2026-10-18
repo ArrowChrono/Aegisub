@@ -93,13 +93,13 @@ function Toolbar-Page([switch]$Shortcut) {
     $s=Wait-State {param($s) $s.open -and $s.layout_ready -and !$s.owner_enabled}
     $script:discordAvailable=[bool]$s.discord_available
     Click 'general'
-    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 0 -and $s.targets.previewValue003}
+    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 0 -and $s.targets.toolbarIconSize}
 }
 function Toolbar-Edit([bool]$Show,[string]$Size) {
     $s=Wait-State {param($s) $s.open -and $s.layout_ready -and $s.layout.selected_page -eq 0}
-    if(((Toolbar-Value $s 'previewValue001') -ceq 'true') -ne $Show) {Click 'previewValue001'}
-    Text 'previewValue003' $Size
-    return Wait-State {param($s) (Toolbar-Value $s 'previewValue003') -ceq $Size -and ((Toolbar-Value $s 'previewValue001') -ceq 'true') -eq $Show}
+    if(((Toolbar-Value $s 'showToolbar') -ceq 'true') -ne $Show) {Click 'showToolbar'}
+    Text 'toolbarIconSize' $Size
+    return Wait-State {param($s) (Toolbar-Value $s 'toolbarIconSize') -ceq $Size -and ((Toolbar-Value $s 'showToolbar') -ceq 'true') -eq $Show}
 }
 function Toolbar-Apply([bool]$Show,[int]$Size) {
     $null=Toolbar-Edit $Show ([string]$Size); Click 'apply'
@@ -333,7 +333,7 @@ function Run-Toolbar {
     $null=Toolbar-Page; $s=Toolbar-Apply $true 20
     Toolbar-Options $s $true 20 -Disk; Toolbar-Geometry $s 20; Toolbar-Unchanged $s $owner $playing
     if($s.audio_playback.current -le $playing.current) {throw 'Actual playback clock did not advance across toolbar Apply.'}
-    $form=CommandsBar-Capture 'ToolbarApplied20NativePreferencesForm' 'previewValue003'
+    $form=CommandsBar-Capture 'ToolbarApplied20NativePreferencesForm' 'toolbarIconSize'
     $form | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath 'ToolbarApplied20NativePreferencesForm.json') -Encoding utf8NoBOM
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Toolbar-Unchanged $s $owner $playing
     $s=CommandsBar-Capture 'ToolbarApply20WhilePlayingPreservesComplexDraft' 'body'; Toolbar-Case 'ToolbarApply20WhilePlayingPreservesComplexDraft' $s
@@ -466,14 +466,14 @@ function Run-Toolbar {
     $generation=(Wait-State {param($s) $s.open}).generation
     $beforeReset=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
-    $s=Wait-State {param($s) !$s.confirm -and $s.open -and (Toolbar-Value $s 'previewValue003') -ceq '48'}
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and (Toolbar-Value $s 'toolbarIconSize') -ceq '48'}
     Toolbar-Options $s $true 24 -Disk
-    if($s.generation -ne $generation -or !$s.fields.apply_enabled -or (Toolbar-Value $s 'previewValue001') -cne 'false') {throw 'Declining reset discarded or committed pending toolbar preferences.'}
+    if($s.generation -ne $generation -or !$s.fields.apply_enabled -or (Toolbar-Value $s 'showToolbar') -cne 'false') {throw 'Declining reset discarded or committed pending toolbar preferences.'}
     Toolbar-Unchanged $s $owner $playing; Toolbar-Case 'ToolbarResetNoPreservesPendingAndAppliedValues' $s
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Toolbar-Options $s $true 16 -Disk; Toolbar-Geometry $s 16
-    if((Toolbar-Value $s 'previewValue003') -cne '16' -or (Toolbar-Value $s 'previewValue001') -cne 'true' -or (Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))) -cne $beforeReset) {throw 'Immediate reset failed to persist only approved defaults or refresh the toolbar form.'}
+    if((Toolbar-Value $s 'toolbarIconSize') -cne '16' -or (Toolbar-Value $s 'showToolbar') -cne 'true' -or (Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))) -cne $beforeReset) {throw 'Immediate reset failed to persist only approved defaults or refresh the toolbar form.'}
     Toolbar-Unchanged $s $owner $playing; Toolbar-Case 'ToolbarResetYesImmediatelyRestores16AndShown' $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Toolbar-Unchanged $s $owner $playing
     Click 'audioStop'; $null=Wait-State {param($s) !$s.audio_playback.playing}; Click 'discardDraft'; $s=Wait-State {param($s) !$s.draft}

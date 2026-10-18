@@ -14,7 +14,7 @@ function MarginSpin-Case([string] $Id,$State) {
 function MarginSpin-Page {
     $null=Open-Preferences
     Click 'page:interface'
-    return Ensure-Target 'previewValue086'
+    return Ensure-Target 'marginSpinStep'
 }
 function MarginSpin-Options($State,[int] $Step,[switch] $Disk) {
     if($State.options.margin_spin_step -ne $Step) {throw 'Live margin step differs from independent literal.'}
@@ -76,29 +76,29 @@ function Run-MarginSpin {
     $s=MarginSpin-Page
     if($s.fields.margin_spin.text -cne '3' -or $s.fields.margin_spin.minimum -ne 1 -or $s.fields.margin_spin.maximum -ne 10000 -or $s.fields.margin_spin.step -ne 1 -or !$s.fields.margin_spin.valid -or !$s.fields.margin_spin.up -or !$s.fields.margin_spin.down) {throw 'Actual native margin spinner must use inclusive 1..10000 and unit preference steps.'}
     MarginSpin-Unchanged $s $baseline
-    $script:marginSpinOptionPath='/'+((@($s.previews | Where-Object name -ceq 'previewValue086')[0].key -split '/' | ForEach-Object {$_.Replace('~','~0')}) -join '/')
+    $script:marginSpinOptionPath='/'+((@($s.previews | Where-Object name -ceq 'marginSpinStep')[0].key -split '/' | ForEach-Object {$_.Replace('~','~0')}) -join '/')
     $s=Capture-Layout $s
     $baselineImage='preferences-'+$s.captureDone+'.bmp'
     if(!(Test-Path -LiteralPath (Join-Path $outputPath $baselineImage))) {throw 'Margin baseline capture did not create its BMP artifact.'}
     $result.screenshots += [ordered]@{case='MarginSpinNativeSpinnerAndComplexOwnerBaseline';image=$baselineImage;state=(Preferences-EvidenceFile 'MarginSpinNativeSpinnerAndComplexOwnerBaseline')}
     MarginSpin-Case 'MarginSpinNativeSpinnerAndComplexOwnerBaseline' $s
     foreach($case in @(@('Negative','-1'),@('Zero','0'),@('AboveMaximum','10001'),@('NonNumeric','oopsΩ'),@('Fraction','1.5'),@('Overflow','9223372036854775808'))) {
-        Text 'previewValue086' $case[1]
+        Text 'marginSpinStep' $case[1]
         $s=Wait-State {param($s) $s.fields.margin_spin.text -ceq $case[1] -and !$s.fields.margin_spin.valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
         if($s.fields.margin_spin.up -or $s.fields.margin_spin.down) {throw 'Invalid margin preference retained enabled arrows.'}
-        Click 'apply';Key 'previewValue086' 'Enter'
+        Click 'apply';Key 'marginSpinStep' 'Enter'
         $s=Wait-State {param($s) $s.open -and $s.fields.margin_spin.text -ceq $case[1]}
         MarginSpin-Options $s 3 -Disk;MarginSpin-Unchanged $s $baseline
         if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store) {throw 'Invalid margin preference changed complete persisted config.'}
         MarginSpin-Case ('MarginSpinReject'+$case[0]) $s
     }
-    Text 'previewValue086' '1';Key 'previewValue086' 'Down'
+    Text 'marginSpinStep' '1';Key 'marginSpinStep' 'Down'
     $s=Wait-State {param($s) $s.fields.margin_spin.valid -and $s.fields.margin_spin.text -ceq '1'}
     if($s.fields.margin_spin.down -or !$s.fields.margin_spin.up) {throw 'Inclusive minimum arrow enabling differs.'}
     Click 'marginSpinStepUp';$s=Wait-State {param($s) $s.fields.margin_spin.text -ceq '2'}
-    Click 'previewValue086';Key 'previewValue086' 'Down';$s=Wait-State {param($s) $s.fields.margin_spin.text -ceq '1'}
+    Click 'marginSpinStep';Key 'marginSpinStep' 'Down';$s=Wait-State {param($s) $s.fields.margin_spin.text -ceq '1'}
     MarginSpin-Case 'MarginSpinMinimumAndNativePreferenceButtonKeyboard' $s
-    Text 'previewValue086' '10000';Key 'previewValue086' 'Up'
+    Text 'marginSpinStep' '10000';Key 'marginSpinStep' 'Up'
     $s=Wait-State {param($s) $s.fields.margin_spin.valid -and $s.fields.margin_spin.text -ceq '10000'}
     if($s.fields.margin_spin.up -or !$s.fields.margin_spin.down) {throw 'Inclusive maximum arrow enabling differs.'}
     Click 'marginSpinStepDown';$s=Wait-State {param($s) $s.fields.margin_spin.text -ceq '9999'}
@@ -108,7 +108,7 @@ function Run-MarginSpin {
     MarginSpin-Case 'MarginSpinCancelPreservesCompleteConfigAndDraft' $s
     $s=MarginSpin-Page
     if($s.fields.margin_spin.text -cne '3') {throw 'Reopen kept cancelled margin draft.'}
-    Text 'previewValue086' '7';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.margin_spin_step -eq 7}
+    Text 'marginSpinStep' '7';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.margin_spin_step -eq 7}
     MarginSpin-Options $s 7 -Disk;MarginSpin-Unchanged $s $baseline
     $changes=Preferences-ConfigDiff $store ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     if($changes.Count -ne 1 -or $changes[0].path -cne $script:marginSpinOptionPath -or $changes[0].before_value -ne 3 -or $changes[0].after_value -ne 7) {throw 'Apply must persist exactly one margin step option.'}
@@ -137,11 +137,11 @@ function Run-MarginSpin {
     Text 'margin' 'oops';$null=Wait-State {param($s) $s.owner_fields.margin -ceq 'oops'}
     $s=MarginSpin-Key 'Up' -9993 'MarginSpinInvalidRuntimeDraftFallsBackToCommittedMargin'
     $before=MarginSpin-Owner $s;$s=MarginSpin-Page
-    Text 'previewValue086' '11';Click 'accept';$s=Wait-State {param($s) !$s.open -and $s.options.margin_spin_step -eq 11}
+    Text 'marginSpinStep' '11';Click 'accept';$s=Wait-State {param($s) !$s.open -and $s.options.margin_spin_step -eq 11}
     MarginSpin-Options $s 11 -Disk;MarginSpin-Unchanged $s $before
     $s=MarginSpin-Key 'Up' -9982 'MarginSpinOKImmediatelyUpdatesExistingEditor'
     $before=MarginSpin-Owner $s;$s=MarginSpin-Page;$generation=$s.generation
-    Text 'previewValue086' '19';Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
+    Text 'marginSpinStep' '19';Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm}
     if($s.fields.margin_spin.text -cne '19' -or $s.generation -ne $generation) {throw 'Restore No discarded pending step or reopened Preferences.'}
     MarginSpin-Options $s 11 -Disk;MarginSpin-Unchanged $s $before;MarginSpin-Case 'MarginSpinRestoreNoPreservesDraftAndOwner' $s

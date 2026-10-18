@@ -265,7 +265,7 @@ function Run-LayoutMatrix {
     Assert-PageLayout $s 6
     $validation=$s.layout.matrix.validation;$bounds=$validation.geometry.bounds
     if($s.layout.client_width -ne $narrowWidth -or !$validation.geometry.visible -or
-        $validation.text -cne $(if($UiLanguage -ceq 'zh_CN'){'请为工具栏图标大小、字体大小、历史记录、音频计时与播放时长、字符计数器、标记、脚本分辨率、缓存内存和实时调试端口（0..65535）输入有效整数，并选择视频操作和缩放比例。'}else{'Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.'}) -or $validation.text_renderers.Count -ne 1 -or
+        $validation.text -cne $(if($UiLanguage -ceq 'zh_CN'){("界面: 字体大小`n"+'请为工具栏图标大小、字体大小、历史记录、音频计时与播放时长、字符计数器、标记、脚本分辨率、缓存内存和实时调试端口（0..65535）输入有效整数，并选择视频操作和缩放比例。')}else{("Interface: Font Size`n"+'Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.')}) -or $validation.text_renderers.Count -ne 1 -or
         !$validation.text_renderers[0].wrap -or !$validation.text_renderers[0].wrap_height -or
         $validation.text_renderers[0].font_size -ne $(if($UiFontScale -eq 1.5){18}else{12}) -or
         $validation.text_renderers[0].minimum.height -gt ($bounds.y2-$bounds.y1) -or

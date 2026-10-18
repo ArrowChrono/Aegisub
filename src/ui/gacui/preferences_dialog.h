@@ -21,6 +21,9 @@ class Hotkey;
 }
 }
 namespace aegisub::gacui {
+namespace generated {
+class NumericSpinner;
+}
 class FontPickerDialog;
 class ColorPickerDialog;
 class KeyboardShortcuts;
@@ -32,6 +35,7 @@ class PreferencesDialog {
 	agi::Color audio_seconds_color;
 	std::array<agi::Color, 13> grid_colors;
 	std::vector<std::pair<std::string, std::string>> audio_scheme_choices;
+	std::vector<vl::WString> default_style_catalog_choices;
 	std::shared_ptr<agi::NotificationSink> notifications;
 	std::shared_ptr<agi::InteractionSink> interactions;
 	std::shared_ptr<agi::FileDialogService> files;
@@ -83,7 +87,97 @@ class PreferencesDialog {
 	std::function<void()> changed;
 	EventConnections connections;
 	bool open = false, syncing = false, reopen = false;
-	std::optional<PreferencesOptions> ReadForm() const;
+	enum class DraftPage { General = 0,
+						   DefaultStyles = 1,
+						   Discord = 2,
+						   Audio = 3,
+						   Video = 4,
+						   Interface = 6,
+						   Colors = 7,
+						   CommandsBar = 8,
+						   Backup = 10,
+						   Automation = 11,
+						   AdvancedAudio = 13,
+						   AdvancedVideo = 14 };
+	enum class DraftField { ToolbarIconSize,
+							UndoLevels,
+							MruLimit,
+							FindHistory,
+							FontSize,
+							GridFontSize,
+							MarginSpinStep,
+							CharacterLimit,
+							CpsWarningThreshold,
+							CpsErrorThreshold,
+							AudioDefaultDuration,
+							AudioLeadIn,
+							AudioLeadOut,
+							AudioPlayBefore,
+							AudioPlayAfter,
+							AudioPlayBegin,
+							AudioPlayEnd,
+							DragSensitivity,
+							DragDeadZone,
+							AudioLineBoundariesThickness,
+							SnapDistance,
+							AudioOverlayFontSize,
+							FastJumpStep,
+							ScriptResolutionWidth,
+							ScriptResolutionHeight,
+							AutosaveInterval,
+							DebugListenPort,
+							SpectrumCacheMemory,
+							AudioBufferLatency,
+							AudioBufferLength,
+							VideoCacheMemory,
+							FFMSVideoThreads,
+							LsmasThreads,
+							LinkedFilePolicy,
+							AudioInactiveLinesDisplayMode,
+							VideoScroll,
+							VideoCtrlScroll,
+							VideoShiftScroll,
+							DefaultZoom,
+							AutomationTraceLevel,
+							AutomationAutoreloadMode,
+							DefaultStyle0,
+							DefaultStyle1,
+							DefaultStyle2,
+							DefaultStyle3,
+							DefaultStyle4,
+							DiscordApplicationId };
+	enum class DraftReason { Integer,
+							 Selection,
+							 DiscordApplicationId };
+	struct DraftIssue {
+		DraftField field;
+		DraftPage page;
+		DraftReason reason;
+		vl::WString raw;
+		vl::WString caption;
+	};
+	struct PreferencesDraft {
+		PreferencesOptions options;
+		std::vector<DraftIssue> issues;
+		bool font_size_valid = false;
+		bool grid_font_size_valid = false;
+		[[nodiscard]] bool IsValid() const { return issues.empty(); }
+	};
+	PreferencesDraft draft;
+	bool CaptureInteger(PreferencesDraft& state, DraftPage page, DraftField field, generated::NumericSpinner& spinner, vl::WString const& raw, vl::WString caption, std::int64_t& value) const;
+	PreferencesDraft CaptureDraft() const;
+	void CaptureGeneralDraft(PreferencesDraft& state) const;
+	void CaptureDefaultStylesDraft(PreferencesDraft& state) const;
+	void CaptureDiscordDraft(PreferencesDraft& state) const;
+	void CaptureAudioDraft(PreferencesDraft& state) const;
+	void CaptureVideoDraft(PreferencesDraft& state) const;
+	void CaptureInterfaceDraft(PreferencesDraft& state) const;
+	void CaptureColorsDraft(PreferencesDraft& state) const;
+	void CaptureCommandsBarDraft(PreferencesDraft& state) const;
+	void CaptureBackupDraft(PreferencesDraft& state) const;
+	void CaptureAutomationDraft(PreferencesDraft& state) const;
+	void CaptureAdvancedAudioDraft(PreferencesDraft& state) const;
+	void CaptureAdvancedVideoDraft(PreferencesDraft& state) const;
 	void Load();
 	void Refresh();
 	void Apply(bool close);

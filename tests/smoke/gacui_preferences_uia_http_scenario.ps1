@@ -115,22 +115,46 @@ function Run-UiaWorkflow {
     $result.assertions+='UIAEditAndCancelBeforeApplyPreserveAllObservedOwnerOptionsAndConfigBytes'
     $s=Open-UiaPreferences
     $null=Invoke-PreferencesUia 'AssertValue' -Label 'Find/Replace' -Value '16'
-    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '7'
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '-'
     $null=Invoke-PreferencesUia 'Toggle' 'Localized family names'
     $null=Invoke-PreferencesUia 'Select' 'Interface'
-    $s=Wait-State {param($s) $s.layout_ready -and $s.fields.findHistory -ceq '7' -and !$s.fields.localized -and $s.targets.fontSize}
+    $s=Wait-State {param($s) $s.layout_ready -and $s.fields.findHistory -ceq '-' -and !$s.fields.localized -and $s.targets.fontSize}
     $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Face' -Value 'Consolas' -Group 'Edit Box'
     $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '0'
-    $s=Wait-State {param($s) $s.fields.fontSize -ceq '0' -and $s.fields.validation_visible -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+    $s=Wait-State {param($s) $s.fields.findHistory -ceq '-' -and $s.fields.fontSize -ceq '0' -and !$s.fields.valid -and !$s.fields.changed -and $s.fields.validation_visible -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+    if(!$s.fields.validation.StartsWith("General: Find / Replace`n",[StringComparison]::Ordinal)) {throw 'Aggregate validation did not identify General Find / Replace as the first invalid field.'}
     $null=Invoke-PreferencesUia 'AssertEnabled' 'Apply' 'False'
     $null=Invoke-PreferencesUia 'AssertEnabled' 'OK' 'False'
     Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
     $result.assertions+='UIAValueToggleAndPageSelectionStageEditsAndInvalidInputDisablesActualApplyAndOK'
-    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '19'
-    $s=Wait-State {param($s) $s.fields.fontSize -ceq '19' -and $s.fields.fontFace -ceq 'Consolas' -and $s.fields.apply_enabled -and $s.fields.accept_enabled}
+    $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-two-page-invalid-range.json') -Encoding utf8NoBOM
+    $null=Invoke-PreferencesUia 'Select' 'General'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.targets.findHistory -and $s.fields.findHistory -ceq '-' -and $s.fields.fontSize -ceq '0' -and !$s.fields.valid -and !$s.fields.changed}
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '1x'
+    $null=Invoke-PreferencesUia 'Select' 'Interface'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.targets.fontSize -and $s.fields.findHistory -ceq '1x' -and $s.fields.fontSize -ceq '0' -and !$s.fields.valid -and !$s.fields.changed}
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '20x'
+    $null=Invoke-PreferencesUia 'Select' 'General'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.targets.findHistory -and $s.fields.findHistory -ceq '1x' -and $s.fields.fontSize -ceq '20x' -and !$s.fields.valid -and !$s.fields.changed -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+    if(!$s.fields.validation.StartsWith("General: Find / Replace`n",[StringComparison]::Ordinal)) {throw 'Page navigation changed the aggregate first invalid field ordering.'}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
+    $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-two-page-invalid-raw.json') -Encoding utf8NoBOM
+    $result.assertions+='UIAPageSwitchesRetainSimultaneousRawInvalidGeneralAndInterfaceDraftsWithoutOwnerOrStoreChanges'
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '7'
+    $s=Wait-State {param($s) $s.fields.findHistory -ceq '7' -and $s.fields.fontSize -ceq '20x' -and !$s.fields.valid -and !$s.fields.changed -and $s.fields.validation_visible -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+    if(!$s.fields.validation.StartsWith("Interface: Font Size`n",[StringComparison]::Ordinal)) {throw 'Correcting General did not advance aggregate validation to Interface Font Size.'}
+    Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
+    $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-only-interface-invalid.json') -Encoding utf8NoBOM
+    $result.assertions+='UIACorrectingOnlyOnePageKeepsInvalidAggregateChangedApplyAndOKDisabled'
+    $null=Invoke-PreferencesUia 'Select' 'Interface'
+    $s=Wait-State {param($s) $s.layout_ready -and $s.targets.fontSize -and $s.fields.findHistory -ceq '7' -and $s.fields.fontSize -ceq '20x'}
+    $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '019'
+    $s=Wait-State {param($s) $s.fields.fontSize -ceq '019' -and $s.fields.fontFace -ceq 'Consolas' -and $s.fields.valid -and $s.fields.changed -and $s.fields.apply_enabled -and $s.fields.accept_enabled}
+    if($s.fields.validation -cne '' -or $s.fields.validation_visible) {throw 'Valid aggregate draft did not clear and hide the field-specific validation text.'}
+    $result.assertions+='UIAAggregateValidationIdentifiesFirstInvalidPageAndFieldThenClearsWhenAllDraftsAreValid'
     Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $initialOptions $initialBytes
     $null=Invoke-PreferencesUia 'Invoke' 'Apply'
-    $s=Wait-State {param($s) $s.applied -eq ($applied+1) -and !$s.fields.apply_enabled -and $s.options.find_history -eq 7 -and $s.options.font_size -eq 19 -and $s.options.font_face -ceq 'Consolas' -and !$s.options.flags[0]}
+    $s=Wait-State {param($s) $s.applied -eq ($applied+1) -and $s.fields.fontSize -ceq '019' -and $s.fields.valid -and !$s.fields.changed -and !$s.fields.apply_enabled -and $s.options.find_history -eq 7 -and $s.options.font_size -eq 19 -and $s.options.font_face -ceq 'Consolas' -and !$s.options.flags[0]}
     $expectedOptions=$initialOptions | ConvertTo-Json -Depth 60 | ConvertFrom-Json
     $expectedOptions.find_history=7;$expectedOptions.font_size=19;$expectedOptions.font_face='Consolas';$expectedOptions.flags[0]=$false
     $expectedConfig=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($initialBytes)) | ConvertFrom-Json
@@ -144,12 +168,13 @@ function Run-UiaWorkflow {
     Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
     $null=Invoke-PreferencesUia 'AssertEnabled' 'Apply' 'False'
     $result.assertions+='UIAApplyCommitsExactlyFourExpectedOptionsAndConfigKeysWithoutChangingOwnerDraftHistoryOrDocument'
+    $result.assertions+='UIAApplyUpdatesTypedBaselineWithoutCanonicalizingValidRawFontSizeDraft'
     $null=Invoke-PreferencesUia 'SetValue' -Label 'Font Size' -Value '23'
     $null=Invoke-PreferencesUia 'Select' 'General'
     $s=Wait-State {param($s) $s.layout_ready -and $s.targets.findHistory}
     $null=Invoke-PreferencesUia 'SetValue' -Label 'Find/Replace' -Value '11'
     $null=Invoke-PreferencesUia 'Toggle' 'Localized family names'
-    $s=Wait-State {param($s) $s.fields.findHistory -ceq '11' -and $s.fields.fontSize -ceq '23' -and $s.fields.localized -and $s.fields.apply_enabled}
+    $s=Wait-State {param($s) $s.fields.findHistory -ceq '11' -and $s.fields.fontSize -ceq '23' -and $s.fields.localized -and $s.fields.valid -and $s.fields.changed -and $s.fields.apply_enabled}
     Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
     $null=Invoke-PreferencesUia 'Invoke' 'Cancel'
     $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
@@ -161,7 +186,7 @@ function Run-UiaWorkflow {
     $s=Wait-State {param($s) $s.layout_ready -and $s.targets.fontSize}
     $null=Invoke-PreferencesUia 'AssertValue' -Label 'Font Size' -Value '19'
     $null=Invoke-PreferencesUia 'AssertValue' -Label 'Font Face' -Value 'Consolas' -Group 'Edit Box'
-    $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.applied -eq ($applied+1)}
+    $s=Wait-State {param($s) $s.fields.valid -and !$s.fields.changed -and !$s.fields.apply_enabled -and $s.applied -eq ($applied+1)}
     Assert-UiaOwner $s $baseline;Assert-UiaOptions $s $expectedOptions $appliedBytes
     $null=Invoke-PreferencesUia 'Invoke' 'Cancel'
     $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
@@ -177,5 +202,35 @@ function Run-UiaWorkflow {
     if($session.WaitForExit(5000) -ne 0 -or !(Get-Content -Raw (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) {throw 'UIA workflow fixture failed normal bounded shutdown.'}
     if((Uia-StoreBytes) -cne $appliedBytes) {throw 'Normal fixture shutdown changed the applied configuration bytes.'}
     $result.assertions+='NormalExitPreservesExactUIAAppliedConfigBytes'
+    $firstProcessId=$session.Process.Id
+    $archive=Join-Path $outputPath 'uia-first-launch'
+    $null=New-Item -ItemType Directory -Path $archive
+    foreach($state in Get-ChildItem -LiteralPath $outputPath -Filter 'state-*.json' -File) {Move-Item -LiteralPath $state.FullName -Destination (Join-Path $archive $state.Name)}
+    foreach($name in @('fixture-result.txt','final.ass')) {Move-Item -LiteralPath (Join-Path $outputPath $name) -Destination (Join-Path $archive $name)}
+    $session.Dispose();$script:session=$null
+    $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)
+    $session.ExpectedPreferencesTitle='Preferences'
+    $restart=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready -and !$s.loaded}
+    if($session.Process.Id -eq $firstProcessId -or $restart.applied -ne 0 -or $restart.generation -ne 0 -or $restart.draft -or $restart.modified -or $restart.can_undo -or $restart.can_redo) {throw 'Same-profile restart did not create an independent pristine owner before opening Preferences.'}
+    Assert-UiaOptions $restart $expectedOptions $appliedBytes
+    $restart | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-restarted-owner.json') -Encoding utf8NoBOM
+    $script:uiaDesktop=$session.OwnedFixtureDesktopName
+    if(!$session.FindMainWindow()) {throw 'Restarted owned fixture window was not found.'}
+    $script:uiaOwner=$session.OwnedFixtureWindow()
+    $s=Open-UiaPreferences
+    $null=Invoke-PreferencesUia 'Read'
+    if($s.fields.findHistory -cne '7' -or $s.fields.fontSize -cne '19' -or $s.fields.fontFace -cne 'Consolas' -or $s.fields.localized -or !$s.fields.valid -or $s.fields.changed -or $s.fields.apply_enabled -or !$s.fields.accept_enabled -or $s.applied -ne 0) {throw 'Restarted real-menu Preferences did not load the exact applied typed baseline as an unchanged valid draft.'}
+    Assert-UiaOwner $s $restart;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    $s | ConvertTo-Json -Depth 60 | Set-Content (Join-Path $outputPath 'uia-restarted-preferences.json') -Encoding utf8NoBOM
+    $null=Invoke-PreferencesUia 'Invoke' 'Cancel'
+    $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}
+    Assert-UiaOwner $s $restart;Assert-UiaOptions $s $expectedOptions $appliedBytes
+    if($s.applied -ne 0 -or $script:uiaMenuOpenings -ne 4) {throw 'Restarted Preferences Cancel performed a transaction or missed the actual menu opening.'}
+    $result.assertions+='UIASameProfileRestartAndRealMenuReopenLoadExactlyAppliedOptionsAsANewUnchangedBaseline'
+    $resolved=Resolve-Target 'finish';$null=Request 'IO' $resolved.id "!LeftClick:$($resolved.target.center[0]),$($resolved.target.center[1])"
+    if($session.WaitForExit(5000) -ne 0 -or !(Get-Content -Raw (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) {throw 'Restarted UIA workflow fixture failed normal bounded shutdown.'}
+    if((Uia-StoreBytes) -cne $appliedBytes) {throw 'Second normal fixture shutdown changed the exact applied configuration bytes.'}
+    $result.assertions+='TwoNormalFixtureExitsPreserveExactUIAAppliedConfigBytes'
+    $result.native_fixture_launches=2;$result.normal_exits=2
     $result.normal_exit=$true;$result.status='passed'
 }

@@ -41,7 +41,20 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 class PreferencesWindow final : public generated::PreferencesWindow {
+	Ptr<vl::EventHandler> draft_changed_handler;
+
 	public:
+	GuiNotifyEvent DraftEdited;
+
+	PreferencesWindow() : DraftEdited(GetBoundsComposition()) {
+		draft_changed_handler = DraftChanged.Add([this] {
+			GuiEventArgs args(GetBoundsComposition());
+			DraftEdited.Execute(args);
+		});
+	}
+	~PreferencesWindow() override {
+		CHECK_ERROR(DraftChanged.Remove(draft_changed_handler), L"Preferences draft event was detached unexpectedly.");
+	}
 	std::map<std::string, GuiControl *> controls_by_name;
 
 	IDescriptable *QueryService(WString const& identifier) override {
@@ -90,68 +103,68 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewLabel209)
 	EXPOSE(previewLabel210)
 	EXPOSE(previewValue000)
-	EXPOSE(previewValue001)
-	EXPOSE(previewValue002)
-	EXPOSE(previewValue003)
-	EXPOSE(previewValue004)
-	EXPOSE(previewValue005)
-	EXPOSE(previewValue006)
-	EXPOSE(previewValue007)
-	EXPOSE(previewValue008)
-	EXPOSE(previewValue009)
-	EXPOSE(previewValue010)
-	EXPOSE(previewValue011)
-	EXPOSE(previewValue012)
-	EXPOSE(previewValue013)
-	EXPOSE(previewValue014)
-	EXPOSE(previewValue015)
+	EXPOSE(showToolbar)
+	EXPOSE(saveUiState)
+	EXPOSE(toolbarIconSize)
+	EXPOSE(linkedFilePolicy)
+	EXPOSE(undoLevels)
+	EXPOSE(mruLimit)
+	EXPOSE(defaultStyleNewFiles)
+	EXPOSE(defaultStyleMicroDvd)
+	EXPOSE(defaultStyleSrt)
+	EXPOSE(defaultStyleTtxt)
+	EXPOSE(defaultStylePlainText)
+	EXPOSE(discordEnabled)
+	EXPOSE(discordApplicationId)
+	EXPOSE(discordApplicationName)
+	EXPOSE(discordLargeImageKey)
 	EXPOSE(previewValue016)
-	EXPOSE(previewValue017)
-	EXPOSE(previewValue018)
-	EXPOSE(previewValue019)
-	EXPOSE(previewValue020)
-	EXPOSE(previewValue021)
-	EXPOSE(previewValue022)
-	EXPOSE(previewValue023)
-	EXPOSE(previewValue024)
-	EXPOSE(previewValue025)
-	EXPOSE(previewValue026)
-	EXPOSE(previewValue027)
-	EXPOSE(previewValue028)
-	EXPOSE(previewValue029)
-	EXPOSE(previewValue030)
-	EXPOSE(previewValue031)
-	EXPOSE(previewValue032)
-	EXPOSE(previewValue033)
-	EXPOSE(previewValue034)
-	EXPOSE(previewValue035)
-	EXPOSE(previewValue036)
-	EXPOSE(previewValue037)
+	EXPOSE(audioSkiaEnabled)
+	EXPOSE(wheelZoom)
+	EXPOSE(audioLockScrollOnCursor)
+	EXPOSE(snapMarkers)
+	EXPOSE(audioFocus)
+	EXPOSE(audioWhenVideoStepping)
+	EXPOSE(dragTiming)
+	EXPOSE(audioDefaultDuration)
+	EXPOSE(audioLeadIn)
+	EXPOSE(audioLeadOut)
+	EXPOSE(audioPlayBefore)
+	EXPOSE(audioPlayAfter)
+	EXPOSE(audioPlayBegin)
+	EXPOSE(audioPlayEnd)
+	EXPOSE(dragSensitivitySpinner)
+	EXPOSE(dragDeadZoneSpinner)
+	EXPOSE(audioLineBoundariesThickness)
+	EXPOSE(snapDistanceSpinner)
+	EXPOSE(audioInactiveLinesDisplayMode)
+	EXPOSE(audioInactiveComments)
+	EXPOSE(audioDialogueKeyframes)
 	EXPOSE(previewValue038)
-	EXPOSE(previewValue039)
-	EXPOSE(previewValue040)
-	EXPOSE(previewValue041)
-	EXPOSE(previewValue042)
-	EXPOSE(previewValue043)
-	EXPOSE(previewValue044)
-	EXPOSE(previewValue045)
-	EXPOSE(previewValue046)
-	EXPOSE(previewValue047)
-	EXPOSE(previewValue048)
-	EXPOSE(previewValue049)
-	EXPOSE(previewValue050)
-	EXPOSE(previewValue051)
-	EXPOSE(previewValue052)
-	EXPOSE(previewValue053)
-	EXPOSE(previewValue054)
-	EXPOSE(previewValue055)
-	EXPOSE(previewValue056)
-	EXPOSE(previewValue057)
-	EXPOSE(previewValue058)
-	EXPOSE(previewValue059)
-	EXPOSE(previewValue060)
-	EXPOSE(previewValue061)
-	EXPOSE(previewValue062)
+	EXPOSE(audioCursorTime)
+	EXPOSE(videoPosition)
+	EXPOSE(audioSeconds)
+	EXPOSE(audioWaveformStyle)
+	EXPOSE(spectrumQuality)
+	EXPOSE(spectrumInputFormat)
+	EXPOSE(spectrumComputationMode)
+	EXPOSE(spectrumMonoMixMode)
+	EXPOSE(spectrumFreqCurve)
+	EXPOSE(audioOverlayFontFace)
+	EXPOSE(audioOverlayFontSize)
+	EXPOSE(videoSliderKeyframes)
+	EXPOSE(subtitleSync)
+	EXPOSE(videoOpenAudio)
+	EXPOSE(videoWheelAction)
+	EXPOSE(videoCtrlScroll)
+	EXPOSE(videoShiftScroll)
+	EXPOSE(defaultZoom)
+	EXPOSE(fastJumpStepSpinner)
+	EXPOSE(screenshotPath)
+	EXPOSE(scriptResolutionAuto)
+	EXPOSE(scriptResolutionWidthSpinner)
+	EXPOSE(scriptResolutionHeightSpinner)
+	EXPOSE(scriptResolutionMismatch)
 	EXPOSE(previewValue063)
 	EXPOSE(previewValue064)
 	EXPOSE(previewValue065)
@@ -169,13 +182,13 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue077)
 	EXPOSE(previewValue078)
 	EXPOSE(previewValue079)
-	EXPOSE(previewValue080)
+	EXPOSE(timeEditOverwrite)
 	EXPOSE(previewValue081)
 	EXPOSE(previewValue082)
 	EXPOSE(previewValue083)
 	EXPOSE(previewValue084)
 	EXPOSE(previewValue085)
-	EXPOSE(previewValue086)
+	EXPOSE(marginSpinStep)
 	EXPOSE(previewValue087)
 	EXPOSE(previewValue088)
 	EXPOSE(previewValue089)
@@ -195,16 +208,16 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue103)
 	EXPOSE(previewValue104)
 	EXPOSE(previewValue105)
-	EXPOSE(previewValue106)
-	EXPOSE(previewValue107)
-	EXPOSE(previewValue108)
-	EXPOSE(previewValue109)
+	EXPOSE(characterLimit)
+	EXPOSE(cpsWarningThreshold)
+	EXPOSE(cpsErrorThreshold)
+	EXPOSE(showDecimalCps)
 	EXPOSE(previewValue110)
 	EXPOSE(previewValue111)
-	EXPOSE(previewValue112)
-	EXPOSE(previewValue113)
-	EXPOSE(previewValue114)
-	EXPOSE(previewValue117)
+	EXPOSE(gridFocusOnClick)
+	EXPOSE(gridFrameHighlight)
+	EXPOSE(gridOverrideReplacement)
+	EXPOSE(translationSkipWhitespace)
 	EXPOSE(previewValue118)
 	EXPOSE(previewValue119)
 	EXPOSE(previewValue120)
@@ -229,8 +242,8 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue139)
 	EXPOSE(previewValue140)
 	EXPOSE(previewValue141)
-	EXPOSE(previewValue142)
-	EXPOSE(previewValue143)
+	EXPOSE(audioSpectrumScheme)
+	EXPOSE(audioWaveformScheme)
 	EXPOSE(previewValue144)
 	EXPOSE(previewValue145)
 	EXPOSE(previewValue146)
@@ -251,13 +264,13 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue161)
 	EXPOSE(previewValue162)
 	EXPOSE(previewValue163)
-	EXPOSE(previewValue164)
+	EXPOSE(commandButtonsEnabled)
 	EXPOSE(previewValue166)
 	EXPOSE(previewValue167)
-	EXPOSE(previewValue168)
-	EXPOSE(previewValue169)
-	EXPOSE(previewValue170)
-	EXPOSE(previewValue171)
+	EXPOSE(autosaveEnabled)
+	EXPOSE(autosaveIntervalSpinner)
+	EXPOSE(autosavePath)
+	EXPOSE(autosaveOnEveryChange)
 	EXPOSE(previewLabel168)
 	EXPOSE(previewLabel169)
 	EXPOSE(previewLabel170)
@@ -268,50 +281,50 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewLabel174)
 	EXPOSE(chooseAudioCachePath)
 	EXPOSE(chooseBackupPath)
-	EXPOSE(previewValue172)
-	EXPOSE(previewValue173)
-	EXPOSE(previewValue174)
-	EXPOSE(previewValue175)
-	EXPOSE(previewValue176)
-	EXPOSE(previewValue177)
-	EXPOSE(previewValue178)
-	EXPOSE(previewValue179)
-	EXPOSE(previewValue180)
-	EXPOSE(previewValue181)
-	EXPOSE(previewValue182)
+	EXPOSE(backupEnabled)
+	EXPOSE(backupPath)
+	EXPOSE(reloadExternalChanges)
+	EXPOSE(automationBasePath)
+	EXPOSE(automationIncludePath)
+	EXPOSE(automationAutoloadPath)
+	EXPOSE(automationTraceLevel)
+	EXPOSE(automationAutoreloadMode)
+	EXPOSE(debugListenPortSpinner)
+	EXPOSE(debugRequireToken)
+	EXPOSE(debugToken)
 	EXPOSE(previewValue183)
 	EXPOSE(previewValue184)
 	EXPOSE(previewValue185)
 	EXPOSE(previewValue186)
 	EXPOSE(previewValue187)
 	EXPOSE(previewValue188)
-	EXPOSE(previewValue189)
-	EXPOSE(previewValue190)
-	EXPOSE(previewValue191)
-	EXPOSE(previewValue192)
-	EXPOSE(previewValue193)
+	EXPOSE(audioProvider)
+	EXPOSE(audioPlayer)
+	EXPOSE(audioCacheType)
+	EXPOSE(audioCachePath)
+	EXPOSE(spectrumCacheMemorySpinner)
 	EXPOSE(previewValue194)
 	EXPOSE(previewValue195)
-	EXPOSE(previewValue196)
-	EXPOSE(previewValue197)
-	EXPOSE(previewValue198)
-	EXPOSE(previewValue199)
+	EXPOSE(ffmsAudioErrorHandling)
+	EXPOSE(ffmsAudioIndexAllTracks)
+	EXPOSE(ffmsAudioDownmix)
+	EXPOSE(lsmasAudioDownmix)
 	EXPOSE(previewValue200)
 	EXPOSE(previewValue201)
-	EXPOSE(previewValue202)
-	EXPOSE(previewValue203)
-	EXPOSE(previewValue204)
+	EXPOSE(audioBufferLatency)
+	EXPOSE(audioBufferLength)
+	EXPOSE(videoProvider)
 	EXPOSE(previewValue205)
 	EXPOSE(previewValue206)
-	EXPOSE(previewValue207)
+	EXPOSE(videoCacheMemory)
 	EXPOSE(previewValue208)
 	EXPOSE(previewValue209)
 	EXPOSE(previewValue210)
-	EXPOSE(previewValue211)
-	EXPOSE(previewValue212)
-	EXPOSE(previewValue213)
-	EXPOSE(previewValue214)
-	EXPOSE(previewValue215)
+	EXPOSE(ffmsLogLevel)
+	EXPOSE(ffmsVideoThreads)
+	EXPOSE(ffmsUnsafeSeeking)
+	EXPOSE(lsmasThreads)
+	EXPOSE(sceneChangeBackend)
 	EXPOSE(generalScroll)
 	EXPOSE(defaultStylesScroll)
 	EXPOSE(discordScroll)
@@ -374,13 +387,11 @@ void LoadIntegerChoice(GuiComboBoxListControl *control, std::initializer_list<WS
 		items->GetItems().Add(Ptr(new list::TextItem(label)));
 	SelectIntegerChoice(control, stored);
 }
-std::int64_t ReadIntegerChoice(GuiComboBoxListControl *control, std::int64_t stored) {
-	auto selected = control->GetSelectedIndex();
+std::int64_t ReadIntegerChoice(GuiComboBoxListControl *control, vint selected, std::int64_t stored) {
 	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
 	return selected >= 0 && selected < items->GetItems().Count() ? selected : stored;
 }
-std::int64_t ReadScriptResolutionMismatch(GuiComboBoxListControl *control, std::int64_t stored) {
-	auto selected = control->GetSelectedIndex();
+std::int64_t ReadScriptResolutionMismatch(vint selected, std::int64_t stored) {
 	return selected >= 0 && static_cast<std::size_t>(selected) < script_resolution_modes.size()
 			   ? static_cast<std::int64_t>(script_resolution_modes[selected])
 			   : stored;
@@ -412,8 +423,7 @@ void LocalizePageNavigation(GuiTreeView& pages) {
 	};
 	localize(localize, *nodes.Obj());
 }
-std::string ReadProviderChoice(GuiComboBoxListControl *control, std::vector<std::pair<std::string, std::string>> const& choices, std::string const& stored) {
-	auto selected = control->GetSelectedIndex();
+std::string ReadProviderChoice(vint selected, std::vector<std::pair<std::string, std::string>> const& choices, std::string const& stored) {
 	return selected >= 0 && static_cast<std::size_t>(selected) < choices.size() ? choices[selected].second : stored;
 }
 }
@@ -422,56 +432,44 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	BindLocalization(*layout);
 	LocalizePageNavigation(*layout->pages);
-	ConfigureNumericSpinner(*layout->previewValue003);
-	ConfigureNumericSpinner(*layout->previewValue207);
-	ConfigureNumericSpinner(*layout->previewValue212);
-	ConfigureNumericSpinner(*layout->previewValue214);
-	ConfigureNumericSpinner(*layout->previewValue202);
-	ConfigureNumericSpinner(*layout->previewValue203);
-	ConfigureNumericSpinner(*layout->previewValue049);
+	connections.Listen(layout->DraftEdited, [this](auto *, auto&) { Refresh(); });
+	ConfigureNumericSpinner(*layout->toolbarIconSize);
+	ConfigureNumericSpinner(*layout->videoCacheMemory);
+	ConfigureNumericSpinner(*layout->ffmsVideoThreads);
+	ConfigureNumericSpinner(*layout->lsmasThreads);
+	ConfigureNumericSpinner(*layout->audioBufferLatency);
+	ConfigureNumericSpinner(*layout->audioBufferLength);
+	ConfigureNumericSpinner(*layout->audioOverlayFontSize);
 	ConfigureNumericSpinner(*layout->fontSize);
 	ConfigureNumericSpinner(*layout->gridFontSize);
 	ConfigureNumericSpinner(*layout->findHistory);
-	for (auto *spinner : {layout->previewValue106, layout->previewValue107, layout->previewValue108}) {
-		ConfigureNumericSpinner(*spinner);
-		connections.Listen(spinner->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
-	}
-	connections.Listen(layout->previewValue109->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	ConfigureNumericSpinner(*layout->previewValue006);
-	ConfigureNumericSpinner(*layout->previewValue005);
-	ConfigureNumericSpinner(*layout->previewValue086);
-	ConfigureNumericSpinner(*layout->previewValue057);
-	ConfigureNumericSpinner(*layout->previewValue060);
-	ConfigureNumericSpinner(*layout->previewValue061);
-	ConfigureNumericSpinner(*layout->previewValue193);
-	ConfigureNumericSpinner(*layout->previewValue169);
-	ConfigureNumericSpinner(*layout->previewValue031);
-	ConfigureNumericSpinner(*layout->previewValue032);
-	ConfigureNumericSpinner(*layout->previewValue033);
-	ConfigureNumericSpinner(*layout->previewValue034);
-	ConfigureNumericSpinner(*layout->previewValue024);
-	ConfigureNumericSpinner(*layout->previewValue025);
-	ConfigureNumericSpinner(*layout->previewValue026);
-	ConfigureNumericSpinner(*layout->previewValue027);
-	ConfigureNumericSpinner(*layout->previewValue028);
-	ConfigureNumericSpinner(*layout->previewValue029);
-	ConfigureNumericSpinner(*layout->previewValue030);
-	ConfigureNumericSpinner(*layout->previewValue180);
+	ConfigureNumericSpinner(*layout->characterLimit);
+	ConfigureNumericSpinner(*layout->cpsWarningThreshold);
+	ConfigureNumericSpinner(*layout->cpsErrorThreshold);
+	ConfigureNumericSpinner(*layout->mruLimit);
+	ConfigureNumericSpinner(*layout->undoLevels);
+	ConfigureNumericSpinner(*layout->marginSpinStep);
+	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
+	ConfigureNumericSpinner(*layout->scriptResolutionWidthSpinner);
+	ConfigureNumericSpinner(*layout->scriptResolutionHeightSpinner);
+	ConfigureNumericSpinner(*layout->spectrumCacheMemorySpinner);
+	ConfigureNumericSpinner(*layout->autosaveIntervalSpinner);
+	ConfigureNumericSpinner(*layout->dragSensitivitySpinner);
+	ConfigureNumericSpinner(*layout->dragDeadZoneSpinner);
+	ConfigureNumericSpinner(*layout->audioLineBoundariesThickness);
+	ConfigureNumericSpinner(*layout->snapDistanceSpinner);
+	ConfigureNumericSpinner(*layout->audioDefaultDuration);
+	ConfigureNumericSpinner(*layout->audioLeadIn);
+	ConfigureNumericSpinner(*layout->audioLeadOut);
+	ConfigureNumericSpinner(*layout->audioPlayBefore);
+	ConfigureNumericSpinner(*layout->audioPlayAfter);
+	ConfigureNumericSpinner(*layout->audioPlayBegin);
+	ConfigureNumericSpinner(*layout->audioPlayEnd);
+	ConfigureNumericSpinner(*layout->debugListenPortSpinner);
 
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
-	connections.Listen(layout->previewValue180->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue181->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue182->TextChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue001->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue003->GetTextEditor()->TextChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *check : {layout->previewValue017, layout->previewValue050, layout->previewValue117, layout->previewValue002, layout->previewValue037, layout->previewValue012, layout->previewValue197, layout->previewValue198, layout->previewValue199, layout->previewValue213, layout->previewValue019, layout->previewValue036, layout->previewValue039, layout->previewValue022, layout->previewValue164, layout->previewValue168, layout->previewValue171, layout->previewValue174, layout->previewValue172, layout->previewValue052, layout->previewValue080, layout->previewValue113, layout->previewValue112, layout->localized, layout->contains, layout->expand, layout->compact, layout->ignoreWhitespace, layout->ignorePunctuation, layout->previewValue018, layout->previewValue020, layout->previewValue021, layout->previewValue023, layout->previewValue040, layout->previewValue041, layout->previewValue051, layout->previewValue059})
-		connections.Listen(check->SelectedChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *text : {layout->previewValue048, layout->previewValue049->GetTextEditor(), layout->previewValue024->GetTextEditor(), layout->previewValue025->GetTextEditor(), layout->previewValue026->GetTextEditor(), layout->previewValue013, layout->previewValue014, layout->previewValue015, layout->previewValue207->GetTextEditor(), layout->previewValue212->GetTextEditor(), layout->previewValue214->GetTextEditor(), layout->previewValue192, layout->previewValue202->GetTextEditor(), layout->previewValue203->GetTextEditor(), layout->previewValue033->GetTextEditor(), layout->previewValue027->GetTextEditor(), layout->previewValue028->GetTextEditor(), layout->previewValue029->GetTextEditor(), layout->previewValue030->GetTextEditor(), layout->previewValue169->GetTextEditor(), layout->previewValue175, layout->previewValue176, layout->previewValue177, layout->previewValue170, layout->previewValue173, layout->previewValue114, layout->gridFontFace, layout->gridFontSize->GetTextEditor(), layout->fontFace, layout->fontSize->GetTextEditor(), layout->findHistory->GetTextEditor(), layout->previewValue006->GetTextEditor(), layout->previewValue005->GetTextEditor(), layout->previewValue086->GetTextEditor(), layout->previewValue057->GetTextEditor(), layout->previewValue060->GetTextEditor(), layout->previewValue061->GetTextEditor(), layout->previewValue193->GetTextEditor(), layout->previewValue031->GetTextEditor(), layout->previewValue032->GetTextEditor(), layout->previewValue034->GetTextEditor(), layout->previewValue058})
-		connections.Listen(text->TextChanged, [this](auto *, auto&) { Refresh(); });
-	for (auto *choice : {layout->previewValue042, layout->previewValue043, layout->previewValue044, layout->previewValue045, layout->previewValue046, layout->previewValue047, layout->previewValue191, layout->previewValue196, layout->previewValue211, layout->previewValue215, layout->previewValue189, layout->previewValue190, layout->previewValue204, layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
-		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
 	std::array grid_swatches{layout->previewValue144, layout->previewValue145, layout->previewValue146, layout->previewValue147, layout->previewValue148, layout->previewValue149, layout->previewValue150, layout->previewValue151, layout->previewValue152, layout->previewValue153, layout->previewValue154, layout->previewValue155, layout->previewValue156};
 	for (std::size_t slot = 0; slot < grid_swatches.size(); ++slot)
 		connections.Listen(grid_swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickGridColor(slot); });
@@ -479,25 +477,14 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	for (std::size_t slot = 0; slot < swatches.size(); ++slot)
 		connections.Listen(swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickAudioColor(slot); });
 	connections.Listen(layout->previewValue123->GetButton()->Clicked, [this](auto *, auto&) { PickAudioSecondsColor(); });
-	for (auto *choice : {layout->previewValue142, layout->previewValue143})
-		connections.Listen(choice->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue035->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue179->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue178->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue004->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue053->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue054->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue055->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue056->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->previewValue062->SelectedIndexChanged, [this](auto *, auto&) { Refresh(); });
-	connections.Listen(layout->chooseAudioCachePath->Clicked, [this, layout](auto *, auto&) { PickDirectory(*layout->previewValue192, _("Select audio cache folder")); });
+	connections.Listen(layout->chooseAudioCachePath->Clicked, [this, layout](auto *, auto&) { PickDirectory(*layout->audioCachePath, _("Select audio cache folder")); });
 	connections.Listen(layout->chooseBackupPath->Clicked, [this, layout](auto *, auto&) {
-		if (layout->previewValue172->GetSelected())
-			PickDirectory(*layout->previewValue173, _("Select automatic backup folder"));
+		if (layout->backupEnabled->GetSelected())
+			PickDirectory(*layout->backupPath, _("Select automatic backup folder"));
 	});
 	connections.Listen(layout->chooseAutosavePath->Clicked, [this, layout](auto *, auto&) {
-		if (layout->previewValue168->GetSelected())
-			PickDirectory(*layout->previewValue170, _("Select automatic save folder"));
+		if (layout->autosaveEnabled->GetSelected())
+			PickDirectory(*layout->autosavePath, _("Select automatic save folder"));
 	});
 	connections.Listen(layout->chooseFont->Clicked, [this](auto *, auto&) { PickFont(false); });
 	connections.Listen(layout->chooseGridFont->Clicked, [this](auto *, auto&) { PickFont(true); });
@@ -602,77 +589,77 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 	auto& controls = layout->controls_by_name;
 	if (controls.empty()) {
 		controls = {
-			{"audioSkiaEnabled", layout->previewValue017},
-			{"audioDefaultDuration", layout->previewValue024->GetTextEditor()},
-			{"audioDefaultDurationUp", layout->previewValue024->GetIncreaseButton()},
-			{"audioDefaultDurationDown", layout->previewValue024->GetDecreaseButton()},
-			{"audioLeadIn", layout->previewValue025->GetTextEditor()},
-			{"audioLeadInUp", layout->previewValue025->GetIncreaseButton()},
-			{"audioLeadInDown", layout->previewValue025->GetDecreaseButton()},
-			{"audioLeadOut", layout->previewValue026->GetTextEditor()},
-			{"audioLeadOutUp", layout->previewValue026->GetIncreaseButton()},
-			{"audioLeadOutDown", layout->previewValue026->GetDecreaseButton()},
-			{"audioDialogueKeyframes", layout->previewValue037},
-			{"videoSliderKeyframes", layout->previewValue050},
-			{"audioWaveformStyle", layout->previewValue042},
-			{"spectrumQuality", layout->previewValue043},
-			{"spectrumInputFormat", layout->previewValue044},
-			{"spectrumComputationMode", layout->previewValue045},
-			{"spectrumMonoMixMode", layout->previewValue046},
-			{"spectrumFreqCurve", layout->previewValue047},
-			{"discordEnabled", layout->previewValue012},
-			{"discordApplicationId", layout->previewValue013},
-			{"discordApplicationName", layout->previewValue014},
-			{"discordLargeImageKey", layout->previewValue015},
+			{"audioSkiaEnabled", layout->audioSkiaEnabled},
+			{"audioDefaultDuration", layout->audioDefaultDuration->GetTextEditor()},
+			{"audioDefaultDurationUp", layout->audioDefaultDuration->GetIncreaseButton()},
+			{"audioDefaultDurationDown", layout->audioDefaultDuration->GetDecreaseButton()},
+			{"audioLeadIn", layout->audioLeadIn->GetTextEditor()},
+			{"audioLeadInUp", layout->audioLeadIn->GetIncreaseButton()},
+			{"audioLeadInDown", layout->audioLeadIn->GetDecreaseButton()},
+			{"audioLeadOut", layout->audioLeadOut->GetTextEditor()},
+			{"audioLeadOutUp", layout->audioLeadOut->GetIncreaseButton()},
+			{"audioLeadOutDown", layout->audioLeadOut->GetDecreaseButton()},
+			{"audioDialogueKeyframes", layout->audioDialogueKeyframes},
+			{"videoSliderKeyframes", layout->videoSliderKeyframes},
+			{"audioWaveformStyle", layout->audioWaveformStyle},
+			{"spectrumQuality", layout->spectrumQuality},
+			{"spectrumInputFormat", layout->spectrumInputFormat},
+			{"spectrumComputationMode", layout->spectrumComputationMode},
+			{"spectrumMonoMixMode", layout->spectrumMonoMixMode},
+			{"spectrumFreqCurve", layout->spectrumFreqCurve},
+			{"discordEnabled", layout->discordEnabled},
+			{"discordApplicationId", layout->discordApplicationId},
+			{"discordApplicationName", layout->discordApplicationName},
+			{"discordLargeImageKey", layout->discordLargeImageKey},
 			{"discordStatus", layout->previewValue016},
-			{"audioCacheType", layout->previewValue191},
-			{"audioCachePath", layout->previewValue192},
-			{"ffmsAudioErrorHandling", layout->previewValue196},
-			{"ffmsAudioIndexAllTracks", layout->previewValue197},
-			{"ffmsAudioDownmix", layout->previewValue198},
-			{"lsmasAudioDownmix", layout->previewValue199},
-			{"videoCacheMemory", layout->previewValue207->GetTextEditor()},
-			{"videoCacheMemoryUp", layout->previewValue207->GetIncreaseButton()},
-			{"videoCacheMemoryDown", layout->previewValue207->GetDecreaseButton()},
-			{"ffmsLogLevel", layout->previewValue211},
-			{"ffmsVideoThreads", layout->previewValue212->GetTextEditor()},
-			{"ffmsVideoThreadsUp", layout->previewValue212->GetIncreaseButton()},
-			{"ffmsVideoThreadsDown", layout->previewValue212->GetDecreaseButton()},
-			{"ffmsUnsafeSeeking", layout->previewValue213},
-			{"lsmasThreads", layout->previewValue214->GetTextEditor()},
-			{"lsmasThreadsUp", layout->previewValue214->GetIncreaseButton()},
-			{"lsmasThreadsDown", layout->previewValue214->GetDecreaseButton()},
-			{"sceneChangeBackend", layout->previewValue215},
+			{"audioCacheType", layout->audioCacheType},
+			{"audioCachePath", layout->audioCachePath},
+			{"ffmsAudioErrorHandling", layout->ffmsAudioErrorHandling},
+			{"ffmsAudioIndexAllTracks", layout->ffmsAudioIndexAllTracks},
+			{"ffmsAudioDownmix", layout->ffmsAudioDownmix},
+			{"lsmasAudioDownmix", layout->lsmasAudioDownmix},
+			{"videoCacheMemory", layout->videoCacheMemory->GetTextEditor()},
+			{"videoCacheMemoryUp", layout->videoCacheMemory->GetIncreaseButton()},
+			{"videoCacheMemoryDown", layout->videoCacheMemory->GetDecreaseButton()},
+			{"ffmsLogLevel", layout->ffmsLogLevel},
+			{"ffmsVideoThreads", layout->ffmsVideoThreads->GetTextEditor()},
+			{"ffmsVideoThreadsUp", layout->ffmsVideoThreads->GetIncreaseButton()},
+			{"ffmsVideoThreadsDown", layout->ffmsVideoThreads->GetDecreaseButton()},
+			{"ffmsUnsafeSeeking", layout->ffmsUnsafeSeeking},
+			{"lsmasThreads", layout->lsmasThreads->GetTextEditor()},
+			{"lsmasThreadsUp", layout->lsmasThreads->GetIncreaseButton()},
+			{"lsmasThreadsDown", layout->lsmasThreads->GetDecreaseButton()},
+			{"sceneChangeBackend", layout->sceneChangeBackend},
 			{"chooseAudioCachePath", layout->chooseAudioCachePath},
-			{"audioProvider", layout->previewValue189},
-			{"audioPlayer", layout->previewValue190},
-			{"videoProvider", layout->previewValue204},
-			{"audioBufferLatency", layout->previewValue202->GetTextEditor()},
-			{"audioBufferLength", layout->previewValue203->GetTextEditor()},
-			{"audioBufferLatencyUp", layout->previewValue202->GetIncreaseButton()},
-			{"audioBufferLatencyDown", layout->previewValue202->GetDecreaseButton()},
-			{"audioBufferLengthUp", layout->previewValue203->GetIncreaseButton()},
-			{"audioBufferLengthDown", layout->previewValue203->GetDecreaseButton()},
-			{"audioLockScrollOnCursor", layout->previewValue019},
-			{"audioLineBoundariesThickness", layout->previewValue033->GetTextEditor()},
-			{"audioLineBoundariesThicknessUp", layout->previewValue033->GetIncreaseButton()},
-			{"audioLineBoundariesThicknessDown", layout->previewValue033->GetDecreaseButton()},
-			{"audioInactiveLinesDisplayMode", layout->previewValue035},
-			{"audioInactiveComments", layout->previewValue036},
-			{"audioCursorTime", layout->previewValue039},
-			{"audioWhenVideoStepping", layout->previewValue022},
-			{"audioPlayBefore", layout->previewValue027->GetTextEditor()},
-			{"audioPlayBeforeUp", layout->previewValue027->GetIncreaseButton()},
-			{"audioPlayBeforeDown", layout->previewValue027->GetDecreaseButton()},
-			{"audioPlayAfter", layout->previewValue028->GetTextEditor()},
-			{"audioPlayAfterUp", layout->previewValue028->GetIncreaseButton()},
-			{"audioPlayAfterDown", layout->previewValue028->GetDecreaseButton()},
-			{"audioPlayBegin", layout->previewValue029->GetTextEditor()},
-			{"audioPlayBeginUp", layout->previewValue029->GetIncreaseButton()},
-			{"audioPlayBeginDown", layout->previewValue029->GetDecreaseButton()},
-			{"audioPlayEnd", layout->previewValue030->GetTextEditor()},
-			{"audioPlayEndUp", layout->previewValue030->GetIncreaseButton()},
-			{"audioPlayEndDown", layout->previewValue030->GetDecreaseButton()},
+			{"audioProvider", layout->audioProvider},
+			{"audioPlayer", layout->audioPlayer},
+			{"videoProvider", layout->videoProvider},
+			{"audioBufferLatency", layout->audioBufferLatency->GetTextEditor()},
+			{"audioBufferLength", layout->audioBufferLength->GetTextEditor()},
+			{"audioBufferLatencyUp", layout->audioBufferLatency->GetIncreaseButton()},
+			{"audioBufferLatencyDown", layout->audioBufferLatency->GetDecreaseButton()},
+			{"audioBufferLengthUp", layout->audioBufferLength->GetIncreaseButton()},
+			{"audioBufferLengthDown", layout->audioBufferLength->GetDecreaseButton()},
+			{"audioLockScrollOnCursor", layout->audioLockScrollOnCursor},
+			{"audioLineBoundariesThickness", layout->audioLineBoundariesThickness->GetTextEditor()},
+			{"audioLineBoundariesThicknessUp", layout->audioLineBoundariesThickness->GetIncreaseButton()},
+			{"audioLineBoundariesThicknessDown", layout->audioLineBoundariesThickness->GetDecreaseButton()},
+			{"audioInactiveLinesDisplayMode", layout->audioInactiveLinesDisplayMode},
+			{"audioInactiveComments", layout->audioInactiveComments},
+			{"audioCursorTime", layout->audioCursorTime},
+			{"audioWhenVideoStepping", layout->audioWhenVideoStepping},
+			{"audioPlayBefore", layout->audioPlayBefore->GetTextEditor()},
+			{"audioPlayBeforeUp", layout->audioPlayBefore->GetIncreaseButton()},
+			{"audioPlayBeforeDown", layout->audioPlayBefore->GetDecreaseButton()},
+			{"audioPlayAfter", layout->audioPlayAfter->GetTextEditor()},
+			{"audioPlayAfterUp", layout->audioPlayAfter->GetIncreaseButton()},
+			{"audioPlayAfterDown", layout->audioPlayAfter->GetDecreaseButton()},
+			{"audioPlayBegin", layout->audioPlayBegin->GetTextEditor()},
+			{"audioPlayBeginUp", layout->audioPlayBegin->GetIncreaseButton()},
+			{"audioPlayBeginDown", layout->audioPlayBegin->GetDecreaseButton()},
+			{"audioPlayEnd", layout->audioPlayEnd->GetTextEditor()},
+			{"audioPlayEndUp", layout->audioPlayEnd->GetIncreaseButton()},
+			{"audioPlayEndDown", layout->audioPlayEnd->GetDecreaseButton()},
 			{"commandButtonList", layout->commandButtonList},
 			{"commandButtonNew", layout->commandButtonNew},
 			{"commandButtonSeparator", layout->commandButtonSeparator},
@@ -683,7 +670,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"commandButtonDisplayName", layout->commandButtonDisplayName},
 			{"commandButtonCommand", layout->commandButtonCommand},
 			{"commandButtonCommandChoice", layout->commandButtonCommandChoice},
-			{"commandButtonsEnabled", layout->previewValue164},
+			{"commandButtonsEnabled", layout->commandButtonsEnabled},
 			{"hotkeySearch", layout->previewValue166},
 			{"hotkeyCapture", layout->previewValue167},
 			{"hotkeyList", layout->hotkeyList},
@@ -692,104 +679,73 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"hotkeyDelete", layout->hotkeyDelete},
 			{"hotkeyCommand", layout->hotkeyCommand},
 			{"hotkeyCommandChoice", layout->hotkeyCommandChoice},
-			{"autosaveEnabled", layout->previewValue168},
-			{"autosaveOnEveryChange", layout->previewValue171},
-			{"reloadExternalChanges", layout->previewValue174},
+			{"autosaveEnabled", layout->autosaveEnabled},
+			{"autosaveOnEveryChange", layout->autosaveOnEveryChange},
+			{"reloadExternalChanges", layout->reloadExternalChanges},
 			{"previewLabel174", layout->previewLabel174},
 			{"previewLabel171", layout->previewLabel171},
-			{"autosaveInterval", layout->previewValue169->GetTextEditor()},
-			{"autosaveUp", layout->previewValue169->GetIncreaseButton()},
-			{"autosaveDown", layout->previewValue169->GetDecreaseButton()},
-			{"autosavePath", layout->previewValue170},
+			{"autosaveInterval", layout->autosaveIntervalSpinner->GetTextEditor()},
+			{"autosaveUp", layout->autosaveIntervalSpinner->GetIncreaseButton()},
+			{"autosaveDown", layout->autosaveIntervalSpinner->GetDecreaseButton()},
+			{"autosavePath", layout->autosavePath},
 			{"chooseAutosavePath", layout->chooseAutosavePath},
 			{"previewLabel168", layout->previewLabel168},
 			{"previewLabel169", layout->previewLabel169},
 			{"previewLabel170", layout->previewLabel170},
-			{"backupEnabled", layout->previewValue172},
-			{"backupPath", layout->previewValue173},
+			{"backupEnabled", layout->backupEnabled},
+			{"backupPath", layout->backupPath},
 			{"chooseBackupPath", layout->chooseBackupPath},
 			{"previewLabel172", layout->previewLabel172},
 			{"previewLabel173", layout->previewLabel173},
-			{"spectrumCacheMemory", layout->previewValue193->GetTextEditor()},
-			{"spectrumCacheUp", layout->previewValue193->GetIncreaseButton()},
-			{"spectrumCacheDown", layout->previewValue193->GetDecreaseButton()},
+			{"spectrumCacheMemory", layout->spectrumCacheMemorySpinner->GetTextEditor()},
+			{"spectrumCacheUp", layout->spectrumCacheMemorySpinner->GetIncreaseButton()},
+			{"spectrumCacheDown", layout->spectrumCacheMemorySpinner->GetDecreaseButton()},
 			{"pages", layout->pages},
 			{"previewValue000", layout->previewValue000},
-			{"previewValue001", layout->previewValue001},
-			{"showToolbar", layout->previewValue001},
-			{"previewValue002", layout->previewValue002},
-			{"saveUiState", layout->previewValue002},
-			{"previewValue003", layout->previewValue003->GetTextEditor()},
-			{"toolbarIconSize", layout->previewValue003->GetTextEditor()},
-			{"toolbarIconSizeUp", layout->previewValue003->GetIncreaseButton()},
-			{"toolbarIconSizeDown", layout->previewValue003->GetDecreaseButton()},
-			{"previewValue004", layout->previewValue004},
-			{"previewValue005", layout->previewValue005->GetTextEditor()},
-			{"undoLevels", layout->previewValue005->GetTextEditor()},
-			{"undoLevelsUp", layout->previewValue005->GetIncreaseButton()},
-			{"undoLevelsDown", layout->previewValue005->GetDecreaseButton()},
-			{"previewValue006", layout->previewValue006->GetTextEditor()},
+			{"showToolbar", layout->showToolbar},
+			{"saveUiState", layout->saveUiState},
+			{"toolbarIconSize", layout->toolbarIconSize->GetTextEditor()},
+			{"toolbarIconSizeUp", layout->toolbarIconSize->GetIncreaseButton()},
+			{"toolbarIconSizeDown", layout->toolbarIconSize->GetDecreaseButton()},
+			{"linkedFilePolicy", layout->linkedFilePolicy},
+			{"undoLevels", layout->undoLevels->GetTextEditor()},
+			{"undoLevelsUp", layout->undoLevels->GetIncreaseButton()},
+			{"undoLevelsDown", layout->undoLevels->GetDecreaseButton()},
+			{"mruLimit", layout->mruLimit->GetTextEditor()},
 			{"mruLimitLabel", layout->previewLabel006},
-			{"mruLimit", layout->previewValue006->GetTextEditor()},
-			{"mruLimitUp", layout->previewValue006->GetIncreaseButton()},
-			{"mruLimitDown", layout->previewValue006->GetDecreaseButton()},
-			{"previewValue007", layout->previewValue007},
-			{"previewValue008", layout->previewValue008},
-			{"previewValue009", layout->previewValue009},
-			{"previewValue010", layout->previewValue010},
-			{"previewValue011", layout->previewValue011},
-			{"previewValue012", layout->previewValue012},
-			{"previewValue013", layout->previewValue013},
-			{"previewValue014", layout->previewValue014},
-			{"previewValue015", layout->previewValue015},
+			{"mruLimitUp", layout->mruLimit->GetIncreaseButton()},
+			{"mruLimitDown", layout->mruLimit->GetDecreaseButton()},
+			{"defaultStyleNewFiles", layout->defaultStyleNewFiles},
+			{"defaultStyleMicroDvd", layout->defaultStyleMicroDvd},
+			{"defaultStyleSrt", layout->defaultStyleSrt},
+			{"defaultStyleTtxt", layout->defaultStyleTtxt},
+			{"defaultStylePlainText", layout->defaultStylePlainText},
 			{"previewValue016", layout->previewValue016},
-			{"previewValue017", layout->previewValue017},
-			{"previewValue018", layout->previewValue018},
-			{"previewValue019", layout->previewValue019},
-			{"previewValue020", layout->previewValue020},
-			{"previewValue021", layout->previewValue021},
-			{"previewValue022", layout->previewValue022},
-			{"previewValue023", layout->previewValue023},
-			{"previewValue024", layout->previewValue024->GetTextEditor()},
-			{"previewValue025", layout->previewValue025->GetTextEditor()},
-			{"previewValue026", layout->previewValue026->GetTextEditor()},
-			{"previewValue027", layout->previewValue027->GetTextEditor()},
-			{"previewValue028", layout->previewValue028->GetTextEditor()},
-			{"previewValue029", layout->previewValue029->GetTextEditor()},
-			{"previewValue030", layout->previewValue030->GetTextEditor()},
-			{"previewValue031", layout->previewValue031},
-			{"previewValue032", layout->previewValue032},
-			{"previewValue033", layout->previewValue033->GetTextEditor()},
-			{"previewValue034", layout->previewValue034},
-			{"previewValue035", layout->previewValue035},
-			{"previewValue036", layout->previewValue036},
-			{"previewValue037", layout->previewValue037},
+			{"wheelZoom", layout->wheelZoom},
+			{"snapMarkers", layout->snapMarkers},
+			{"audioFocus", layout->audioFocus},
+			{"dragTiming", layout->dragTiming},
+			{"dragSensitivitySpinner", layout->dragSensitivitySpinner},
+			{"dragDeadZoneSpinner", layout->dragDeadZoneSpinner},
+			{"snapDistanceSpinner", layout->snapDistanceSpinner},
 			{"previewValue038", layout->previewValue038},
-			{"previewValue039", layout->previewValue039},
-			{"previewValue040", layout->previewValue040},
-			{"previewValue041", layout->previewValue041},
-			{"audio_seconds", layout->previewValue041},
-			{"previewValue042", layout->previewValue042},
-			{"previewValue043", layout->previewValue043},
-			{"previewValue044", layout->previewValue044},
-			{"previewValue045", layout->previewValue045},
-			{"previewValue046", layout->previewValue046},
-			{"previewValue047", layout->previewValue047},
-			{"previewValue048", layout->previewValue048},
-			{"previewValue049", layout->previewValue049->GetTextEditor()},
-			{"previewValue050", layout->previewValue050},
-			{"previewValue051", layout->previewValue051},
-			{"previewValue052", layout->previewValue052},
-			{"previewValue053", layout->previewValue053},
-			{"previewValue054", layout->previewValue054},
-			{"previewValue055", layout->previewValue055},
-			{"previewValue056", layout->previewValue056},
-			{"previewValue057", layout->previewValue057},
-			{"previewValue058", layout->previewValue058},
-			{"previewValue059", layout->previewValue059},
-			{"previewValue060", layout->previewValue060},
-			{"previewValue061", layout->previewValue061},
-			{"previewValue062", layout->previewValue062},
+			{"videoPosition", layout->videoPosition},
+			{"audioSeconds", layout->audioSeconds},
+			{"audio_seconds", layout->audioSeconds},
+			{"audioOverlayFontFace", layout->audioOverlayFontFace},
+			{"audioOverlayFontSize", layout->audioOverlayFontSize->GetTextEditor()},
+			{"subtitleSync", layout->subtitleSync},
+			{"videoOpenAudio", layout->videoOpenAudio},
+			{"videoWheelAction", layout->videoWheelAction},
+			{"videoCtrlScroll", layout->videoCtrlScroll},
+			{"videoShiftScroll", layout->videoShiftScroll},
+			{"defaultZoom", layout->defaultZoom},
+			{"fastJumpStepSpinner", layout->fastJumpStepSpinner},
+			{"screenshotPath", layout->screenshotPath},
+			{"scriptResolutionAuto", layout->scriptResolutionAuto},
+			{"scriptResolutionWidthSpinner", layout->scriptResolutionWidthSpinner},
+			{"scriptResolutionHeightSpinner", layout->scriptResolutionHeightSpinner},
+			{"scriptResolutionMismatch", layout->scriptResolutionMismatch},
 			{"previewValue063", layout->previewValue063},
 			{"previewValue064", layout->previewValue064},
 			{"previewValue065", layout->previewValue065},
@@ -807,27 +763,24 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue077", layout->previewValue077},
 			{"previewValue078", layout->previewValue078},
 			{"previewValue079", layout->previewValue079},
-			{"previewValue080", layout->previewValue080},
+			{"timeEditOverwrite", layout->timeEditOverwrite},
 			{"previewValue081", layout->previewValue081},
 			{"previewValue082", layout->previewValue082},
 			{"previewValue083", layout->previewValue083},
 			{"previewValue084", layout->previewValue084},
 			{"previewValue085", layout->previewValue085},
-			{"previewValue086", layout->previewValue086->GetTextEditor()},
-			{"marginSpinStep", layout->previewValue086->GetTextEditor()},
-			{"fastJumpStep", layout->previewValue057->GetTextEditor()},
-			{"fastJumpUp", layout->previewValue057->GetIncreaseButton()},
-			{"fastJumpDown", layout->previewValue057->GetDecreaseButton()},
-			{"scriptResolutionAuto", layout->previewValue059},
-			{"scriptResolutionWidth", layout->previewValue060->GetTextEditor()},
-			{"scriptResolutionWidthUp", layout->previewValue060->GetIncreaseButton()},
-			{"scriptResolutionWidthDown", layout->previewValue060->GetDecreaseButton()},
-			{"scriptResolutionHeight", layout->previewValue061->GetTextEditor()},
-			{"scriptResolutionHeightUp", layout->previewValue061->GetIncreaseButton()},
-			{"scriptResolutionHeightDown", layout->previewValue061->GetDecreaseButton()},
-			{"scriptResolutionMismatch", layout->previewValue062},
-			{"marginSpinStepUp", layout->previewValue086->GetIncreaseButton()},
-			{"marginSpinStepDown", layout->previewValue086->GetDecreaseButton()},
+			{"marginSpinStep", layout->marginSpinStep->GetTextEditor()},
+			{"fastJumpStep", layout->fastJumpStepSpinner->GetTextEditor()},
+			{"fastJumpUp", layout->fastJumpStepSpinner->GetIncreaseButton()},
+			{"fastJumpDown", layout->fastJumpStepSpinner->GetDecreaseButton()},
+			{"scriptResolutionWidth", layout->scriptResolutionWidthSpinner->GetTextEditor()},
+			{"scriptResolutionWidthUp", layout->scriptResolutionWidthSpinner->GetIncreaseButton()},
+			{"scriptResolutionWidthDown", layout->scriptResolutionWidthSpinner->GetDecreaseButton()},
+			{"scriptResolutionHeight", layout->scriptResolutionHeightSpinner->GetTextEditor()},
+			{"scriptResolutionHeightUp", layout->scriptResolutionHeightSpinner->GetIncreaseButton()},
+			{"scriptResolutionHeightDown", layout->scriptResolutionHeightSpinner->GetDecreaseButton()},
+			{"marginSpinStepUp", layout->marginSpinStep->GetIncreaseButton()},
+			{"marginSpinStepDown", layout->marginSpinStep->GetDecreaseButton()},
 			{"previewValue087", layout->previewValue087},
 			{"previewValue088", layout->previewValue088},
 			{"previewValue089", layout->previewValue089},
@@ -847,22 +800,22 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue103", layout->previewValue103},
 			{"previewValue104", layout->previewValue104},
 			{"previewValue105", layout->previewValue105},
-			{"previewValue106", layout->previewValue106->GetTextEditor()},
-			{"previewValue106Up", layout->previewValue106->GetIncreaseButton()},
-			{"previewValue106Down", layout->previewValue106->GetDecreaseButton()},
-			{"previewValue107", layout->previewValue107->GetTextEditor()},
-			{"previewValue107Up", layout->previewValue107->GetIncreaseButton()},
-			{"previewValue107Down", layout->previewValue107->GetDecreaseButton()},
-			{"previewValue108", layout->previewValue108->GetTextEditor()},
-			{"previewValue108Up", layout->previewValue108->GetIncreaseButton()},
-			{"previewValue108Down", layout->previewValue108->GetDecreaseButton()},
-			{"previewValue109", layout->previewValue109},
+			{"characterLimit", layout->characterLimit->GetTextEditor()},
+			{"characterLimitUp", layout->characterLimit->GetIncreaseButton()},
+			{"characterLimitDown", layout->characterLimit->GetDecreaseButton()},
+			{"cpsWarningThreshold", layout->cpsWarningThreshold->GetTextEditor()},
+			{"cpsWarningThresholdUp", layout->cpsWarningThreshold->GetIncreaseButton()},
+			{"cpsWarningThresholdDown", layout->cpsWarningThreshold->GetDecreaseButton()},
+			{"cpsErrorThreshold", layout->cpsErrorThreshold->GetTextEditor()},
+			{"cpsErrorThresholdUp", layout->cpsErrorThreshold->GetIncreaseButton()},
+			{"cpsErrorThresholdDown", layout->cpsErrorThreshold->GetDecreaseButton()},
+			{"showDecimalCps", layout->showDecimalCps},
 			{"previewValue110", layout->previewValue110},
 			{"previewValue111", layout->previewValue111},
-			{"previewValue112", layout->previewValue112},
-			{"previewValue113", layout->previewValue113},
-			{"previewValue114", layout->previewValue114},
-			{"previewValue117", layout->previewValue117},
+			{"gridFocusOnClick", layout->gridFocusOnClick},
+			{"gridFrameHighlight", layout->gridFrameHighlight},
+			{"gridOverrideReplacement", layout->gridOverrideReplacement},
+			{"translationSkipWhitespace", layout->translationSkipWhitespace},
 			{"previewValue118", layout->previewValue118->GetButton()},
 			{"audioPlayCursorColor", layout->previewValue118->GetButton()},
 			{"previewValue119", layout->previewValue119->GetButton()},
@@ -892,10 +845,8 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue139", layout->previewValue139},
 			{"previewValue140", layout->previewValue140},
 			{"previewValue141", layout->previewValue141},
-			{"previewValue142", layout->previewValue142},
-			{"audioSpectrumScheme", layout->previewValue142},
-			{"previewValue143", layout->previewValue143},
-			{"audioWaveformScheme", layout->previewValue143},
+			{"audioSpectrumScheme", layout->audioSpectrumScheme},
+			{"audioWaveformScheme", layout->audioWaveformScheme},
 			{"previewValue144", layout->previewValue144->GetButton()},
 			{"previewValue145", layout->previewValue145->GetButton()},
 			{"previewValue146", layout->previewValue146->GetButton()},
@@ -916,57 +867,33 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue161", layout->previewValue161},
 			{"previewValue162", layout->previewValue162},
 			{"previewValue163", layout->previewValue163},
-			{"previewValue164", layout->previewValue164},
 			{"previewValue166", layout->previewValue166},
 			{"previewValue167", layout->previewValue167},
-			{"previewValue168", layout->previewValue168},
-			{"previewValue169", layout->previewValue169},
-			{"previewValue170", layout->previewValue170},
-			{"previewValue171", layout->previewValue171},
-			{"previewValue172", layout->previewValue172},
-			{"previewValue173", layout->previewValue173},
-			{"previewValue174", layout->previewValue174},
-			{"previewValue175", layout->previewValue175},
-			{"previewValue176", layout->previewValue176},
-			{"previewValue177", layout->previewValue177},
-			{"previewValue178", layout->previewValue178},
-			{"previewValue179", layout->previewValue179},
-			{"previewValue180", layout->previewValue180},
-			{"previewValue181", layout->previewValue181},
-			{"previewValue182", layout->previewValue182},
+			{"autosaveIntervalSpinner", layout->autosaveIntervalSpinner},
+			{"automationBasePath", layout->automationBasePath},
+			{"automationIncludePath", layout->automationIncludePath},
+			{"automationAutoloadPath", layout->automationAutoloadPath},
+			{"automationTraceLevel", layout->automationTraceLevel},
+			{"automationAutoreloadMode", layout->automationAutoreloadMode},
+			{"debugListenPortSpinner", layout->debugListenPortSpinner},
+			{"debugRequireToken", layout->debugRequireToken},
+			{"debugToken", layout->debugToken},
 			{"previewValue183", layout->previewValue183},
 			{"previewValue184", layout->previewValue184},
 			{"previewValue185", layout->previewValue185},
 			{"previewValue186", layout->previewValue186},
 			{"previewValue187", layout->previewValue187},
 			{"previewValue188", layout->previewValue188},
-			{"previewValue189", layout->previewValue189},
-			{"previewValue190", layout->previewValue190},
-			{"previewValue191", layout->previewValue191},
-			{"previewValue192", layout->previewValue192},
-			{"previewValue193", layout->previewValue193},
+			{"spectrumCacheMemorySpinner", layout->spectrumCacheMemorySpinner},
 			{"previewValue194", layout->previewValue194},
 			{"previewValue195", layout->previewValue195},
-			{"previewValue196", layout->previewValue196},
-			{"previewValue197", layout->previewValue197},
-			{"previewValue198", layout->previewValue198},
-			{"previewValue199", layout->previewValue199},
 			{"previewValue200", layout->previewValue200},
 			{"previewValue201", layout->previewValue201},
-			{"previewValue202", layout->previewValue202->GetTextEditor()},
-			{"previewValue203", layout->previewValue203->GetTextEditor()},
-			{"previewValue204", layout->previewValue204},
 			{"previewValue205", layout->previewValue205},
 			{"previewValue206", layout->previewValue206},
-			{"previewValue207", layout->previewValue207->GetTextEditor()},
 			{"previewValue208", layout->previewValue208},
 			{"previewValue209", layout->previewValue209},
 			{"previewValue210", layout->previewValue210},
-			{"previewValue211", layout->previewValue211},
-			{"previewValue212", layout->previewValue212->GetTextEditor()},
-			{"previewValue213", layout->previewValue213},
-			{"previewValue214", layout->previewValue214->GetTextEditor()},
-			{"previewValue215", layout->previewValue215},
 			{"page:general", layout->generalScroll},
 			{"page:defaultStyles", layout->defaultStylesScroll},
 			{"page:discord", layout->discordScroll},
@@ -1027,166 +954,244 @@ GuiGraphicsComposition *PreferencesDialog::GetComposition(std::string const& nam
 		{"generalPage", layout->generalPage}, {"interfacePage", layout->interfacePage}, {"recentGroup", layout->recentGroup->GetBoundsComposition()}, {"fontNamesGroup", layout->fontNamesGroup->GetBoundsComposition()}, {"editGroup", layout->editGroup->GetBoundsComposition()}, {"counterGroup", layout->counterGroup->GetBoundsComposition()}};
 	return compositions.at(name);
 }
-std::optional<PreferencesOptions> PreferencesDialog::ReadForm() const {
+bool PreferencesDialog::CaptureInteger(PreferencesDraft& state, DraftPage page, DraftField field, generated::NumericSpinner& spinner, WString const& raw, WString caption, std::int64_t& value) const {
+	auto valid = spinner.GetValid();
+	auto parsed = spinner.GetParsedValue();
+	if (!valid) {
+		state.issues.push_back({.field = field, .page = page, .reason = DraftReason::Integer, .raw = raw, .caption = std::move(caption)});
+		return false;
+	}
+	value = static_cast<std::int64_t>(parsed.Value());
+	return true;
+}
+PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
+	PreferencesDraft state{.options = baseline};
+	CaptureGeneralDraft(state);
+	CaptureDefaultStylesDraft(state);
+	CaptureDiscordDraft(state);
+	CaptureAudioDraft(state);
+	CaptureVideoDraft(state);
+	CaptureInterfaceDraft(state);
+	CaptureColorsDraft(state);
+	CaptureCommandsBarDraft(state);
+	CaptureBackupDraft(state);
+	CaptureAutomationDraft(state);
+	CaptureAdvancedAudioDraft(state);
+	CaptureAdvancedVideoDraft(state);
+	return state;
+}
+void PreferencesDialog::CaptureGeneralDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	if (!layout->previewValue003->GetValid())
-		return {};
-	for (auto *choice : {layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011})
-		if (choice->GetSelectedIndex() < 0)
-			return {};
-	if (!layout->previewValue024->GetValid() || !layout->previewValue025->GetValid() || !layout->previewValue026->GetValid())
-		return {};
-	if (!layout->previewValue106->GetValid() || !layout->previewValue107->GetValid() || !layout->previewValue108->GetValid())
-		return {};
-	auto size = layout->fontSize->GetParsedValue();
-	auto history = layout->findHistory->GetParsedValue();
-	if (!layout->fontSize->GetValid() || !layout->gridFontSize->GetValid() || !layout->findHistory->GetValid() || !layout->previewValue006->GetValid() || !layout->previewValue005->GetValid() || !layout->previewValue086->GetValid() || !layout->previewValue057->GetValid() || !layout->previewValue060->GetValid() || !layout->previewValue061->GetValid())
-		return {};
-	if (!layout->previewValue049->GetValid())
-		return {};
-	if (!layout->previewValue169->GetValid())
-		return {};
-	if (!layout->previewValue031->GetValid())
-		return {};
-	if (!layout->previewValue032->GetValid())
-		return {};
-	if (!layout->previewValue033->GetValid() || layout->previewValue035->GetSelectedIndex() < 0 || layout->previewValue035->GetSelectedIndex() > 3)
-		return {};
-	if (!layout->previewValue034->GetValid())
-		return {};
-	if (!layout->previewValue027->GetValid())
-		return {};
-	if (!layout->previewValue028->GetValid())
-		return {};
-	if (!layout->previewValue029->GetValid())
-		return {};
-	if (!layout->previewValue030->GetValid())
-		return {};
-	if (layout->previewValue178->GetSelectedIndex() < 0 || layout->previewValue179->GetSelectedIndex() < 0)
-		return {};
-	if (!layout->previewValue180->GetValid())
-		return {};
-	if (layout->previewValue004->GetSelectedIndex() < 0)
-		return {};
-	if (layout->previewValue053->GetSelectedIndex() < 0)
-		return {};
-	if (layout->previewValue054->GetSelectedIndex() < 0)
-		return {};
-	if (layout->previewValue055->GetSelectedIndex() < 0)
-		return {};
-	if (layout->previewValue056->GetSelectedIndex() < 0)
-		return {};
-	if (layout->GetSpectrumCacheAvailable() && !layout->previewValue193->GetValid())
-		return {};
-	if (layout->GetAudioBufferAvailable() && (!layout->previewValue202->GetValid() || !layout->previewValue203->GetValid()))
-		return {};
-	if (!layout->previewValue207->GetValid() || (layout->GetFFMSAvailable() && !layout->previewValue212->GetValid()) || (layout->GetLsmasAvailable() && !layout->previewValue214->GetValid()))
-		return {};
-
+	auto& options = state.options;
+	options.linked_file_policy = layout->GetLinkedFilePolicy();
+	options.save_ui_state = layout->GetSaveUiState();
+	options.show_toolbar = layout->GetShowToolbar();
+	options.flags[0] = layout->GetLocalized();
+	options.flags[1] = layout->GetContains();
+	options.flags[2] = layout->GetExpand();
+	options.flags[3] = layout->GetCompact();
+	CaptureInteger(state, DraftPage::General, DraftField::ToolbarIconSize, *layout->toolbarIconSize, layout->GetToolbarIconSize(), Tr("Toolbar Icon Size"), options.toolbar_icon_size);
+	CaptureInteger(state, DraftPage::General, DraftField::UndoLevels, *layout->undoLevels, layout->GetUndoLevels(), Tr("Undo Levels"), options.undo_levels);
+	CaptureInteger(state, DraftPage::General, DraftField::MruLimit, *layout->mruLimit, layout->GetMruLimit(), Tr("Files"), options.mru_limit);
+	CaptureInteger(state, DraftPage::General, DraftField::FindHistory, *layout->findHistory, layout->GetFindHistory(), Tr("Find / Replace"), options.find_history);
+	if (layout->GetLinkedFilePolicy() < 0)
+		state.issues.push_back({.field = DraftField::LinkedFilePolicy, .page = DraftPage::General, .reason = DraftReason::Selection, .raw = itow(layout->GetLinkedFilePolicy()), .caption = Tr("Automatically load linked files")});
+}
+void PreferencesDialog::CaptureDefaultStylesDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto index0 = layout->GetDefaultStyleNewFilesIndex();
+	if (index0 >= 0 && static_cast<std::size_t>(index0) < default_style_catalog_choices.size())
+		state.options.default_style_catalogs[0] = Narrow(default_style_catalog_choices[index0]);
+	else
+		state.issues.push_back({.field = DraftField::DefaultStyle0, .page = DraftPage::DefaultStyles, .reason = DraftReason::Selection, .raw = itow(index0), .caption = Tr("New files")});
+	auto index1 = layout->GetDefaultStyleMicroDvdIndex();
+	if (index1 >= 0 && static_cast<std::size_t>(index1) < default_style_catalog_choices.size())
+		state.options.default_style_catalogs[1] = Narrow(default_style_catalog_choices[index1]);
+	else
+		state.issues.push_back({.field = DraftField::DefaultStyle1, .page = DraftPage::DefaultStyles, .reason = DraftReason::Selection, .raw = itow(index1), .caption = Tr("MicroDVD import")});
+	auto index2 = layout->GetDefaultStyleSrtIndex();
+	if (index2 >= 0 && static_cast<std::size_t>(index2) < default_style_catalog_choices.size())
+		state.options.default_style_catalogs[2] = Narrow(default_style_catalog_choices[index2]);
+	else
+		state.issues.push_back({.field = DraftField::DefaultStyle2, .page = DraftPage::DefaultStyles, .reason = DraftReason::Selection, .raw = itow(index2), .caption = Tr("SRT import")});
+	auto index3 = layout->GetDefaultStyleTtxtIndex();
+	if (index3 >= 0 && static_cast<std::size_t>(index3) < default_style_catalog_choices.size())
+		state.options.default_style_catalogs[3] = Narrow(default_style_catalog_choices[index3]);
+	else
+		state.issues.push_back({.field = DraftField::DefaultStyle3, .page = DraftPage::DefaultStyles, .reason = DraftReason::Selection, .raw = itow(index3), .caption = Tr("TTXT import")});
+	auto index4 = layout->GetDefaultStylePlainTextIndex();
+	if (index4 >= 0 && static_cast<std::size_t>(index4) < default_style_catalog_choices.size())
+		state.options.default_style_catalogs[4] = Narrow(default_style_catalog_choices[index4]);
+	else
+		state.issues.push_back({.field = DraftField::DefaultStyle4, .page = DraftPage::DefaultStyles, .reason = DraftReason::Selection, .raw = itow(index4), .caption = Tr("Plain text import")});
+}
+void PreferencesDialog::CaptureDiscordDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.discord_enabled = layout->GetDiscordAvailable() ? layout->GetDiscordEnabled() : baseline.discord_enabled;
+	options.discord_application_id = layout->GetDiscordAvailable() ? Narrow(layout->GetDiscordApplicationId()) : baseline.discord_application_id;
+	options.discord_application_name = layout->GetDiscordAvailable() ? Narrow(layout->GetDiscordApplicationName()) : baseline.discord_application_name;
+	options.discord_large_image_key = layout->GetDiscordAvailable() ? Narrow(layout->GetDiscordLargeImageKey()) : baseline.discord_large_image_key;
 #ifdef WITH_DISCORD_PRESENCE
-	if (layout->GetDiscordAvailable() && layout->previewValue012->GetSelected() && !discord_presence::ParseApplicationId(Narrow(layout->previewValue013->GetText())))
-		return {};
+	if (layout->GetDiscordAvailable() && options.discord_enabled && !discord_presence::ParseApplicationId(options.discord_application_id))
+		state.issues.push_back({.field = DraftField::DiscordApplicationId, .page = DraftPage::Discord, .reason = DraftReason::DiscordApplicationId, .raw = layout->GetDiscordApplicationId(), .caption = Tr("Application ID")});
 #endif
-	return PreferencesOptions{
-		.default_style_catalogs = {Narrow(layout->previewValue007->GetText()), Narrow(layout->previewValue008->GetText()), Narrow(layout->previewValue009->GetText()), Narrow(layout->previewValue010->GetText()), Narrow(layout->previewValue011->GetText())},
-		.flags = {layout->localized->GetSelected(), layout->contains->GetSelected(), layout->expand->GetSelected(), layout->compact->GetSelected(), layout->ignoreWhitespace->GetSelected(), layout->ignorePunctuation->GetSelected()},
-		.media_flags = {layout->previewValue018->GetSelected(), layout->previewValue020->GetSelected(), layout->previewValue021->GetSelected(), layout->previewValue023->GetSelected(), layout->previewValue040->GetSelected(), layout->previewValue051->GetSelected()},
-		.media_values = {static_cast<std::int64_t>(layout->previewValue031->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue032->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue034->GetParsedValue().Value()), layout->previewValue053->GetSelectedIndex(), layout->previewValue054->GetSelectedIndex(), layout->previewValue055->GetSelectedIndex(), layout->previewValue056->GetSelectedIndex()},
-		.audio_playback_lengths = {static_cast<std::int64_t>(layout->previewValue027->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue028->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue029->GetParsedValue().Value()), static_cast<std::int64_t>(layout->previewValue030->GetParsedValue().Value())},
-		.audio_when_video_stepping = layout->previewValue022->GetSelected(),
-		.audio_skia_enabled = layout->GetAudioRenderingAvailable() ? layout->previewValue017->GetSelected() : baseline.audio_skia_enabled,
-		.audio_lock_scroll_on_cursor = layout->previewValue019->GetSelected(),
-		.audio_line_boundaries_thickness = static_cast<std::int64_t>(layout->previewValue033->GetParsedValue().Value()),
-		.audio_inactive_lines_display_mode = layout->previewValue035->GetSelectedIndex(),
-		.audio_inactive_comments = layout->previewValue036->GetSelected(),
-		.audio_cursor_time = layout->previewValue039->GetSelected(),
-		.audio_seconds = layout->previewValue041->GetSelected(),
-		.audio_seconds_color = audio_seconds_color,
-		.audio_overlay_font_face = Narrow(layout->previewValue048->GetText()),
-		.audio_overlay_font_size = static_cast<std::int64_t>(layout->previewValue049->GetParsedValue().Value()),
-		.audio_default_duration = static_cast<std::int64_t>(layout->previewValue024->GetParsedValue().Value()),
-		.audio_lead_in = static_cast<std::int64_t>(layout->previewValue025->GetParsedValue().Value()),
-		.audio_lead_out = static_cast<std::int64_t>(layout->previewValue026->GetParsedValue().Value()),
-		.audio_dialogue_keyframes = layout->previewValue037->GetSelected(),
-		.video_slider_keyframes = layout->previewValue050->GetSelected(),
-		.audio_waveform_style = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue042, baseline.audio_waveform_style) : baseline.audio_waveform_style,
-		.audio_colors = layout->GetAudioRenderingAvailable() ? audio_colors : baseline.audio_colors,
-		.audio_spectrum_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->previewValue142, audio_scheme_choices, baseline.audio_spectrum_scheme) : baseline.audio_spectrum_scheme,
-		.audio_waveform_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->previewValue143, audio_scheme_choices, baseline.audio_waveform_scheme) : baseline.audio_waveform_scheme,
-		.spectrum_quality = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue043, baseline.spectrum_quality) : baseline.spectrum_quality,
-		.spectrum_input_format = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue044, baseline.spectrum_input_format) : baseline.spectrum_input_format,
-		.spectrum_computation_mode = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue045, baseline.spectrum_computation_mode) : baseline.spectrum_computation_mode,
-		.spectrum_mono_mix_mode = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue046, baseline.spectrum_mono_mix_mode) : baseline.spectrum_mono_mix_mode,
-		.spectrum_freq_curve = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->previewValue047, baseline.spectrum_freq_curve) : baseline.spectrum_freq_curve,
-		.autosave_enabled = layout->previewValue168->GetSelected(),
-		.autosave_on_every_change = layout->previewValue171->GetSelected(),
-		.reload_external_changes = layout->previewValue174->GetSelected(),
-		.automation_base_path = Narrow(layout->previewValue175->GetText()),
-		.automation_include_path = Narrow(layout->previewValue176->GetText()),
-		.automation_autoload_path = Narrow(layout->previewValue177->GetText()),
-		.automation_trace_level = layout->previewValue178->GetSelectedIndex(),
-		.automation_autoreload_mode = layout->previewValue179->GetSelectedIndex(),
-		.debug_listen_port = static_cast<std::int64_t>(layout->previewValue180->GetParsedValue().Value()),
-		.debug_require_token = layout->previewValue181->GetSelected(),
-		.debug_token = Narrow(layout->previewValue182->GetText()),
-		.autosave_interval = static_cast<std::int64_t>(layout->previewValue169->GetParsedValue().Value()),
-		.autosave_path = Narrow(layout->previewValue170->GetText()),
-		.backup_enabled = layout->previewValue172->GetSelected(),
-		.backup_path = Narrow(layout->previewValue173->GetText()),
-		.screenshot_path = Narrow(layout->previewValue058->GetText()),
-		.font_face = Narrow(layout->fontFace->GetText()),
-		.font_size = static_cast<int>(size.Value()),
-		.margin_spin_step = static_cast<std::int64_t>(layout->previewValue086->GetParsedValue().Value()),
-		.fast_jump_step = static_cast<std::int64_t>(layout->previewValue057->GetParsedValue().Value()),
-		.script_resolution_auto = layout->previewValue059->GetSelected(),
-		.script_resolution_width = static_cast<std::int64_t>(layout->previewValue060->GetParsedValue().Value()),
-		.script_resolution_height = static_cast<std::int64_t>(layout->previewValue061->GetParsedValue().Value()),
-		.script_resolution_mismatch = ReadScriptResolutionMismatch(layout->previewValue062, baseline.script_resolution_mismatch),
-		.grid_font_face = Narrow(layout->gridFontFace->GetText()),
-		.grid_font_size = static_cast<int>(layout->gridFontSize->GetParsedValue().Value()),
-		.grid_override_replacement = Narrow(layout->previewValue114->GetText()),
-		.grid_focus_on_click = layout->previewValue112->GetSelected(),
-		.grid_frame_highlight = layout->previewValue113->GetSelected(),
-		.grid_colors = grid_colors,
-		.character_limit = static_cast<std::int64_t>(layout->previewValue106->GetParsedValue().Value()),
-		.cps_warning_threshold = static_cast<std::int64_t>(layout->previewValue107->GetParsedValue().Value()),
-		.cps_error_threshold = static_cast<std::int64_t>(layout->previewValue108->GetParsedValue().Value()),
-		.show_decimal_cps = layout->previewValue109->GetSelected(),
-		.translation_skip_whitespace = layout->previewValue117->GetSelected(),
-		.time_edit_overwrite = layout->previewValue080->GetSelected(),
-		.linked_file_policy = layout->previewValue004->GetSelectedIndex(),
-		.video_open_audio = layout->previewValue052->GetSelected(),
-		.find_history = static_cast<int>(history.Value()),
-		.mru_limit = static_cast<std::int64_t>(layout->previewValue006->GetParsedValue().Value()),
-		.undo_levels = static_cast<std::int64_t>(layout->previewValue005->GetParsedValue().Value()),
-		.save_ui_state = layout->previewValue002->GetSelected(),
-		.spectrum_cache_memory = layout->GetSpectrumCacheAvailable() ? static_cast<std::int64_t>(layout->previewValue193->GetParsedValue().Value()) : baseline.spectrum_cache_memory,
-
-		.audio_provider = ReadProviderChoice(layout->previewValue189, audio_provider_choices, baseline.audio_provider),
-		.audio_player = ReadProviderChoice(layout->previewValue190, audio_player_choices, baseline.audio_player),
-		.video_provider = ReadProviderChoice(layout->previewValue204, video_provider_choices, baseline.video_provider),
-		.audio_buffer_latency = layout->GetAudioBufferAvailable() ? static_cast<std::int64_t>(layout->previewValue202->GetParsedValue().Value()) : baseline.audio_buffer_latency,
-		.audio_buffer_length = layout->GetAudioBufferAvailable() ? static_cast<std::int64_t>(layout->previewValue203->GetParsedValue().Value()) : baseline.audio_buffer_length,
-		.audio_cache_type = layout->previewValue191->GetSelectedIndex() >= 0 && layout->previewValue191->GetSelectedIndex() < 3 ? layout->previewValue191->GetSelectedIndex() : baseline.audio_cache_type,
-		.audio_cache_path = Narrow(layout->previewValue192->GetText()),
-		.ffms_audio_error_handling = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->previewValue196, ffms_audio_error_choices, baseline.ffms_audio_error_handling) : baseline.ffms_audio_error_handling,
-		.ffms_audio_index_all_tracks = layout->GetFFMSAvailable() ? layout->previewValue197->GetSelected() : baseline.ffms_audio_index_all_tracks,
-		.ffms_audio_downmix = layout->GetFFMSAvailable() ? layout->previewValue198->GetSelected() : baseline.ffms_audio_downmix,
-		.lsmas_audio_downmix = layout->GetLsmasAvailable() ? layout->previewValue199->GetSelected() : baseline.lsmas_audio_downmix,
-		.video_cache_memory = static_cast<std::int64_t>(layout->previewValue207->GetParsedValue().Value()),
-		.ffms_log_level = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->previewValue211, ffms_log_choices, baseline.ffms_log_level) : baseline.ffms_log_level,
-		.ffms_video_threads = layout->GetFFMSAvailable() ? static_cast<std::int64_t>(layout->previewValue212->GetParsedValue().Value()) : baseline.ffms_video_threads,
-		.ffms_unsafe_seeking = layout->GetFFMSAvailable() ? layout->previewValue213->GetSelected() : baseline.ffms_unsafe_seeking,
-		.lsmas_threads = layout->GetLsmasAvailable() ? static_cast<std::int64_t>(layout->previewValue214->GetParsedValue().Value()) : baseline.lsmas_threads,
-		.scenechange_backend = layout->GetSceneChangeAvailable() ? ReadProviderChoice(layout->previewValue215, scenechange_backend_choices, baseline.scenechange_backend) : baseline.scenechange_backend,
-		.discord_enabled = layout->GetDiscordAvailable() ? layout->previewValue012->GetSelected() : baseline.discord_enabled,
-		.discord_application_id = layout->GetDiscordAvailable() ? Narrow(layout->previewValue013->GetText()) : baseline.discord_application_id,
-		.discord_application_name = layout->GetDiscordAvailable() ? Narrow(layout->previewValue014->GetText()) : baseline.discord_application_name,
-		.discord_large_image_key = layout->GetDiscordAvailable() ? Narrow(layout->previewValue015->GetText()) : baseline.discord_large_image_key,
-		.command_buttons_enabled = layout->previewValue164->GetSelected(),
-		.command_buttons = command_buttons,
-		.show_toolbar = layout->previewValue001->GetSelected(),
-		.toolbar_icon_size = static_cast<std::int64_t>(layout->previewValue003->GetParsedValue().Value())};
+}
+void PreferencesDialog::CaptureAudioDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.audio_when_video_stepping = layout->GetAudioWhenVideoStepping();
+	options.audio_skia_enabled = layout->GetAudioRenderingAvailable() ? layout->GetAudioSkiaEnabled() : baseline.audio_skia_enabled;
+	options.audio_lock_scroll_on_cursor = layout->GetAudioLockScrollOnCursor();
+	options.audio_inactive_lines_display_mode = layout->GetAudioInactiveLinesDisplayMode();
+	options.audio_inactive_comments = layout->GetAudioInactiveComments();
+	options.audio_cursor_time = layout->GetAudioCursorTime();
+	options.audio_seconds = layout->GetAudioSeconds();
+	options.audio_overlay_font_face = Narrow(layout->GetAudioOverlayFontFace());
+	options.audio_dialogue_keyframes = layout->GetAudioDialogueKeyframes();
+	options.audio_waveform_style = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->audioWaveformStyle, layout->GetAudioWaveformStyle(), baseline.audio_waveform_style) : baseline.audio_waveform_style;
+	options.spectrum_quality = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumQuality, layout->GetSpectrumQuality(), baseline.spectrum_quality) : baseline.spectrum_quality;
+	options.spectrum_input_format = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumInputFormat, layout->GetSpectrumInputFormat(), baseline.spectrum_input_format) : baseline.spectrum_input_format;
+	options.spectrum_computation_mode = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumComputationMode, layout->GetSpectrumComputationMode(), baseline.spectrum_computation_mode) : baseline.spectrum_computation_mode;
+	options.spectrum_mono_mix_mode = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumMonoMixMode, layout->GetSpectrumMonoMixMode(), baseline.spectrum_mono_mix_mode) : baseline.spectrum_mono_mix_mode;
+	options.spectrum_freq_curve = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumFreqCurve, layout->GetSpectrumFreqCurve(), baseline.spectrum_freq_curve) : baseline.spectrum_freq_curve;
+	options.media_flags[0] = layout->GetWheelZoom();
+	options.media_flags[1] = layout->GetSnapMarkers();
+	options.media_flags[2] = layout->GetAudioFocus();
+	options.media_flags[3] = layout->GetDragTiming();
+	options.media_flags[4] = layout->GetVideoPosition();
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioDefaultDuration, *layout->audioDefaultDuration, layout->GetAudioDefaultDuration(), Tr("Default timing length (ms)"), options.audio_default_duration);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioLeadIn, *layout->audioLeadIn, layout->GetAudioLeadIn(), Tr("Default lead-in length (ms)"), options.audio_lead_in);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioLeadOut, *layout->audioLeadOut, layout->GetAudioLeadOut(), Tr("Default lead-out length (ms)"), options.audio_lead_out);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioPlayBefore, *layout->audioPlayBefore, layout->GetAudioPlayBefore(), Tr("Playback length before selection (ms)"), options.audio_playback_lengths[0]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioPlayAfter, *layout->audioPlayAfter, layout->GetAudioPlayAfter(), Tr("Playback length after selection (ms)"), options.audio_playback_lengths[1]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioPlayBegin, *layout->audioPlayBegin, layout->GetAudioPlayBegin(), Tr("Playback length at selection start (ms)"), options.audio_playback_lengths[2]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioPlayEnd, *layout->audioPlayEnd, layout->GetAudioPlayEnd(), Tr("Playback length at selection end (ms)"), options.audio_playback_lengths[3]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::DragSensitivity, *layout->dragSensitivitySpinner, layout->GetDragSensitivity(), Tr("Marker drag-start sensitivity (px)"), options.media_values[0]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::DragDeadZone, *layout->dragDeadZoneSpinner, layout->GetDragDeadZone(), Tr("Marker drag dead zone (px)"), options.media_values[1]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioLineBoundariesThickness, *layout->audioLineBoundariesThickness, layout->GetAudioLineBoundariesThickness(), Tr("Line boundary thickness (px)"), options.audio_line_boundaries_thickness);
+	CaptureInteger(state, DraftPage::Audio, DraftField::SnapDistance, *layout->snapDistanceSpinner, layout->GetSnapDistance(), Tr("Maximum snap distance (px)"), options.media_values[2]);
+	CaptureInteger(state, DraftPage::Audio, DraftField::AudioOverlayFontSize, *layout->audioOverlayFontSize, layout->GetAudioOverlayFontSize(), Tr("Overlay labels and cursor font — Font Size (pt)"), options.audio_overlay_font_size);
+	if (layout->GetAudioInactiveLinesDisplayMode() < 0 || !(layout->GetAudioInactiveLinesDisplayMode() <= 3))
+		state.issues.push_back({.field = DraftField::AudioInactiveLinesDisplayMode, .page = DraftPage::Audio, .reason = DraftReason::Selection, .raw = itow(layout->GetAudioInactiveLinesDisplayMode()), .caption = Tr("Show inactive lines")});
+}
+void PreferencesDialog::CaptureVideoDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.video_slider_keyframes = layout->GetVideoSliderKeyframes();
+	options.script_resolution_auto = layout->GetScriptResolutionAuto();
+	options.script_resolution_mismatch = ReadScriptResolutionMismatch(layout->GetScriptResolutionMismatchIndex(), baseline.script_resolution_mismatch);
+	options.video_open_audio = layout->GetVideoOpenAudio();
+	options.screenshot_path = Narrow(layout->GetScreenshotPath());
+	options.media_flags[5] = layout->GetSubtitleSync();
+	options.media_values[3] = layout->GetVideoScroll();
+	options.media_values[4] = layout->GetVideoCtrlScroll();
+	options.media_values[5] = layout->GetVideoShiftScroll();
+	options.media_values[6] = layout->GetDefaultZoom();
+	CaptureInteger(state, DraftPage::Video, DraftField::FastJumpStep, *layout->fastJumpStepSpinner, layout->GetFastJumpStep(), Tr("Fast jump step in frames"), options.fast_jump_step);
+	CaptureInteger(state, DraftPage::Video, DraftField::ScriptResolutionWidth, *layout->scriptResolutionWidthSpinner, layout->GetScriptResolutionWidth(), Tr("Default width"), options.script_resolution_width);
+	CaptureInteger(state, DraftPage::Video, DraftField::ScriptResolutionHeight, *layout->scriptResolutionHeightSpinner, layout->GetScriptResolutionHeight(), Tr("Default height"), options.script_resolution_height);
+	if (layout->GetVideoScroll() < 0)
+		state.issues.push_back({.field = DraftField::VideoScroll, .page = DraftPage::Video, .reason = DraftReason::Selection, .raw = itow(layout->GetVideoScroll()), .caption = Tr("Scrolling on the video display")});
+	if (layout->GetVideoCtrlScroll() < 0)
+		state.issues.push_back({.field = DraftField::VideoCtrlScroll, .page = DraftPage::Video, .reason = DraftReason::Selection, .raw = itow(layout->GetVideoCtrlScroll()), .caption = Tr("Ctrl+Scrolling on the video display")});
+	if (layout->GetVideoShiftScroll() < 0)
+		state.issues.push_back({.field = DraftField::VideoShiftScroll, .page = DraftPage::Video, .reason = DraftReason::Selection, .raw = itow(layout->GetVideoShiftScroll()), .caption = Tr("Shift+Scrolling on the video display")});
+	if (layout->GetDefaultZoom() < 0)
+		state.issues.push_back({.field = DraftField::DefaultZoom, .page = DraftPage::Video, .reason = DraftReason::Selection, .raw = itow(layout->GetDefaultZoom()), .caption = Tr("Default zoom (new windows)")});
+}
+void PreferencesDialog::CaptureInterfaceDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.font_face = Narrow(layout->GetFontFace());
+	options.grid_font_face = Narrow(layout->GetGridFontFace());
+	options.grid_override_replacement = Narrow(layout->GetGridOverrideReplacement());
+	options.grid_focus_on_click = layout->GetGridFocusOnClick();
+	options.grid_frame_highlight = layout->GetGridFrameHighlight();
+	options.show_decimal_cps = layout->GetShowDecimalCps();
+	options.translation_skip_whitespace = layout->GetTranslationSkipWhitespace();
+	options.time_edit_overwrite = layout->GetTimeEditOverwrite();
+	options.flags[4] = layout->GetIgnoreWhitespace();
+	options.flags[5] = layout->GetIgnorePunctuation();
+	state.font_size_valid = CaptureInteger(state, DraftPage::Interface, DraftField::FontSize, *layout->fontSize, layout->GetFontSize(), Tr("Font Size"), options.font_size);
+	state.grid_font_size_valid = CaptureInteger(state, DraftPage::Interface, DraftField::GridFontSize, *layout->gridFontSize, layout->GetGridFontSize(), Tr("Font Size (pt)"), options.grid_font_size);
+	CaptureInteger(state, DraftPage::Interface, DraftField::MarginSpinStep, *layout->marginSpinStep, layout->GetMarginSpinStep(), Tr("Margin spin step"), options.margin_spin_step);
+	CaptureInteger(state, DraftPage::Interface, DraftField::CharacterLimit, *layout->characterLimit, layout->GetCharacterLimit(), Tr("Maximum characters per line"), options.character_limit);
+	CaptureInteger(state, DraftPage::Interface, DraftField::CpsWarningThreshold, *layout->cpsWarningThreshold, layout->GetCpsWarningThreshold(), Tr("Characters Per Second Warning Threshold"), options.cps_warning_threshold);
+	CaptureInteger(state, DraftPage::Interface, DraftField::CpsErrorThreshold, *layout->cpsErrorThreshold, layout->GetCpsErrorThreshold(), Tr("Characters Per Second Error Threshold"), options.cps_error_threshold);
+}
+void PreferencesDialog::CaptureColorsDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.audio_seconds_color = audio_seconds_color;
+	options.audio_colors = layout->GetAudioRenderingAvailable() ? audio_colors : baseline.audio_colors;
+	options.audio_spectrum_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioSpectrumSchemeIndex(), audio_scheme_choices, baseline.audio_spectrum_scheme) : baseline.audio_spectrum_scheme;
+	options.audio_waveform_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme) : baseline.audio_waveform_scheme;
+	options.grid_colors = grid_colors;
+}
+void PreferencesDialog::CaptureCommandsBarDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.command_buttons_enabled = layout->GetCommandButtonsEnabled();
+	options.command_buttons = command_buttons;
+}
+void PreferencesDialog::CaptureBackupDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.autosave_enabled = layout->GetAutosaveEnabled();
+	options.autosave_on_every_change = layout->GetAutosaveOnEveryChange();
+	options.reload_external_changes = layout->GetReloadExternalChanges();
+	options.autosave_path = Narrow(layout->GetAutosavePath());
+	options.backup_enabled = layout->GetBackupEnabled();
+	options.backup_path = Narrow(layout->GetBackupPath());
+	CaptureInteger(state, DraftPage::Backup, DraftField::AutosaveInterval, *layout->autosaveIntervalSpinner, layout->GetAutosaveInterval(), Tr("Interval in seconds"), options.autosave_interval);
+}
+void PreferencesDialog::CaptureAutomationDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.automation_base_path = Narrow(layout->GetAutomationBasePath());
+	options.automation_include_path = Narrow(layout->GetAutomationIncludePath());
+	options.automation_autoload_path = Narrow(layout->GetAutomationAutoloadPath());
+	options.automation_trace_level = layout->GetAutomationTraceLevel();
+	options.automation_autoreload_mode = layout->GetAutomationAutoreloadMode();
+	options.debug_require_token = layout->GetDebugRequireToken();
+	options.debug_token = Narrow(layout->GetDebugToken());
+	CaptureInteger(state, DraftPage::Automation, DraftField::DebugListenPort, *layout->debugListenPortSpinner, layout->GetDebugListenPort(), Tr("Listen port (0 = auto)"), options.debug_listen_port);
+	if (layout->GetAutomationTraceLevel() < 0)
+		state.issues.push_back({.field = DraftField::AutomationTraceLevel, .page = DraftPage::Automation, .reason = DraftReason::Selection, .raw = itow(layout->GetAutomationTraceLevel()), .caption = Tr("Trace level")});
+	if (layout->GetAutomationAutoreloadMode() < 0)
+		state.issues.push_back({.field = DraftField::AutomationAutoreloadMode, .page = DraftPage::Automation, .reason = DraftReason::Selection, .raw = itow(layout->GetAutomationAutoreloadMode()), .caption = Tr("Autoreload on Export")});
+}
+void PreferencesDialog::CaptureAdvancedAudioDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.audio_provider = ReadProviderChoice(layout->GetAudioProviderIndex(), audio_provider_choices, baseline.audio_provider);
+	options.audio_player = ReadProviderChoice(layout->GetAudioPlayerIndex(), audio_player_choices, baseline.audio_player);
+	options.audio_cache_type = layout->GetAudioCacheTypeIndex() >= 0 && layout->GetAudioCacheTypeIndex() < 3 ? layout->GetAudioCacheTypeIndex() : baseline.audio_cache_type;
+	options.audio_cache_path = Narrow(layout->GetAudioCachePath());
+	options.ffms_audio_error_handling = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->GetFFMSAudioErrorIndex(), ffms_audio_error_choices, baseline.ffms_audio_error_handling) : baseline.ffms_audio_error_handling;
+	options.ffms_audio_index_all_tracks = layout->GetFFMSAvailable() ? layout->GetFFMSAudioIndexAllTracks() : baseline.ffms_audio_index_all_tracks;
+	options.ffms_audio_downmix = layout->GetFFMSAvailable() ? layout->GetFFMSAudioDownmix() : baseline.ffms_audio_downmix;
+	options.lsmas_audio_downmix = layout->GetLsmasAvailable() ? layout->GetLsmasAudioDownmix() : baseline.lsmas_audio_downmix;
+	if (layout->GetSpectrumCacheAvailable())
+		CaptureInteger(state, DraftPage::AdvancedAudio, DraftField::SpectrumCacheMemory, *layout->spectrumCacheMemorySpinner, layout->GetSpectrumCacheMemory(), Tr("Cache memory max (MB)"), options.spectrum_cache_memory);
+	if (layout->GetAudioBufferAvailable())
+		CaptureInteger(state, DraftPage::AdvancedAudio, DraftField::AudioBufferLatency, *layout->audioBufferLatency, layout->GetAudioBufferLatency(), Tr("Buffer latency"), options.audio_buffer_latency);
+	if (layout->GetAudioBufferAvailable())
+		CaptureInteger(state, DraftPage::AdvancedAudio, DraftField::AudioBufferLength, *layout->audioBufferLength, layout->GetAudioBufferLength(), Tr("Buffer length"), options.audio_buffer_length);
+}
+void PreferencesDialog::CaptureAdvancedVideoDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto& options = state.options;
+	options.video_provider = ReadProviderChoice(layout->GetVideoProviderIndex(), video_provider_choices, baseline.video_provider);
+	options.ffms_log_level = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->GetFFMSLogIndex(), ffms_log_choices, baseline.ffms_log_level) : baseline.ffms_log_level;
+	options.ffms_unsafe_seeking = layout->GetFFMSAvailable() ? layout->GetFFMSUnsafeSeeking() : baseline.ffms_unsafe_seeking;
+	options.scenechange_backend = layout->GetSceneChangeAvailable() ? ReadProviderChoice(layout->GetSceneChangeBackendIndex(), scenechange_backend_choices, baseline.scenechange_backend) : baseline.scenechange_backend;
+	CaptureInteger(state, DraftPage::AdvancedVideo, DraftField::VideoCacheMemory, *layout->videoCacheMemory, layout->GetVideoCacheMemory(), Tr("Frame cache memory max (MB)"), options.video_cache_memory);
+	if (layout->GetFFMSAvailable())
+		CaptureInteger(state, DraftPage::AdvancedVideo, DraftField::FFMSVideoThreads, *layout->ffmsVideoThreads, layout->GetFFMSVideoThreads(), Tr("Decoding threads"), options.ffms_video_threads);
+	if (layout->GetLsmasAvailable())
+		CaptureInteger(state, DraftPage::AdvancedVideo, DraftField::LsmasThreads, *layout->lsmasThreads, layout->GetLsmasThreads(), Tr("Decoding threads"), options.lsmas_threads);
 }
 void PreferencesDialog::RefreshCommandButtons(int selected) {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -1442,11 +1447,12 @@ void PreferencesDialog::Load() {
 		preview->Add(vl::reflection::description::BoxValue(Wide(field.value)));
 	layout->SetPreviewValues(preview);
 	syncing = true;
-	layout->previewValue164->SetSelected(baseline.command_buttons_enabled);
+	layout->SetCommandButtonsEnabled(baseline.command_buttons_enabled);
 	layout->commandButtonCommandItems->GetItems().Clear();
 	for (auto const& [name, description] : hotkey_commands)
 		layout->commandButtonCommandItems->GetItems().Add(Ptr(new list::TextItem(Wide(name))));
-	std::vector<WString> catalogs{L"Default"};
+	auto& catalogs = default_style_catalog_choices;
+	catalogs = {L"Default"};
 	for (auto const& name : AssStyleStorage::GetCatalogs())
 		catalogs.push_back(Wide(name));
 	for (auto const& name : baseline.default_style_catalogs)
@@ -1454,7 +1460,7 @@ void PreferencesDialog::Load() {
 	std::ranges::sort(catalogs);
 	auto unique = std::ranges::unique(catalogs);
 	catalogs.erase(unique.begin(), unique.end());
-	std::array choices{layout->previewValue007, layout->previewValue008, layout->previewValue009, layout->previewValue010, layout->previewValue011};
+	std::array choices{layout->defaultStyleNewFiles, layout->defaultStyleMicroDvd, layout->defaultStyleSrt, layout->defaultStyleTtxt, layout->defaultStylePlainText};
 	for (std::size_t index = 0; index < choices.size(); ++index) {
 		auto *items = static_cast<GuiTextList *>(choices[index]->GetContainedListControl());
 		items->GetItems().Clear();
@@ -1491,7 +1497,7 @@ void PreferencesDialog::Load() {
 	layout->SetAudioLockScrollOnCursor(baseline.audio_lock_scroll_on_cursor);
 	layout->SetAudioLineBoundariesThickness(itow(baseline.audio_line_boundaries_thickness));
 	layout->SetAudioInactiveLinesDisplayMode(baseline.audio_inactive_lines_display_mode);
-	SelectIntegerChoice(layout->previewValue035, baseline.audio_inactive_lines_display_mode);
+	SelectIntegerChoice(layout->audioInactiveLinesDisplayMode, baseline.audio_inactive_lines_display_mode);
 	layout->SetAudioInactiveComments(baseline.audio_inactive_comments);
 	layout->SetAudioCursorTime(baseline.audio_cursor_time);
 	layout->SetAudioSeconds(baseline.audio_seconds);
@@ -1516,20 +1522,20 @@ void PreferencesDialog::Load() {
 	for (auto const& scheme : OPT_GET("Audio/Colour Schemes")->GetListString())
 		audio_scheme_choices.emplace_back(scheme, scheme);
 #endif
-	LoadProviderChoices(layout->previewValue142, audio_scheme_choices, baseline.audio_spectrum_scheme);
-	LoadProviderChoices(layout->previewValue143, audio_scheme_choices, baseline.audio_waveform_scheme);
-	LoadIntegerChoice(layout->previewValue042, {Tr("Maximum"), Tr("Maximum + Average")}, baseline.audio_waveform_style);
-	layout->SetAudioWaveformStyle(layout->previewValue042->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue043, {Tr("Regular quality"), Tr("Better quality"), Tr("High quality"), Tr("Insane quality")}, baseline.spectrum_quality);
-	layout->SetSpectrumQuality(layout->previewValue043->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue044, {L"s16 mono", L"float32"}, baseline.spectrum_input_format);
-	layout->SetSpectrumInputFormat(layout->previewValue044->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue045, {Tr("Legacy linear"), Tr("Frequency curve")}, baseline.spectrum_computation_mode);
-	layout->SetSpectrumComputationMode(layout->previewValue045->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue046, {Tr("Time-domain downmix"), Tr("Strongest channel per frequency bin"), Tr("Average channel energy per frequency bin")}, baseline.spectrum_mono_mix_mode);
-	layout->SetSpectrumMonoMixMode(layout->previewValue046->GetSelectedIndex());
-	LoadIntegerChoice(layout->previewValue047, {Tr("Linear"), Tr("Extended"), Tr("Medium"), Tr("Compressed"), Tr("Logarithmic")}, baseline.spectrum_freq_curve);
-	layout->SetSpectrumFreqCurve(layout->previewValue047->GetSelectedIndex());
+	LoadProviderChoices(layout->audioSpectrumScheme, audio_scheme_choices, baseline.audio_spectrum_scheme);
+	LoadProviderChoices(layout->audioWaveformScheme, audio_scheme_choices, baseline.audio_waveform_scheme);
+	LoadIntegerChoice(layout->audioWaveformStyle, {Tr("Maximum"), Tr("Maximum + Average")}, baseline.audio_waveform_style);
+	layout->SetAudioWaveformStyle(layout->audioWaveformStyle->GetSelectedIndex());
+	LoadIntegerChoice(layout->spectrumQuality, {Tr("Regular quality"), Tr("Better quality"), Tr("High quality"), Tr("Insane quality")}, baseline.spectrum_quality);
+	layout->SetSpectrumQuality(layout->spectrumQuality->GetSelectedIndex());
+	LoadIntegerChoice(layout->spectrumInputFormat, {L"s16 mono", L"float32"}, baseline.spectrum_input_format);
+	layout->SetSpectrumInputFormat(layout->spectrumInputFormat->GetSelectedIndex());
+	LoadIntegerChoice(layout->spectrumComputationMode, {Tr("Legacy linear"), Tr("Frequency curve")}, baseline.spectrum_computation_mode);
+	layout->SetSpectrumComputationMode(layout->spectrumComputationMode->GetSelectedIndex());
+	LoadIntegerChoice(layout->spectrumMonoMixMode, {Tr("Time-domain downmix"), Tr("Strongest channel per frequency bin"), Tr("Average channel energy per frequency bin")}, baseline.spectrum_mono_mix_mode);
+	layout->SetSpectrumMonoMixMode(layout->spectrumMonoMixMode->GetSelectedIndex());
+	LoadIntegerChoice(layout->spectrumFreqCurve, {Tr("Linear"), Tr("Extended"), Tr("Medium"), Tr("Compressed"), Tr("Logarithmic")}, baseline.spectrum_freq_curve);
+	layout->SetSpectrumFreqCurve(layout->spectrumFreqCurve->GetSelectedIndex());
 
 	layout->SetAudioPlayBefore(itow(baseline.audio_playback_lengths[0]));
 	layout->SetAudioPlayAfter(itow(baseline.audio_playback_lengths[1]));
@@ -1542,13 +1548,13 @@ void PreferencesDialog::Load() {
 	layout->SetDragDeadZone(itow(baseline.media_values[1]));
 	layout->SetSnapDistance(itow(baseline.media_values[2]));
 	layout->SetVideoScroll(baseline.media_values[3]);
-	SelectIntegerChoice(layout->previewValue053, baseline.media_values[3]);
+	SelectIntegerChoice(layout->videoWheelAction, baseline.media_values[3]);
 	layout->SetVideoCtrlScroll(baseline.media_values[4]);
-	SelectIntegerChoice(layout->previewValue054, baseline.media_values[4]);
+	SelectIntegerChoice(layout->videoCtrlScroll, baseline.media_values[4]);
 	layout->SetVideoShiftScroll(baseline.media_values[5]);
-	SelectIntegerChoice(layout->previewValue055, baseline.media_values[5]);
+	SelectIntegerChoice(layout->videoShiftScroll, baseline.media_values[5]);
 	layout->SetDefaultZoom(baseline.media_values[6]);
-	SelectIntegerChoice(layout->previewValue056, baseline.media_values[6]);
+	SelectIntegerChoice(layout->defaultZoom, baseline.media_values[6]);
 	layout->SetAutosaveEnabled(baseline.autosave_enabled);
 	layout->SetAutosaveOnEveryChange(baseline.autosave_on_every_change);
 	layout->SetReloadExternalChanges(baseline.reload_external_changes);
@@ -1556,9 +1562,9 @@ void PreferencesDialog::Load() {
 	layout->SetAutomationIncludePath(Wide(baseline.automation_include_path));
 	layout->SetAutomationAutoloadPath(Wide(baseline.automation_autoload_path));
 	layout->SetAutomationTraceLevel(baseline.automation_trace_level);
-	SelectIntegerChoice(layout->previewValue178, baseline.automation_trace_level);
+	SelectIntegerChoice(layout->automationTraceLevel, baseline.automation_trace_level);
 	layout->SetAutomationAutoreloadMode(baseline.automation_autoreload_mode);
-	SelectIntegerChoice(layout->previewValue179, baseline.automation_autoreload_mode);
+	SelectIntegerChoice(layout->automationAutoreloadMode, baseline.automation_autoreload_mode);
 	layout->SetDebugListenPort(itow(baseline.debug_listen_port));
 	layout->SetDebugRequireToken(baseline.debug_require_token);
 	layout->SetDebugToken(Wide(baseline.debug_token));
@@ -1579,7 +1585,7 @@ void PreferencesDialog::Load() {
 	layout->SetTranslationSkipWhitespace(baseline.translation_skip_whitespace);
 	layout->SetTimeEditOverwrite(baseline.time_edit_overwrite);
 	layout->SetLinkedFilePolicy(baseline.linked_file_policy);
-	SelectIntegerChoice(layout->previewValue004, baseline.linked_file_policy);
+	SelectIntegerChoice(layout->linkedFilePolicy, baseline.linked_file_policy);
 	layout->SetVideoOpenAudio(baseline.video_open_audio);
 	layout->SetFindHistory(itow(baseline.find_history));
 	layout->SetMruLimit(itow(baseline.mru_limit));
@@ -1592,11 +1598,11 @@ void PreferencesDialog::Load() {
 	auto mismatch = std::ranges::find_if(script_resolution_modes, [this](auto mode) {
 		return static_cast<std::int64_t>(mode) == baseline.script_resolution_mismatch;
 	});
-	LoadIntegerChoice(layout->previewValue062, {Tr("Never"), Tr("Ask"), Tr("Always set"), Tr("Always resample")},
+	LoadIntegerChoice(layout->scriptResolutionMismatch, {Tr("Never"), Tr("Ask"), Tr("Always set"), Tr("Always resample")},
 					  mismatch == script_resolution_modes.end() ? -1 : std::distance(script_resolution_modes.begin(), mismatch));
-	layout->SetScriptResolutionMismatchIndex(layout->previewValue062->GetSelectedIndex());
+	layout->SetScriptResolutionMismatchIndex(layout->scriptResolutionMismatch->GetSelectedIndex());
 	if (mismatch == script_resolution_modes.end())
-		layout->previewValue062->SetText(itow(baseline.script_resolution_mismatch));
+		layout->scriptResolutionMismatch->SetText(itow(baseline.script_resolution_mismatch));
 	layout->SetSaveUiState(baseline.save_ui_state);
 	layout->SetShowToolbar(baseline.show_toolbar);
 	layout->SetToolbarIconSize(itow(baseline.toolbar_icon_size));
@@ -1612,12 +1618,12 @@ void PreferencesDialog::Load() {
 	for (auto const& name : AudioPlayerFactory::GetClasses())
 		audio_player_choices.emplace_back(name, name);
 	video_provider_choices = VideoProviderFactory::GetChoices();
-	LoadProviderChoices(layout->previewValue189, audio_provider_choices, baseline.audio_provider);
-	LoadProviderChoices(layout->previewValue190, audio_player_choices, baseline.audio_player);
-	LoadProviderChoices(layout->previewValue204, video_provider_choices, baseline.video_provider);
-	layout->SetAudioProviderIndex(layout->previewValue189->GetSelectedIndex());
-	layout->SetAudioPlayerIndex(layout->previewValue190->GetSelectedIndex());
-	layout->SetVideoProviderIndex(layout->previewValue204->GetSelectedIndex());
+	LoadProviderChoices(layout->audioProvider, audio_provider_choices, baseline.audio_provider);
+	LoadProviderChoices(layout->audioPlayer, audio_player_choices, baseline.audio_player);
+	LoadProviderChoices(layout->videoProvider, video_provider_choices, baseline.video_provider);
+	layout->SetAudioProviderIndex(layout->audioProvider->GetSelectedIndex());
+	layout->SetAudioPlayerIndex(layout->audioPlayer->GetSelectedIndex());
+	layout->SetVideoProviderIndex(layout->videoProvider->GetSelectedIndex());
 #if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
 	layout->SetAudioBufferAvailable(true);
 #else
@@ -1640,32 +1646,32 @@ void PreferencesDialog::Load() {
 #else
 	layout->SetSceneChangeAvailable(false);
 #endif
-	auto *cache_items = static_cast<GuiTextList *>(layout->previewValue191->GetContainedListControl());
+	auto *cache_items = static_cast<GuiTextList *>(layout->audioCacheType->GetContainedListControl());
 	cache_items->GetItems().Clear();
 	for (auto const& label : {Tr("None"), WString(L"RAM"), Tr("Hard Disk")})
 		cache_items->GetItems().Add(Ptr(new list::TextItem(label)));
 	auto cache_index = baseline.audio_cache_type >= 0 && baseline.audio_cache_type < 3 ? static_cast<vint>(baseline.audio_cache_type) : -1;
-	layout->previewValue191->SetSelectedIndex(cache_index);
+	layout->audioCacheType->SetSelectedIndex(cache_index);
 	if (cache_index < 0)
-		layout->previewValue191->SetText(itow(baseline.audio_cache_type));
+		layout->audioCacheType->SetText(itow(baseline.audio_cache_type));
 	layout->SetAudioCacheTypeIndex(cache_index);
 	layout->SetAudioCachePath(Wide(baseline.audio_cache_path));
-	LoadProviderChoices(layout->previewValue196, ffms_audio_error_choices, baseline.ffms_audio_error_handling);
-	layout->SetFFMSAudioErrorIndex(layout->previewValue196->GetSelectedIndex());
-	layout->previewValue196->SetEnabled(layout->GetFFMSAvailable());
+	LoadProviderChoices(layout->ffmsAudioErrorHandling, ffms_audio_error_choices, baseline.ffms_audio_error_handling);
+	layout->SetFFMSAudioErrorIndex(layout->ffmsAudioErrorHandling->GetSelectedIndex());
+	layout->ffmsAudioErrorHandling->SetEnabled(layout->GetFFMSAvailable());
 	layout->SetFFMSAudioIndexAllTracks(baseline.ffms_audio_index_all_tracks);
 	layout->SetFFMSAudioDownmix(baseline.ffms_audio_downmix);
 	layout->SetLsmasAudioDownmix(baseline.lsmas_audio_downmix);
 	layout->SetVideoCacheMemory(itow(baseline.video_cache_memory));
-	LoadProviderChoices(layout->previewValue211, ffms_log_choices, baseline.ffms_log_level);
-	layout->SetFFMSLogIndex(layout->previewValue211->GetSelectedIndex());
-	layout->previewValue211->SetEnabled(layout->GetFFMSAvailable());
+	LoadProviderChoices(layout->ffmsLogLevel, ffms_log_choices, baseline.ffms_log_level);
+	layout->SetFFMSLogIndex(layout->ffmsLogLevel->GetSelectedIndex());
+	layout->ffmsLogLevel->SetEnabled(layout->GetFFMSAvailable());
 	layout->SetFFMSVideoThreads(itow(baseline.ffms_video_threads));
 	layout->SetFFMSUnsafeSeeking(baseline.ffms_unsafe_seeking);
 	layout->SetLsmasThreads(itow(baseline.lsmas_threads));
-	LoadProviderChoices(layout->previewValue215, scenechange_backend_choices, baseline.scenechange_backend);
-	layout->SetSceneChangeBackendIndex(layout->previewValue215->GetSelectedIndex());
-	layout->previewValue215->SetEnabled(layout->GetSceneChangeAvailable());
+	LoadProviderChoices(layout->sceneChangeBackend, scenechange_backend_choices, baseline.scenechange_backend);
+	layout->SetSceneChangeBackendIndex(layout->sceneChangeBackend->GetSelectedIndex());
+	layout->sceneChangeBackend->SetEnabled(layout->GetSceneChangeAvailable());
 
 	syncing = false;
 	Refresh();
@@ -1674,142 +1680,46 @@ void PreferencesDialog::Refresh() {
 	if (syncing)
 		return;
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	syncing = true;
-	layout->SetDiscordEnabled(layout->previewValue012->GetSelected());
-	layout->SetDiscordApplicationId(layout->previewValue013->GetText());
-	layout->SetDiscordApplicationName(layout->previewValue014->GetText());
-	layout->SetDiscordLargeImageKey(layout->previewValue015->GetText());
-	layout->SetLocalized(layout->localized->GetSelected());
-	layout->SetContains(layout->contains->GetSelected());
-	layout->SetExpand(layout->expand->GetSelected());
-	layout->SetCompact(layout->compact->GetSelected());
-	layout->SetIgnoreWhitespace(layout->ignoreWhitespace->GetSelected());
-	layout->SetIgnorePunctuation(layout->ignorePunctuation->GetSelected());
-	layout->SetCharacterLimit(layout->previewValue106->GetText());
-	layout->SetCpsWarningThreshold(layout->previewValue107->GetText());
-	layout->SetCpsErrorThreshold(layout->previewValue108->GetText());
-	layout->SetShowDecimalCps(layout->previewValue109->GetSelected());
-	layout->SetAudioSkiaEnabled(layout->previewValue017->GetSelected());
-	layout->SetWheelZoom(layout->previewValue018->GetSelected());
-	layout->SetSnapMarkers(layout->previewValue020->GetSelected());
-	layout->SetAudioFocus(layout->previewValue021->GetSelected());
-	layout->SetAudioWhenVideoStepping(layout->previewValue022->GetSelected());
-	layout->SetAudioLockScrollOnCursor(layout->previewValue019->GetSelected());
-	layout->SetAudioLineBoundariesThickness(layout->previewValue033->GetText());
-	layout->SetAudioInactiveLinesDisplayMode(layout->previewValue035->GetSelectedIndex());
-	layout->SetAudioInactiveComments(layout->previewValue036->GetSelected());
-	layout->SetAudioCursorTime(layout->previewValue039->GetSelected());
-	layout->SetAudioSeconds(layout->previewValue041->GetSelected());
-	layout->SetAudioDefaultDuration(layout->previewValue024->GetText());
-	layout->SetAudioLeadIn(layout->previewValue025->GetText());
-	layout->SetAudioLeadOut(layout->previewValue026->GetText());
-	layout->SetAudioDialogueKeyframes(layout->previewValue037->GetSelected());
-	layout->SetVideoSliderKeyframes(layout->previewValue050->GetSelected());
-	layout->SetAudioWaveformStyle(layout->previewValue042->GetSelectedIndex());
-	layout->SetSpectrumQuality(layout->previewValue043->GetSelectedIndex());
-	layout->SetSpectrumInputFormat(layout->previewValue044->GetSelectedIndex());
-	layout->SetSpectrumComputationMode(layout->previewValue045->GetSelectedIndex());
-	layout->SetSpectrumMonoMixMode(layout->previewValue046->GetSelectedIndex());
-	layout->SetSpectrumFreqCurve(layout->previewValue047->GetSelectedIndex());
-	layout->previewValue046->SetEnabled(layout->GetAudioRenderingAvailable() && ReadIntegerChoice(layout->previewValue044, baseline.spectrum_input_format) == 1);
-	layout->previewValue047->SetEnabled(layout->GetAudioRenderingAvailable() && ReadIntegerChoice(layout->previewValue045, baseline.spectrum_computation_mode) != 0);
-
-	layout->SetAudioPlayBefore(layout->previewValue027->GetText());
-	layout->SetAudioPlayAfter(layout->previewValue028->GetText());
-	layout->SetAudioPlayBegin(layout->previewValue029->GetText());
-	layout->SetAudioPlayEnd(layout->previewValue030->GetText());
-	layout->SetDragTiming(layout->previewValue023->GetSelected());
-	layout->SetVideoPosition(layout->previewValue040->GetSelected());
-	layout->SetSubtitleSync(layout->previewValue051->GetSelected());
-	layout->SetDragSensitivity(layout->previewValue031->GetText());
-	layout->SetDragDeadZone(layout->previewValue032->GetText());
-	layout->SetSnapDistance(layout->previewValue034->GetText());
-	layout->SetVideoScroll(layout->previewValue053->GetSelectedIndex());
-	layout->SetVideoCtrlScroll(layout->previewValue054->GetSelectedIndex());
-	layout->SetVideoShiftScroll(layout->previewValue055->GetSelectedIndex());
-	layout->SetDefaultZoom(layout->previewValue056->GetSelectedIndex());
-	layout->SetAutosaveEnabled(layout->previewValue168->GetSelected());
-	layout->SetAutosaveOnEveryChange(layout->previewValue171->GetSelected());
-	layout->SetReloadExternalChanges(layout->previewValue174->GetSelected());
-	layout->SetAutomationBasePath(layout->previewValue175->GetText());
-	layout->SetAutomationIncludePath(layout->previewValue176->GetText());
-	layout->SetAutomationAutoloadPath(layout->previewValue177->GetText());
-	layout->SetAutomationTraceLevel(layout->previewValue178->GetSelectedIndex());
-	layout->SetAutomationAutoreloadMode(layout->previewValue179->GetSelectedIndex());
-	layout->SetDebugListenPort(layout->previewValue180->GetText());
-	layout->SetDebugRequireToken(layout->previewValue181->GetSelected());
-	layout->SetDebugToken(layout->previewValue182->GetText());
-	layout->SetAutosaveInterval(layout->previewValue169->GetText());
-	layout->SetAutosavePath(layout->previewValue170->GetText());
-	layout->SetBackupEnabled(layout->previewValue172->GetSelected());
-	layout->SetBackupPath(layout->previewValue173->GetText());
-	layout->SetScreenshotPath(layout->previewValue058->GetText());
-	layout->SetAudioOverlayFontFace(layout->previewValue048->GetText());
-	layout->SetAudioOverlayFontSize(layout->previewValue049->GetText());
-	layout->SetFontFace(layout->fontFace->GetText());
-	layout->SetFontSize(layout->fontSize->GetText());
-	layout->SetGridFontFace(layout->gridFontFace->GetText());
-	layout->SetGridFontSize(layout->gridFontSize->GetText());
-	layout->SetGridOverrideReplacement(layout->previewValue114->GetText());
-	layout->SetGridFocusOnClick(layout->previewValue112->GetSelected());
-	layout->SetGridFrameHighlight(layout->previewValue113->GetSelected());
-	layout->SetTranslationSkipWhitespace(layout->previewValue117->GetSelected());
-	layout->SetTimeEditOverwrite(layout->previewValue080->GetSelected());
-	layout->SetLinkedFilePolicy(layout->previewValue004->GetSelectedIndex());
-	layout->SetVideoOpenAudio(layout->previewValue052->GetSelected());
-	layout->SetFindHistory(layout->findHistory->GetText());
-	layout->SetMruLimit(layout->previewValue006->GetText());
-	layout->SetUndoLevels(layout->previewValue005->GetText());
-	layout->SetMarginSpinStep(layout->previewValue086->GetText());
-	layout->SetFastJumpStep(layout->previewValue057->GetText());
-	layout->SetScriptResolutionAuto(layout->previewValue059->GetSelected());
-	layout->SetScriptResolutionWidth(layout->previewValue060->GetText());
-	layout->SetScriptResolutionHeight(layout->previewValue061->GetText());
-	layout->SetScriptResolutionMismatchIndex(layout->previewValue062->GetSelectedIndex());
-	layout->SetSaveUiState(layout->previewValue002->GetSelected());
-	layout->SetShowToolbar(layout->previewValue001->GetSelected());
-	layout->SetToolbarIconSize(layout->previewValue003->GetText());
-	layout->SetSpectrumCacheMemory(layout->previewValue193->GetText());
-
-	layout->SetAudioProviderIndex(layout->previewValue189->GetSelectedIndex());
-	layout->SetAudioPlayerIndex(layout->previewValue190->GetSelectedIndex());
-	layout->SetVideoProviderIndex(layout->previewValue204->GetSelectedIndex());
-	layout->SetAudioBufferLatency(layout->previewValue202->GetText());
-	layout->SetAudioBufferLength(layout->previewValue203->GetText());
-	layout->SetAudioCacheTypeIndex(layout->previewValue191->GetSelectedIndex());
-	layout->SetAudioCachePath(layout->previewValue192->GetText());
-	layout->SetFFMSAudioErrorIndex(layout->previewValue196->GetSelectedIndex());
-	layout->SetFFMSAudioIndexAllTracks(layout->previewValue197->GetSelected());
-	layout->SetFFMSAudioDownmix(layout->previewValue198->GetSelected());
-	layout->SetLsmasAudioDownmix(layout->previewValue199->GetSelected());
-	layout->SetVideoCacheMemory(layout->previewValue207->GetText());
-	layout->SetFFMSLogIndex(layout->previewValue211->GetSelectedIndex());
-	layout->SetFFMSVideoThreads(layout->previewValue212->GetText());
-	layout->SetFFMSUnsafeSeeking(layout->previewValue213->GetSelected());
-	layout->SetLsmasThreads(layout->previewValue214->GetText());
-	layout->SetSceneChangeBackendIndex(layout->previewValue215->GetSelectedIndex());
-
-	syncing = false;
-	auto options = ReadForm();
-	layout->SetFontSizeValid(layout->fontSize->GetValid());
-	layout->SetGridFontSizeValid(layout->gridFontSize->GetValid());
-	layout->SetValid(options.has_value());
-#ifdef WITH_DISCORD_PRESENCE
-	if (layout->GetDiscordAvailable() && layout->previewValue012->GetSelected() && !discord_presence::ParseApplicationId(Narrow(layout->previewValue013->GetText())))
-		layout->validation->SetText(Tr("Enter a non-zero decimal Discord Application ID."));
-	else
-#endif
-		layout->validation->SetText(Tr("Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom."));
-	layout->SetChanged(options && (*options != baseline || hotkeys_changed));
+	draft = CaptureDraft();
+	layout->SetSpectrumMonoMixAvailable(layout->GetAudioRenderingAvailable() && draft.options.spectrum_input_format == 1);
+	layout->SetSpectrumFreqCurveAvailable(layout->GetAudioRenderingAvailable() && draft.options.spectrum_computation_mode != 0);
+	layout->SetFontSizeValid(draft.font_size_valid);
+	layout->SetGridFontSizeValid(draft.grid_font_size_valid);
+	layout->SetValid(draft.IsValid());
+	WString validation_text;
+	if (!draft.issues.empty()) {
+		auto const& issue = draft.issues.front();
+		WString page;
+		switch (issue.page) {
+			case DraftPage::General: page = Tr("General"); break;
+			case DraftPage::DefaultStyles: page = Tr("Default styles"); break;
+			case DraftPage::Discord: page = Tr("Discord"); break;
+			case DraftPage::Audio: page = Tr("Audio"); break;
+			case DraftPage::Video: page = Tr("Video"); break;
+			case DraftPage::Interface: page = Tr("Interface"); break;
+			case DraftPage::Colors: page = Tr("Colors"); break;
+			case DraftPage::CommandsBar: page = Tr("Commands Bar"); break;
+			case DraftPage::Backup: page = Tr("Backup"); break;
+			case DraftPage::Automation: page = Tr("Automation"); break;
+			case DraftPage::AdvancedAudio: page = Tr("Audio"); break;
+			case DraftPage::AdvancedVideo: page = Tr("Video"); break;
+		}
+		validation_text = page + L": " + issue.caption + L"\n";
+		validation_text += issue.reason == DraftReason::DiscordApplicationId
+							   ? Tr("Enter a non-zero decimal Discord Application ID.")
+							   : Tr("Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
+	}
+	layout->SetValidationText(validation_text);
+	layout->SetChanged(draft.IsValid() && (draft.options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {
-	auto options = ReadForm();
-	if (!open || !options)
+	if (!open || !draft.IsValid())
 		return;
+	auto options = draft.options;
 	try {
 		ApplyHotkeys();
-		WritePreferencesOptions(*options);
-		baseline = *options;
+		WritePreferencesOptions(options);
+		baseline = options;
 		Refresh();
 		if (changed)
 			changed();

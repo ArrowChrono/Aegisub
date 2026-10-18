@@ -300,8 +300,8 @@ function Preferences-Choice([string]$Name,[int]$Index) {
  Click $Name;Key $Name 'Home';for($i=0;$i -lt $Index;$i++){Key $Name 'Down'};Key $Name 'Enter'
 }
 function Preferences-Mode([int]$Mode) {
- $null=Preferences-Open;Preferences-Choice 'prefspreviewValue179' $Mode
- $null=Wait-State {param($s) $s.preferences_fields.previewValue179.selected -eq $Mode};Click 'prefsaccept'
+ $null=Preferences-Open;Preferences-Choice 'prefsautomationAutoreloadMode' $Mode
+ $null=Wait-State {param($s) $s.preferences_fields.automationAutoreloadMode.selected -eq $Mode};Click 'prefsaccept'
  return Wait-State {param($s) !$s.preferences_open -and $s.owner_enabled}
 }
 function Preferences-WriteLua([string]$Relative,[string]$Scope,[string]$Version) {
@@ -337,18 +337,18 @@ function Run-Preferences {
  $null=Preferences-Open;Click 'prefsaccept';$null=Wait-State {param($s) !$s.preferences_open}
  $configPath=Join-Path $outputPath 'profile/user/config.json';$baselineConfig=(Read-SharedText $configPath)|ConvertFrom-Json -AsHashtable
  $original=Wait-State {param($s) !$s.busy};$s=Preferences-Open
- foreach($name in @('previewValue175','previewValue176','previewValue177','previewValue178','previewValue179')){if(!$s.preferences_fields.$name.enabled){throw 'One of the five Automation controls remained read-only.'}}
- Text 'prefspreviewValue175' 'pending-base';Text 'prefspreviewValue176' 'pending-include';Text 'prefspreviewValue177' 'pending-autoload';Preferences-Choice 'prefspreviewValue178' 5;Preferences-Choice 'prefspreviewValue179' 3
- $s=Wait-State {param($s) $s.preferences_fields.apply_enabled -and $s.preferences_fields.previewValue175.text -ceq 'pending-base'};Capture 'prefspreviewValue175'
+ foreach($name in @('automationBasePath','automationIncludePath','automationAutoloadPath','automationTraceLevel','automationAutoreloadMode')){if(!$s.preferences_fields.$name.enabled){throw 'One of the five Automation controls remained read-only.'}}
+ Text 'prefsautomationBasePath' 'pending-base';Text 'prefsautomationIncludePath' 'pending-include';Text 'prefsautomationAutoloadPath' 'pending-autoload';Preferences-Choice 'prefsautomationTraceLevel' 5;Preferences-Choice 'prefsautomationAutoreloadMode' 3
+ $s=Wait-State {param($s) $s.preferences_fields.apply_enabled -and $s.preferences_fields.automationBasePath.text -ceq 'pending-base'};Capture 'prefsautomationBasePath'
  if((Read-SharedText $configPath|ConvertFrom-Json -AsHashtable|ConvertTo-Json -Depth 30 -Compress) -cne ($baselineConfig|ConvertTo-Json -Depth 30 -Compress)){throw 'Pending Preferences persisted configuration.'}
  Click 'prefscancel';$s=Wait-State {param($s) !$s.preferences_open};Assert-Events $s $events
  if((Read-SharedText $configPath|ConvertFrom-Json -AsHashtable|ConvertTo-Json -Depth 30 -Compress) -cne ($baselineConfig|ConvertTo-Json -Depth 30 -Compress)){throw 'Cancel changed the complete persisted configuration tree.'}
  if($s.revision -ne $original.revision -or $s.can_undo -ne $original.can_undo -or $s.can_redo -ne $original.can_redo -or $s.modified -ne $original.modified -or $s.active -ne $original.active -or ($s.selection -join ',') -cne ($original.selection -join ',') -or ($s.styles -join "`n") -cne ($original.styles -join "`n") -or ($s.video|ConvertTo-Json -Compress) -cne ($original.video|ConvertTo-Json -Compress)){throw 'Pending edits or Cancel changed source/history/selection/media.'}
  $s=Preferences-Open
- if($s.preferences_fields.apply_enabled -or $s.preferences_fields.previewValue175.text -cne $baselineConfig.Path.Automation.Base -or $s.preferences_fields.previewValue176.text -cne $baselineConfig.Path.Automation.Include -or $s.preferences_fields.previewValue177.text -cne $baselineConfig.Path.Automation.Autoload -or $s.preferences_fields.previewValue178.selected -ne $baselineConfig.Automation.'Trace Level' -or $s.preferences_fields.previewValue179.selected -ne $baselineConfig.Automation.'Autoreload Mode'){throw 'Cancel/reopen did not restore each exact original field and clean pending state.'}
+ if($s.preferences_fields.apply_enabled -or $s.preferences_fields.automationBasePath.text -cne $baselineConfig.Path.Automation.Base -or $s.preferences_fields.automationIncludePath.text -cne $baselineConfig.Path.Automation.Include -or $s.preferences_fields.automationAutoloadPath.text -cne $baselineConfig.Path.Automation.Autoload -or $s.preferences_fields.automationTraceLevel.selected -ne $baselineConfig.Automation.'Trace Level' -or $s.preferences_fields.automationAutoreloadMode.selected -ne $baselineConfig.Automation.'Autoreload Mode'){throw 'Cancel/reopen did not restore each exact original field and clean pending state.'}
  Case 'AutomationFiveNativePendingCancelPreservesCompleteConfigAndSource' $s
  $baseA=Join-Path $outputPath 'preferences-base-a';$baseB=Join-Path $outputPath 'preferences-base-b';$includeA=Join-Path $outputPath 'preferences-include-a';$includeB=Join-Path $outputPath 'preferences-include-b'
- Text 'prefspreviewValue175' $baseA;Text 'prefspreviewValue176' $includeA;Text 'prefspreviewValue177' 'preferences-autoload-new';Preferences-Choice 'prefspreviewValue178' 5;Preferences-Choice 'prefspreviewValue179' 0
+ Text 'prefsautomationBasePath' $baseA;Text 'prefsautomationIncludePath' $includeA;Text 'prefsautomationAutoloadPath' 'preferences-autoload-new';Preferences-Choice 'prefsautomationTraceLevel' 5;Preferences-Choice 'prefsautomationAutoreloadMode' 0
  Click 'prefsapply';$s=Wait-State {param($s) $s.preferences_open -and !$s.preferences_fields.apply_enabled}
  $expected=$baselineConfig;$expected.Path.Automation.Base=$baseA;$expected.Path.Automation.Include=$includeA;$expected.Path.Automation.Autoload='preferences-autoload-new';$expected.Automation.'Trace Level'=5;$expected.Automation.'Autoreload Mode'=0
  $actual=(Read-SharedText $configPath)|ConvertFrom-Json -AsHashtable
@@ -363,7 +363,7 @@ function Run-Preferences {
  Click 'manager';$null=Wait-State {param($s) $s.manager_open};$s=Add-Script 'preferences-base-a/preferences-local.lua';Click 'close';$s=Wait-State {param($s) !$s.manager_open -and $s.scripts.Count -eq 3}
  if($s.references -cne '$preferences-local.lua'){throw 'Base path Apply did not affect actual local reference serialization.'}
  Case 'BasePathApplyUsedByActualLocalReferenceSerialization' $s
- $null=Preferences-Open;Text 'prefspreviewValue176' $includeB;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
+ $null=Preferences-Open;Text 'prefsautomationIncludePath' $includeB;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
  $s=Preferences-Export 'preferences-mode-0.ass' '|local:L1:include-A' '|global:G1:include-A';Case 'AutoreloadNonePreservesActualOldLuaAndIncludeSnapshots' $s
  foreach($mode in @(0,1)) {
   $null=Preferences-Mode $mode;Text 'start' '0:00:01.10';$draft=Wait-State {param($s) $s.draft -and $s.timing_start -ceq '0:00:01.10'}
@@ -387,7 +387,7 @@ function Run-Preferences {
  $null=Preferences-Mode 2;$s=Preferences-Export 'preferences-mode-2.ass' '|local:L2:include-B' '|global:G3:include-B';Case 'AutoreloadGlobalUsesNewLuaAndKeepsActualLocalVersion' $s
  Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G4';Preferences-WriteLua 'preferences-base-a/preferences-local.lua' 'local' 'L4'
  $null=Preferences-Mode 3;$s=Preferences-Export 'preferences-mode-3.ass' '|local:L4:include-B' '|global:G4:include-B';Case 'AutoreloadAllRunsBothActualNewLuaVersions' $s
- $null=Preferences-Open;Text 'prefspreviewValue175' $baseB;Preferences-Choice 'prefspreviewValue179' 1;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
+ $null=Preferences-Open;Text 'prefsautomationBasePath' $baseB;Preferences-Choice 'prefsautomationAutoreloadMode' 1;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
  $s=Preferences-Export 'preferences-base-b.ass' '|local:LB:include-B' '|global:G4:include-B';Case 'BasePathApplyUsedBySubtitleLocalReloadWithoutRestart' $s
  $null=Preferences-Mode 3;Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'G5'
  $globalCounterPath=Join-Path $outputPath 'preferences-load-global.txt';$globalCounter=[IO.File]::ReadAllBytes($globalCounterPath)
@@ -407,7 +407,7 @@ function Run-Preferences {
  Preferences-WriteLua 'autoload/preferences-global.lua' 'global' 'GRECOVERED'
  $s=Preferences-Export 'preferences-global-recovered.ass' '|local:RECOVERED:include-B' '|global:GRECOVERED:include-B';Case 'AutoreloadGlobalRepairRunsActualNewLuaAndKeepsLocalVersion' $s
  foreach($level in @(1,5)){
-  $null=Preferences-Open;Preferences-Choice 'prefspreviewValue178' $level;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
+  $null=Preferences-Open;Preferences-Choice 'prefsautomationTraceLevel' $level;Click 'prefsaccept';$s=Wait-State {param($s) !$s.preferences_open}
   Click 'automationMenu';$null=Wait-State {param($s) $s.automation_menu_open -and $s.targets.'automationItem:Preferences trace'};Click 'automationItem:Preferences trace'
   $s=Wait-State {param($s) $s.busy -and $s.progress_positive -and $s.targets.progressCancel -and $s.progress_log -match 'PREFERENCE ERROR MARKER'}
   if(($s.progress_log -match 'PREFERENCE TRACE MARKER') -ne ($level -eq 5)){throw 'Actual Lua trace threshold did not use applied option.'};Capture 'progressCancel';Case ('TraceLevel'+$level+'FiltersActualLuaDiagnostics') $s;Click 'progressCancel';$s=Wait-State {param($s) !$s.busy};Assert-Events $s $events
@@ -418,9 +418,9 @@ function Run-Preferences {
  if($s.scripts[0].filename -cne 'new-path.lua' -or !$s.scripts[0].loaded -or !$s.scripts[0].global){throw 'New Workspace did not load actual scripts from applied autoload path.'}
  $before=$s.completed;Click 'Native defaults';$s=Wait-State {param($s) $s.parameter_open -and $s.fields.default -ceq 'default Ω'};Capture 'default';Key 'default' 'ESC';$s=Finish-Command $before;Assert-Events $s $events
  Case 'AutoloadAppliedPathUsedByNewWorkspaceAndActualLuaDialog' $s
- $null=Preferences-Open;Click 'prefsrestore';$null=Wait-State {param($s) $s.message_open};Click 'messageNo';$s=Wait-State {param($s) !$s.message_open -and $s.preferences_open};if($s.preferences_fields.previewValue175.text -cne $baseB){throw 'Restore No changed applied values.'}
+ $null=Preferences-Open;Click 'prefsrestore';$null=Wait-State {param($s) $s.message_open};Click 'messageNo';$s=Wait-State {param($s) !$s.message_open -and $s.preferences_open};if($s.preferences_fields.automationBasePath.text -cne $baseB){throw 'Restore No changed applied values.'}
  Case 'AutomationRestoreNoPreservesAppliedValues' $s
- Click 'prefsrestore';$null=Wait-State {param($s) $s.message_open};Click 'messageYes';$s=Wait-State {param($s) !$s.message_open -and $s.preferences_open -and !$s.preferences_fields.apply_enabled -and $s.preferences_fields.previewValue178.selected -eq 3 -and $s.preferences_fields.previewValue179.selected -eq 1};Capture 'prefspreviewValue179';Case 'AutomationRestoreYesRestoresOriginalDefaults' $s;Click 'prefscancel';$s=Wait-State {param($s) !$s.preferences_open};Assert-Events $s $events
+ Click 'prefsrestore';$null=Wait-State {param($s) $s.message_open};Click 'messageYes';$s=Wait-State {param($s) !$s.message_open -and $s.preferences_open -and !$s.preferences_fields.apply_enabled -and $s.preferences_fields.automationTraceLevel.selected -eq 3 -and $s.preferences_fields.automationAutoreloadMode.selected -eq 1};Capture 'prefsautomationAutoreloadMode';Case 'AutomationRestoreYesRestoresOriginalDefaults' $s;Click 'prefscancel';$s=Wait-State {param($s) !$s.preferences_open};Assert-Events $s $events
 }
 try {
  $session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)

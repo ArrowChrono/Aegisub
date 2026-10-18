@@ -106,7 +106,7 @@ function VideoSlider-Jump([int] $Frame) {
     return Wait-State {param($s) !$s.video.jump_open -and $s.video.frame -eq $Frame -and $s.video.requested -eq $Frame -and !$s.video.pending -and $s.video.drawn}
 }
 function VideoSlider-Page {
-    $null=Open-Preferences;Click 'page:video';return Ensure-Target 'previewValue050'
+    $null=Open-Preferences;Click 'page:video';return Ensure-Target 'videoSliderKeyframes'
 }
 function VideoSlider-Owner($State) {
     return [ordered]@{owner=(FastJump-Owner $State);requested=$State.video.requested;frame=$State.video.frame;frame_revision=$State.video.frame_revision;generation=$State.video.source_generation;accepted=$State.video_slider.accepted_frames;phase=$State.video.phase} | ConvertTo-Json -Depth 40 -Compress
@@ -235,31 +235,31 @@ function Run-VideoSliderKeyframes {
     $owner=VideoSlider-Owner $s;$events=$s.events
     $fences=$s.default_config_fences;Click 'defaultConfigFence';$null=Wait-State {param($s) $s.default_config_fences -eq ($fences+1)}
     $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
-    $s=VideoSlider-Page;Click 'previewValue050';Click 'cancel';$s=VideoSlider-Idle
+    $s=VideoSlider-Page;Click 'videoSliderKeyframes';Click 'cancel';$s=VideoSlider-Idle
     VideoSlider-Preserved $s $owner;VideoSlider-Option $s $true
     if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store) {throw 'Cancelled slider preference changed complete persisted config.'}
     VideoSlider-Case 'VideoSliderCancelPreservesConfigPaintAndComplexDraft' $s
-    $null=VideoSlider-Page;Click 'previewValue050';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.video_slider_keyframes}
+    $null=VideoSlider-Page;Click 'videoSliderKeyframes';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.video_slider_keyframes}
     VideoSlider-Preserved $s $owner;VideoSlider-Option $s $false
     $after=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'));$diff=Preferences-ConfigDiff $store $after
     $diff | ConvertTo-Json -Depth 15 | Set-Content (Join-Path $outputPath 'VideoSliderApplyConfigDiff.json') -Encoding utf8NoBOM
     if($diff.Count -ne 1 -or $diff[0].path -cne '/Video/Slider/Show Keyframes' -or $diff[0].before_value -ne $true -or $diff[0].after_value -ne $false) {throw 'Apply must persist exactly the slider Show Keyframes boolean.'}
     Click 'cancel';$s=VideoSlider-Native 'VideoSliderApplyOnlyOneKeyHidesNativePixelsNoSeek' $irregular $false
     VideoSlider-Preserved $s $owner;VideoSlider-Case 'VideoSliderApplyOnlyOneKeyHidesNativePixelsNoSeek' $s
-    $null=VideoSlider-Page;Click 'previewValue050';Click 'cancel';$s=VideoSlider-Idle
+    $null=VideoSlider-Page;Click 'videoSliderKeyframes';Click 'cancel';$s=VideoSlider-Idle
     VideoSlider-Preserved $s $owner;VideoSlider-Option $s $false
     if($s.video_slider.visible -or $s.video_slider.pixels.Count) {throw 'Cancel after an earlier Apply undid the applied hidden state.'}
     VideoSlider-Case 'VideoSliderApplyThenCancelRetainsHiddenState' $s
-    $null=VideoSlider-Page;Click 'previewValue050';Click 'accept';$s=VideoSlider-Native 'VideoSliderOKShowsNativeMarkersWithoutSeek' $irregular
+    $null=VideoSlider-Page;Click 'videoSliderKeyframes';Click 'accept';$s=VideoSlider-Native 'VideoSliderOKShowsNativeMarkersWithoutSeek' $irregular
     VideoSlider-Preserved $s $owner;VideoSlider-Option $s $true;VideoSlider-Case 'VideoSliderOKShowsNativeMarkersWithoutSeek' $s
-    $s=VideoSlider-Page;$generation=$s.generation;Click 'previewValue050';Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
+    $s=VideoSlider-Page;$generation=$s.generation;Click 'videoSliderKeyframes';Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm -and $s.fields.apply_enabled}
     VideoSlider-Preserved $s $owner;VideoSlider-Option $s $true
-    if($s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'previewValue050')[0].value -cne 'false') {throw 'Restore No lost the staged slider toggle.'}
+    if($s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'videoSliderKeyframes')[0].value -cne 'false') {throw 'Restore No lost the staged slider toggle.'}
     VideoSlider-Case 'VideoSliderRestoreNoPreservesStagedToggleAndDraft' $s
     Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.video_slider_keyframes}
     VideoSlider-Preserved $s $owner;VideoSlider-Option $s $false
-    Click 'previewValue050'
+    Click 'videoSliderKeyframes'
     $restoreBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}

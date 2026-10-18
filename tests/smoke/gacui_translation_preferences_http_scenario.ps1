@@ -28,7 +28,7 @@ function TranslationPreferences-Unchanged($State,[string] $Baseline) {
 function TranslationPreferences-Page {
     $null=Open-Preferences
     Click 'page:interface'
-    return Ensure-Target 'previewValue117'
+    return Ensure-Target 'translationSkipWhitespace'
 }
 function TranslationPreferences-Options($State,[bool] $Expected) {
     if($null -eq $State.options.translation_skip_whitespace -or $State.options.translation_skip_whitespace -ne $Expected) {throw 'Live Translation Assistant skip option differs from literal.'}
@@ -102,13 +102,13 @@ function Run-TranslationPreferences {
     $baseline=TranslationPreferences-Owner $s
     $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $s=TranslationPreferences-Page
-    $script:translationOptionKey=@($s.previews | Where-Object name -ceq 'previewValue117')[0].key
+    $script:translationOptionKey=@($s.previews | Where-Object name -ceq 'translationSkipWhitespace')[0].key
     $script:translationOptionPath='/'+(($script:translationOptionKey -split '/' | ForEach-Object {$_.Replace('~','~0')}) -join '/')
     TranslationPreferences-Options $s $true;TranslationPreferences-Unchanged $s $baseline
-    if(!$s.fields.translation_skip_whitespace -or !@($s.previews | Where-Object name -ceq 'previewValue117')[0].enabled) {throw 'Native translation checkbox did not load true.'}
+    if(!$s.fields.translation_skip_whitespace -or !@($s.previews | Where-Object name -ceq 'translationSkipWhitespace')[0].enabled) {throw 'Native translation checkbox did not load true.'}
     $s=Capture-Layout $s
     TranslationPreferences-Case 'TranslationPreferencesNativeCheckboxAndComplexOwner' $s
-    Click 'previewValue117';$s=Wait-State {param($s) !$s.fields.translation_skip_whitespace -and $s.fields.apply_enabled}
+    Click 'translationSkipWhitespace';$s=Wait-State {param($s) !$s.fields.translation_skip_whitespace -and $s.fields.apply_enabled}
     TranslationPreferences-Options $s $true;TranslationPreferences-Unchanged $s $baseline
     Click 'cancel';$s=Wait-State {param($s) !$s.open}
     TranslationPreferences-Unchanged $s $baseline
@@ -116,7 +116,7 @@ function Run-TranslationPreferences {
     TranslationPreferences-Case 'TranslationPreferencesCancelPreservesCompleteConfigAndDraft' $s
     $s=TranslationPreferences-Page
     if(!$s.fields.translation_skip_whitespace) {throw 'Reopen retained cancelled checkbox draft.'}
-    Click 'previewValue117';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.translation_skip_whitespace}
+    Click 'translationSkipWhitespace';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.translation_skip_whitespace}
     TranslationPreferences-Options $s $false;TranslationPreferences-Unchanged $s $baseline
     $changes=Preferences-ConfigDiff $store ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     if($changes.Count -ne 1 -or $changes[0].path -cne $script:translationOptionPath -or $changes[0].before_value -ne $true -or $changes[0].after_value -ne $false) {throw 'Apply must change exactly the one translation option.'}
@@ -143,7 +143,7 @@ function Run-TranslationPreferences {
     TranslationPreferences-Case 'TranslationPreferencesFalseStillSkipsOverrideAndDrawing' $s
     $s=TranslationPreferences-Close
     $baseline=TranslationPreferences-Owner $s;$s=TranslationPreferences-Page
-    Click 'previewValue117';Click 'accept';$s=Wait-State {param($s) !$s.open -and $s.options.translation_skip_whitespace}
+    Click 'translationSkipWhitespace';Click 'accept';$s=Wait-State {param($s) !$s.open -and $s.options.translation_skip_whitespace}
     TranslationPreferences-Options $s $true;TranslationPreferences-Unchanged $s $baseline
     TranslationPreferences-Case 'TranslationPreferencesOKPersistsTruePreservesExistingOwner' $s
     $s=TranslationPreferences-Open
@@ -160,10 +160,10 @@ function Run-TranslationPreferences {
     TranslationPreferences-Case 'TranslationPreferencesTrueCrossesNonTranslatableCommentRow' $s
     $s=TranslationPreferences-Close
     $baseline=TranslationPreferences-Owner $s;$s=TranslationPreferences-Page
-    Click 'previewValue117';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.translation_skip_whitespace}
+    Click 'translationSkipWhitespace';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.translation_skip_whitespace}
     TranslationPreferences-Options $s $false;TranslationPreferences-Unchanged $s $baseline
     $generation=$s.generation
-    Click 'previewValue117';Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
+    Click 'translationSkipWhitespace';Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm}
     if(!$s.fields.translation_skip_whitespace -or $s.generation -ne $generation -or !$s.fields.apply_enabled) {throw 'Restore No discarded pending translation checkbox or reopened Preferences.'}
     TranslationPreferences-Options $s $false;TranslationPreferences-Unchanged $s $baseline

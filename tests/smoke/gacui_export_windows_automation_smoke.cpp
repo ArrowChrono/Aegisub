@@ -577,8 +577,8 @@ class Fixture final : public INativeControllerListener {
 		bool form_open = dialog && dialog->GetWindow()->GetOpening();
 		auto *preferences = associated_media_mode ? workspace->Editor().GetPreferencesDialog() : nullptr;
 		bool preferences_open = preferences && preferences->GetWindow()->GetOpening();
-		auto *preferences_linked = preferences_open ? dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue004")) : nullptr;
-		auto *preferences_audio = preferences_open ? dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue052")) : nullptr;
+		auto *preferences_linked = preferences_open ? dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("linkedFilePolicy")) : nullptr;
+		auto *preferences_audio = preferences_open ? dynamic_cast<GuiSelectableButton *>(preferences->GetControl("videoOpenAudio")) : nullptr;
 		auto *preferences_linked_list = preferences_linked ? dynamic_cast<GuiTextList *>(preferences_linked->GetContainedListControl()) : nullptr;
 		auto *preferences_popup = Hosted(preferences_linked_list);
 		if (preferences_open)
@@ -1166,7 +1166,7 @@ class Fixture final : public INativeControllerListener {
 					}
 				}
 			}
-			for (auto [name, field] : {std::pair{"prefLinked", "previewValue004"}, {"prefAudio", "previewValue052"}, {"prefApply", "apply"}, {"prefAccept", "accept"}, {"prefCancel", "cancel"}}) {
+			for (auto [name, field] : {std::pair{"prefLinked", "linkedFilePolicy"}, {"prefAudio", "videoOpenAudio"}, {"prefApply", "apply"}, {"prefAccept", "accept"}, {"prefCancel", "cancel"}}) {
 				auto *control = preferences->GetControl(field);
 				if (control->GetBoundsComposition()->GetEventuallyVisible())
 					emit(name, control);

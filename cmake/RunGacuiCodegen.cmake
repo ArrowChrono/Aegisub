@@ -71,7 +71,7 @@ endif()
 execute_process(
     COMMAND "${GACGEN}" ${gacgen_arguments}
     WORKING_DIRECTORY "${BUILD_ROOT}"
-    TIMEOUT 120
+    TIMEOUT 300
     RESULT_VARIABLE result
     OUTPUT_FILE "${stage}/stdout.log"
     ERROR_FILE "${stage}/stderr.log"

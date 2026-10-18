@@ -21,12 +21,12 @@ if ($AudioDisplay) {
 }
 function AudioDisplay-Page {
     $null=Open-Preferences; Click 'page:audio'
-    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.targets.previewValue033 -and $s.targets.previewValue039}
+    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.targets.audioLineBoundariesThickness -and $s.targets.audioCursorTime}
 }
 function AudioDisplay-Edit([bool]$Lock,[int]$Thickness,[int]$Mode,[bool]$Comments,[bool]$Cursor) {
-    Text 'previewValue033' ([string]$Thickness)
-    Media-Choice 'previewValue035' $Mode
-    foreach($pair in @(@('previewValue019',$Lock),@('previewValue036',$Comments),@('previewValue039',$Cursor))) {
+    Text 'audioLineBoundariesThickness' ([string]$Thickness)
+    Media-Choice 'audioInactiveLinesDisplayMode' $Mode
+    foreach($pair in @(@('audioLockScrollOnCursor',$Lock),@('audioInactiveComments',$Comments),@('audioCursorTime',$Cursor))) {
         $s=Wait-State {param($s) $s.open}
         if((@($s.previews | Where-Object name -ceq $pair[0])[0].value -ceq 'true') -ne $pair[1]) {Click $pair[0]}
     }
@@ -115,7 +115,7 @@ function Run-AudioDisplay {
     $initial=$s.audio_display
     $before=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     $null=AudioDisplay-Page
-    foreach($n in @(19,33,35,36,39)) {$s=Wait-State {param($s) $s.open};if(!@($s.previews | Where-Object name -ceq ('previewValue'+$n.ToString('000')))[0].enabled) {throw 'AudioDisplay native preference control is disabled.'}}
+    foreach($name in @('audioLockScrollOnCursor','audioLineBoundariesThickness','audioInactiveLinesDisplayMode','audioInactiveComments','audioCursorTime')) {$s=Wait-State {param($s) $s.open};if(!@($s.previews | Where-Object name -ceq $name)[0].enabled) {throw 'AudioDisplay native preference control is disabled.'}}
     $null=AudioDisplay-Edit (!$initial.lock) 5 0 (!$initial.comments) (!$initial.cursor_time)
     $s=Wait-State {param($s) $s.open};AudioDisplay-Options $s $initial.lock $initial.thickness $initial.mode $initial.comments $initial.cursor_time
     Click 'cancel';$s=Wait-State {param($s) !$s.open}
@@ -129,7 +129,7 @@ function Run-AudioDisplay {
     $allowed=@('/Audio/Lock Scroll on Cursor','/Audio/Line Boundaries Thickness','/Audio/Inactive Lines Display Mode','/Audio/Display/Draw/Inactive Comments','/Audio/Display/Draw/Cursor Time')
     if(@($diff | Where-Object {$_.path -cnotin $allowed}).Count -or $diff.Count -ne 5) {throw 'AudioDisplay Apply changed unrelated option keys.'}
     $diff | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $outputPath 'audio-display-apply-diff.json') -Encoding utf8NoBOM
-    $s=CommandsBar-Capture 'AudioDisplayNativeAudioPreferencesEditableControls' 'previewValue033'
+    $s=CommandsBar-Capture 'AudioDisplayNativeAudioPreferencesEditableControls' 'audioLineBoundariesThickness'
     Preferences-Evidence 'AudioDisplayNativeAudioPreferencesEditableControls' $s
     Preferences-Evidence 'AudioDisplayApplyCommitsFiveValuesWithoutClosingAndOnlyFiveKeyScope' $s
     $null=AudioDisplay-Edit $false 3 2 $false $true;Click 'accept';$s=Wait-State {param($s) !$s.open}
@@ -226,7 +226,7 @@ function Run-AudioDisplay {
     }
     $null=AudioDisplay-Page;$null=AudioDisplay-Edit $true 4 1 $true $false
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm}
-    if(@($s.previews | Where-Object name -ceq 'previewValue033')[0].value -cne '4') {throw 'Restore No discarded pending thickness.'}
+    if(@($s.previews | Where-Object name -ceq 'audioLineBoundariesThickness')[0].value -cne '4') {throw 'Restore No discarded pending thickness.'}
     Preferences-Evidence 'AudioDisplayRestoreNoRetainsPendingFiveValues' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled}
     AudioDisplay-Options $s $false 2 3 $false $true -Disk

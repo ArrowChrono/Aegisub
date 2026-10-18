@@ -41,6 +41,8 @@ if ($AudioParameters) {
     $config.Audio.Spectrum=$false
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
 }
+$script:audioParametersTimingControls=@('audioDefaultDuration','audioLeadIn','audioLeadOut')
+$script:audioParametersRendererControls=@('audioWaveformStyle','spectrumQuality','spectrumInputFormat','spectrumComputationMode','spectrumMonoMixMode','spectrumFreqCurve')
 function AudioParameters-Case([string]$Id,$State,$Raw=$null) {
     if($Id -cnotmatch '^AudioParameters[A-Za-z0-9]+$' -or $Id -cin $script:audioParametersCases) {throw 'Audio parameter case IDs must be unique and report safe.'}
     $script:audioParametersCases += $Id
@@ -68,21 +70,21 @@ function AudioParameters-Page {
     $readiness.after_toolbar_clicked=$s.preferences_entry.toolbar_clicked
     $readiness | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath ('AudioParametersNativePreferencesReadiness'+$script:requestNumber+'.json')) -Encoding utf8NoBOM
     Click 'page:audio'
-    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.targets.previewValue024 -and $s.targets.previewValue037}
+    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.targets.audioDefaultDuration -and $s.targets.audioDialogueKeyframes}
 }
 function AudioParameters-Value($s,[string]$Name) {return @($s.previews | Where-Object name -ceq $Name)[0].value}
 function AudioParameters-Set([object[]]$Values) {
     $s=Wait-State {param($s) $s.open}
     for($i=0;$i -lt 3;$i++) {
-        $name='previewValue'+(24+$i).ToString('000');$desired=[string]$Values[$i]
+        $name=$script:audioParametersTimingControls[$i];$desired=[string]$Values[$i]
         if((AudioParameters-Value $s $name) -cne $desired) {$null=Ensure-Target $name;Text $name $desired;$s=Wait-State {param($s) (AudioParameters-Value $s $name) -ceq $desired}}
     }
-    if(((AudioParameters-Value $s 'previewValue037') -ceq 'true') -ne [bool]$Values[3]) {$null=Ensure-Target 'previewValue037';Click 'previewValue037';$s=Wait-State {param($s) ((AudioParameters-Value $s 'previewValue037') -ceq 'true') -eq [bool]$Values[3]}}
+    if(((AudioParameters-Value $s 'audioDialogueKeyframes') -ceq 'true') -ne [bool]$Values[3]) {$null=Ensure-Target 'audioDialogueKeyframes';Click 'audioDialogueKeyframes';$s=Wait-State {param($s) ((AudioParameters-Value $s 'audioDialogueKeyframes') -ceq 'true') -eq [bool]$Values[3]}}
     if($s.spectrum_cache_available) {
         foreach($i in @(4,5,6,7,8,9)) {
-            $name='previewValue'+(38+$i).ToString('000');$desired=[string]$Values[$i]
+            $name=$script:audioParametersRendererControls[$i-4];$desired=[string]$Values[$i]
             if((AudioParameters-Value $s $name) -ceq $desired) {continue}
-            $dependency=$(if($i -eq 8){'previewValue044'}elseif($i -eq 9){'previewValue045'}else{$null})
+            $dependency=$(if($i -eq 8){'spectrumInputFormat'}elseif($i -eq 9){'spectrumComputationMode'}else{$null})
             $dependencyValue=$null
             if(!$s.fields.audio_parameters.$name.enabled) {
                 if(!$dependency) {throw 'A supported independent renderer enum is unexpectedly disabled.'}
@@ -178,9 +180,9 @@ function Run-AudioParameters {
     $s=Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:01:05.00' -and $s.owner_fields.end -ceq '0:00:55.00' -and $s.owner_fields.actor -ceq 'Pending actor Ω😀' -and $s.owner_fields.effect -ceq 'Pending effect é' -and ($s.events -join "`n") -ceq ($committed -join "`n")};$owner=AudioParameters-Owner $s
     $before=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     $s=AudioParameters-Page;AudioParameters-Values $s $initial
-    $s=CommandsBar-Capture 'AudioParametersActualNativePage' 'previewValue024';AudioParameters-Case 'AudioParametersActualNativePage' $s
+    $s=CommandsBar-Capture 'AudioParametersActualNativePage' 'audioDefaultDuration';AudioParameters-Case 'AudioParametersActualNativePage' $s
     foreach($i in @(24,25,26)) {
-        $name='previewValue'+$i.ToString('000');$null=Ensure-Target $name
+        $name=$script:audioParametersTimingControls[$i-24];$null=Ensure-Target $name
         foreach($partition in @(@('Minimum','0',$true),@('Maximum','36000',$true),@('BelowMinimum','-1',$false),@('AboveMaximum','36001',$false),@('Empty','',$false),@('NonInteger','3.5',$false),@('NonNumeric','duration',$false))) {
             Text $name $partition[1];if(!$partition[2]) {Key $name 'Enter'}
             $s=Wait-State {param($s) (AudioParameters-Value $s $name) -ceq $partition[1] -and $s.fields.audio_parameters.$name.valid -eq $partition[2]}
@@ -205,22 +207,22 @@ function Run-AudioParameters {
     $s=CommandsBar-Restart 'parameters-applied';AudioParameters-Values $s $changed -Disk;AudioParameters-Case 'AudioParametersApplyFreshProcessPersistsTenKeys' $s
     $null=AudioParameters-Page
     if($s.spectrum_cache_available) {
-        foreach($entry in @(@('previewValue042',2),@('previewValue043',4),@('previewValue044',2),@('previewValue045',2),@('previewValue046',3),@('previewValue047',5))) {
+        foreach($entry in @(@('audioWaveformStyle',2),@('spectrumQuality',4),@('spectrumInputFormat',2),@('spectrumComputationMode',2),@('spectrumMonoMixMode',3),@('spectrumFreqCurve',5))) {
             if((Wait-State {param($s) $s.open}).fields.audio_parameters.($entry[0]).items.Count -ne $entry[1]) {throw 'Native enum menu differs from exact approved choice count.'}
-            for($index=0;$index -lt $entry[1];$index++) {if($entry[0] -ceq 'previewValue046') {$null=Ensure-Target 'previewValue044';Media-Choice 'previewValue044' 1};if($entry[0] -ceq 'previewValue047') {$null=Ensure-Target 'previewValue045';Media-Choice 'previewValue045' 1};$null=Ensure-Target $entry[0];Media-Choice $entry[0] $index;$s=Wait-State {param($s) $s.open};AudioParameters-Case ('AudioParametersEnum'+$entry[0].Substring(12)+'Choice'+$index) $s}
+            for($index=0;$index -lt $entry[1];$index++) {if($entry[0] -ceq 'spectrumMonoMixMode') {$null=Ensure-Target 'spectrumInputFormat';Media-Choice 'spectrumInputFormat' 1};if($entry[0] -ceq 'spectrumFreqCurve') {$null=Ensure-Target 'spectrumComputationMode';Media-Choice 'spectrumComputationMode' 1};$null=Ensure-Target $entry[0];Media-Choice $entry[0] $index;$s=Wait-State {param($s) $s.open};AudioParameters-Case ('AudioParametersEnum'+$entry[0].Substring(12)+'Choice'+$index) $s}
         }
-        $null=Ensure-Target 'previewValue047';$s=CommandsBar-Capture 'AudioParametersRendererChoicesNativePage' 'previewValue047';$s | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath 'AudioParametersRendererChoicesNativePage.json') -Encoding utf8NoBOM
-        $null=Ensure-Target 'previewValue046';Media-Choice 'previewValue046' 2;$null=Ensure-Target 'previewValue044';Media-Choice 'previewValue044' 0
-        $s=Wait-State {param($s) !$s.fields.audio_parameters.previewValue046.enabled}
-        if((AudioParameters-Value $s 'previewValue046') -cne '2') {throw 'Disabling s16 mix discarded the pending selected choice.'}
-        $null=Ensure-Target 'previewValue044';Media-Choice 'previewValue044' 1;$s=Wait-State {param($s) $s.fields.audio_parameters.previewValue046.enabled}
-        if((AudioParameters-Value $s 'previewValue046') -cne '2') {throw 'Reenabling float mix lost pending choice.'}
-        $null=Ensure-Target 'previewValue047';Media-Choice 'previewValue047' 4;$null=Ensure-Target 'previewValue045';Media-Choice 'previewValue045' 0
-        $s=Wait-State {param($s) !$s.fields.audio_parameters.previewValue047.enabled}
-        if((AudioParameters-Value $s 'previewValue047') -cne '4') {throw 'Linear mode discarded pending frequency choice.'}
+        $null=Ensure-Target 'spectrumFreqCurve';$s=CommandsBar-Capture 'AudioParametersRendererChoicesNativePage' 'spectrumFreqCurve';$s | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath 'AudioParametersRendererChoicesNativePage.json') -Encoding utf8NoBOM
+        $null=Ensure-Target 'spectrumMonoMixMode';Media-Choice 'spectrumMonoMixMode' 2;$null=Ensure-Target 'spectrumInputFormat';Media-Choice 'spectrumInputFormat' 0
+        $s=Wait-State {param($s) !$s.fields.audio_parameters.spectrumMonoMixMode.enabled}
+        if((AudioParameters-Value $s 'spectrumMonoMixMode') -cne '2') {throw 'Disabling s16 mix discarded the pending selected choice.'}
+        $null=Ensure-Target 'spectrumInputFormat';Media-Choice 'spectrumInputFormat' 1;$s=Wait-State {param($s) $s.fields.audio_parameters.spectrumMonoMixMode.enabled}
+        if((AudioParameters-Value $s 'spectrumMonoMixMode') -cne '2') {throw 'Reenabling float mix lost pending choice.'}
+        $null=Ensure-Target 'spectrumFreqCurve';Media-Choice 'spectrumFreqCurve' 4;$null=Ensure-Target 'spectrumComputationMode';Media-Choice 'spectrumComputationMode' 0
+        $s=Wait-State {param($s) !$s.fields.audio_parameters.spectrumFreqCurve.enabled}
+        if((AudioParameters-Value $s 'spectrumFreqCurve') -cne '4') {throw 'Linear mode discarded pending frequency choice.'}
         AudioParameters-Case 'AudioParametersDependencyDisableRetainsPendingChoices' $s
     }
-    $null=AudioParameters-Set $changed;Text 'previewValue024' '4123';Click 'accept';$s=Wait-State {param($s) !$s.open};$changed[0]=4123;AudioParameters-Values $s $changed -Disk
+    $null=AudioParameters-Set $changed;Text 'audioDefaultDuration' '4123';Click 'accept';$s=Wait-State {param($s) !$s.open};$changed[0]=4123;AudioParameters-Values $s $changed -Disk
     $s=CommandsBar-Restart 'parameters-ok';AudioParameters-Values $s $changed -Disk;AudioParameters-Case 'AudioParametersOkFreshProcessPersistsTenKeys' $s
     Click 'load';$null=Wait-State {param($s) $s.file_open -and !$s.file_loading};Text 'fileName' (Join-Path $outputPath 'media-fixture/input.ass');Click 'fileAccept';$null=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open}
     $s=AudioPlayback-OpenMedia 'audioMenu' 'audioOpen' 'media-fixture/stereo.wav'
@@ -281,9 +283,9 @@ function Run-AudioParameters {
     if(($s.events -join "`n") -cne ($original -join "`n")) {throw 'Undo failed to restore every original event after native duration insertion.'}
     AudioParameters-Case 'AudioParametersNativeInsertDefaultDurationUndoCompleteEvents' $s @{actual_applied=$insertApplied;restored=$s;expected_interval=@(57000,61123)}
     AudioPlayback-Menu 'audioMenu' 'audioClose';$null=Wait-State {param($s) !$s.audio_playback.loaded}
-    $s=AudioParameters-Page;$scope=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'));Text 'previewValue024' '4888';$generation=$s.generation
+    $s=AudioParameters-Page;$scope=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'));Text 'audioDefaultDuration' '4888';$generation=$s.generation
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm}
-    if($s.generation -ne $generation -or (AudioParameters-Value $s 'previewValue024') -cne '4888') {throw 'Restore No changed pending timing or generation.'}
+    if($s.generation -ne $generation -or (AudioParameters-Value $s 'audioDefaultDuration') -cne '4888') {throw 'Restore No changed pending timing or generation.'}
     AudioParameters-Case 'AudioParametersRestoreNoPreservesPendingDraft' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     $defaults=@(3000,100,350,$true,0,1,0,0,0,2);AudioParameters-Values $s $defaults -Disk;$raw=Disk-Defaults
@@ -297,10 +299,10 @@ function Run-AudioParameters {
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)
     $s=Wait-State {param($s) !$s.open -and $s.geometry_ready};$s=AudioParameters-Page
-    foreach($index in @(42..47)) {$name='previewValue'+$index.ToString('000');if((AudioParameters-Value $s $name) -cne '-1' -or $s.fields.audio_parameters.$name.selected -ne -1 -or $s.fields.audio_parameters.$name.text -cne '9') {throw 'Unknown legacy enum raw value was normalized on dialog read.'}}
+    foreach($name in $script:audioParametersRendererControls) {if((AudioParameters-Value $s $name) -cne '-1' -or $s.fields.audio_parameters.$name.selected -ne -1 -or $s.fields.audio_parameters.$name.text -cne '9') {throw 'Unknown legacy enum raw value was normalized on dialog read.'}}
     AudioParameters-Values $s @(3000,100,350,$true,9,9,9,9,9,9) -Disk
     $unknownBefore=$s;$unknownConfigBefore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
-    Text 'previewValue024' '3001';$null=Wait-State {param($s) (AudioParameters-Value $s 'previewValue024') -ceq '3001' -and $s.fields.apply_enabled};Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.audio_parameters_values[0] -eq 3001}
+    Text 'audioDefaultDuration' '3001';$null=Wait-State {param($s) (AudioParameters-Value $s 'audioDefaultDuration') -ceq '3001' -and $s.fields.apply_enabled};Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.audio_parameters_values[0] -eq 3001}
     AudioParameters-Values $s @(3001,100,350,$true,9,9,9,9,9,9) -Disk
     $unknownDiff=@(Preferences-ConfigDiff $unknownConfigBefore (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')))
     if($unknownDiff.Count -ne 1 -or $unknownDiff[0].path -cne '/Timing/Default Duration') {throw 'Unrelated numeric Apply normalized an unknown enum or changed collateral configuration.'}

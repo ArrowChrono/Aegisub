@@ -87,17 +87,17 @@ function CharacterCounter-Page {
     $s=Wait-State {param($s) $s.geometry_ready}
     if(!$s.open) {$null=Open-Preferences}
     Click 'page:interface'
-    return Ensure-Target 'previewValue106'
+    return Ensure-Target 'characterLimit'
 }
 function CharacterCounter-Form([int] $Limit,[int] $Warning,[int] $Error,[bool] $Decimal,[bool] $Whitespace=$true,[bool] $Punctuation=$true) {
     $s=CharacterCounter-Page
-    foreach($entry in @(@('106','character_limit',$Limit),@('107','cps_warning_threshold',$Warning),@('108','cps_error_threshold',$Error))) {
+    foreach($entry in @(@('characterLimit','character_limit',$Limit),@('cpsWarningThreshold','cps_warning_threshold',$Warning),@('cpsErrorThreshold','cps_error_threshold',$Error))) {
         if([string]$s.fields.($entry[1]).text -cne [string]$entry[2]) {
-            Text ('previewValue'+$entry[0]) ([string]$entry[2])
+            Text $entry[0] ([string]$entry[2])
             $s=Wait-State {param($s) [string]$s.fields.($entry[1]).text -ceq [string]$entry[2]}
         }
     }
-    if($s.fields.show_decimal_cps -ne $Decimal) {Click 'previewValue109';$s=Wait-State {param($s) $s.fields.show_decimal_cps -eq $Decimal}}
+    if($s.fields.show_decimal_cps -ne $Decimal) {Click 'showDecimalCps';$s=Wait-State {param($s) $s.fields.show_decimal_cps -eq $Decimal}}
     if($s.fields.ignoreWhitespace -ne $Whitespace) {Click 'ignoreWhitespace';$s=Wait-State {param($s) $s.fields.ignoreWhitespace -eq $Whitespace}}
     if($s.fields.ignorePunctuation -ne $Punctuation) {Click 'ignorePunctuation';$s=Wait-State {param($s) $s.fields.ignorePunctuation -eq $Punctuation}}
     return $s
@@ -302,12 +302,12 @@ function Run-CharacterCounter {
     CharacterCounter-Case 'CharacterCounterComplexMultiselectionDraftAndCaret' $s
     $store=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $s=CharacterCounter-Page
-    foreach($name in @('previewValue106','previewValue107','previewValue108','previewValue109')) {
+    foreach($name in @('characterLimit','cpsWarningThreshold','cpsErrorThreshold','showDecimalCps')) {
         $preview=@($s.previews | Where-Object name -ceq $name)
         if($preview.Count -ne 1 -or !$preview[0].enabled) {throw 'One of the four actual Character Counter controls is not enabled.'}
     }
-    foreach($entry in @(@('106','character_limit'),@('107','cps_warning_threshold'),@('108','cps_error_threshold'))) {
-        $id='previewValue'+$entry[0];$field=$entry[1]
+    foreach($entry in @(@('characterLimit','character_limit'),@('cpsWarningThreshold','cps_warning_threshold'),@('cpsErrorThreshold','cps_error_threshold'))) {
+        $id=$entry[0];$field=$entry[1]
         $null=Ensure-Target ($id+'Up');$null=Ensure-Target ($id+'Down')
         if($s.fields.$field.minimum -ne 0 -or $s.fields.$field.maximum -ne 1000 -or $s.fields.$field.step -ne 1 -or !$s.fields.$field.valid) {throw 'Native Character Counter spinner contract is not integer 0..1000, step one.'}
         Text $id '1001';$null=Wait-State {param($s) !$s.fields.$field.valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}

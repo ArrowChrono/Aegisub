@@ -44,7 +44,7 @@ function FastJump-Menu([string] $Target,[string] $Menu='videoMenu') {
 function FastJump-Page {
     $null=Open-Preferences
     Click 'page:video'
-    return Ensure-Target 'previewValue057'
+    return Ensure-Target 'fastJumpStepSpinner'
 }
 function FastJump-Options($State,[int] $Expected) {
     if($null -eq $State.options.fast_jump_step -or $State.options.fast_jump_step -ne $Expected) {throw 'Live fast jump option differs from independent literal.'}
@@ -53,7 +53,7 @@ function FastJump-Options($State,[int] $Expected) {
 }
 function FastJump-Apply([int] $Value,[switch] $OK) {
     $null=FastJump-Page
-    Text 'previewValue057' ([string]$Value)
+    Text 'fastJumpStepSpinner' ([string]$Value)
     $null=Wait-State {param($s) $s.fields.fast_jump_step.text -ceq [string]$Value -and $s.fields.fast_jump_step.valid}
     if($OK) {Click 'accept';$s=Wait-State {param($s) !$s.open -and $s.options.fast_jump_step -eq $Value}}
     else {Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.fast_jump_step -eq $Value};Click 'cancel';$s=Wait-State {param($s) !$s.open}}
@@ -142,20 +142,20 @@ function Run-FastJump {
     $result.screenshots += [ordered]@{case='FastJumpNativeSpinnerAndComplexOwner';image='preferences-'+$s.captureDone+'.bmp';state=(Preferences-EvidenceFile 'FastJumpNativeSpinnerAndComplexOwner')}
     FastJump-Case 'FastJumpNativeSpinnerAndComplexOwner' $s
     foreach($entry in @(@('Negative','-1'),@('AboveMaximum','2147483648'),@('NonNumeric','oopsΩ'),@('Fraction','1.5'),@('Overflow','9223372036854775808'))) {
-        Text 'previewValue057' $entry[1]
+        Text 'fastJumpStepSpinner' $entry[1]
         $s=Wait-State {param($s) $s.fields.fast_jump_step.text -ceq $entry[1] -and !$s.fields.fast_jump_step.valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
         if($s.fields.fast_jump_step.up -or $s.fields.fast_jump_step.down) {throw 'Invalid fast jump retained enabled spinner arrows.'}
-        Click 'apply';Key 'previewValue057' 'Enter'
+        Click 'apply';Key 'fastJumpStepSpinner' 'Enter'
         $s=Wait-State {param($s) $s.open -and $s.fields.fast_jump_step.text -ceq $entry[1]}
         FastJump-Options $s 10;FastJump-Unchanged $s $script:fastJumpOwner
         if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $store) {throw 'Invalid fast jump changed complete persisted configuration.'}
         FastJump-Case ('FastJumpReject'+$entry[0]) $s
     }
-    Text 'previewValue057' '0';Key 'previewValue057' 'Down'
+    Text 'fastJumpStepSpinner' '0';Key 'fastJumpStepSpinner' 'Down'
     $s=Wait-State {param($s) $s.fields.fast_jump_step.text -ceq '0' -and $s.fields.fast_jump_step.valid}
     if($s.fields.fast_jump_step.down -or !$s.fields.fast_jump_step.up) {throw 'Zero endpoint spinner arrows differ.'}
     Click 'fastJumpUp';$null=Wait-State {param($s) $s.fields.fast_jump_step.text -ceq '1'}
-    Text 'previewValue057' '2147483647';Key 'previewValue057' 'Up'
+    Text 'fastJumpStepSpinner' '2147483647';Key 'fastJumpStepSpinner' 'Up'
     $s=Wait-State {param($s) $s.fields.fast_jump_step.text -ceq '2147483647' -and $s.fields.fast_jump_step.valid}
     if($s.fields.fast_jump_step.up -or !$s.fields.fast_jump_step.down) {throw 'INT_MAX endpoint spinner arrows differ.'}
     Click 'fastJumpDown';$s=Wait-State {param($s) $s.fields.fast_jump_step.text -ceq '2147483646'}
@@ -210,7 +210,7 @@ function Run-FastJump {
     FastJump-Case 'FastJumpOKImmediatelyDrivesExistingVideo' $s
     $s=FastJump-Page
     if($s.fields.fast_jump_step.text -cne '11') {throw 'Reopen retained cancelled or stale fast jump value.'}
-    $generation=$s.generation;Text 'previewValue057' '19'
+    $generation=$s.generation;Text 'fastJumpStepSpinner' '19'
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm}
     if($s.fields.fast_jump_step.text -cne '19' -or $s.generation -ne $generation -or !$s.fields.apply_enabled) {throw 'Restore No lost pending spinner value or reopened Preferences.'}

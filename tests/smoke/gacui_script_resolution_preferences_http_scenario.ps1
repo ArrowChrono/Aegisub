@@ -65,21 +65,21 @@ function Resolution-Size($State,[int] $Width,[int] $Height,[int] $LayoutWidth=$W
 }
 function Resolution-Page {
     $null=Open-Preferences;Click 'page:video'
-    return Ensure-Target 'previewValue062'
+    return Ensure-Target 'scriptResolutionMismatch'
 }
 function Resolution-Value($State,[string] $Name) {return @($State.previews | Where-Object name -ceq $Name)[0].value}
 function Resolution-Form([bool] $Auto,[int] $Width,[int] $Height,[int] $Mode) {
     $s=Wait-State {param($s) $s.open}
     $changeWidth=$s.fields.script_resolution_width.text -cne [string]$Width
     $changeHeight=$s.fields.script_resolution_height.text -cne [string]$Height
-    if(($changeWidth -or $changeHeight) -and (Resolution-Value $s 'previewValue059') -ceq 'true') {Click 'previewValue059';$s=Wait-State {param($s) $s.fields.script_resolution_width.enabled}}
-    if($changeWidth) {Text 'previewValue060' ([string]$Width)}
-    if($changeHeight) {Text 'previewValue061' ([string]$Height)}
+    if(($changeWidth -or $changeHeight) -and (Resolution-Value $s 'scriptResolutionAuto') -ceq 'true') {Click 'scriptResolutionAuto';$s=Wait-State {param($s) $s.fields.script_resolution_width.enabled}}
+    if($changeWidth) {Text 'scriptResolutionWidthSpinner' ([string]$Width)}
+    if($changeHeight) {Text 'scriptResolutionHeightSpinner' ([string]$Height)}
     $index=@{0=0;1=1;2=3;3=2}[$Mode]
-    if((Resolution-Value $s 'previewValue062') -cne [string]$index) {Media-Choice 'previewValue062' $index}
+    if((Resolution-Value $s 'scriptResolutionMismatch') -cne [string]$index) {Media-Choice 'scriptResolutionMismatch' $index}
     $s=Wait-State {param($s) $s.fields.script_resolution_width.text -ceq [string]$Width -and $s.fields.script_resolution_height.text -ceq [string]$Height}
-    if(((Resolution-Value $s 'previewValue059') -ceq 'true') -ne $Auto) {Click 'previewValue059'}
-    return Wait-State {param($s) (Resolution-Value $s 'previewValue059') -ceq $Auto.ToString().ToLowerInvariant() -and $s.fields.script_resolution_width.text -ceq [string]$Width -and $s.fields.script_resolution_height.text -ceq [string]$Height -and $s.fields.script_resolution_width.enabled -eq !$Auto -and $s.fields.script_resolution_height.enabled -eq !$Auto}
+    if(((Resolution-Value $s 'scriptResolutionAuto') -ceq 'true') -ne $Auto) {Click 'scriptResolutionAuto'}
+    return Wait-State {param($s) (Resolution-Value $s 'scriptResolutionAuto') -ceq $Auto.ToString().ToLowerInvariant() -and $s.fields.script_resolution_width.text -ceq [string]$Width -and $s.fields.script_resolution_height.text -ceq [string]$Height -and $s.fields.script_resolution_width.enabled -eq !$Auto -and $s.fields.script_resolution_height.enabled -eq !$Auto}
 }
 function Resolution-Options($State,[bool] $Auto,[int] $Width,[int] $Height,[int] $Mode) {
     if($State.options.script_resolution_auto -ne $Auto -or $State.options.script_resolution_width -ne $Width -or $State.options.script_resolution_height -ne $Height -or $State.options.script_resolution_mismatch -ne $Mode) {throw 'Live resolution options differ from independent literal values.'}
@@ -215,12 +215,12 @@ function Run-ScriptResolution {
     $owner=Resolution-Owner $s;$store=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     $s=Resolution-Page;Resolution-Options $s $true 1280 720 1
     if($s.fields.script_resolution_width.enabled -or $s.fields.script_resolution_height.enabled) {throw 'Auto must disable both remembered default dimensions.'}
-    Click 'previewValue059';$s=Wait-State {param($s) $s.fields.script_resolution_width.enabled -and $s.fields.script_resolution_height.enabled}
+    Click 'scriptResolutionAuto';$s=Wait-State {param($s) $s.fields.script_resolution_width.enabled -and $s.fields.script_resolution_height.enabled}
     foreach($name in @('script_resolution_width','script_resolution_height')) {if($s.fields.$name.minimum -ne 0 -or $s.fields.$name.maximum -ne 2147483647 -or $s.fields.$name.step -ne 1) {throw 'Native resolution dimensions must preserve inclusive 0..INT_MAX and unit steps.'}}
-    $s=CommandsBar-Capture 'ScriptResolutionNativeControlsAndPendingOwner' 'previewValue060';Resolution-Unchanged $s $owner
+    $s=CommandsBar-Capture 'ScriptResolutionNativeControlsAndPendingOwner' 'scriptResolutionWidthSpinner';Resolution-Unchanged $s $owner
     Resolution-Case 'ScriptResolutionNativeControlsAndPendingOwner' $s
     foreach($entry in @(@('Empty',''),@('Negative','-1'),@('Fraction','1.5'),@('Text','oopsΩ'),@('AboveMaximum','2147483648'),@('Overflow','9223372036854775808'))) {
-        foreach($field in @(@('previewValue060','script_resolution_width','1280'),@('previewValue061','script_resolution_height','720'))) {
+        foreach($field in @(@('scriptResolutionWidthSpinner','script_resolution_width','1280'),@('scriptResolutionHeightSpinner','script_resolution_height','720'))) {
             Text $field[0] $entry[1];$s=Wait-State {param($s) $s.fields.($field[1]).text -ceq $entry[1] -and !$s.fields.($field[1]).valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
             Click 'apply';Key $field[0] 'Enter';$s=Wait-State {param($s) $s.open -and $s.fields.($field[1]).text -ceq $entry[1]}
             Resolution-Unchanged $s $owner;Resolution-Options $s $true 1280 720 1
@@ -229,7 +229,7 @@ function Run-ScriptResolution {
         }
         Resolution-Case ('ScriptResolutionReject'+$entry[0]+'InBothDimensions') $s
     }
-    foreach($field in @(@('previewValue060','script_resolution_width','scriptResolutionWidthUp','scriptResolutionWidthDown'),@('previewValue061','script_resolution_height','scriptResolutionHeightUp','scriptResolutionHeightDown'))) {
+    foreach($field in @(@('scriptResolutionWidthSpinner','script_resolution_width','scriptResolutionWidthUp','scriptResolutionWidthDown'),@('scriptResolutionHeightSpinner','script_resolution_height','scriptResolutionHeightUp','scriptResolutionHeightDown'))) {
         Text $field[0] '0';$s=Wait-State {param($s) $s.fields.($field[1]).text -ceq '0' -and $s.fields.($field[1]).valid}
         if($s.fields.($field[1]).down -or !$s.fields.($field[1]).up) {throw 'Zero boundary arrows differ.'}
         Click $field[2];$null=Wait-State {param($s) $s.fields.($field[1]).text -ceq '1'}
@@ -238,7 +238,7 @@ function Run-ScriptResolution {
         Click $field[3];$null=Wait-State {param($s) $s.fields.($field[1]).text -ceq '2147483646'}
     }
     Resolution-Case 'ScriptResolutionBothInclusiveEndpointsAndNativeButtons' $s
-    Text 'previewValue060' 'oops';Click 'previewValue059';$s=Wait-State {param($s) !$s.fields.script_resolution_width.enabled -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and $s.fields.script_resolution_width.text -ceq 'oops'}
+    Text 'scriptResolutionWidthSpinner' 'oops';Click 'scriptResolutionAuto';$s=Wait-State {param($s) !$s.fields.script_resolution_width.enabled -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and $s.fields.script_resolution_width.text -ceq 'oops'}
     Resolution-Unchanged $s $owner;Resolution-Case 'ScriptResolutionAutoRetainsInvalidDraftWithoutBypassingValidation' $s
     Click 'cancel';$s=Wait-State {param($s) !$s.open};Resolution-Unchanged $s $owner
     if((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) {throw 'Cancel altered complete configuration.'}

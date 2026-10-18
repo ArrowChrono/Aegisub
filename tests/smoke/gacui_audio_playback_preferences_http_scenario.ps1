@@ -43,8 +43,9 @@ if ($AudioPlayback) {
 }
 function AudioPlayback-Page {
     $null=Open-Preferences; Click 'page:audio'
-    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.targets.previewValue027 -and $s.targets.previewValue030}
+    return Wait-State {param($s) $s.open -and $s.layout_ready -and $s.targets.audioPlayBefore -and $s.targets.audioPlayEnd}
 }
+$script:audioPlaybackControls=@('audioPlayBefore','audioPlayAfter','audioPlayBegin','audioPlayEnd')
 function AudioPlayback-Options($State,[int[]] $Lengths,[bool] $Step,[switch] $Disk) {
     if(($State.options.audio_playback_lengths -join ',') -cne ($Lengths -join ',') -or $State.options.audio_when_video_stepping -ne $Step) {throw 'Active audio playback options differ from the literal expected values.'}
     if($Disk) {
@@ -58,10 +59,10 @@ function AudioPlayback-Options($State,[int[]] $Lengths,[bool] $Step,[switch] $Di
     }
 }
 function AudioPlayback-Edit([int[]] $Lengths,[bool] $Step) {
-    for($i=0;$i -lt 4;$i++) {Text ('previewValue'+(27+$i).ToString('000')) ([string]$Lengths[$i])}
+    for($i=0;$i -lt 4;$i++) {Text $script:audioPlaybackControls[$i] ([string]$Lengths[$i])}
     $s=Wait-State {param($s) $s.open}
-    $toggle=@($s.previews | Where-Object name -ceq 'previewValue022')[0]
-    if(($toggle.value -ceq 'true') -ne $Step) {Click 'previewValue022'}
+    $toggle=@($s.previews | Where-Object name -ceq 'audioWhenVideoStepping')[0]
+    if(($toggle.value -ceq 'true') -ne $Step) {Click 'audioWhenVideoStepping'}
     return Wait-State {param($s) $s.fields.apply_enabled}
 }
 function AudioPlayback-ClickMenuLeaf([string] $Item) {
@@ -133,7 +134,7 @@ function AudioPlayback-Play([string] $Target,[int] $FirstMs,[int] $EndMs,[string
 function AudioPlayback-Barrier {
     $s=Wait-State {param($s) $true}
     if($s.open) {
-        $before=$s.capture_native.key_ups;Key 'previewValue027' 'F12'
+        $before=$s.capture_native.key_ups;Key 'audioPlayBefore' 'F12'
         return Wait-State {param($s) $s.capture_native.key_ups -gt $before}
     }
     $before=$s.owner_key_sequence;Key 'finish' 'F12'
@@ -155,15 +156,15 @@ function Run-AudioPlayback {
     if($guard.loaded -or $guard.opening -or $guard.commands.Count -ne 4 -or @($guard.commands | Where-Object {$_.enabled -or !$_.recognized -or $_.before_id -ne $_.after_id}).Count -or $guard.before_id -ne $guard.after_id -or (Autosave-Snapshot $s) -cne $owner) {throw 'Real disabled command dispatch started audition without a loaded source.'}
     Preferences-Evidence 'AudioPlaybackNoLoadedAudioDoesNotDispatch' $s
     $s=AudioPlayback-Page
-    $script:audioPlaybackKeys=@(27..30 | ForEach-Object {$name='previewValue'+$_.ToString('000');@($s.previews | Where-Object name -ceq $name)[0].key})
-    foreach($name in @('previewValue022','previewValue027','previewValue028','previewValue029','previewValue030')) {if(!@($s.previews | Where-Object name -ceq $name)[0].enabled) {throw 'Playback preference is not editable.'}}
-    $s=CommandsBar-Capture 'AudioPlaybackEditableControls' 'previewValue027';Preferences-Evidence 'AudioPlaybackEditableControls' $s
+    $script:audioPlaybackKeys=@($script:audioPlaybackControls | ForEach-Object {$name=$_;@($s.previews | Where-Object name -ceq $name)[0].key})
+    foreach($name in @('audioWhenVideoStepping','audioPlayBefore','audioPlayAfter','audioPlayBegin','audioPlayEnd')) {if(!@($s.previews | Where-Object name -ceq $name)[0].enabled) {throw 'Playback preference is not editable.'}}
+    $s=CommandsBar-Capture 'AudioPlaybackEditableControls' 'audioPlayBefore';Preferences-Evidence 'AudioPlaybackEditableControls' $s
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
-    Text 'previewValue027' '701'; Key 'previewValue027' 'Up'
-    $s=Wait-State {param($s) @($s.previews | Where-Object name -ceq 'previewValue027')[0].value -ceq '702'}
-    Key 'previewValue027' 'Down';$s=Wait-State {param($s) @($s.previews | Where-Object name -ceq 'previewValue027')[0].value -ceq '701'}
+    Text 'audioPlayBefore' '701'; Key 'audioPlayBefore' 'Up'
+    $s=Wait-State {param($s) @($s.previews | Where-Object name -ceq 'audioPlayBefore')[0].value -ceq '702'}
+    Key 'audioPlayBefore' 'Down';$s=Wait-State {param($s) @($s.previews | Where-Object name -ceq 'audioPlayBefore')[0].value -ceq '701'}
     Preferences-Evidence 'AudioPlaybackSpinnerNativeUpDownStepExactlyOnce' $s
-    foreach($invalid in @(@('previewValue027','-1'),@('previewValue028','36001'),@('previewValue029','not-a-number'),@('previewValue030','3.5'))) {
+    foreach($invalid in @(@('audioPlayBefore','-1'),@('audioPlayAfter','36001'),@('audioPlayBegin','not-a-number'),@('audioPlayEnd','3.5'))) {
         Text $invalid[0] $invalid[1]; Key $invalid[0] 'Enter'
         $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $invalid[0])[0].value -ceq $invalid[1]}
         Click 'apply';Click 'accept';$s=Wait-State {param($s) $s.open -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
@@ -261,7 +262,7 @@ function Run-AudioPlayback {
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(700,1000,9000,9000) $false;Click 'accept';$null=Wait-State {param($s) !$s.open}
     $null=AudioPlayback-Page;$null=AudioPlayback-Edit @(400,600,800,1000) $true
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm};AudioPlayback-Options $s @(700,1000,9000,9000) $false -Disk
-    if(@($s.previews | Where-Object name -ceq 'previewValue027')[0].value -cne '400') {throw 'Restore No discarded pending duration.'}
+    if(@($s.previews | Where-Object name -ceq 'audioPlayBefore')[0].value -cne '400') {throw 'Restore No discarded pending duration.'}
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled}
     AudioPlayback-Options $s @(500,500,500,500) $false -Disk
     Click 'cancel';$s=Wait-State {param($s) !$s.open -and $s.commands_ready}

@@ -1,6 +1,7 @@
 #include "gacui_automation_fixture.h"
 #include "gacui_window_capture.h"
 #include "AegisubIntegerSpinner.h"
+#include "AegisubPreferences.h"
 #include "AegisubSubtitleGridRow.h"
 #include "ui/gacui/dummy_video_dialog.h"
 #include "ui/gacui/audio_window.h"
@@ -1063,7 +1064,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(],"focus":{"role":)" << Json(focus_role) << R"(,"visible":)" << (focus && focus->GetEventuallyVisible()) << R"(},"ui":)";
 		if (preferences && preferences->GetWindow()->GetOpening()) {
-			auto *control = preferences->GetControl("previewValue003");
+			auto *control = preferences->GetControl("toolbarIconSize");
 			generated::NumericSpinner *spinner = nullptr;
 			for (auto *parent = control; parent && !spinner; parent = parent->GetParent())
 				spinner = dynamic_cast<generated::NumericSpinner *>(parent);
@@ -1076,8 +1077,118 @@ class Fixture final : public INativeControllerListener {
 		output << '}';
 	}
 	std::string PreviewName(std::size_t index) {
-		auto number = std::to_string(index < 115 ? index : index < 163 ? index + 2
-																	   : index + 3);
+		auto const field = index < 115 ? index : index < 163 ? index + 2
+															 : index + 3;
+		switch (field) {
+			case 1: return "showToolbar";
+			case 2: return "saveUiState";
+			case 3: return "toolbarIconSize";
+			case 4: return "linkedFilePolicy";
+			case 5: return "undoLevels";
+			case 6: return "mruLimit";
+			case 80: return "timeEditOverwrite";
+			case 86: return "marginSpinStep";
+			case 106: return "characterLimit";
+			case 107: return "cpsWarningThreshold";
+			case 108: return "cpsErrorThreshold";
+			case 109: return "showDecimalCps";
+			case 112: return "gridFocusOnClick";
+			case 113: return "gridFrameHighlight";
+			case 114: return "gridOverrideReplacement";
+			case 117: return "translationSkipWhitespace";
+			case 7: return "defaultStyleNewFiles";
+			case 8: return "defaultStyleMicroDvd";
+			case 9: return "defaultStyleSrt";
+			case 10: return "defaultStyleTtxt";
+			case 11: return "defaultStylePlainText";
+			case 12: return "discordEnabled";
+			case 13: return "discordApplicationId";
+			case 14: return "discordApplicationName";
+			case 15: return "discordLargeImageKey";
+			case 17: return "audioSkiaEnabled";
+			case 18: return "wheelZoom";
+			case 19: return "audioLockScrollOnCursor";
+			case 20: return "snapMarkers";
+			case 21: return "audioFocus";
+			case 22: return "audioWhenVideoStepping";
+			case 23: return "dragTiming";
+			case 24: return "audioDefaultDuration";
+			case 25: return "audioLeadIn";
+			case 26: return "audioLeadOut";
+			case 27: return "audioPlayBefore";
+			case 28: return "audioPlayAfter";
+			case 29: return "audioPlayBegin";
+			case 30: return "audioPlayEnd";
+			case 31: return "dragSensitivitySpinner";
+			case 32: return "dragDeadZoneSpinner";
+			case 33: return "audioLineBoundariesThickness";
+			case 34: return "snapDistanceSpinner";
+			case 35: return "audioInactiveLinesDisplayMode";
+			case 36: return "audioInactiveComments";
+			case 37: return "audioDialogueKeyframes";
+			case 39: return "audioCursorTime";
+			case 40: return "videoPosition";
+			case 41: return "audioSeconds";
+			case 42: return "audioWaveformStyle";
+			case 43: return "spectrumQuality";
+			case 44: return "spectrumInputFormat";
+			case 45: return "spectrumComputationMode";
+			case 46: return "spectrumMonoMixMode";
+			case 47: return "spectrumFreqCurve";
+			case 48: return "audioOverlayFontFace";
+			case 49: return "audioOverlayFontSize";
+			case 50: return "videoSliderKeyframes";
+			case 51: return "subtitleSync";
+			case 52: return "videoOpenAudio";
+			case 53: return "videoWheelAction";
+			case 54: return "videoCtrlScroll";
+			case 55: return "videoShiftScroll";
+			case 56: return "defaultZoom";
+			case 57: return "fastJumpStepSpinner";
+			case 58: return "screenshotPath";
+			case 59: return "scriptResolutionAuto";
+			case 60: return "scriptResolutionWidthSpinner";
+			case 61: return "scriptResolutionHeightSpinner";
+			case 62: return "scriptResolutionMismatch";
+			case 142: return "audioSpectrumScheme";
+			case 143: return "audioWaveformScheme";
+			case 164: return "commandButtonsEnabled";
+			case 168: return "autosaveEnabled";
+			case 169: return "autosaveIntervalSpinner";
+			case 170: return "autosavePath";
+			case 171: return "autosaveOnEveryChange";
+			case 172: return "backupEnabled";
+			case 173: return "backupPath";
+			case 174: return "reloadExternalChanges";
+			case 175: return "automationBasePath";
+			case 176: return "automationIncludePath";
+			case 177: return "automationAutoloadPath";
+			case 178: return "automationTraceLevel";
+			case 179: return "automationAutoreloadMode";
+			case 180: return "debugListenPortSpinner";
+			case 181: return "debugRequireToken";
+			case 182: return "debugToken";
+			case 189: return "audioProvider";
+			case 190: return "audioPlayer";
+			case 191: return "audioCacheType";
+			case 192: return "audioCachePath";
+			case 193: return "spectrumCacheMemorySpinner";
+			case 196: return "ffmsAudioErrorHandling";
+			case 197: return "ffmsAudioIndexAllTracks";
+			case 198: return "ffmsAudioDownmix";
+			case 199: return "lsmasAudioDownmix";
+			case 202: return "audioBufferLatency";
+			case 203: return "audioBufferLength";
+			case 204: return "videoProvider";
+			case 207: return "videoCacheMemory";
+			case 211: return "ffmsLogLevel";
+			case 212: return "ffmsVideoThreads";
+			case 213: return "ffmsUnsafeSeeking";
+			case 214: return "lsmasThreads";
+			case 215: return "sceneChangeBackend";
+			default: break;
+		}
+		auto number = std::to_string(field);
 		return "previewValue" + std::string(3 - number.size(), '0') + number;
 	}
 	GuiScrollContainer *ActivePage() {
@@ -1976,8 +2087,11 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(},"fields":{)";
 		if (open) {
+			auto *layout = dynamic_cast<generated::PreferencesWindow *>(preferences->GetWindow());
+			Require(layout, "Preferences must expose its actual generated window state");
+			output << R"("valid":)" << layout->GetValid() << R"(,"changed":)" << layout->GetChanged() << ',';
 
-			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 3>{{{"character_limit", "previewValue106"}, {"cps_warning_threshold", "previewValue107"}, {"cps_error_threshold", "previewValue108"}}}) {
+			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 3>{{{"character_limit", "characterLimit"}, {"cps_warning_threshold", "cpsWarningThreshold"}, {"cps_error_threshold", "cpsErrorThreshold"}}}) {
 				auto *control = preferences->GetControl(id);
 				generated::NumericSpinner *numeric = nullptr;
 				for (auto *parent = control; parent && !numeric; parent = parent->GetParent())
@@ -1987,14 +2101,14 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum() << R"(,"step":)" << numeric->GetStepValue()
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
-			output << R"("show_decimal_cps":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue109"))->GetSelected() << ',';
+			output << R"("show_decimal_cps":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("showDecimalCps"))->GetSelected() << ',';
 			auto *audio_skia = dynamic_cast<GuiSelectableButton *>(preferences->GetControl("audioSkiaEnabled"));
-			Require(audio_skia && audio_skia == preferences->GetControl("previewValue017"), "Audio Skia preference must resolve its actual checkbox");
+			Require(audio_skia && audio_skia->GetRelatedControlHost() == preferences->GetWindow(), "Audio Skia preference must resolve its hosted native checkbox");
 			output << R"("audio_skia":{"selected":)" << audio_skia->GetSelected() << R"(,"enabled":)" << audio_skia->GetEnabled() << R"(},)";
-			output << R"("translation_skip_whitespace":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue117"))->GetSelected() << ',';
+			output << R"("translation_skip_whitespace":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("translationSkipWhitespace"))->GetSelected() << ',';
 			output << R"("advanced_provider_choices":{)";
 			bool first_choice = true;
-			for (auto name : {"previewValue191", "previewValue196", "previewValue211", "previewValue215"}) {
+			for (auto name : {"audioCacheType", "ffmsAudioErrorHandling", "ffmsLogLevel", "sceneChangeBackend"}) {
 				if (!first_choice)
 					output << ',';
 				first_choice = false;
@@ -2014,9 +2128,9 @@ class Fixture final : public INativeControllerListener {
 			output << R"("advanced_media_choices":{)";
 			bool first_provider = true;
 			for (auto const& [name, choices] : std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>>{
-					 {"previewValue189", GetAudioProviderChoices()},
-					 {"previewValue190", [] { std::vector<std::pair<std::string, std::string>> result; for (auto const& name : AudioPlayerFactory::GetClasses()) result.emplace_back(name, name); return result; }()},
-					 {"previewValue204", VideoProviderFactory::GetChoices()}}) {
+					 {"audioProvider", GetAudioProviderChoices()},
+					 {"audioPlayer", [] { std::vector<std::pair<std::string, std::string>> result; for (auto const& name : AudioPlayerFactory::GetClasses()) result.emplace_back(name, name); return result; }()},
+					 {"videoProvider", VideoProviderFactory::GetChoices()}}) {
 				if (!first_provider)
 					output << ',';
 				first_provider = false;
@@ -2051,7 +2165,7 @@ class Fixture final : public INativeControllerListener {
 				output << "]}";
 			}
 			output << "],";
-			auto *linked_choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue004"));
+			auto *linked_choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("linkedFilePolicy"));
 			Require(linked_choice, "Actual linked-file policy ComboBox unavailable");
 			auto *linked_items = dynamic_cast<GuiTextList *>(linked_choice->GetContainedListControl());
 			Require(linked_items, "Actual linked-file policy item list unavailable");
@@ -2062,7 +2176,7 @@ class Fixture final : public INativeControllerListener {
 				output << Json(Narrow(linked_items->GetItems()[index]->GetText()));
 			}
 			output << "],";
-			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue193"));
+			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("spectrumCacheMemorySpinner"));
 			Require(cache, "Actual spectrum cache NumericSpinner unavailable");
 			{
 				auto *control = preferences->GetControl("marginSpinStep");
@@ -2076,14 +2190,14 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"step":)" << numeric->GetStepValue() << "},";
 			}
 			{
-				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue057"));
+				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("fastJumpStepSpinner"));
 				Require(numeric, "Fast jump must use its actual native NumericSpinner");
 				output << R"("fast_jump_step":{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
 					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"default":)" << numeric->GetDefaultValue()
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
-			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 2>{{{"script_resolution_width", "previewValue060"}, {"script_resolution_height", "previewValue061"}}}) {
+			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 2>{{{"script_resolution_width", "scriptResolutionWidthSpinner"}, {"script_resolution_height", "scriptResolutionHeightSpinner"}}}) {
 				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(id));
 				Require(numeric, "Script resolution must use native NumericSpinner controls");
 				output << Json(name) << R"(:{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
@@ -2091,7 +2205,7 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
 			{
-				auto *editor = preferences->GetControl("previewValue049");
+				auto *editor = preferences->GetControl("audioOverlayFontSize");
 				generated::NumericSpinner *numeric = nullptr;
 				for (auto *parent = editor; parent && !numeric; parent = parent->GetParent())
 					numeric = dynamic_cast<generated::NumericSpinner *>(parent);
@@ -2135,22 +2249,19 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"spectrumCacheDefault":)" << cache->GetDefaultValue() << R"(,"spectrumCachePlaces":)" << cache->GetDecimalPlaces()
 				   << R"(,"spectrumCacheUp_enabled":)" << cache->GetIncreaseButton()->GetEnabled()
 				   << R"(,"spectrumCacheDown_enabled":)" << cache->GetDecreaseButton()->GetEnabled() << ',';
-			Require(preferences->GetControl("backupEnabled") == preferences->GetControl("previewValue172") &&
-						preferences->GetControl("backupPath") == preferences->GetControl("previewValue173"),
-					"Backup aliases must reuse their original descriptor controls");
 			Require(dynamic_cast<GuiSelectableButton *>(preferences->GetControl("backupEnabled")) &&
 						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("backupPath")) &&
 						dynamic_cast<GuiButton *>(preferences->GetControl("chooseBackupPath")),
 					"Backup must expose stock checkbox, path textbox and Browse button controls");
-			Require(preferences->GetControl("autosaveEnabled") == preferences->GetControl("previewValue168") &&
-						preferences->GetControl("autosaveInterval") == dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue169"))->GetTextEditor() &&
-						preferences->GetControl("autosavePath") == preferences->GetControl("previewValue170"),
-					"Autosave aliases must reuse original descriptor controls");
-			Require(preferences->GetControl("autosaveOnEveryChange") == preferences->GetControl("previewValue171") &&
-						dynamic_cast<GuiSelectableButton *>(preferences->GetControl("autosaveOnEveryChange")),
-					"Every-change autosave must reuse its original stock checkbox");
-			auto *autosave = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue169"));
-			Require(autosave && dynamic_cast<GuiButton *>(preferences->GetControl("chooseAutosavePath")), "Autosave spinner or native Browse unavailable");
+			Require(dynamic_cast<GuiSelectableButton *>(preferences->GetControl("autosaveOnEveryChange")),
+					"Every-change autosave must expose its native checkbox");
+			auto *autosave = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("autosaveIntervalSpinner"));
+			Require(autosave && autosave->GetRelatedControlHost() == preferences->GetWindow() &&
+						preferences->GetControl("autosaveInterval") == autosave->GetTextEditor() &&
+						dynamic_cast<GuiSelectableButton *>(preferences->GetControl("autosaveEnabled")) &&
+						dynamic_cast<GuiSinglelineTextBox *>(preferences->GetControl("autosavePath")) &&
+						dynamic_cast<GuiButton *>(preferences->GetControl("chooseAutosavePath")),
+					"Autosave must expose its hosted native spinner editor, checkbox, path textbox and Browse button");
 			output << R"("autosaveMinimum":)" << autosave->GetMinimum() << R"(,"autosaveMaximum":)" << autosave->GetMaximum()
 				   << R"(,"autosaveValid":)" << autosave->GetValid() << R"(,"autosave_browse_enabled":)" << preferences->GetControl("chooseAutosavePath")->GetEnabled() << ',';
 			output << R"("backup_browse_before":)" << backup_browse_before << R"(,"backup_browse_returned":)" << backup_browse_returned
@@ -2265,7 +2376,7 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"cancel":)" << Json(open ? Narrow(preferences->GetControl("cancel")->GetText()) : "")
 				   << R"(,"accept":)" << Json(open ? Narrow(preferences->GetControl("accept")->GetText()) : "")
 				   << R"(,"files_label":)" << Json(open ? Narrow(preferences->GetControl("mruLimitLabel")->GetText()) : "")
-				   << R"(,"chord":)" << Json(backend_locale_chord) << R"(,"pending_mru":)" << Json(open ? Narrow(preferences->GetControl("previewValue006")->GetText()) : "") << R"(,"texts":[)";
+				   << R"(,"chord":)" << Json(backend_locale_chord) << R"(,"pending_mru":)" << Json(open ? Narrow(preferences->GetControl("mruLimit")->GetText()) : "") << R"(,"texts":[)";
 			if (open) {
 				for (auto const *name : {"previewLabel017", "previewLabel110", "previewLabel111", "previewLabel194", "previewLabel195", "previewLabel200", "previewLabel201", "previewLabel205", "previewLabel206", "previewLabel208", "previewLabel209", "previewLabel210"}) {
 					auto *label = dynamic_cast<GuiLabel *>(preferences->GetControl(std::string{"backendLocale:"} + name));
@@ -2284,7 +2395,7 @@ class Fixture final : public INativeControllerListener {
 			auto const size = visible ? popup->GetNativeWindow()->GetClientSize() : NativeSize{};
 			output << R"(],"waveform_choices":[)";
 			if (open) {
-				auto *choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("previewValue042"));
+				auto *choice = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("audioWaveformStyle"));
 				Require(choice, "Backend locale waveform choice must be its actual ComboBox");
 				auto *items = dynamic_cast<GuiTextList *>(choice->GetContainedListControl());
 				Require(items, "Backend locale waveform choice must retain its actual TextList");
@@ -2645,7 +2756,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"audioSkiaEnabled", "toolbarIconSize", "toolbarIconSizeUp", "toolbarIconSizeDown", "previewValue106Up", "previewValue106Down", "previewValue107Up", "previewValue107Down", "previewValue108Up", "previewValue108Down", "scriptResolutionAuto", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "scriptResolutionMismatch", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStep", "marginSpinStepUp", "marginSpinStepDown", "discordEnabled", "discordApplicationId", "discordApplicationName", "discordLargeImageKey", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "backupEnabled", "backupPath", "chooseBackupPath", "autosaveEnabled", "autosaveInterval", "autosaveUp", "autosaveDown", "autosavePath", "chooseAutosavePath", "autosaveOnEveryChange", "reloadExternalChanges", "audioDefaultDuration", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadIn", "audioLeadInUp", "audioLeadInDown", "audioLeadOut", "audioLeadOutUp", "audioLeadOutDown"}) {
+			for (auto name : {"toolbarIconSizeUp", "toolbarIconSizeDown", "characterLimitUp", "characterLimitDown", "cpsWarningThresholdUp", "cpsWarningThresholdDown", "cpsErrorThresholdUp", "cpsErrorThresholdDown", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStepUp", "marginSpinStepDown", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "chooseBackupPath", "autosaveInterval", "autosaveUp", "autosaveDown", "chooseAutosavePath", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadInUp", "audioLeadInDown", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';

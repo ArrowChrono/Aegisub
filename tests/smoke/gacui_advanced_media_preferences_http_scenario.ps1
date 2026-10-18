@@ -41,9 +41,9 @@ function AdvancedMedia-Id($State,[string] $Name,[string] $Token) {
 }
 function AdvancedMedia-Edit([string[]] $Providers,[int] $Latency,[int] $Length) {
     $null=AdvancedMedia-Page
-    AdvancedMedia-Choice 'previewValue189' $Providers[0]; AdvancedMedia-Choice 'previewValue190' $Providers[1]
-    Text 'previewValue202' ([string]$Latency); Text 'previewValue203' ([string]$Length)
-    $null=AdvancedMedia-Page 'advancedVideo'; AdvancedMedia-Choice 'previewValue204' $Providers[2]
+    AdvancedMedia-Choice 'audioProvider' $Providers[0]; AdvancedMedia-Choice 'audioPlayer' $Providers[1]
+    Text 'audioBufferLatency' ([string]$Latency); Text 'audioBufferLength' ([string]$Length)
+    $null=AdvancedMedia-Page 'advancedVideo'; AdvancedMedia-Choice 'videoProvider' $Providers[2]
     return Wait-State {param($s) $s.fields.apply_enabled}
 }
 function AdvancedMedia-TraceRows {
@@ -162,20 +162,20 @@ function Run-AdvancedMedia {
     $s=AdvancedMedia-Page
     if(!$s.options.advanced_media.buffer_available) {throw 'Advanced media XAudio2 trial requires the real buffer capability.'}
     Check-Readonly $s
-    $ffAudio=AdvancedMedia-Id $s 'previewValue189' 'ffmpegsource'
-    $lsAudio=AdvancedMedia-Id $s 'previewValue189' 'lsmasnative'
-    $player=AdvancedMedia-Id $s 'previewValue190' 'xaudio2'
-    $ffVideo=AdvancedMedia-Id $s 'previewValue204' 'ffmpegsource'
-    $lsVideo=AdvancedMedia-Id $s 'previewValue204' 'lsmasnative'
+    $ffAudio=AdvancedMedia-Id $s 'audioProvider' 'ffmpegsource'
+    $lsAudio=AdvancedMedia-Id $s 'audioProvider' 'lsmasnative'
+    $player=AdvancedMedia-Id $s 'audioPlayer' 'xaudio2'
+    $ffVideo=AdvancedMedia-Id $s 'videoProvider' 'ffmpegsource'
+    $lsVideo=AdvancedMedia-Id $s 'videoProvider' 'lsmasnative'
     for($i=0;$i -lt 3;$i++) {
-        $name=@('previewValue189','previewValue190','previewValue204')[$i]
+        $name=@('audioProvider','audioPlayer','videoProvider')[$i]
         $choice=$s.fields.advanced_media_choices.$name
         if($choice.index -ne -1 -or $choice.text -cne $unknown[$i] -or @($choice.items | Where-Object id -ceq $unknown[$i]).Count -ne 0) {throw 'Unknown stored value must remain visible and unselected without polluting factory choices.'}
     }
-    $s=CommandsBar-Capture 'AdvancedMediaNativeAudioFactoryChoicesAndBufferControls' 'previewValue189'
+    $s=CommandsBar-Capture 'AdvancedMediaNativeAudioFactoryChoicesAndBufferControls' 'audioProvider'
     Preferences-Evidence 'AdvancedMediaNativeAudioFactoryChoicesAndBufferControls' $s
     $s=AdvancedMedia-Page 'advancedVideo'
-    $s=CommandsBar-Capture 'AdvancedMediaNativeVideoFactoryChoicesAndFixedSubtitleProvider' 'previewValue204'
+    $s=CommandsBar-Capture 'AdvancedMediaNativeVideoFactoryChoicesAndFixedSubtitleProvider' 'videoProvider'
     Preferences-Evidence 'AdvancedMediaNativeVideoFactoryChoicesAndFixedSubtitleProvider' $s
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $hotkeysBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
@@ -187,8 +187,8 @@ function Run-AdvancedMedia {
     Preferences-Evidence 'AdvancedMediaUnknownSeedSurvivesUnrelatedApply' $s
     $configBefore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $null=AdvancedMedia-Page
-    foreach($case in @(@('previewValue202','0'),@('previewValue202','1001'),@('previewValue202','bad'),@('previewValue203','0'),@('previewValue203','101'),@('previewValue203','3.5'),@('previewValue202',''),@('previewValue203',''))) {
-        $restored=$(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
+    foreach($case in @(@('audioBufferLatency','0'),@('audioBufferLatency','1001'),@('audioBufferLatency','bad'),@('audioBufferLength','0'),@('audioBufferLength','101'),@('audioBufferLength','3.5'),@('audioBufferLatency',''),@('audioBufferLength',''))) {
+        $restored=$(if($case[0] -ceq 'audioBufferLatency') {'137'} else {'7'})
         Text $case[0] $case[1]; Key $case[0] 'Enter'
         $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $case[1]}
         Click 'apply'; Click 'accept'; $s=Wait-State {param($s) $s.open -and !$s.fields.accept_enabled}
@@ -198,8 +198,8 @@ function Run-AdvancedMedia {
         Text $case[0] $restored
         $s=Wait-State {param($s) $s.layout_ready -and $s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $restored}
     }
-    foreach($case in @(@('previewValue202','1'),@('previewValue202','1000'),@('previewValue203','1'),@('previewValue203','100'))) {
-        $restored=$(if($case[0] -ceq 'previewValue202') {'137'} else {'7'})
+    foreach($case in @(@('audioBufferLatency','1'),@('audioBufferLatency','1000'),@('audioBufferLength','1'),@('audioBufferLength','100'))) {
+        $restored=$(if($case[0] -ceq 'audioBufferLatency') {'137'} else {'7'})
         Text $case[0] $case[1]
         $s=Wait-State {param($s) $s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $case[1]}
         Key $case[0] $(if($case[1] -ceq '1') {'Down'} else {'Up'})
@@ -210,7 +210,7 @@ function Run-AdvancedMedia {
         Text $case[0] $restored
         $s=Wait-State {param($s) $s.layout_ready -and $s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $restored}
     }
-    $s=CommandsBar-Capture 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' 'previewValue202'
+    $s=CommandsBar-Capture 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' 'audioBufferLatency'
     Preferences-Evidence 'AdvancedMediaNativeAudioAcceptedBufferBoundaries' $s
     $first=@($ffAudio,$player,$lsVideo)
     $null=AdvancedMedia-Edit $first 23 4; Click 'cancel';$s=Wait-State {param($s) !$s.open}
@@ -276,11 +276,11 @@ function Run-AdvancedMedia {
     AdvancedMedia-Play 29 'AdvancedMediaNextOpenUsesNewProviderPreferencesAndBufferLatency' 1370 4
     if($env:AEGISUB_GACUI_DRIVE_ROOT_FIXTURE) {$s=AdvancedMedia-OpenMedia 'audioMenu' 'audioOpen' -DriveRoot;AdvancedMedia-DraftUnchanged $s $draft $events}
     $null=AdvancedMedia-Edit $first 17 2;$s=Wait-State {param($s) $s.fields.apply_enabled};$generation=$s.generation
-    $pending=@($s.previews | Where-Object {$_.name -in @('previewValue189','previewValue190','previewValue202','previewValue203','previewValue204')} | Select-Object name,value) | ConvertTo-Json -Compress
+    $pending=@($s.previews | Where-Object {$_.name -in @('audioProvider','audioPlayer','audioBufferLatency','audioBufferLength','videoProvider')} | Select-Object name,value) | ConvertTo-Json -Compress
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.fields.apply_enabled};AdvancedMedia-DraftUnchanged $s $draft $events
     AdvancedMedia-Values $s $second 29 4 -Disk
-    if($s.generation -ne $generation -or (@($s.previews | Where-Object {$_.name -in @('previewValue189','previewValue190','previewValue202','previewValue203','previewValue204')} | Select-Object name,value) | ConvertTo-Json -Compress) -cne $pending) {throw 'Restore No reopened Preferences or discarded pending edits.'}
+    if($s.generation -ne $generation -or (@($s.previews | Where-Object {$_.name -in @('audioProvider','audioPlayer','audioBufferLatency','audioBufferLength','videoProvider')} | Select-Object name,value) | ConvertTo-Json -Compress) -cne $pending) {throw 'Restore No reopened Preferences or discarded pending edits.'}
     Preferences-Evidence 'AdvancedMediaRestoreNoPreservesPendingPreferenceAndComplexOwnerDrafts' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}

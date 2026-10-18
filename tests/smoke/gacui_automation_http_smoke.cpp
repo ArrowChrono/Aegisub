@@ -324,8 +324,8 @@ class Fixture final : public INativeControllerListener {
 		out << R"(},"preferences_open":)" << prefs_open << R"(,"preferences_fields":{)";
 		if (prefs_open) {
 			CaptureKey(*prefs->GetWindow());
-			for (auto name : {"previewValue175", "previewValue176", "previewValue177", "previewValue178", "previewValue179"}) {
-				if (name != std::string{"previewValue175"})
+			for (auto name : {"automationBasePath", "automationIncludePath", "automationAutoloadPath", "automationTraceLevel", "automationAutoreloadMode"}) {
+				if (name != std::string{"automationBasePath"})
 					out << ',';
 				auto *control = prefs->GetControl(name);
 				out << Json(name) << ":{" << R"("enabled":)" << control->GetEnabled() << R"(,"text":)" << Json(Narrow(control->GetText()));
@@ -393,7 +393,7 @@ class Fixture final : public INativeControllerListener {
 		Target(out, "discard", owner, workspace->Editor().GetButton(EditorAction::Discard), comma);
 		Target(out, "grid", owner, workspace->Editor().GetGrid(), comma);
 		if (prefs_open) {
-			for (auto name : {"previewValue175", "previewValue176", "previewValue177", "previewValue178", "previewValue179", "accept", "cancel", "apply", "restore"})
+			for (auto name : {"automationBasePath", "automationIncludePath", "automationAutoloadPath", "automationTraceLevel", "automationAutoreloadMode", "accept", "cancel", "apply", "restore"})
 				Target(out, std::string{"prefs"} + name, *prefs->GetWindow(), prefs->GetControl(name), comma);
 			auto *tree = prefs->GetPageTree();
 			for (vint i = 0; i < tree->GetItemProvider()->Count(); ++i) {

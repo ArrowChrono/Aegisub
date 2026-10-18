@@ -687,6 +687,7 @@ function Wait-State([scriptblock] $Predicate) {
             Sort-Object Name -Descending | Select-Object -First 1
         if ($published) {
             $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
+            $script:lastObservedState = $state
             $script:spectrumCacheAvailable = [bool]$state.spectrum_cache_available
             $script:advancedBufferAvailable = [bool]$state.options.advanced_media.buffer_available
             $script:advancedFfmsAvailable = [bool]$state.options.advanced_provider.ffms_available
@@ -783,7 +784,10 @@ function Text([string] $Name, [string] $Value) {
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {
-    return $Name -like 'previewValue*' -or $Name -in @('discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey','chooseAudioCachePath','spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath','autosaveOnEveryChange','reloadExternalChanges')
+    if ($Name -like 'previewValue*' -or $Name -in @('discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey','chooseAudioCachePath','spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath','autosaveOnEveryChange','reloadExternalChanges') ) { return $true }
+    $state=$script:lastObservedState
+    if(!$state) { $state=Wait-State {param($s) $true} }
+    return @($state.previews | Where-Object {$Name -ceq $_.name -or $Name -ceq ($_.name+'Up') -or $Name -ceq ($_.name+'Down')}).Count -gt 0
 }
 function Ensure-Target([string] $Name) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -801,7 +805,7 @@ function Ensure-Target([string] $Name) {
     return $state
 }
 $script:expectedLeadIn=137
-$script:mediaNames=@('previewValue019','previewValue033','previewValue035','previewValue036','previewValue039','previewValue004','previewValue007','previewValue008','previewValue009','previewValue010','previewValue011','previewValue018','previewValue020','previewValue021','previewValue022','previewValue023','previewValue027','previewValue028','previewValue029','previewValue030','previewValue031','previewValue032','previewValue034','previewValue040','previewValue051','previewValue052','previewValue053','previewValue054','previewValue055','previewValue056','previewValue058','previewValue080','previewValue112','previewValue113','previewValue114','previewValue168','previewValue169','previewValue170','previewValue171','previewValue172','previewValue173','previewValue174','previewValue175','previewValue176','previewValue177','previewValue178','previewValue179')
+$script:mediaNames=@('audioLockScrollOnCursor','audioLineBoundariesThickness','audioInactiveLinesDisplayMode','audioInactiveComments','audioCursorTime','linkedFilePolicy','defaultStyleNewFiles','defaultStyleMicroDvd','defaultStyleSrt','defaultStyleTtxt','defaultStylePlainText','wheelZoom','snapMarkers','audioFocus','audioWhenVideoStepping','dragTiming','audioPlayBefore','audioPlayAfter','audioPlayBegin','audioPlayEnd','dragSensitivitySpinner','dragDeadZoneSpinner','snapDistanceSpinner','videoPosition','subtitleSync','videoOpenAudio','videoWheelAction','videoCtrlScroll','videoShiftScroll','defaultZoom','screenshotPath','timeEditOverwrite','gridFocusOnClick','gridFrameHighlight','gridOverrideReplacement','autosaveEnabled','autosaveIntervalSpinner','autosavePath','autosaveOnEveryChange','backupEnabled','backupPath','reloadExternalChanges','automationBasePath','automationIncludePath','automationAutoloadPath','automationTraceLevel','automationAutoreloadMode')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
         ($State.options.media_values -join ',') -cne ($Values -join ',') -or $State.options.screenshot_path -cne $Path) {
@@ -1084,25 +1088,25 @@ function Select-Page([int] $Page) {
 function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video') | ForEach-Object { Expected-PreferencesCaption $_ }
-    $editable = @($script:mediaNames | Where-Object { ($_ -cne 'previewValue173' -or $State.fields.backupEnabled) -and ($_ -notin @('previewValue169','previewValue170') -or $State.fields.autosaveEnabled) })
-    $editable += 'previewValue001','previewValue002','previewValue003','previewValue005','previewValue006','previewValue086','previewValue117','previewValue057','previewValue050','previewValue059','previewValue062'
-    $editable += 'previewValue106','previewValue107','previewValue108','previewValue109'
+    $editable = @($script:mediaNames | Where-Object { ($_ -cne 'backupPath' -or $State.fields.backupEnabled) -and ($_ -notin @('autosaveIntervalSpinner','autosavePath') -or $State.fields.autosaveEnabled) })
+    $editable += 'showToolbar','saveUiState','toolbarIconSize','undoLevels','mruLimit','marginSpinStep','translationSkipWhitespace','fastJumpStepSpinner','videoSliderKeyframes','scriptResolutionAuto','scriptResolutionMismatch'
+    $editable += 'characterLimit','cpsWarningThreshold','cpsErrorThreshold','showDecimalCps'
     $editable += 144..156 | ForEach-Object {"previewValue$_"}
-    if (@($State.previews | Where-Object name -ceq 'previewValue059')[0].value -ceq 'false') { $editable += 'previewValue060','previewValue061' }
-    if ($State.spectrum_cache_available) { $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','previewValue142','previewValue143' }
-    $editable += 'previewValue024','previewValue025','previewValue026','previewValue037','previewValue041','previewValue048','previewValue049','previewValue123'
-    if ($State.spectrum_cache_available) { $editable += 'previewValue017' }
-    if ($State.spectrum_cache_available) { $editable += 'previewValue193','previewValue042','previewValue043','previewValue044','previewValue045'; if ($State.fields.audio_parameters.previewValue046.enabled) { $editable += 'previewValue046' }; if ($State.fields.audio_parameters.previewValue047.enabled) { $editable += 'previewValue047' } }
-    foreach ($name in @('previewValue189','previewValue190','previewValue204')) { if ($State.fields.advanced_media_choices.$name.items.Count -gt 0) { $editable += $name } }
-    if ($State.options.advanced_media.buffer_available) { $editable += 'previewValue202','previewValue203' }
-    if ($State.options.advanced_provider.ffms_available) { $editable += 'previewValue196','previewValue197','previewValue198','previewValue211','previewValue212','previewValue213' }
-    if ($State.options.advanced_provider.lsmas_available) { $editable += 'previewValue199','previewValue214' }
-    if ($State.options.advanced_provider.scene_available) { $editable += 'previewValue215' }
-    $editable += 'previewValue191','previewValue192','previewValue207'
-    if ($State.discord_available) { $editable += 'previewValue012','previewValue013','previewValue014','previewValue015' }
-    $editable += 'previewValue164','previewValue166'
-    $editable += 'previewValue180','previewValue181'
-    if (@($State.previews | Where-Object name -ceq 'previewValue181')[0].value -ceq 'true') { $editable += 'previewValue182' }
+    if (@($State.previews | Where-Object name -ceq 'scriptResolutionAuto')[0].value -ceq 'false') { $editable += 'scriptResolutionWidthSpinner','scriptResolutionHeightSpinner' }
+    if ($State.spectrum_cache_available) { $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','audioSpectrumScheme','audioWaveformScheme' }
+    $editable += 'audioDefaultDuration','audioLeadIn','audioLeadOut','audioDialogueKeyframes','audioSeconds','audioOverlayFontFace','audioOverlayFontSize','previewValue123'
+    if ($State.spectrum_cache_available) { $editable += 'audioSkiaEnabled' }
+    if ($State.spectrum_cache_available) { $editable += 'spectrumCacheMemorySpinner','audioWaveformStyle','spectrumQuality','spectrumInputFormat','spectrumComputationMode'; if ($State.fields.audio_parameters.spectrumMonoMixMode.enabled) { $editable += 'spectrumMonoMixMode' }; if ($State.fields.audio_parameters.spectrumFreqCurve.enabled) { $editable += 'spectrumFreqCurve' } }
+    foreach ($name in @('audioProvider','audioPlayer','videoProvider')) { if ($State.fields.advanced_media_choices.$name.items.Count -gt 0) { $editable += $name } }
+    if ($State.options.advanced_media.buffer_available) { $editable += 'audioBufferLatency','audioBufferLength' }
+    if ($State.options.advanced_provider.ffms_available) { $editable += 'ffmsAudioErrorHandling','ffmsAudioIndexAllTracks','ffmsAudioDownmix','ffmsLogLevel','ffmsVideoThreads','ffmsUnsafeSeeking' }
+    if ($State.options.advanced_provider.lsmas_available) { $editable += 'lsmasAudioDownmix','lsmasThreads' }
+    if ($State.options.advanced_provider.scene_available) { $editable += 'sceneChangeBackend' }
+    $editable += 'audioCacheType','audioCachePath','videoCacheMemory'
+    if ($State.discord_available) { $editable += 'discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey' }
+    $editable += 'commandButtonsEnabled','previewValue166'
+    $editable += 'debugListenPortSpinner','debugRequireToken'
+    if (@($State.previews | Where-Object name -ceq 'debugRequireToken')[0].value -ceq 'true') { $editable += 'debugToken' }
     if ($State.hotkey_ui.capture_enabled) { $editable += 'previewValue167' }
     $editable=@($editable | Sort-Object)
     $status=@($State.previews | Where-Object role -ceq 'status')
@@ -1218,7 +1222,7 @@ function Time-Capture([string] $Target, [string] $Label) {
     return $s
 }
 function Time-Preference {
-    $null=Open-Preferences; Click 'page:interface'; return Ensure-Target 'previewValue080'
+    $null=Open-Preferences; Click 'page:interface'; return Ensure-Target 'timeEditOverwrite'
 }
 function Without-TimeInput([string] $Raw) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
@@ -1290,13 +1294,13 @@ function Linked-Labels($State, [int] $Policy) {
     if (($State.fields.linked_policy_items -join ',') -cne 'Never,Always,Ask' -or $State.fields.linked_policy_text -cne @('Never','Always','Ask')[$Policy]) { throw 'Actual linked-file ComboBox labels/order or displayed selected label differ from independent literals.' }
 }
 function Linked-Form([int] $Policy, [bool] $Audio) {
-    $null=Select-Page 0; Media-Choice 'previewValue004' $Policy
+    $null=Select-Page 0; Media-Choice 'linkedFilePolicy' $Policy
     $s=Wait-State {param($s) $s.open -and $s.fields.linked_policy_text -ceq @('Never','Always','Ask')[$Policy]}
     Linked-Labels $s $Policy
     $s=Select-Preview 'video' 4 'Video'
-    if (@($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne ([string]$Audio).ToLowerInvariant()) { Click 'previewValue052' }
-    return Wait-State {param($s) @($s.previews | Where-Object name -ceq 'previewValue004')[0].value -ceq [string]$Policy -and
-        @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -ceq ([string]$Audio).ToLowerInvariant()}
+    if (@($s.previews | Where-Object name -ceq 'videoOpenAudio')[0].value -cne ([string]$Audio).ToLowerInvariant()) { Click 'videoOpenAudio' }
+    return Wait-State {param($s) @($s.previews | Where-Object name -ceq 'linkedFilePolicy')[0].value -ceq [string]$Policy -and
+        @($s.previews | Where-Object name -ceq 'videoOpenAudio')[0].value -ceq ([string]$Audio).ToLowerInvariant()}
 }
 function Linked-Stable($State, $Baseline, $Events) {
     Time-Draft $State $Baseline $Events
@@ -1365,7 +1369,7 @@ function Backup-Form([bool] $Enabled, [string] $Path) {
     $state=Ensure-Target 'backupPath'
     if (!$state.fields.backupEnabled) {
         Click 'backupEnabled'
-        $null=Wait-State {param($s) $s.fields.backupEnabled -and @($s.previews | Where-Object name -ceq 'previewValue173')[0].enabled}
+        $null=Wait-State {param($s) $s.fields.backupEnabled -and @($s.previews | Where-Object name -ceq 'backupPath')[0].enabled}
     }
     Text 'backupPath' $Path
     $null=Wait-State {param($s) $s.fields.backupPath -ceq $Path}
@@ -1899,7 +1903,7 @@ function Run-ExternalChanges {
     Click 'cancel'; $s=External-Prompt 'reload' $true; Click 'confirmYes'
     $s=External-Reloaded 'input.ass' (External-Events $third) 'ModalDefersAndSameValueNotificationDoesNotRebaseline'
     $null=External-Quiet $s.message_generation 'NewDiskHashPromptsAfterPriorNo'
-    $s=Time-Preference; if($s.options.time_edit_overwrite) { Click 'previewValue080'; Click 'apply'; $null=Wait-State {param($s) !$s.options.time_edit_overwrite -and !$s.fields.apply_enabled} }; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s=Time-Preference; if($s.options.time_edit_overwrite) { Click 'timeEditOverwrite'; Click 'apply'; $null=Wait-State {param($s) !$s.options.time_edit_overwrite -and !$s.fields.apply_enabled} }; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     Text 'layer' '-'; Text 'start' 'invalid timing'; $s=Wait-State {param($s) $s.draft -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.start -ceq 'invalid timing'}
     $invalid=Autosave-Snapshot $s; $generation=$s.message_generation
     $fourth=$third.Replace('P r,','R t,'); $null=External-Write 'input.ass' $fourth
@@ -1907,7 +1911,7 @@ function Run-ExternalChanges {
     Key 'body' 'Ctrl+Shift+D'; $null=Wait-State {param($s) !$s.draft}; $null=External-Prompt 'reload'; Click 'confirmYes'
     $s=External-Reloaded 'input.ass' (External-Events $fourth) 'DeferredInvalidInputPromptsOnlyAfterExplicitDiscard'
     $third=$fourth
-    $s=Time-Preference; if(!$s.options.time_edit_overwrite) { Click 'previewValue080'; Click 'apply'; $null=Wait-State {param($s) $s.options.time_edit_overwrite -and !$s.fields.apply_enabled} }; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s=Time-Preference; if(!$s.options.time_edit_overwrite) { Click 'timeEditOverwrite'; Click 'apply'; $null=Wait-State {param($s) $s.options.time_edit_overwrite -and !$s.fields.apply_enabled} }; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     Frame-Menu 'dummyOpen'; $null=Wait-State {param($s) $s.video.dummy_open}
     foreach ($entry in @(@('dummywidth','640'),@('dummyheight','360'),@('dummyfps','25'),@('dummyframes','80'))) { Text $entry[0] $entry[1] }
     $null=Wait-State {param($s) $s.dummy_fields.accept_enabled}; Click 'dummyaccept'; $null=Wait-State {param($s) $s.video.loaded -and !$s.video.opening -and $s.video.drawn}
@@ -2317,7 +2321,7 @@ function Run-Backup {
         Backup-Unchanged $state $snapshot
         foreach ($group in @('Automatic Save','External Changes')) {
             $gray=@($state.previews | Where-Object { $_.page -ceq 'backup' -and $_.group -ceq $group })
-            if ($gray.Count -ne $(if ($group -ceq 'Automatic Save') {4} else {1}) -or @($gray | Where-Object { $_.name -eq 'previewValue171' -and !$_.enabled }).Count -or ($group -ceq 'External Changes' -and @($gray | Where-Object {!$_.enabled}).Count)) { throw 'Every-change and external-change checkboxes must be editable.' }
+            if ($gray.Count -ne $(if ($group -ceq 'Automatic Save') {4} else {1}) -or @($gray | Where-Object { $_.name -eq 'autosaveOnEveryChange' -and !$_.enabled }).Count -or ($group -ceq 'External Changes' -and @($gray | Where-Object {!$_.enabled}).Count)) { throw 'Every-change and external-change checkboxes must be editable.' }
         }
         Click 'chooseBackupPath'; $shell=Backup-FindShell 'Preferences'
         $shell | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'backup-native-cancel-dialog.json') -Encoding utf8NoBOM
@@ -2468,7 +2472,7 @@ function Run-LinkedMedia {
     if ($s.options.linked_file_policy -ne 2 -or !$s.options.video_open_audio -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Pending linked-media edits changed persistent state.' }
     Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Open-Preferences
     Linked-Labels $s 2
-    if (@($s.previews | Where-Object name -ceq 'previewValue004')[0].value -cne '2' -or @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne 'true') { throw 'Cancel/reopen retained pending linked-media form.' }
+    if (@($s.previews | Where-Object name -ceq 'linkedFilePolicy')[0].value -cne '2' -or @($s.previews | Where-Object name -ceq 'videoOpenAudio')[0].value -cne 'true') { throw 'Cancel/reopen retained pending linked-media form.' }
     $s=Linked-Form 1 $false; Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and $s.options.linked_file_policy -eq 1 -and !$s.options.video_open_audio}
     Linked-Stable $s $baseline $events
     $applied=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
@@ -2476,13 +2480,13 @@ function Run-LinkedMedia {
         (Without-LinkedMedia $applied) -cne (Without-LinkedMedia $store)) { throw 'Linked-media Apply changed beyond the two existing keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'linked-media-applied-config.json'),$applied)
     $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Open-Preferences
-    if (@($s.previews | Where-Object name -ceq 'previewValue004')[0].value -cne '1' -or @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne 'false') { throw 'Applied linked-media form lost on reopen.' }
+    if (@($s.previews | Where-Object name -ceq 'linkedFilePolicy')[0].value -cne '1' -or @($s.previews | Where-Object name -ceq 'videoOpenAudio')[0].value -cne 'false') { throw 'Applied linked-media form lost on reopen.' }
     $null=Linked-Form 0 $true; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.linked_file_policy -eq 0 -and $s.options.video_open_audio}; Linked-Stable $s $baseline $events
     $null=Open-Preferences; $s=Linked-Form 1 $false
     $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm -and $s.fields.apply_enabled}
-    if ($s.options.linked_file_policy -ne 0 -or !$s.options.video_open_audio -or @($s.previews | Where-Object name -ceq 'previewValue004')[0].value -cne '1' -or
-        @($s.previews | Where-Object name -ceq 'previewValue052')[0].value -cne 'false' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No changed pending or stored linked-media values.' }
+    if ($s.options.linked_file_policy -ne 0 -or !$s.options.video_open_audio -or @($s.previews | Where-Object name -ceq 'linkedFilePolicy')[0].value -cne '1' -or
+        @($s.previews | Where-Object name -ceq 'videoOpenAudio')[0].value -cne 'false' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No changed pending or stored linked-media values.' }
     Linked-Stable $s $baseline $events
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and $s.options.linked_file_policy -eq 2 -and $s.options.video_open_audio}; Linked-Stable $s $baseline $events
@@ -2521,12 +2525,12 @@ function Run-TimeInput {
     Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
     $baseline=Grid-FocusBodySelection
     $store=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
-    $null=Time-Preference; Click 'previewValue080'; $s=Wait-State {param($s) $s.fields.apply_enabled}
+    $null=Time-Preference; Click 'timeEditOverwrite'; $s=Wait-State {param($s) $s.fields.apply_enabled}
     Time-Draft $s $baseline $events
     if (!$s.options.time_edit_overwrite -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store) { throw 'Pending checkbox persisted prematurely.' }
     Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Time-Preference
-    if (@($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true') { throw 'Cancel/reopen retained pending checkbox.' }
-    Click 'previewValue080'; Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.time_edit_overwrite}
+    if (@($s.previews | Where-Object name -ceq 'timeEditOverwrite')[0].value -cne 'true') { throw 'Cancel/reopen retained pending checkbox.' }
+    Click 'timeEditOverwrite'; Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.options.time_edit_overwrite}
     Time-Draft $s $baseline $events
     $applied=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     if (($applied | ConvertFrom-Json).Subtitle.'Time Edit'.'Insert Mode' -ne $false -or (Without-TimeInput $applied) -cne (Without-TimeInput $store)) { throw 'Apply did not persist exactly the existing time-input key.' }
@@ -2535,20 +2539,20 @@ function Run-TimeInput {
     Time-Consumers $false
     $baseline=Grid-FocusBodySelection
     $s=Time-Preference
-    if (@($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'false') { throw 'Applied policy lost on reopen.' }
-    Click 'previewValue080'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.time_edit_overwrite}; Time-Draft $s $baseline $events
-    $s=Time-Preference; Click 'previewValue080'; Click 'apply'; $s=Wait-State {param($s) !$s.options.time_edit_overwrite -and !$s.fields.apply_enabled}
+    if (@($s.previews | Where-Object name -ceq 'timeEditOverwrite')[0].value -cne 'false') { throw 'Applied policy lost on reopen.' }
+    Click 'timeEditOverwrite'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.time_edit_overwrite}; Time-Draft $s $baseline $events
+    $s=Time-Preference; Click 'timeEditOverwrite'; Click 'apply'; $s=Wait-State {param($s) !$s.options.time_edit_overwrite -and !$s.fields.apply_enabled}
     $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
-    Click 'previewValue080'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
+    Click 'timeEditOverwrite'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm -and $s.fields.apply_enabled}; Time-Draft $s $baseline $events
-    if ($s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No altered pending or stored policy.' }
+    if ($s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'timeEditOverwrite')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No altered pending or stored policy.' }
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.options.time_edit_overwrite -and !$s.fields.apply_enabled}; Time-Draft $s $baseline $events
     $restored=Disk-Defaults
     if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Restore exceeded exact 33/34-key scope.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'time-input-restored-config.json'),$restored)
     $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Time-Preference
-    if (!$s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'previewValue080')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate true default.' }
+    if (!$s.options.time_edit_overwrite -or @($s.previews | Where-Object name -ceq 'timeEditOverwrite')[0].value -cne 'true' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate true default.' }
     Time-Draft $s $baseline $events; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     Click 'discardDraft'; $null=Wait-State {param($s) !$s.draft}; Click 'finish'
     if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'TimeInput fixture did not exit normally passed.' }
@@ -2986,29 +2990,29 @@ function Run-GridDisplay {
     $before=$baseline.captureDone; Key 'body' 'F10'; $null=Wait-State {param($s) $s.captureDone -eq ($before+1)}
     Click 'viewMenu'; $null=Wait-State {param($s) $null -ne $s.targets.optionsMenu}; Click 'optionsMenu'
     $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Check-Readonly $s
-    Click 'page:interface'; $s=Ensure-Target 'previewValue114'
-    if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne 'old◇') { throw 'Actual replacement Preferences field did not load complete seed string.' }
-    Text 'previewValue114' 'Ω😀字'; $s=Wait-State {param($s) $s.fields.apply_enabled -and @($s.previews | Where-Object name -ceq 'previewValue114')[0].value -ceq 'Ω😀字'}
+    Click 'page:interface'; $s=Ensure-Target 'gridOverrideReplacement'
+    if (@($s.previews | Where-Object name -ceq 'gridOverrideReplacement')[0].value -cne 'old◇') { throw 'Actual replacement Preferences field did not load complete seed string.' }
+    Text 'gridOverrideReplacement' 'Ω😀字'; $s=Wait-State {param($s) $s.fields.apply_enabled -and @($s.previews | Where-Object name -ceq 'gridOverrideReplacement')[0].value -ceq 'Ω😀字'}
     Grid-Texts $s 'old◇'; Grid-DisplayUnchanged $s $baseline
     $s=Capture-Layout $s; Click 'apply'; $multi=Wait-GridTexts 'Ω😀字'
     Grid-Texts $multi 'Ω😀字'; Grid-DisplayUnchanged $multi $baseline
     @($baseline,$multi) | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-display-multichar-transition.json') -Encoding utf8NoBOM
-    Text 'previewValue114' 'CANCEL◇'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s 'Ω😀字'; Grid-DisplayUnchanged $s $baseline
+    Text 'gridOverrideReplacement' 'CANCEL◇'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s 'Ω😀字'; Grid-DisplayUnchanged $s $baseline
     $before=$s.captureDone; Key 'body' 'F10'; $s=Wait-State {param($s) $s.captureDone -eq ($before+1)}
-    Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Click 'page:interface'; $s=Ensure-Target 'previewValue114'
-    if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne 'Ω😀字' -or $s.fields.apply_enabled) { throw 'Cancel/reopen changed complete applied replacement string.' }
-    Text 'previewValue114' ''; $s=Wait-State {param($s) $s.fields.apply_enabled -and @($s.previews | Where-Object name -ceq 'previewValue114')[0].value -ceq ''}
+    Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Click 'page:interface'; $s=Ensure-Target 'gridOverrideReplacement'
+    if (@($s.previews | Where-Object name -ceq 'gridOverrideReplacement')[0].value -cne 'Ω😀字' -or $s.fields.apply_enabled) { throw 'Cancel/reopen changed complete applied replacement string.' }
+    Text 'gridOverrideReplacement' ''; $s=Wait-State {param($s) $s.fields.apply_enabled -and @($s.previews | Where-Object name -ceq 'gridOverrideReplacement')[0].value -ceq ''}
     Click 'apply'; $empty=Wait-GridTexts ''; Grid-Texts $empty ''; Grid-DisplayUnchanged $empty $baseline
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json') | ConvertFrom-Json).Subtitle.Grid.'Hide Overrides Char' -cne '') { throw 'Empty replacement was not persisted as the full empty string.' }
     @($multi,$empty) | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath 'grid-display-empty-transition.json') -Encoding utf8NoBOM
     $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$empty.generation
-    Text 'previewValue114' 'Pending😀'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
-    if ($s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne 'Pending😀') { throw 'Restore No changed complete pending replacement or generation.' }
+    Text 'gridOverrideReplacement' 'Pending😀'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if ($s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'gridOverrideReplacement')[0].value -cne 'Pending😀') { throw 'Restore No changed complete pending replacement or generation.' }
     Grid-Texts $s ''; Grid-DisplayUnchanged $s $baseline
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline; Check-Readonly $s
-    if (@($s.previews | Where-Object name -ceq 'previewValue114')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
+    if (@($s.previews | Where-Object name -ceq 'gridOverrideReplacement')[0].value -cne '☀') { throw 'Restore did not project literal wx default U+2600 SUN.' }
     $raw=Disk-Defaults; if ((Without-LiveOptions $raw) -cne $store) { throw 'Restore wrote outside exactly capability-gated editable effective keys, including changing display mode.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Texts $s '☀'; Grid-DisplayUnchanged $s $baseline
@@ -3037,7 +3041,7 @@ function Native-Click([string] $Name, [string] $Button = 'Left', [string] $Modif
 }
 function Focus-Preference {
     Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}
-    Click 'page:interface'; return Ensure-Target 'previewValue112'
+    Click 'page:interface'; return Ensure-Target 'gridFocusOnClick'
 }
 function Grid-HeaderFocus([bool] $Expected, [string] $Previous) {
     foreach ($button in @('Left','Right','Middle')) {
@@ -3115,15 +3119,15 @@ function Run-GridFocus {
     if ($initial.options.grid_focus_on_click) { throw 'Isolated Focus Allow=false seed did not load.' }
     $s=Grid-EmptyFocus $false; $s=Grid-HeaderFocus $false 'parameter'; Same-Document $s @()
     $s=Focus-Preference; Check-Readonly $s
-    if (@($s.previews | Where-Object name -ceq 'previewValue112')[0].value -cne 'false') { throw 'Actual checkbox did not load false seed.' }
-    Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; $s=Capture-Layout $s
+    if (@($s.previews | Where-Object name -ceq 'gridFocusOnClick')[0].value -cne 'false') { throw 'Actual checkbox did not load false seed.' }
+    Click 'gridFocusOnClick'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; $s=Capture-Layout $s
     Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     $s=Grid-EmptyFocus $true; $s=Grid-HeaderFocus $true 'parameter'; Same-Document $s @()
-    $s=Focus-Preference; Click 'previewValue112'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}
+    $s=Focus-Preference; Click 'gridFocusOnClick'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}
     if (!$s.options.grid_focus_on_click) { throw 'Cancel applied the staged focus checkbox.' }
     $s=Focus-Preference
-    if (@($s.previews | Where-Object name -ceq 'previewValue112')[0].value -cne 'true') { throw 'Reopen retained cancelled false draft.' }
-    Click 'previewValue112'; $s=Capture-Layout (Wait-State {param($s) $s.fields.apply_enabled}); Click 'accept'
+    if (@($s.previews | Where-Object name -ceq 'gridFocusOnClick')[0].value -cne 'true') { throw 'Reopen retained cancelled false draft.' }
+    Click 'gridFocusOnClick'; $s=Capture-Layout (Wait-State {param($s) $s.fields.apply_enabled}); Click 'accept'
     $s=Wait-State {param($s) !$s.open -and !$s.options.grid_focus_on_click}
     Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $null -ne $s.targets.fileName}
     Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath)); Click 'fileAccept'; $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count -gt 0}
@@ -3141,11 +3145,11 @@ function Run-GridFocus {
     for ($step=0; $step -lt 48 -and !$s.focus.grid; $step++) { $focus=$s.focus.host_id; Key 'body' 'Tab'; $s=Wait-State {param($s) $s.focus.host_id -ne $focus} }
     if (!$s.focus.grid -or !$s.focus.host_grid) { throw 'Focus Allow=false incorrectly prevented explicit native Tab focus.' }
     $keys=$s.focus.grid_navigation_keys; Key 'grid' 'Down'; $s=Wait-State {param($s) $s.active -eq 10 -and $s.focus.grid_navigation_keys -eq ($keys+1)}
-    $s=Focus-Preference; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s=Focus-Preference; Click 'gridFocusOnClick'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     Click 'body'; Native-Click 'gridRow3'; $s=Wait-State {param($s) $s.active -eq 3 -and $s.focus.grid -and $s.focus.host_grid}
     $keys=$s.focus.grid_navigation_keys; Key 'grid' 'Down'; $s=Wait-State {param($s) $s.active -eq 4 -and $s.focus.grid_navigation_keys -eq ($keys+1)}
     $s=Grid-HeaderFocus $true 'body'; Same-Document $s $script:gridEvents; $s=Grid-ScrollFocus $true
-    $s=Focus-Preference; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
+    $s=Focus-Preference; Click 'gridFocusOnClick'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Click 'cancel'; $null=Wait-State {param($s) !$s.open}
     Click 'body'; Native-Click 'gridRow2'; $s=Wait-State {param($s) $s.active -eq 2 -and $s.focus.body}
     Native-Click 'gridRow4' 'Left' 'shift'; $s=Wait-State {param($s) $s.active -eq 4 -and ($s.grid.selected -join ',') -ceq '2,3,4' -and $s.focus.body}
     Grid-Scroll 12; $s=Wait-State {param($s) $s.grid.first -ge 20 -and $s.grid.first -lt 130}
@@ -3153,13 +3157,13 @@ function Run-GridFocus {
     $baseline=Grid-FocusBodySelection
     if (!$baseline.draft -or $baseline.owner_fields.margin -cne 'oops') { throw 'Complex GridFocus draft baseline not reached.' }
     $s=Grid-FocusDraftHeaders $false $baseline; $baseline=Grid-FocusBodySelection; $baseline=Grid-FocusSplitter $false $baseline
-    $s=Focus-Preference; Grid-Unchanged $s $baseline; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Grid-Unchanged $s $baseline
+    $s=Focus-Preference; Grid-Unchanged $s $baseline; Click 'gridFocusOnClick'; Click 'apply'; $s=Wait-State {param($s) $s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Grid-Unchanged $s $baseline
     $s=Capture-Layout $s; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Grid-Unchanged $s $baseline
     $s=Grid-FocusDraftHeaders $true $baseline; $baseline=Grid-FocusBodySelection; $baseline=Grid-FocusSplitter $true $baseline
-    $s=Focus-Preference; Click 'previewValue112'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Grid-Unchanged $s $baseline
+    $s=Focus-Preference; Click 'gridFocusOnClick'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_focus_on_click -and !$s.fields.apply_enabled}; Grid-Unchanged $s $baseline
     $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$s.generation
-    Click 'previewValue112'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
-    if ($s.options.grid_focus_on_click -or $s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'previewValue112')[0].value -cne 'true') { throw 'Restore No changed runtime false policy or pending true checkbox.' }
+    Click 'gridFocusOnClick'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if ($s.options.grid_focus_on_click -or $s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'gridFocusOnClick')[0].value -cne 'true') { throw 'Restore No changed runtime false policy or pending true checkbox.' }
     Grid-Unchanged $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_focus_on_click}
     Grid-Unchanged $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
@@ -3236,7 +3240,7 @@ function Frame-Pixel($State, [int] $Row) {
     } finally { $bitmap.Dispose() }
 }
 function Frame-Preferences {
-    Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Click 'page:interface'; return Ensure-Target 'previewValue113'
+    Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Click 'page:interface'; return Ensure-Target 'gridFrameHighlight'
 }
 function Run-GridFrame {
     $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready}
@@ -3268,8 +3272,8 @@ function Run-GridFrame {
     if ($sample.Count -ne 1) { throw 'At-start frame must contain an actual unselected highlighted row.' }
     $sampleRow=$sample[0].row; $tintPixel=Frame-Pixel $tinted $sampleRow
     $s=Frame-Preferences; Check-Readonly $s
-    if (@($s.previews | Where-Object name -ceq 'previewValue113')[0].value -cne 'true') { throw 'Actual frame-highlight checkbox did not load true default.' }
-    Click 'previewValue113'; $s=Capture-Layout (Wait-State {param($s) $s.fields.apply_enabled}); Click 'apply'
+    if (@($s.previews | Where-Object name -ceq 'gridFrameHighlight')[0].value -cne 'true') { throw 'Actual frame-highlight checkbox did not load true default.' }
+    Click 'gridFrameHighlight'; $s=Capture-Layout (Wait-State {param($s) $s.fields.apply_enabled}); Click 'apply'
     $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; $plain=Frame-Capture $s 'CFR frame10 runtime Apply false retained after Cancel'
     Frame-Stable $plain $baseline; $plainPixel=Frame-Pixel $plain $sampleRow
@@ -3277,11 +3281,11 @@ function Run-GridFrame {
     $pixelDelta=@(for ($channel=0; $channel -lt 3; $channel++) { $plainPixel[$channel]-$tintPixel[$channel] })
     if (($plainPixel -join ',') -cne ($expectedPlain -join ',') -or ($tintPixel -join ',') -cne ($expectedTint -join ',') -or ($pixelDelta -join ',') -cne '0,1,5') { throw 'Fresh composition pixels differ from default white RGB255255255 and alpha64 RGB255253234 blended to RGB255254250 with delta0,1,5.' }
     [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;expected_enabled_rgb=$expectedTint;expected_disabled_rgb=$expectedPlain;disabled_minus_enabled_rgb=$pixelDelta;overlay_rgba=@(255,253,234,64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
-    $s=Frame-Preferences; Click 'previewValue113'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
+    $s=Frame-Preferences; Click 'gridFrameHighlight'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     if ($s.options.grid_frame_highlight) { throw 'Cancel applied pending frame-highlight checkbox.' }
     $s=Frame-Preferences
-    if (@($s.previews | Where-Object name -ceq 'previewValue113')[0].value -cne 'false') { throw 'Reopen retained cancelled true checkbox.' }
-    Click 'previewValue113'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
+    if (@($s.previews | Where-Object name -ceq 'gridFrameHighlight')[0].value -cne 'false') { throw 'Reopen retained cancelled true checkbox.' }
+    Click 'gridFrameHighlight'; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     $s=Frame-Jump 9; Click 'videoPlay'; $s=Wait-State {param($s) $s.video.phase -ne 0 -and $s.video.frame -ge 11}
     Click 'videoStop'; $s=Wait-State {param($s) $s.video.phase -eq 0 -and !$s.video.pending -and $s.video.drawn -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     $s=Frame-Capture $s 'Actual Dummy playback and Stop refresh realized frame highlight without subtitle reload'
@@ -3297,10 +3301,10 @@ function Run-GridFrame {
     Click 'videoDisplay'; Key 'videoDisplay' 'Left'; $s=Wait-State {param($s) $s.video.frame -eq 10 -and !$s.video.pending -and $s.video.drawn -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Grid-Scroll 8; $s=Wait-State {param($s) $s.grid.first -ge 10 -and (Frame-OverlaysReady $s)}; Grid-Unchanged $s $baseline; Frame-Rows $s
     $baseline=$s; $s=Frame-Capture $s 'New realized rows inherit actual frame tint, palette and literal collision foreground'
-    $s=Frame-Preferences; Click 'previewValue113'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
+    $s=Frame-Preferences; Click 'gridFrameHighlight'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$s.generation
-    Click 'previewValue113'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
-    if ($s.options.grid_frame_highlight -or $s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'previewValue113')[0].value -cne 'true') { throw 'Restore No changed disabled runtime or pending checkbox.' }
+    Click 'gridFrameHighlight'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
+    if ($s.options.grid_frame_highlight -or $s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'gridFrameHighlight')[0].value -cne 'true') { throw 'Restore No changed disabled runtime or pending checkbox.' }
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
     Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
@@ -3378,7 +3382,7 @@ function Default-Choice([int] $Slot, [string] $Value) {
     $items=@($s.fields.default_catalog_choices[$Slot].items)
     $index=[Array]::IndexOf($items,$Value)
     if($index -lt 0) { throw 'Actual catalog candidate is missing.' }
-    $name='previewValue'+(7+$Slot).ToString('000')
+    $name=@('defaultStyleNewFiles','defaultStyleMicroDvd','defaultStyleSrt','defaultStyleTtxt','defaultStylePlainText')[$Slot]
     Click $name; Key $name 'Home'
     for($i=0;$i -lt $index;$i++) { Key $name 'Down' }
     Key $name 'Enter'
@@ -3429,7 +3433,7 @@ function Run-DefaultStyles {
     $initial=@('Missing ASS','','Missing SRT','😀 Astral',' BMP')
     $candidates=@('','Default','Missing ASS','Missing SRT','😀 Astral',' BMP')
     $s=Default-Page
-    foreach($name in @('previewValue007','previewValue008','previewValue009','previewValue010','previewValue011')) {
+    foreach($name in @('defaultStyleNewFiles','defaultStyleMicroDvd','defaultStyleSrt','defaultStyleTtxt','defaultStylePlainText')) {
         $field=@($s.previews | Where-Object name -ceq $name)
         if($field.Count -ne 1 -or !$field[0].enabled) { throw 'DefaultStylesNativeEditableChoices: default style catalog choice remains disabled.' }
     }
@@ -3491,7 +3495,7 @@ function Run-DefaultStyles {
     $afterConfig=Read-SharedText (Join-Path $outputPath 'profile/user/config.json'); [IO.File]::WriteAllText((Join-Path $outputPath 'DefaultStylesConfigAfterApply.json'),$afterConfig)
     if((Default-OnlyConfig $afterConfig) -cne $scope) { throw 'Catalog Apply changed other complete config values.' }
     Default-Evidence 'DefaultStylesApplyPersistsFiveOnlyAndPreservesComplexDraft' $s
-    Key 'previewValue007' 'F10'; $null=Wait-State {param($s) $s.captureDone -ge 1}
+    Key 'defaultStyleNewFiles' 'F10'; $null=Wait-State {param($s) $s.captureDone -ge 1}
     Default-Choice 0 'Default'; Default-Choice 2 'Missing SRT'; Click 'cancel'; $s=Wait-State {param($s) !$s.open -and $s.owner_enabled}; Srt-Unchanged $s $snapshot
     $s=Default-Page; Default-Options $s $applied
     Default-Candidates $s @('','Atlas Ω😀','Default','NoDefault')
@@ -4054,15 +4058,15 @@ try {
     Media-Defaults $s
     $mediaStore=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
     $s=Select-Preview 'audio' 3 'Audio'
-    Click 'previewValue018'; Click 'previewValue021'; Click 'previewValue040'
-    Text 'previewValue031' '16'
+    Click 'wheelZoom'; Click 'audioFocus'; Click 'videoPosition'
+    Text 'dragSensitivitySpinner' '16'
     $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
     Media-Defaults $s
-    Text 'previewValue031' '12'; Text 'previewValue032' '0'; Text 'previewValue034' '25'
+    Text 'dragSensitivitySpinner' '12'; Text 'dragDeadZoneSpinner' '0'; Text 'snapDistanceSpinner' '25'
     if ($CaptureDialogs) { $s=Capture-Layout (Wait-State {param($s) $s.open -and $s.layout_ready}) }
     $s=Select-Preview 'video' 4 'Video'
-    Click 'previewValue051'
-    Text 'previewValue058' 'snapshots/nested'
+    Click 'subtitleSync'
+    Text 'screenshotPath' 'snapshots/nested'
     $s=Wait-State {param($s) $s.fields.apply_enabled}
     $s=Capture-Layout $s
     Click 'cancel'
@@ -4070,11 +4074,11 @@ try {
     Media-Defaults $s; Same-Document $s $events
     $s=Open-Preferences
     $s=Select-Preview 'audio' 3 'Audio'
-    Click 'previewValue018'; Click 'previewValue021'; Click 'previewValue040'
-    Text 'previewValue031' '12'; Text 'previewValue032' '0'; Text 'previewValue034' '25'
+    Click 'wheelZoom'; Click 'audioFocus'; Click 'videoPosition'
+    Text 'dragSensitivitySpinner' '12'; Text 'dragDeadZoneSpinner' '0'; Text 'snapDistanceSpinner' '25'
     $s=Select-Preview 'video' 4 'Video'
-    Click 'previewValue051'; Text 'previewValue058' 'snapshots/nested'
-    Media-Choice 'previewValue053' 3; Media-Choice 'previewValue054' 5; Media-Choice 'previewValue055' 6; Media-Choice 'previewValue056' 11
+    Click 'subtitleSync'; Text 'screenshotPath' 'snapshots/nested'
+    Media-Choice 'videoWheelAction' 3; Media-Choice 'videoCtrlScroll' 5; Media-Choice 'videoShiftScroll' 6; Media-Choice 'defaultZoom' 11
     if ($CaptureDialogs) { $s=Capture-Layout (Wait-State {param($s) $s.open -and $s.layout_ready}) }
     Click 'apply'
     $s=Wait-State {param($s) !$s.fields.apply_enabled}
@@ -4085,11 +4089,11 @@ try {
     $s=Open-Preferences
     Same-Media $s @($true,$true,$true,$true,$false,$false) @(12,0,25,3,5,6,11) 'snapshots/nested'
     $s=Select-Preview 'audio' 3 'Audio'
-    Click 'previewValue018'; Click 'previewValue021'; Click 'previewValue040'
-    Text 'previewValue031' '8'; Text 'previewValue032' '5'; Text 'previewValue034' '8'
+    Click 'wheelZoom'; Click 'audioFocus'; Click 'videoPosition'
+    Text 'dragSensitivitySpinner' '8'; Text 'dragDeadZoneSpinner' '5'; Text 'snapDistanceSpinner' '8'
     $s=Select-Preview 'video' 4 'Video'
-    Click 'previewValue051'; Text 'previewValue058' '?video'
-    Media-Choice 'previewValue053' 0; Media-Choice 'previewValue054' 2; Media-Choice 'previewValue055' 4; Media-Choice 'previewValue056' 7
+    Click 'subtitleSync'; Text 'screenshotPath' '?video'
+    Media-Choice 'videoWheelAction' 0; Media-Choice 'videoCtrlScroll' 2; Media-Choice 'videoShiftScroll' 4; Media-Choice 'defaultZoom' 7
     Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled}
     Media-Defaults $s
     $s=Select-Page 0
@@ -4230,11 +4234,11 @@ try {
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $draftSpinConfig) { throw 'Font-size staging flushed options while owner drafts were pending.' }
     $result.assertions += 'Native staged valid timing, Unicode actor/effect and invalid layer/margin plus exact UTF-16 body selection survive Preferences open, font/counter Apply twice, Cancel and reopen with complete ASS/history/revision unchanged'
     $s=Select-Preview 'audio' 3 'Audio'
-    foreach ($name in @('previewValue018','previewValue020','previewValue021','previewValue022','previewValue023','previewValue027','previewValue028','previewValue029','previewValue030','previewValue040')) { Click $name }
-    Text 'previewValue031' '15'; Text 'previewValue032' '50'; Text 'previewValue034' '0'
+    foreach ($name in @('wheelZoom','snapMarkers','audioFocus','audioWhenVideoStepping','dragTiming','audioPlayBefore','audioPlayAfter','audioPlayBegin','audioPlayEnd','videoPosition')) { Click $name }
+    Text 'dragSensitivitySpinner' '15'; Text 'dragDeadZoneSpinner' '50'; Text 'snapDistanceSpinner' '0'
     $s=Select-Preview 'video' 4 'Video'
-    Click 'previewValue051'; Text 'previewValue058' 'restore/nested'
-    Media-Choice 'previewValue053' 1; Media-Choice 'previewValue054' 3; Media-Choice 'previewValue055' 5; Media-Choice 'previewValue056' 23
+    Click 'subtitleSync'; Text 'screenshotPath' 'restore/nested'
+    Media-Choice 'videoWheelAction' 1; Media-Choice 'videoCtrlScroll' 3; Media-Choice 'videoShiftScroll' 5; Media-Choice 'defaultZoom' 23
     Click 'apply'; $s=Wait-State {param($s) !$s.fields.apply_enabled}
     Same-Media $s @($true,$false,$true,$false,$false,$false) @(15,50,0,1,3,5,23) 'restore/nested'
     Same-Draft $s $draftBaseline $events

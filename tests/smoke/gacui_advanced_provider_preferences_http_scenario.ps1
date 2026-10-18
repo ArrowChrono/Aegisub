@@ -51,16 +51,16 @@ function AdvancedProvider-Toggle([string] $Name,[bool] $Value) {
 }
 function AdvancedProvider-Edit($Value) {
     $null=AdvancedMedia-Page
-    Media-Choice 'previewValue191' $Value.audio_cache_type;Text 'previewValue192' $Value.audio_cache_path
-    Media-Choice 'previewValue196' (@('ignore','clear','stop','abort').IndexOf($Value.ffms_audio_error_handling))
-    AdvancedProvider-Toggle 'previewValue197' $Value.ffms_audio_index_all_tracks
-    AdvancedProvider-Toggle 'previewValue198' $Value.ffms_audio_downmix;AdvancedProvider-Toggle 'previewValue199' $Value.lsmas_audio_downmix
+    Media-Choice 'audioCacheType' $Value.audio_cache_type;Text 'audioCachePath' $Value.audio_cache_path
+    Media-Choice 'ffmsAudioErrorHandling' (@('ignore','clear','stop','abort').IndexOf($Value.ffms_audio_error_handling))
+    AdvancedProvider-Toggle 'ffmsAudioIndexAllTracks' $Value.ffms_audio_index_all_tracks
+    AdvancedProvider-Toggle 'ffmsAudioDownmix' $Value.ffms_audio_downmix;AdvancedProvider-Toggle 'lsmasAudioDownmix' $Value.lsmas_audio_downmix
     $null=AdvancedMedia-Page 'advancedVideo'
-    Text 'previewValue207' ([string]$Value.video_cache_memory)
-    Media-Choice 'previewValue211' (@('quiet','panic','fatal','error','warning','info','verbose','debug').IndexOf($Value.ffms_log_level))
-    Text 'previewValue212' ([string]$Value.ffms_video_threads);AdvancedProvider-Toggle 'previewValue213' $Value.ffms_unsafe_seeking
-    Text 'previewValue214' ([string]$Value.lsmas_threads)
-    Media-Choice 'previewValue215' (@('auto','scxvid','wwxd').IndexOf($Value.scenechange_backend))
+    Text 'videoCacheMemory' ([string]$Value.video_cache_memory)
+    Media-Choice 'ffmsLogLevel' (@('quiet','panic','fatal','error','warning','info','verbose','debug').IndexOf($Value.ffms_log_level))
+    Text 'ffmsVideoThreads' ([string]$Value.ffms_video_threads);AdvancedProvider-Toggle 'ffmsUnsafeSeeking' $Value.ffms_unsafe_seeking
+    Text 'lsmasThreads' ([string]$Value.lsmas_threads)
+    Media-Choice 'sceneChangeBackend' (@('auto','scxvid','wwxd').IndexOf($Value.scenechange_backend))
     return Wait-State {param($s) $s.open -and $s.fields.accept_enabled}
 }
 function AdvancedProvider-Apply($Value,[string] $Case,[switch] $ExactTwelve) {
@@ -160,11 +160,11 @@ function AdvancedProvider-AudioOracle($State,[int] $Channels,[int] $Bytes,[bool]
 }
 function AdvancedProvider-VideoProvider([string] $FactoryToken,[string] $Case) {
     $s=AdvancedMedia-Page 'advancedVideo'
-    $id=AdvancedMedia-Id $s 'previewValue204' $FactoryToken
+    $id=AdvancedMedia-Id $s 'videoProvider' $FactoryToken
     $before=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $hotkeys=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
     $oldGeneration=$s.advanced_media_runtime.video_generation
-    AdvancedMedia-Choice 'previewValue204' $id;Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
+    AdvancedMedia-Choice 'videoProvider' $id;Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
     $diff=Preferences-ConfigDiff $before ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     $configAfter=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
     $hotkeysAfter=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
@@ -181,7 +181,7 @@ function AdvancedProvider-VideoProvider([string] $FactoryToken,[string] $Case) {
     return $s
 }
 function AdvancedProvider-Scene([string] $Backend) {
-    $null=AdvancedMedia-Page 'advancedVideo';Media-Choice 'previewValue215' (@('auto','scxvid','wwxd').IndexOf($Backend));Click 'apply'
+    $null=AdvancedMedia-Page 'advancedVideo';Media-Choice 'sceneChangeBackend' (@('auto','scxvid','wwxd').IndexOf($Backend));Click 'apply'
     $s=Wait-State {param($s) !$s.fields.apply_enabled};Click 'cancel';$s=Wait-State {param($s) !$s.open -and $s.video.scene_available}
     $generation=$s.advanced_media_runtime.video_generation;$revision=$s.video.keyframe_revision
     AudioPlayback-Menu 'videoMenu' 'sceneGenerate'
@@ -202,7 +202,7 @@ function Run-AdvancedProvider {
     $unknown=[ordered]@{audio_cache_type=91;ffms_audio_error_handling='UNKNOWN-error-Ω';ffms_log_level='UNKNOWN-log-Ω';scenechange_backend='UNKNOWN-scene-Ω'}
     AdvancedProvider-Values $s $unknown -Disk
     $s=AdvancedMedia-Page;Check-Readonly $s
-    foreach($item in @(@('previewValue191','91'),@('previewValue196','UNKNOWN-error-Ω'),@('previewValue211','UNKNOWN-log-Ω'),@('previewValue215','UNKNOWN-scene-Ω'))) {
+    foreach($item in @(@('audioCacheType','91'),@('ffmsAudioErrorHandling','UNKNOWN-error-Ω'),@('ffmsLogLevel','UNKNOWN-log-Ω'),@('sceneChangeBackend','UNKNOWN-scene-Ω'))) {
         $choice=$s.fields.advanced_provider_choices.($item[0]);if($choice.index -ne -1 -or $choice.text -cne $item[1]) {throw 'Unknown enum seed must remain visible and unselected without normalization.'}
     }
     $before=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
@@ -218,7 +218,7 @@ function Run-AdvancedProvider {
     if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $before) {throw 'Provider Cancel changed complete configuration bytes.'}
     Preferences-Evidence 'AdvancedProviderCancelDiscardsAllTwelvePendingFieldsWithExactBytes' $s
     $s=AdvancedMedia-Page 'advancedVideo'
-    foreach($case in @(@('previewValue207','-1','BelowMinimum'),@('previewValue207','2147483648','AboveMaximum'),@('previewValue207','bad','NonInteger'),@('previewValue207','','Empty'),@('previewValue212','-2','BelowMinimum'),@('previewValue212','2147483648','AboveMaximum'),@('previewValue212','2.5','NonInteger'),@('previewValue212','','Empty'),@('previewValue214','-1','BelowMinimum'),@('previewValue214','2147483648','AboveMaximum'),@('previewValue214','bad','NonInteger'),@('previewValue214','','Empty'))) {
+    foreach($case in @(@('videoCacheMemory','-1','BelowMinimum'),@('videoCacheMemory','2147483648','AboveMaximum'),@('videoCacheMemory','bad','NonInteger'),@('videoCacheMemory','','Empty'),@('ffmsVideoThreads','-2','BelowMinimum'),@('ffmsVideoThreads','2147483648','AboveMaximum'),@('ffmsVideoThreads','2.5','NonInteger'),@('ffmsVideoThreads','','Empty'),@('lsmasThreads','-1','BelowMinimum'),@('lsmasThreads','2147483648','AboveMaximum'),@('lsmasThreads','bad','NonInteger'),@('lsmasThreads','','Empty'))) {
         $old=@($s.previews | Where-Object name -ceq $case[0])[0].value
         Text $case[0] $case[1];Key $case[0] 'Enter'
         $s=Wait-State {param($s) !$s.fields.apply_enabled -and !$s.fields.accept_enabled -and @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $case[1]}
@@ -227,23 +227,23 @@ function Run-AdvancedProvider {
         Preferences-Evidence ('AdvancedProviderInvalidNumeric'+$case[0]+$case[2]) $s;Text $case[0] $old
         $s=Wait-State {param($s) $s.fields.accept_enabled}
     }
-    foreach($case in @(@('previewValue207','0','Down'),@('previewValue207','2147483647','Up'),@('previewValue212','-1','Down'),@('previewValue212','2147483647','Up'),@('previewValue214','0','Down'),@('previewValue214','2147483647','Up'))) {
+    foreach($case in @(@('videoCacheMemory','0','Down'),@('videoCacheMemory','2147483647','Up'),@('ffmsVideoThreads','-1','Down'),@('ffmsVideoThreads','2147483647','Up'),@('lsmasThreads','0','Down'),@('lsmasThreads','2147483647','Up'))) {
         Text $case[0] $case[1];$s=Wait-State {param($s) $s.fields.accept_enabled};Key $case[0] $case[2];Key $case[0] 'F12'
         $s=Wait-State {param($s) @($s.previews | Where-Object name -ceq $case[0])[0].value -ceq $case[1]}
         Preferences-Evidence ('AdvancedProviderInclusiveBoundary'+$case[0]+$(if($case[2] -ceq 'Up') {'Maximum'} else {'Minimum'})) $s
     }
     Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $null=AdvancedMedia-Page;Click 'chooseAudioCachePath';$shell=Backup-FindShell 'Preferences';Backup-NativeClick $shell 2
-    $s=Wait-State {param($s) $s.open -and @($s.previews | Where-Object name -ceq 'previewValue192')[0].value -ceq 'default'}
+    $s=Wait-State {param($s) $s.open -and @($s.previews | Where-Object name -ceq 'audioCachePath')[0].value -ceq 'default'}
     Click 'chooseAudioCachePath';$shell=Backup-FindShell 'Preferences'
     [AttachmentShellInput]::TypePath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle,$providerBaseline.audio_cache_path)
     Backup-CaptureShell $shell 'provider-cache-accept';Backup-NativeClick $shell 1
-    $s=Wait-State {param($s) $s.open -and @($s.previews | Where-Object name -ceq 'previewValue192')[0].value -ceq $providerBaseline.audio_cache_path -and $s.fields.apply_enabled}
+    $s=Wait-State {param($s) $s.open -and @($s.previews | Where-Object name -ceq 'audioCachePath')[0].value -ceq $providerBaseline.audio_cache_path -and $s.fields.apply_enabled}
     if([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $before) {throw 'Native directory Browse accepted directly into persisted options rather than pending form.'}
     Preferences-Evidence 'AdvancedProviderNativeCacheFolderBrowseCancelAcceptRemainsPending' $s;Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $s=AdvancedProvider-Apply $providerBaseline 'AdvancedProviderApplyPersistsExactlyTwelveKeysAndPreservesHotkeys' -ExactTwelve
-    $s=AdvancedMedia-Page;$s=CommandsBar-Capture 'AdvancedProviderNativeAudioControls' 'previewValue196';Preferences-Evidence 'AdvancedProviderNativeAudioControls' $s
-    $s=AdvancedMedia-Page 'advancedVideo';$s=CommandsBar-Capture 'AdvancedProviderNativeVideoControls' 'previewValue212';Preferences-Evidence 'AdvancedProviderNativeVideoControls' $s
+    $s=AdvancedMedia-Page;$s=CommandsBar-Capture 'AdvancedProviderNativeAudioControls' 'ffmsAudioErrorHandling';Preferences-Evidence 'AdvancedProviderNativeAudioControls' $s
+    $s=AdvancedMedia-Page 'advancedVideo';$s=CommandsBar-Capture 'AdvancedProviderNativeVideoControls' 'ffmsVideoThreads';Preferences-Evidence 'AdvancedProviderNativeVideoControls' $s
     Click 'accept';$null=Wait-State {param($s) !$s.open};$s=CommandsBar-Restart 'advanced-provider-applied';AdvancedProvider-Values $s $providerBaseline -Disk
     Preferences-Evidence 'AdvancedProviderOKAndFreshProcessPreserveAllTwelvePreferences' $s
     Click 'load';$null=Wait-State {param($s) $s.file_open -and !$s.file_loading};Text 'fileName' (Join-Path $outputPath 'input.ass');Key 'fileName' 'F12';Click 'fileAccept'
@@ -311,8 +311,8 @@ function Run-AdvancedProvider {
     $disk.lsmas_threads=2
     $s=AdvancedProvider-Apply $disk 'AdvancedProviderLsmasTwoThreadPreferenceBeforeActualOpen';AdvancedMedia-DraftUnchanged $s $draft $events
     $null=AdvancedMedia-Page
-    $s=Wait-State {param($s) $s.open};$lsAudio=AdvancedMedia-Id $s 'previewValue189' 'lsmasnative';$lsVideo=AdvancedMedia-Id $s 'previewValue204' 'lsmasnative'
-    AdvancedMedia-Choice 'previewValue189' $lsAudio;$null=AdvancedMedia-Page 'advancedVideo';AdvancedMedia-Choice 'previewValue204' $lsVideo
+    $s=Wait-State {param($s) $s.open};$lsAudio=AdvancedMedia-Id $s 'audioProvider' 'lsmasnative';$lsVideo=AdvancedMedia-Id $s 'videoProvider' 'lsmasnative'
+    AdvancedMedia-Choice 'audioProvider' $lsAudio;$null=AdvancedMedia-Page 'advancedVideo';AdvancedMedia-Choice 'videoProvider' $lsVideo
     $before=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'));Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
     $diff=Preferences-ConfigDiff $before ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
     if($diff.Count -ne 2 -or (@($diff.path | Sort-Object) -join '|') -cne '/Audio/Provider|/Video/Provider') {throw 'Native provider switch exceeded its exact two-key independent scope.'}
@@ -324,10 +324,10 @@ function Run-AdvancedProvider {
     $s=AdvancedProvider-OpenMedia 'audioMenu' 'audioOpen';$s=Wait-State {param($s) $s.audio_playback.decoded_samples -eq 384000};AdvancedProvider-AudioOracle $s 2 2 $false 'disk' -1 0 0 'AdvancedProviderNextOpenLsmasStereoS16WithHDCache'
     $s=AdvancedProvider-OpenMedia 'videoMenu' 'videoOpen';AdvancedMedia-DraftUnchanged $s $draft $events
     $null=AdvancedProvider-Edit $providerBaseline;$s=Wait-State {param($s) $s.fields.apply_enabled};$generation=$s.generation
-    $pending=@($s.previews | Where-Object {$_.name -in @('previewValue191','previewValue192','previewValue196','previewValue197','previewValue198','previewValue199','previewValue207','previewValue211','previewValue212','previewValue213','previewValue214','previewValue215')} | Select-Object name,value) | ConvertTo-Json -Compress
+    $pending=@($s.previews | Where-Object {$_.name -in @('audioCacheType','audioCachePath','ffmsAudioErrorHandling','ffmsAudioIndexAllTracks','ffmsAudioDownmix','lsmasAudioDownmix','videoCacheMemory','ffmsLogLevel','ffmsVideoThreads','ffmsUnsafeSeeking','lsmasThreads','sceneChangeBackend')} | Select-Object name,value) | ConvertTo-Json -Compress
     $before=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'));$restoreScope=Without-LiveOptions $before
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.fields.apply_enabled}
-    if($s.generation -ne $generation -or (@($s.previews | Where-Object {$_.name -in @('previewValue191','previewValue192','previewValue196','previewValue197','previewValue198','previewValue199','previewValue207','previewValue211','previewValue212','previewValue213','previewValue214','previewValue215')} | Select-Object name,value) | ConvertTo-Json -Compress) -cne $pending -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $before) {throw 'Restore No changed pending provider fields, generation, or persisted configuration bytes.'}
+    if($s.generation -ne $generation -or (@($s.previews | Where-Object {$_.name -in @('audioCacheType','audioCachePath','ffmsAudioErrorHandling','ffmsAudioIndexAllTracks','ffmsAudioDownmix','lsmasAudioDownmix','videoCacheMemory','ffmsLogLevel','ffmsVideoThreads','ffmsUnsafeSeeking','lsmasThreads','sceneChangeBackend')} | Select-Object name,value) | ConvertTo-Json -Compress) -cne $pending -or [IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) -cne $before) {throw 'Restore No changed pending provider fields, generation, or persisted configuration bytes.'}
     AdvancedMedia-DraftUnchanged $s $draft $events;Preferences-Evidence 'AdvancedProviderRestoreNoPreservesAllPendingFieldsAndComplexDraft' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     $defaults=[ordered]@{audio_cache_type=1;audio_cache_path='default';ffms_audio_error_handling='ignore';ffms_audio_index_all_tracks=$true;ffms_audio_downmix=$false;lsmas_audio_downmix=$false;video_cache_memory=128;ffms_log_level='quiet';ffms_video_threads=-1;ffms_unsafe_seeking=$false;lsmas_threads=0;scenechange_backend='wwxd'}

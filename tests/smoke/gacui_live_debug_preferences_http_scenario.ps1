@@ -118,7 +118,7 @@ function Debug-InvalidPort([string]$Expected) {
         param($tree)
         $window=Entry-Window $tree 'Preferences'
         return @(Entry-Nodes $window | Where-Object {
-            (Entry-NodeText $_.node) -ceq 'Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.' -and
+            (Entry-NodeText $_.node) -ceq ("Automation: Listen port (0 = auto)`n"+'Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.') -and
             (Entry-Visible $_.node $window)
         }).Count -eq 1
     }

@@ -128,19 +128,19 @@ function Run-AudioColors {
     $scope=AudioColors-Scope (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw);$tool=$s.color_options|ConvertTo-Json -Depth 8 -Compress
     $null=AudioColors-Page
     for($i=0;$i -lt 4;$i++) {$null=AudioColors-Picker ('previewValue'+(118+$i)) $audioColorsChosen[$i]}
-    $null=AudioColors-Choice 'previewValue142' 0;$null=AudioColors-Choice 'previewValue143' 1
+    $null=AudioColors-Choice 'audioSpectrumScheme' 0;$null=AudioColors-Choice 'audioWaveformScheme' 1
     Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
     AudioColors-Values $audioColorsChosen 'Green' 'Icy Blue'
     if(($s.color_options|ConvertTo-Json -Depth 8 -Compress) -cne $tool -or (AudioColors-Scope (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw)) -cne $scope) {throw 'Audio Colors Apply changed options outside exactly six settings or changed the arranged real picker Tool state.'}
     Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $waveChanged=AudioColors-Frame 'AudioColorsApplyConsumesAllFourMarkerRgbValuesWithoutSourceReopen' 0 $audioColorsChosen
-    $null=AudioColors-Page;$null=AudioColors-Choice 'previewValue143' 0;Click 'apply';$null=Wait-State {param($s) !$s.fields.apply_enabled};Click 'cancel';$null=Wait-State {param($s) !$s.open}
+    $null=AudioColors-Page;$null=AudioColors-Choice 'audioWaveformScheme' 0;Click 'apply';$null=Wait-State {param($s) !$s.fields.apply_enabled};Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $waveGreen=AudioColors-Frame 'AudioColorsWaveformSchemeChangesActualRgbaOnly' 0 $audioColorsChosen
     if($waveGreen.hash -ceq $waveChanged.hash) {throw 'Waveform scheme Apply did not change actual audio pixels.'}
     Click 'audioSpectrum';$null=Wait-State {param($s) $s.audio_display.frame.kind -eq 1 -and !$s.audio_display.frame.pending}
     $spectrumGreen=AudioColors-Frame 'AudioColorsSpectrumGreenActualPixels' 1 $audioColorsChosen
     $null=AudioColors-Page;
-    $null=AudioColors-Choice 'previewValue142' 1;Click 'apply';$null=Wait-State {param($s) !$s.fields.apply_enabled};Click 'cancel';$null=Wait-State {param($s) !$s.open}
+    $null=AudioColors-Choice 'audioSpectrumScheme' 1;Click 'apply';$null=Wait-State {param($s) !$s.fields.apply_enabled};Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $spectrumBlue=AudioColors-Frame 'AudioColorsSpectrumSchemeChangesActualRgbaWithoutSourceReopen' 1 $audioColorsChosen
     if($spectrumBlue.hash -ceq $spectrumGreen.hash) {throw 'Spectrum scheme Apply did not change actual audio pixels.'}
     $null=AudioColors-Page;$before=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw
@@ -165,11 +165,11 @@ function Run-AudioColorsUnlisted {
     Text 'fileName' (Join-Path $outputPath 'input.ass');Click 'fileAccept'
     $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open -and $s.events.Count -eq 6 -and $s.grid.rows.Count -eq 6}
     $document=Srt-Snapshot $s
-    $null=Open-Preferences;Text 'previewValue006' '3';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
+    $null=Open-Preferences;Text 'mruLimit' '3';Click 'apply';$s=Wait-State {param($s) !$s.fields.apply_enabled}
     $c=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw|ConvertFrom-Json
     if($c.Limits.MRU -ne 3 -or $c.Colour.'Audio Display'.Spectrum -cne 'Icy Blue' -or $c.Colour.'Audio Display'.Waveform -cne 'Green' -or @($c.Audio.'Colour Schemes').Count -ne 1 -or $c.Audio.'Colour Schemes'[0].string -cne 'Green') {throw 'Unrelated native Apply changed an unlisted valid built-in spectrum scheme or its independent catalog.'}
-    $s=AudioColors-Page;$null=Ensure-Target 'previewValue143'
-    if(@($s.previews|Where-Object name -ceq 'previewValue142')[0].value -cne '-1' -or @($s.previews|Where-Object name -ceq 'previewValue143')[0].value -cne '0') {throw 'Unlisted spectrum must remain unselected while listed waveform remains selected.'}
+    $s=AudioColors-Page;$null=Ensure-Target 'audioWaveformScheme'
+    if(@($s.previews|Where-Object name -ceq 'audioSpectrumScheme')[0].value -cne '-1' -or @($s.previews|Where-Object name -ceq 'audioWaveformScheme')[0].value -cne '0') {throw 'Unlisted spectrum must remain unselected while listed waveform remains selected.'}
     $w=AudioColors-Tree 'Preferences'
     if(@(AudioColors-Nodes $w|Where-Object {(AudioColors-NativeText $_.node) -ceq 'Icy Blue' -and (AudioColors-Visible $_.node $w)}).Count -ne 1) {throw 'Actual native scheme editor did not display its retained unlisted built-in value.'}
     $null=CommandsBar-Capture 'AudioColorsUnlistedBuiltinTextAndUnrelatedApplyPreservation' 'cancel'

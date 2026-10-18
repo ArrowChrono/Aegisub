@@ -22,11 +22,11 @@ function AudioOverlay-Case([string]$Id,$State,$Data=$null) {
 }
 function AudioOverlay-Page {
     $null=Open-Preferences;Click 'page:audio'
-    return Ensure-Target 'previewValue049'
+    return Ensure-Target 'audioOverlayFontSize'
 }
 function AudioOverlay-Set([string]$Face,[string]$Size) {
-    Text 'previewValue048' $Face;Text 'previewValue049' $Size
-    return Wait-State {param($s) $s.open -and $s.fields.audio_overlay_size.text -ceq $Size -and @($s.previews | Where-Object name -ceq 'previewValue048')[0].value -ceq $Face}
+    Text 'audioOverlayFontFace' $Face;Text 'audioOverlayFontSize' $Size
+    return Wait-State {param($s) $s.open -and $s.fields.audio_overlay_size.text -ceq $Size -and @($s.previews | Where-Object name -ceq 'audioOverlayFontFace')[0].value -ceq $Face}
 }
 function AudioOverlay-Values($s,[string]$Face,[int]$Size,[switch]$Disk) {
     if($s.options.audio_overlay_font_face -cne $Face -or $s.options.audio_overlay_font_size -ne $Size) {throw 'Actual overlay options differ from independent font literals.'}
@@ -156,10 +156,10 @@ function Run-AudioOverlayFont {
     $baselineGlyphs=AudioOverlay-Pixels 'AudioOverlayDefaultVerdanaNinePointNativeGlyphs' 'Verdana' 9
     $null=AudioOverlay-Page;$disk=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw
     foreach($invalid in @('0','-1','10001','1.5','１２','Ω')) {
-        Text 'previewValue049' $invalid;$s=Wait-State {param($s) $s.fields.audio_overlay_size.text -ceq $invalid -and !$s.fields.audio_overlay_size.valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
+        Text 'audioOverlayFontSize' $invalid;$s=Wait-State {param($s) $s.fields.audio_overlay_size.text -ceq $invalid -and !$s.fields.audio_overlay_size.valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled}
         AudioOverlay-Values $s 'Verdana' 9;AudioOverlay-Unchanged $s $owner
     }
-    foreach($valid in @('1','10000')) {Text 'previewValue049' $valid;$s=Wait-State {param($s) $s.fields.audio_overlay_size.valid -and $s.fields.accept_enabled -and $s.fields.apply_enabled};AudioOverlay-Values $s 'Verdana' 9}
+    foreach($valid in @('1','10000')) {Text 'audioOverlayFontSize' $valid;$s=Wait-State {param($s) $s.fields.audio_overlay_size.valid -and $s.fields.accept_enabled -and $s.fields.apply_enabled};AudioOverlay-Values $s 'Verdana' 9}
     if((Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw) -cne $disk) {throw 'Pending invalid/boundary font sizes changed persistent bytes.'}
     AudioOverlay-Case 'AudioOverlayNativeIntegerValidationAndInclusiveBounds' $s
     $null=AudioOverlay-Set 'Courier New' '17';Click 'cancel';$null=Wait-State {param($s) !$s.open}
