@@ -3279,9 +3279,38 @@ class WorkspaceSmoke {
 					long_trace << "initial" << '\t' << list->GetSelectedItemIndex() << '\t' << client.Width() << '\t' << viewport.Width()
 							   << '\t' << caption_min.x << '\t' << visible_width << '\t' << message_min.x << '\t' << message_bounds.Width() << '\n'
 							   << std::flush;
-					Require(message->GetEventuallyVisible() && message_min.x > 0 && message_min.y > 0 && message_bounds.Height() >= message_min.y &&
+					auto *native = dialog.GetWindow()->GetNativeWindow();
+					auto const preferred = dialog.GetWindow()->GetBoundsComposition()->GetCachedMinSize();
+					auto const converted = native->Convert(preferred);
+					auto const roundtrip = native->Convert(converted);
+					auto const actual_native = native->GetClientSize();
+					auto const actual_logical = dialog.GetWindow()->GetClientSize();
+					std::ofstream("track-choice-initial-size.tsv") << "preferred=" << preferred.x << ',' << preferred.y
+																   << " converted=" << converted.x.value << ',' << converted.y.value
+																   << " roundtrip=" << roundtrip.x << ',' << roundtrip.y
+																   << " native=" << actual_native.x.value << ',' << actual_native.y.value
+																   << " logical=" << actual_logical.x << ',' << actual_logical.y
+																   << " message=" << message_min.x << ',' << message_min.y << ',' << message_bounds.Width() << ',' << message_bounds.Height() << '\n';
+					auto const dpi = static_cast<vl::vint>(GetDpiForWindow(handle));
+					Require(dpi > 0, "Could not read the owned choice window DPI");
+					std::ofstream extent_trace("track-choice-native-extents.tsv");
+					extent_trace << "dpi\tlogical-width\tlogical-height\tnative-width\tnative-height\troundtrip-width\troundtrip-height\n";
+					for (auto requested : std::array<Size, 12>{Size(0, 0), Size(1, 3), Size(2, 6), Size(3, 1), Size(4, 4), Size(5, 7),
+															   Size(6, 2), Size(7, 5), Size(8, 8), Size(633, 418), Size(634, 419), Size(635, 420)}) {
+						auto const pixels = native->Convert(requested);
+						auto const restored = native->Convert(pixels);
+						extent_trace << dpi << '\t' << requested.x << '\t' << requested.y << '\t' << pixels.x.value << '\t' << pixels.y.value
+									 << '\t' << restored.x << '\t' << restored.y << '\n'
+									 << std::flush;
+						Require(restored.x >= requested.x && restored.y >= requested.y &&
+									pixels.x.value * 96 >= requested.x * dpi && pixels.y.value * 96 >= requested.y * dpi &&
+									(pixels.x.value == 0 || (pixels.x.value - 1) * 96 < requested.x * dpi) &&
+									(pixels.y.value == 0 || (pixels.y.value - 1) * 96 < requested.y * dpi),
+								"Native extent conversion undercut the logical minimum or added an unnecessary device pixel");
+					}
+					Require(message->GetEventuallyVisible() && message_min.x > 0 && message_min.y > 0 && message_bounds.Width() >= message_min.x && message_bounds.Height() >= message_min.y &&
 								message_bounds.x1 >= client.x1 && message_bounds.x2 <= client.x2 && message_bounds.y1 >= client.y1 && message_bounds.y2 <= list_bounds.y1,
-							"Long choice prompt is hidden or overlaps the list");
+							"Long choice prompt is hidden, clipped or overlaps the list");
 					Require(!label->GetEllipse() && !label->GetWrapLine() && !label->GetMultiline() && caption_min.x > viewport.Width() && visible_width > 0 &&
 								visible_width < caption_min.x && !list->GetHorizontalScroll()->GetEnabled() && list->GetHorizontalScroll()->GetPosition() == 0 &&
 								list->GetItems().Get(test.default_choice)->GetText() == ToGac(request.choices[test.default_choice]),
@@ -3308,6 +3337,27 @@ class WorkspaceSmoke {
 								expanded_message.Width() >= message_min.x && expanded_message.Height() >= message_min.y &&
 								list->GetSelectedItemIndex() == test.default_choice && !list->GetHorizontalScroll()->GetEnabled(),
 							"Native resize did not expose the complete long caption and prompt while preserving selection");
+					std::ofstream resize_trace("track-choice-minimum-recovery.tsv");
+					resize_trace << "cycle\tphase\tlogical-width\tlogical-height\tnative-width\tnative-height\tprompt-width\tprompt-height\n";
+					for (int cycle = 0; cycle < 3; ++cycle) {
+						for (bool shrink : {false, true}) {
+							auto const requested = shrink ? Size(preferred.x - 1, preferred.y - 1) : dialog.GetWindow()->GetClientSize();
+							dialog.GetWindow()->SetClientSize(requested);
+							aegisub::gacui::smoke::FlushOwnedWindowTasks(*dialog.GetWindow());
+							dialog.GetWindow()->ForceCalculateSizeImmediately();
+							contained(dialog);
+							auto const logical = dialog.GetWindow()->GetClientSize();
+							auto const pixels = native->GetClientSize();
+							auto const prompt = message->GetGlobalBounds();
+							resize_trace << cycle << '\t' << (shrink ? "minimum-recovery" : "same-size") << '\t' << logical.x << '\t' << logical.y
+										 << '\t' << pixels.x.value << '\t' << pixels.y.value << '\t' << prompt.Width() << '\t' << prompt.Height() << '\n'
+										 << std::flush;
+							Require(logical == (shrink ? preferred : requested) && pixels == native->Convert(logical) &&
+										prompt.Width() >= message_min.x && prompt.Height() >= message_min.y &&
+										list->GetSelectedItemIndex() == test.default_choice && callbacks == 0 && !IsWindowEnabled(owner_handle),
+									"Repeated native resize drifted, undercut the content minimum or changed modal choice state");
+						}
+					}
 					input.Run(L"!KeyPress:End");
 					scroll_state(dialog, "long-text-bottom", 14, ScrollPosition::Bottom, true);
 				}
@@ -3346,6 +3396,7 @@ class WorkspaceSmoke {
 							 << '\t' << workspace->Video().Snapshot().displayed_frame << '\t' << workspace->Video().Snapshot().source_generation << '\n'
 							 << std::flush;
 		}
+		Pass("WorkspaceNativeSingleChoiceInitialMinimumSurvivesDpiConversion");
 		Pass("WorkspaceNativeSingleChoiceScrollReopenAndCompletion");
 	}
 

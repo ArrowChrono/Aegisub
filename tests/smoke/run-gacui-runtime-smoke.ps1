@@ -372,6 +372,7 @@ try {
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
+        'PASS WorkspaceNativeSingleChoiceInitialMinimumSurvivesDpiConversion',
         'PASS WorkspaceNativeSingleChoiceScrollReopenAndCompletion',
         'PASS WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft',
         'PASS WorkspaceTimecodesDraftPreservation',

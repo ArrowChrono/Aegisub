@@ -19,10 +19,26 @@ contracts were compared with 1.4.1.2 and are unchanged in 1.5.0.0. The local
 nested-delay, tooltip lifetime/refit and combo-clear fixes therefore remain.
 Vendor sources remain unmodified; CMake compiles a build-local adapted copy.
 
+The Windows native extent adaptation has an independent LF-normalized source
+SHA256 `09b7eba744eb21aec177f1e53a15cfdc6423460850b90d392fa680ec13abf074`
+for `Import/GacUI.Windows.cpp` and exactly one replacement of
+`WindowsForm::Convert(Size)`. `aegisub_prepare_gacui_windows_extents` uses the
+same fail-closed fingerprint/exact-once mechanism, emitting
+`gacui-patched/GacUI.Windows.cpp` under the build directory for compilation.
+It rounds nonnegative logical extents up to the minimal device-pixel size, so
+fractional-DPI conversion cannot undercut a logical minimum. Point, Margin and
+reverse NativeSize-to-Size conversions are unchanged. The vendor source and
+gitlink remain at the release commit above; this is a project-local adaptation,
+not an SDK upgrade or upstream repair. Root cause, introducing history and scoped
+evidence are recorded in
+[SDK known issues](gacui-sdk-known-issues.md#fractional-dpi-native-extent-conversion-undercuts-minimum-size).
+
 The released Windows UIA implementation uses Windows SDK `min`/`max` macros.
-Its `GacUI.Windows.cpp` compilation therefore privately undefines the project's
+The build-local `GacUI.Windows.cpp` compilation still privately undefines the project's
 global `NOMINMAX` setting. This source-specific compatibility option does not
 change definitions for application code or alter the immutable vendor source.
+The separate recorded UI Automation `WM_QUIT` shutdown issue remains unrepaired;
+the extent adaptation does not touch its queue drains or teardown ordering.
 
 The new composition-mutation and window-bounds events support native Windows
 UI Automation. Tooltip detachment still occurs while borrowed content is alive,

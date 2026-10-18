@@ -55,9 +55,16 @@ EazyLayout。生成类、命名控件、控件顺序、本地化绑定、输入�
 当前 SDK 的普通 TextList 将自然宽度的单行 caption 裁切到 viewport，
 不按 caption 宽度提供水平滚动。P7 保留这个行为；长文本回归实际扩大
 原生窗口，验证完整提示和 caption 后缀进入 viewport，随后继续选择和取消，
-而不是为迁移增加一套滚动实现。测试配置中初始提示的自然 minimum 为 600、
-实际宽为 599；旧 Table 对照得到完全相同的结果。这是保留的初始尺寸限制，
-不是本次迁移的修复项，也不把扩大窗口后的完整显示当作初始尺寸已修复。
+而不是为迁移增加一套滚动实现。P7 验收时的历史基线中，测试配置的初始
+提示自然 minimum 为 600、实际宽为 599；旧 Table 对照得到完全相同的结果。
+P7 没有修复这个初始尺寸限制，也没有把扩大窗口后的完整显示当作初始
+尺寸已修复。后续定位到 Windows SDK 的 fractional-DPI extent 截断：
+逻辑 minimum 634×419 在 120 DPI 下先变为 native 792×523，再读回为
+633×418，重复 minimum enforcement 仍得到相同尺寸，无法收敛。
+独立授权的 build-local extent 适配仅对 `Convert(Size)` 向上量化，未改动
+vendor 源码或 gitlink；最终严格验证记录为 native 793×524、逻辑 634×419、
+提示实际宽 600。根因、引入历史和后续验收边界见
+[SDK 已知问题](gacui-sdk-known-issues.md#fractional-dpi-native-extent-conversion-undercuts-minimum-size)。
 
 以下 Table 有具体几何或运行时契约，不属于本批机械替换范围：
 

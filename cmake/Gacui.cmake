@@ -16,13 +16,15 @@ endif()
 # A project-owned entry keeps Debug builds from starting the upstream launcher's
 # unauthenticated HTTP service: https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0
 set(_gacui_import "${_gacui_source}/Import")
-# The released UIA provider relies on SDK min/max macros despite our global
-# NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0
-set_source_files_properties("${_gacui_import}/GacUI.Windows.cpp" PROPERTIES
-    COMPILE_OPTIONS /UNOMINMAX)
 include("${CMAKE_CURRENT_LIST_DIR}/GacuiAsyncDelay.cmake")
 set(_gacui_runtime_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.cpp")
+set(_gacui_windows_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.Windows.cpp")
 aegisub_prepare_gacui_async_delay("${_gacui_import}/GacUI.cpp" "${_gacui_runtime_source}")
+aegisub_prepare_gacui_windows_extents("${_gacui_import}/GacUI.Windows.cpp" "${_gacui_windows_source}")
+# The released UIA provider relies on SDK min/max macros despite our global
+# NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0
+set_source_files_properties("${_gacui_windows_source}" PROPERTIES
+    COMPILE_OPTIONS /UNOMINMAX)
 add_library(aegisub_gacui_runtime STATIC
     "${_gacui_import}/Vlpp.cpp"
     "${_gacui_import}/Vlpp.Windows.cpp"
@@ -33,7 +35,7 @@ add_library(aegisub_gacui_runtime STATIC
     "${_gacui_import}/VlppGlrParser.cpp"
     "${_gacui_import}/VlppWorkflowLibrary.cpp"
     "${_gacui_runtime_source}"
-    "${_gacui_import}/GacUI.Windows.cpp"
+    "${_gacui_windows_source}"
     "${_gacui_import}/Skins/DarkSkin/DarkSkin.cpp"
     "${PROJECT_SOURCE_DIR}/src/ui/gacui/native_entry.cpp"
 )
@@ -54,3 +56,4 @@ include("${CMAKE_CURRENT_LIST_DIR}/GacuiCodegen.cmake")
 unset(_gacui_import)
 unset(_gacui_source)
 unset(_gacui_runtime_source)
+unset(_gacui_windows_source)

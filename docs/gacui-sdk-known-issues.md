@@ -114,6 +114,108 @@ Normal Manager/parameter passes alone do not cover this boundary. Keep the
 original artifacts and report new runs separately; no deadline increase or
 assertion weakening should be needed to accept the SDK fix.
 
+## Fractional-DPI native extent conversion undercuts minimum size
+
+### Decision and scope
+
+Upstream source defect located; adapted in the project's build-local Windows
+runtime copy with user authorization. The pinned `vendor/gacui` source and gitlink
+`1351fc7fba67c467a058023a58abff1d1f4f6a83` remain unchanged. This is not an
+upstream repair or a claim that a GitHub issue has been filed. It is separate from
+the recorded, unrepaired UI Automation `WM_QUIT` shutdown defect above; that
+decision and its failed evidence still apply.
+
+The exp branch has no GacUI source or dependency. This boundary belongs to the
+Gac Windows native runtime, not shared document/media business logic, so no SDK
+or adaptation is introduced into exp.
+
+### Root cause and introducing history
+
+`WindowsForm::Convert(Size)` in `Import/GacUI.Windows.cpp` scales each logical
+extent using integer division: `extent * dpi / 96`. At a fractional scale this
+rounds down. The reverse `Convert(NativeSize)` also truncates. A native client
+size can therefore be smaller than the minimum requested by the logical layout.
+
+The observed Single Choice minimum was `634 × 419` at 120 DPI. Forward truncation
+produced `792 × 523` native pixels; reverse conversion returned `633 × 418`
+logical units. The inner prompt consequently received width 599 although its
+natural minimum was 600. Render-time minimum enforcement requested the same
+logical minimum again, converted it to the same native size, and reread the same
+bounds; repeating layout could not converge to the requested minimum.
+
+CDB captured the constructor → `SetClientSize` → `UpdateClientSize(Size(634,419))`
+path. The failure is at the logical-extent/native-size boundary, not prompt text
+measurement, EazyLayout spacing or selection state. The earlier Table layout
+reproduced the same 600/599 result, retained in the
+[P7 historical baseline](gacui-xml-layout.md#p7-普通-table-的渐进整理).
+
+Local upstream history identifies the truncating conversion in release commit
+[`10c1178920acb29f7e2bd3711fb387df9876be59`](https://github.com/vczh-libraries/Release/commit/10c1178920acb29f7e2bd3711fb387df9876be59)
+(2019-01-29). Application commit
+`6fe4ea06c404e22682ea45d2a1ca8b2288787ea7`, the first experimental native-host
+import, already contained it in SDK baseline `3f8b914a8f23d316314522871fa52cb532144e05`.
+Commit `4b3cf6c1742264201b60491a58df7db60c13007b` subsequently used content minimums
+for these owned choice dialogs. Neither the SDK upgrade `5aac6279f` nor the
+P7 Table migration `57a2cdc81` introduced the truncation.
+
+### Project-local adaptation
+
+`aegisub_prepare_gacui_windows_extents` in `cmake/GacuiAsyncDelay.cmake` reuses the
+existing LF-normalized fingerprint and exact-once replacement guard. CMake emits
+and compiles `gacui-patched/GacUI.Windows.cpp` under the build directory. A changed
+upstream fingerprint or missing/duplicate source snippet fails configuration and
+requires review; there is no unchecked replacement or vendor-file edit.
+
+Only `WindowsForm::Convert(Size)` changes: nonnegative extents scale to the
+smallest native pixel count not below the requested logical size. Point and
+Margin conversion and the reverse NativeSize-to-Size conversion remain unchanged.
+This does not add caption-based horizontal scrolling to TextList, normalize user
+window placement, or change the dialog's completion, owner or media lifetimes.
+
+### Verification and remaining coverage
+
+The final strict trace at the actual 120 DPI reported logical preferred
+`634,419`, converted/native `793,524`, roundtrip/client `634,419`, and prompt
+minimum/actual `600,20,600,20`. Twelve actual-DPI size boundaries, including zero,
+small nonmultiples and the dialog's neighboring extents, were checked against
+independent minimal-device-pixel and logical-roundtrip inequalities. The strict
+prompt minimum assertion was retained rather than relaxed to 599.
+
+Three bounded same-size/shrink cycles preserved exact logical/native sizes and
+recovered the content minimum without drift. The four completion cases retained
+one callback, native owner/focus restoration, selected-result/cancellation and
+source/document invariants. Initial and expanded screenshots were inspected;
+long-caption clipping and the absence of caption-based horizontal scrolling are
+unchanged.
+
+A separate owned-child CDB diagnostic exercised the SDK's 96-DPI-unaware path by
+changing only that child's `InitDpiAwareness` argument from true to false once.
+Actual `GetDpiForWindow` was 96; twelve extent cases, three resize cycles and all
+four completion cases passed their assertions. Its prompt minimum/actual was
+`480,16,480,16`. The child was intentionally stopped after those scenes: this is
+not a normal full-workspace CTest pass, an application DPI-mode change, or a
+global display-setting change.
+
+Final selected regression covered 24 distinct CTests in Windows RelWithDebInfo,
+including native workspace/Jump/font-picker/media, Preferences/UIA, English,
+Chinese and fallback localization, large fonts, style/progress/paste/export/font
+consumers, and ordinary non-trial shipping UIA. The complete C++ suite reported
+2,853 passes and 23 configured skips out of 2,876 tests, with no failures. The
+font consumer required its fixture to calculate the actual host layout before
+publishing cached geometry; its two post-change ordinary runs passed. Two earlier
+libass-run five-second waits remain unexplained observations, not a claimed
+backend repair; their failed evidence and subsequent comparisons are retained.
+
+Clang-tidy completed for the changed smoke sources and generated Windows source
+with no parse errors or new modernize/performance diagnostics in changed code;
+unmodified upstream diagnostics were retained. CMake checks verified the exact
+generated diff, fail-closed fingerprint/missing/duplicate cases, and an unchanged
+output timestamp on a no-op preparation.
+
+No all-DPI, multi-monitor, non-Windows or UI Automation shutdown acceptance is
+implied. A future SDK upgrade must review the conversion and retire or revise
+the guarded adaptation only with equivalent minimum-size and lifetime evidence.
+
 ## Retired composited probe generated overlay
 
 The old `AegisubGacCompositedGLProbe` has a separate generated-overlay problem.

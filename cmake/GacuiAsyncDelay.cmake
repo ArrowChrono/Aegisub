@@ -25,6 +25,41 @@ function(_aegisub_gacui_replace_once variable before after)
     set("${variable}" "${patched}" PARENT_SCOPE)
 endfunction()
 
+function(aegisub_prepare_gacui_windows_extents source output)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    file(READ "${source}" _gacui_patched)
+    string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
+    string(SHA256 source_sha256 "${_gacui_patched}")
+    if(NOT source_sha256 STREQUAL "09b7eba744eb21aec177f1e53a15cfdc6423460850b90d392fa680ec13abf074")
+        message(FATAL_ERROR
+            "The pinned GacUI Windows source fingerprint changed; review the extent adaptation before updating the runtime")
+    endif()
+
+    set(before [=[
+				NativeSize Convert(Size value)override
+				{
+					return NativeSize(value.x * dpiX / 96, value.y * dpiY / 96);
+				}
+]=])
+    set(after [=[
+				NativeSize Convert(Size value)override
+				{
+					auto scaleExtent = [](vint extent, vint dpi)
+					{
+						auto scaled = extent * dpi;
+						return scaled / 96 + (scaled % 96 > 0 ? 1 : 0);
+					};
+					return NativeSize(scaleExtent(value.x, dpiX), scaleExtent(value.y, dpiY));
+				}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+    get_filename_component(output_directory "${output}" DIRECTORY)
+    file(MAKE_DIRECTORY "${output_directory}")
+    set(template "${output}.in")
+    file(WRITE "${template}" "${_gacui_patched}")
+    configure_file("${template}" "${output}" COPYONLY)
+endfunction()
+
 function(aegisub_prepare_gacui_async_delay source output)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" _gacui_patched)
