@@ -1,6 +1,6 @@
 if ($GridColor) { Set-Content (Join-Path $outputPath 'grid-color-mode.txt') 'native grid color config fence' -Encoding utf8NoBOM }
 $script:gridColorKeys=@('Standard','Background/Background','Selection','Background/Selection','Collision','Background/Inframe','Background/Comment','Background/Selected Comment','Header','Left Column','Active Border','Lines','CPS Error')
-$script:gridColorDefaults=@(@(0,0,0),@(255,255,255),@(0,0,0),@(206,255,231),@(255,0,0),@(255,253,234),@(216,222,245),@(211,238,238),@(165,207,231),@(196,236,201),@(255,91,239),@(190,190,190),@(255,0,0))
+$script:gridColorDefaults=@(@(241,241,241),@(37,37,38),@(241,241,241),@(37,79,120),@(255,173,173),@(91,140,101),@(50,50,62),@(69,64,95),@(45,45,48),@(45,45,48),@(105,183,240),@(67,67,70),@(255,107,107))
 $script:gridColorChosen=@(@(29,67,113),@(23,47,71),@(221,233,101),@(43,79,107),@(231,89,41),@(31,117,203),@(59,83,127),@(73,113,151),@(97,149,191),@(107,163,211),@(251,127,67),@(137,181,227),@(191,61,157))
 $script:gridColorCases=@('GridColorStartupUsesDefaultPalette','GridColorNativePickerCancelPreservesPalette','GridColorPreferencesCancelPreservesPalette','GridColorDefaultFinalComposition','GridColorApplyAllPaletteSlots','GridColorApplyPreservesUnrelatedOptions','GridColorAppliedFinalComposition','GridColorCpsPartialAndInvalidComposition','GridColorReopenRetainsAppliedPalette','GridColorOkCommitsBorderWithoutDraftLoss','GridColorNewRealizedRowsInheritAppliedPalette','GridColorCpsFreshRowsUseFullErrorColor','GridColorCpsUsesCompleteLongRowBeforeProjectionTruncation','GridColorRestoreNoPreservesPendingPalette','GridColorRestoreYesRestoresDefaultsImmediately','GridColorRestoredFinalComposition','GridColorNewRealizedRowsInheritDefaultPalette','GridColorFinalAssAndNormalExit')
 function GridColor-Case([string] $Name) {
@@ -90,6 +90,32 @@ function GridColor-Blank($Bitmap,$State,$Bounds,$Expected) {
     if ($x2 -le $x1 -or $y2 -le $y1) {throw 'Actual invalid CPS composition has no visible interior.'}
     for ($y=$y1;$y -le $y2;$y++) {for ($x=$x1;$x -le $x2;$x++) {$color=$Bitmap.GetPixel($x,$y);if ([Math]::Abs($color.R-$Expected[0]) -gt 2 -or [Math]::Abs($color.G-$Expected[1]) -gt 2 -or [Math]::Abs($color.B-$Expected[2]) -gt 2) {throw 'Zero-duration CPS composition contains unexpected text or heat-color pixels.'}}}
 }
+function GridColor-Luminance($Color) {
+    $linear=@(foreach ($channel in $Color) {$value=$channel/255.0;if ($value -le 0.04045) {$value/12.92} else {[Math]::Pow(($value+0.055)/1.055,2.4)}})
+    return 0.2126*$linear[0]+0.7152*$linear[1]+0.0722*$linear[2]
+}
+function GridColor-ReadableText($Background) {
+    $luminance=GridColor-Luminance $Background
+    $blackContrast=($luminance+0.05)/0.05;$whiteContrast=1.05/($luminance+0.05)
+    return [pscustomobject]@{foreground=$(if ($blackContrast -ge $whiteContrast) {@(0,0,0)} else {@(255,255,255)});contrast=[Math]::Max($blackContrast,$whiteContrast)}
+}
+function GridColor-BlankSurface($State,$Palette) {
+    $viewport=$State.grid.viewport_bounds;$top=$State.grid.header_bounds[3]
+    foreach ($row in $State.grid.rows) {$top=[Math]::Max($top,$row.bounds[3])}
+    if ($viewport.Count -ne 4 -or $viewport[2] -le $viewport[0] -or $viewport[3] -le $top) {throw 'Startup native grid has no actual unoccupied viewport below its realized rows.'}
+    if ($State.capture_native.source -cne 'direct2d-final-composition' -or $State.capture_native.title -cne $State.targets.body.window_title) {throw 'Startup blank-grid capture is not the current owner native final composition.'}
+    Add-Type -AssemblyName System.Drawing
+    $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath "preferences-$($State.captureDone).bmp"));$evidence=@()
+    try {
+        if ($bitmap.Width -ne $State.capture_native.width -or $bitmap.Height -ne $State.capture_native.height) {throw 'Startup blank-grid bitmap dimensions differ from the captured owner native client.'}
+        foreach ($fraction in @(0.25,0.5,0.75)) {
+            $point=@(($viewport[0]+($viewport[2]-$viewport[0])*$fraction),($top+($viewport[3]-$top)*$fraction))
+            $actual=GridColor-Pixel $bitmap $State $point;GridColor-PixelEqual $actual $Palette[1] 'unoccupied grid surface'
+            $evidence+=@([ordered]@{role='unoccupied-grid-surface';viewport=$viewport;top=$top;point=$point;actual=$actual;expected=$Palette[1]})
+        }
+        $evidence | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath 'GridColorStartupBlankSurface-pixels.json') -Encoding utf8NoBOM
+    } finally {$bitmap.Dispose()}
+}
 function GridColor-Pixels($State,$Palette,[string] $Label,[switch] $RequireRoles,[switch] $RequireFullCps) {
     if ($State.grid.viewport_bounds.Count -ne 4 -or $State.grid.viewport_bounds[3] -le $State.grid.header_bounds[3]) {throw 'Actual native grid clipping viewport is missing or has no visible rows.'}
     Add-Type -AssemblyName System.Drawing
@@ -120,7 +146,11 @@ function GridColor-Pixels($State,$Palette,[string] $Label,[switch] $RequireRoles
             GridColor-Glyph $bitmap $State $row.text_bounds $Palette[$foregroundSlot] "row $($row.row) text"
             $cps=GridColor-Cps $row.row;$alpha=if ($cps -gt 15 -and $cps -le 100) {[Math]::Min(($cps-15+1)/16.0,1.0)} else {0.0}
             $cpsExpected=@(for ($channel=0;$channel -lt 3;$channel++) {[int][Math]::Floor($background[$channel]+($Palette[12][$channel]-$background[$channel])*$alpha)})
-            $cpsForeground=@(for ($channel=0;$channel -lt 3;$channel++) {[int][Math]::Floor($Palette[$foregroundSlot][$channel]*(1.0-$alpha))})
+            $cpsForeground=$Palette[$foregroundSlot];$cpsContrast=$null
+            if ($alpha -gt 0) {
+                $readable=GridColor-ReadableText $cpsExpected;$cpsForeground=$readable.foreground;$cpsContrast=$readable.contrast
+                if ($cpsContrast -lt 4.5) {throw 'Highlighted CPS text does not meet minimum readable foreground contrast.'}
+            }
             $cpsPixel=GridColor-Pixel $bitmap $State @(($row.cps_bounds[0]+3),(($row.cps_bounds[1]+$row.cps_bounds[3])/2));GridColor-PixelEqual $cpsPixel $cpsExpected "row $($row.row) CPS background" $(if($row.overlay -and $alpha -eq 0){2}else{0})
             $cpsText=if ($cps -lt 0 -or $cps -gt 100) {''} else {[string]$cps}
             if ($row.cps_text -cne $cpsText) {throw "Actual CPS text row $($row.row) differs from independent character-count and duration oracle."}
@@ -128,7 +158,7 @@ function GridColor-Pixels($State,$Palette,[string] $Label,[switch] $RequireRoles
             if ($row.row -eq 7) {$border=GridColor-Pixel $bitmap $State $row.active_border_sample;GridColor-PixelEqual $border $Palette[10] 'active line border';$roles.active=$true}
             $role=if ($row.selected -and $row.comment) {'selected_comment'} elseif ($row.selected) {'selection'} elseif ($row.comment) {'comment'} elseif ($row.overlay) {'inframe'} else {'standard'}
             $roles[$role]=$true;$roles["foreground$foregroundSlot"]=$true
-            $evidence+=@([ordered]@{row=$row.row;role=$role;background=$actual;expected_background=$background;left=$left;line=$line;vertical_sample=$verticalPoint;vertical=$vertical;foreground=$Palette[$foregroundSlot];cps_text=$cpsText;cps_alpha=$alpha;cps_background=$cpsPixel;expected_cps_background=$cpsExpected;cps_foreground=$cpsForeground})
+            $evidence+=@([ordered]@{row=$row.row;role=$role;background=$actual;expected_background=$background;left=$left;line=$line;vertical_sample=$verticalPoint;vertical=$vertical;foreground=$Palette[$foregroundSlot];cps_text=$cpsText;cps_alpha=$alpha;cps_background=$cpsPixel;expected_cps_background=$cpsExpected;cps_foreground=$cpsForeground;cps_contrast=$cpsContrast})
         }
         if ($RequireRoles) {foreach($role in @('standard','selection','comment','selected_comment','inframe','active','foreground0','foreground2','foreground4','cps_partial','cps_full','cps_invalid')) {if (!$roles.ContainsKey($role)) {throw "Representative native frame lacks palette role $role."}}}
         if ($RequireFullCps -and !$roles.ContainsKey('cps_full')) {throw 'Freshly realized palette rows lack full-strength CPS error pixels.'}
@@ -159,7 +189,8 @@ function Run-GridColor {
     $defaults=$script:gridColorDefaults;$chosen=$script:gridColorChosen
     $s=Wait-State {param($s) !$s.open -and $s.geometry_ready}
     if (!$s.options.grid_frame_highlight -or $s.video.loaded) {throw 'Independent grid-color startup requires enabled highlight and no video.'}
-    GridColor-Value $s $defaults;GridColor-Case 'GridColorStartupUsesDefaultPalette'
+    GridColor-Value $s $defaults
+    $s=GridColor-Capture $s 'GridColorStartupBlankSurface';GridColor-BlankSurface $s $defaults;GridColor-Case 'GridColorStartupUsesDefaultPalette'
     Click 'load';$null=Wait-State {param($s) $s.file_open -and !$s.file_loading -and $s.targets.fileName}
     Text 'fileName' ([IO.Path]::GetFullPath('input.ass',$outputPath));Click 'fileAccept'
     $s=Wait-State {param($s) $s.loaded -and !$s.loading -and $s.grid.rows.Count -gt 0};Same-Document $s $script:gridEvents
@@ -197,7 +228,7 @@ function Run-GridColor {
     $after=GridColor-Capture $s 'GridColorApplyUpdatesExistingRowsAndFinalComposition';GridColor-Pixels $after $chosen 'GridColorAppliedFinalComposition' -RequireRoles;GridColor-Case 'GridColorAppliedFinalComposition';GridColor-Case 'GridColorCpsPartialAndInvalidComposition'
     $afterPixel=Frame-Pixel $after $sampleRow
     for ($channel=0;$channel -lt 3;$channel++) {$expectedDelta=(($chosen[5][$channel]-$defaults[5][$channel])*64.0+($chosen[1][$channel]-$defaults[1][$channel])*191.0)/255.0;if ([Math]::Abs(($afterPixel[$channel]-$beforePixel[$channel])-$expectedDelta) -gt 2) {throw 'Fresh final-composition RGB delta does not equal independent native alpha64 over configured standard background oracle.'}}
-    [ordered]@{row=$sampleRow;before_rgb=$beforePixel;after_rgb=$afterPixel;default_rgba=@(255,253,234,64);chosen_rgba=@(31,117,203,64);default_background=$defaults[1];chosen_background=$chosen[1]} | ConvertTo-Json | Set-Content (Join-Path $outputPath 'grid-color-pixel-contrast.json') -Encoding utf8NoBOM
+    [ordered]@{row=$sampleRow;before_rgb=$beforePixel;after_rgb=$afterPixel;default_rgba=@(91,140,101,64);chosen_rgba=@(31,117,203,64);default_background=$defaults[1];chosen_background=$chosen[1]} | ConvertTo-Json | Set-Content (Join-Path $outputPath 'grid-color-pixel-contrast.json') -Encoding utf8NoBOM
     $s=GridColor-Page;GridColor-Value $s $chosen;if ($s.fields.apply_enabled) {throw 'Reopened applied palette is unexpectedly pending.'};GridColor-Case 'GridColorReopenRetainsAppliedPalette'
     $chosen=@($chosen);$chosen[11]=@(179,131,229);$null=Ensure-Target 'previewValue155';$null=AudioColors-Picker 'previewValue155' $chosen[11];Click 'accept'
     $s=Wait-State {param($s) !$s.open -and ($s.options.grid_colors[11] -join ',') -ceq '179,131,229'};GridColor-Value $s $chosen;GridColor-Stable $s $baseline $chosen
@@ -216,7 +247,7 @@ function Run-GridColor {
     if ($s.generation -ne $generation -or !$s.fields.apply_enabled -or (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw) -cne $restoreRaw) {throw 'Restore No discarded pending color, recreated dialog or wrote configuration.'}
     GridColor-Value $s $chosen;GridColor-Stable $s $baseline $chosen;GridColor-Case 'GridColorRestoreNoPreservesPendingPalette'
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
-    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and ($s.options.grid_inframe_background -join ',') -ceq '255,253,234'}
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and ($s.options.grid_inframe_background -join ',') -ceq '91,140,101'}
     GridColor-Value $s $defaults;GridColor-Stable $s $baseline $defaults;Check-Readonly $s;GridColor-Case 'GridColorRestoreYesRestoresDefaultsImmediately'
     $raw=Disk-Defaults;[IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw)
     Click 'cancel';$s=Wait-State {param($s) !$s.open};GridColor-Stable $s $baseline $defaults

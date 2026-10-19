@@ -5,27 +5,56 @@
 Interface → Colors → Subtitle Grid exposes all 13 existing
 `Colour/Subtitle Grid` RGB options through the existing native swatch and picker.
 The original readonly rows were introduced by `293d3617e`; `6ee51ef3c` connected
-only Inframe. This continuation adds the missing native drawing consumers before
-extending Preferences Apply. The earlier Inframe-only acceptance is retained
-below as historical evidence, not evidence for this expanded implementation.
-**All seven final-version E2E groups, the standalone native Grid scene and the
-complete C++ rerun have passed.** Visual Tools remain excluded.
+only Inframe, and `4efd79565` added the complete palette and CPS drawing consumers.
+The current revision gives the GacUI host dark Grid defaults, migrates an untouched
+legacy palette once, and improves highlighted CPS text contrast locally in GacUI.
+It does not add a theme switch. Visual Tools remain excluded.
+The dark-default revision builds in RelWithDebInfo. Its four process-preferences
+CTest groups pass, including all ten `--grid-colors` phases. The complete C++
+target reports 2,867 passed and 22 skipped out of 2,889 tests. The Windows UIA
+workflow passes with 41 operations. Changed C++ files have been checked with
+clang-tidy; the two new modernize warnings were corrected. The runtime initializer
+check uses `/Y-` because the separate tidy database has no generated MSVC PCH.
 
-| Setting | Shared key suffix | Native consumer |
-| --- | --- | --- |
-| Standard foreground | `Standard` | Ordinary row text and header labels |
-| Standard background | `Background/Background` | Ordinary row body and empty grid surface |
-| Selection foreground | `Selection` | Selected non-colliding row text |
-| Selection background | `Background/Selection` | Selected non-comment row body |
-| Collision foreground | `Collision` | Text of a row overlapping the committed active row |
-| In frame background | `Background/Inframe` | Existing alpha-64 displayed-frame overlay |
-| Comment background | `Background/Comment` | Unselected comment row body |
-| Selected comment background | `Background/Selected Comment` | Selected comment row body |
-| Header background | `Header` | Native column-header fill |
-| Left Column | `Left Column` | Line-number strip |
-| Active Line Border | `Active Border` | Active-row outline |
-| Lines | `Lines` | Other row outlines, cell separators and header lines |
-| CPS Error | `CPS Error` | Shared CPS warning/error gradient in the CPS cell |
+**The complete native palette workflow is not accepted yet.** Actual native
+captures verify the dark blank surface, row roles, custom Apply/Cancel/OK and CPS
+contrast. GridColor and GridFrame then fail their existing viewport-preservation
+gate after Restore: the grid page shrinks by 101 logical pixels. The unchanged
+`Subtitle/Edit Box/Display Height = -1` reset notifies WorkspaceWindow and
+`SetEditorPreferredHeight` overwrites the video-derived automatic allocation.
+That reset/subscription/setter chain was introduced by `c3d95d80d`, outside this
+palette revision; its assertions have not been weakened and its implementation
+has not been changed here. CharacterCounter reaches 22 cases before a subsequent
+Open-input state wait fails. Two earlier color-picker Controls requests also hit
+the unchanged five-second timeout; their cause remains unknown. A later CDB
+snapshot at a separate stale test-oracle failure showed an idle UI thread, not
+the earlier timeout's cause.
+
+Current evidence is retained under `build-gacui-preferences-validation/` in
+`dark-grid-final-process.log`, `dark-grid-final/`, `dark-grid-GridFrame/`,
+`dark-grid-CharacterCounter/` and `dark-grid-UiaWorkflow/`; earlier failures remain
+in `dark-grid-baseline-native/`, `dark-grid-accepted/`, `dark-grid-verified/`,
+`dark-grid-serial/` and `dark-grid-diagnostic/`. Full C++ output is
+`build-dir/dark-grid-full-unit-build.log`. The accepted runs farther below are
+historical evidence for their named earlier revisions, not a substitute for
+these incomplete current native gates. No Linux/macOS or alternate-DPI run was
+performed for this Windows-host change.
+
+| Setting | Shared key suffix | GacUI default RGB | Native consumer |
+| --- | --- | --- | --- |
+| Standard foreground | `Standard` | `241,241,241` | Ordinary row text and header labels |
+| Standard background | `Background/Background` | `37,37,38` | Ordinary row body and empty grid surface |
+| Selection foreground | `Selection` | `241,241,241` | Selected non-colliding row text |
+| Selection background | `Background/Selection` | `37,79,120` | Selected non-comment row body |
+| Collision foreground | `Collision` | `255,173,173` | Text of a row overlapping the committed active row |
+| In frame background | `Background/Inframe` | `91,140,101` | Existing alpha-64 displayed-frame overlay |
+| Comment background | `Background/Comment` | `50,50,62` | Unselected comment row body |
+| Selected comment background | `Background/Selected Comment` | `69,64,95` | Selected comment row body |
+| Header background | `Header` | `45,45,48` | Native column-header fill |
+| Left Column | `Left Column` | `45,45,48` | Line-number strip |
+| Active Line Border | `Active Border` | `105,183,240` | Active-row outline |
+| Lines | `Lines` | `67,67,70` | Other row outlines, cell separators and header lines |
+| CPS Error | `CPS Error` | `255,107,107` | Shared CPS warning/error gradient in the CPS cell |
 
 `GridColorKeys()` supplies one key list for Preferences and Gac option
 subscriptions. There is no separate configuration store or alternate renderer.
@@ -34,6 +63,34 @@ options; the native arranger, scrolling, splitters, row focus and selection
 machinery remain in place. When no Options model exists, standalone probes keep
 the original native themed headers and rows rather than receiving palette
 defaults from a second store.
+
+## Defaults, migration and shared-profile ownership
+
+The GacUI entry point supplies `GridColorDefaultsConfig()` through
+`AppRuntimeInitOptions::config_defaults`. The runtime applies these host defaults
+before loading the user's configuration, so saved colors take precedence and
+the option model's Reset defaults are the dark values above. Other runtime
+callers opt in explicitly; the built-in wx palette remains unchanged.
+
+After loading the profile and before constructing the workspace,
+`InitializeGridColorDefaults()` checks `App/GacUI Grid Colors Initialized`.
+On its first run, it resets the palette only when **all 13 loaded colors exactly
+match the complete old default palette**. If any color differs, the complete
+loaded palette is preserved, including its otherwise-default slots. In either
+case the initialization marker is set and persisted with the regular options.
+A fresh profile already receives the dark host defaults. Once initialized, a
+user may deliberately choose the old complete palette or a white background;
+later launches do not migrate that choice again. Confirmed Preferences Restore
+resets all 13 slots to the GacUI dark defaults.
+
+This revision intentionally retains the existing shared `Colour/Subtitle Grid`
+storage contract rather than introducing frontend-specific palette storage.
+When GacUI and wx use the same user configuration, options persistence writes all
+palette values. Consequently, a palette migrated,
+restored or saved by GacUI is also loaded by wx on its next launch with that
+profile. **Unchanged built-in wx defaults do not mean unchanged wx appearance
+after sharing a GacUI-modified profile.** Isolated profiles avoid that interaction;
+the current change does not silently create one.
 
 ## Drawing precedence and CPS
 
@@ -48,8 +105,9 @@ and comment rows. It is now blended over the configured ordinary background,
 not over the former implicit dark native fill, and starts after the line-number
 strip. Displayed-frame/START/last-END/CFR/VFR semantics are unchanged. The native
 selection/focus/state template is still forwarded even though explicit palette
-fills now determine the visible colors. The old dark-theme pixel oracle is
-historical; the current default ordinary background is white.
+fills now determine the visible colors. Neither the original implicit native
+dark fill nor the later white default is the current pixel oracle: the resolved
+palette values and the existing alpha-64 rule determine the expected pixels.
 
 The native column order is **Line, Layer, Start, End, Style, Actor, CPS, Text**.
 The new CPS column is 65 logical pixels wide; existing column widths are retained.
@@ -65,10 +123,12 @@ produces an empty cell without error highlighting.
 
 The existing shared warning/error thresholds determine the CPS gradient. Above
 the warning threshold, CPS Error is blended into the resolved row background
-(including an applicable Inframe tint), while the cell's resolved text color is
-blended toward black by the same factor. At full strength, the cell has the error
-fill and black text. This work adds the CPS drawing consumer and CPS Error
-picker, not new threshold or decimal-format Preferences controls.
+(including an applicable Inframe tint). GacUI then chooses black or white text
+with the greater contrast ratio against that final background, using linear-sRGB
+relative luminance. This local adjustment applies only to highlighted CPS cells;
+ordinary CPS text keeps the resolved row foreground. The shared presentation
+helper and wx's existing text-blending behavior are unchanged. Thresholds,
+counting and formatting are not changed by this defaults/contrast revision.
 
 ## Transaction and preservation boundary
 
@@ -85,17 +145,36 @@ pending input, or rewrite script/history/source. Invalid metadata and timing
 drafts, UTF-16 caret selection, custom column widths and the viewport belong to
 the preserved owner state, not to the Preferences transaction.
 
-## Reproduce the current continuation
+## Full-theme switching assessment
+
+No light/dark or system-theme switch is added. The native entry still registers
+only `DarkSkin`, and a Grid palette override is not an application theme.
+Live switching would additionally need a defined invalidation/rebinding contract
+for existing controls, custom drawing and cached theme-derived templates; for
+example, the wrapping-label resource captures a label template from the current
+theme at construction. Updating Grid option subscriptions alone does not cover
+those owners or prove that already-open windows and dialogs change coherently.
+
+If theme selection is added later, a restart-applied choice is the smaller first
+scope: select the skin before constructing the UI, define its palette defaults,
+and preserve user overrides. That work must first decide how theme defaults and
+custom palettes are owned when GacUI and wx share a profile; this revision's
+shared-store decision does not settle per-theme or per-frontend storage. Live
+switching should follow only with explicit lifecycle and invalidation coverage.
+
+## Reproduce the current revision
 
 Run from the repository root, preserving the existing RelWithDebInfo build
 configuration, runtime dependencies, isolated profiles/desktops and original
 bounded deadlines. Use the configured Visual Studio CMake executable when CMake
-is not on PATH. These commands reproduce the behavior; the acceptance table
-below identifies the actual final-run artifact directories:
+is not on PATH. These commands exercise the current behavior; the historical
+acceptance table below does not report their results for this revision:
 
 ```powershell
 cmake --build build-gacui-preferences-validation --config RelWithDebInfo `
-  --target gacui-preferences-http-smoke AegisubGac --parallel 4
+  --target gacui-preferences-http-smoke gacui-preferences-options-e2e AegisubGac --parallel 4
+ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo `
+  -R '^gacui_preferences_grid_colors_process_e2e$' --output-on-failure
 pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 `
   -Executable build-gacui-preferences-validation/RelWithDebInfo/gacui-preferences-http-smoke.exe `
   -ArtifactsRoot build-gacui/artifacts/grid-palette-special -Port 8943 -GridColor
@@ -110,7 +189,17 @@ pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
   -ArtifactsRoot build-gacui/artifacts/grid-palette-entry -Port 8942
 ```
 
-## Final verification
+The process scenario covers fresh defaults, complete legacy migration, restart,
+preserved custom palettes, deliberate legacy selection after initialization and
+Restore. Native GridColor captures remain necessary for final drawing and CPS
+contrast; persistence-only assertions do not establish visual acceptance.
+
+## Historical full-palette verification (`4efd79565`)
+
+This section records the earlier full-palette implementation,
+which still used the shared white default and shared black-blended CPS text.
+Its builds, timings, counts and artifacts are retained for traceability, not as
+proof that the current dark-default/migration/contrast revision has passed.
 
 The final `-GridColor` scene passed all 18 named cases covering default/chosen RGB,
 picker and Preferences cancellation, all-slot Apply, exact unrelated-store
@@ -143,10 +232,10 @@ synchronization fix. Artifact directories are relative to
 `result.json`, `supervisor.json`, request records and native evidence. The failed
 first final3 entry attempt is retained separately and is not the accepted child.
 Production binaries and shared C++ behavior did not change during the fixture
-initializer cleanup, so the final2-native and full-C++ evidence below remain
-applicable.
+initializer cleanup, so the final2-native and full-C++ evidence below remained
+applicable to that historical acceptance.
 
-| Required evidence | Final-version result | Artifact directory/file |
+| Required evidence | Historical final-version result | Artifact directory/file |
 | --- | --- | --- |
 | Production / validation builds | Both RelWithDebInfo builds exit zero: `AegisubGac` trial OFF and validation trial ON | `grid-palette-final-production-build.log`, `grid-palette-final-validation-build.log` |
 | Final Preferences fixture rebuild | RelWithDebInfo fixture rebuild exits zero after the designated-initializer-only correction | `grid-palette-fixture-designated-build.log` |
@@ -221,9 +310,11 @@ layout within the original five-second bound before clicking. No deadline or
 assertion was weakened. The accepted `feab03e25e184747ab285033702d0280` child in
 the table is the complete successful rerun, not a relabeling of that failure.
 
-The historical runs below do not establish current-version acceptance; the
-final runs above do. Diagnostic failures remain separate from accepted artifacts.
-No timeout or behavior assertion was relaxed to obtain a pass.
+The runs above establish acceptance only for the earlier full-palette revision;
+the Inframe-only runs below belong to an older scope still. Neither establishes
+acceptance for the current dark-default/migration/contrast revision. Diagnostic
+failures remain separate from accepted artifacts. No timeout or behavior
+assertion was relaxed to obtain those historical passes.
 
 ## Historical Inframe-only closure (`6ee51ef3c`)
 

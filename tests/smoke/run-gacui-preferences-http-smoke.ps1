@@ -906,8 +906,8 @@ function Disk-Defaults {
     if ($config.Video.Slider.'Fast Jump Step' -ne 10) { throw 'Restore must persist the independent fast-jump default 10.' }
     if ($config.Subtitle.'Default Resolution'.Auto -ne $true -or $config.Subtitle.'Default Resolution'.Width -ne 1280 -or $config.Subtitle.'Default Resolution'.Height -ne 720 -or $config.Video.'Script Resolution Mismatch' -ne 1) { throw 'Restore must persist independent Script Resolution defaults true/1280/720/Ask.' }
     $palette=$config.Colour.'Subtitle Grid'
-    $expectedPalette=@{'Standard'='rgb(0, 0, 0)'; 'Selection'='rgb(0, 0, 0)'; 'Collision'='rgb(255, 0, 0)'; 'Header'='rgb(165, 207, 231)'; 'Left Column'='rgb(196, 236, 201)'; 'Active Border'='rgb(255, 91, 239)'; 'Lines'='rgb(190, 190, 190)'; 'CPS Error'='rgb(255, 0, 0)'}
-    $expectedBackground=@{'Background'='rgb(255, 255, 255)'; 'Selection'='rgb(206, 255, 231)'; 'Inframe'='rgb(255, 253, 234)'; 'Comment'='rgb(216, 222, 245)'; 'Selected Comment'='rgb(211, 238, 238)'}
+    $expectedPalette=@{'Standard'='rgb(241, 241, 241)'; 'Selection'='rgb(241, 241, 241)'; 'Collision'='rgb(255, 173, 173)'; 'Header'='rgb(45, 45, 48)'; 'Left Column'='rgb(45, 45, 48)'; 'Active Border'='rgb(105, 183, 240)'; 'Lines'='rgb(67, 67, 70)'; 'CPS Error'='rgb(255, 107, 107)'}
+    $expectedBackground=@{'Background'='rgb(37, 37, 38)'; 'Selection'='rgb(37, 79, 120)'; 'Inframe'='rgb(91, 140, 101)'; 'Comment'='rgb(50, 50, 62)'; 'Selected Comment'='rgb(69, 64, 95)'}
     foreach ($key in $expectedPalette.Keys) { if ($palette.$key -cne $expectedPalette[$key]) { throw "Restore must persist independent Grid palette default: $key." } }
     foreach ($key in $expectedBackground.Keys) { if ($palette.Background.$key -cne $expectedBackground[$key]) { throw "Restore must persist independent Grid background default: $key." } }
     if ($config.Video.Renderer.Backend -cne 'opengl') { throw 'Restore must persist the independent OpenGL renderer default.' }
@@ -3229,8 +3229,8 @@ function Frame-Rows($State) {
     if ($State.active -ne 7 -or ($State.grid.selected -join ',') -cne '5,7') { throw 'Frame scenario must retain the independent active row 7 and selected rows 5,7.' }
     foreach ($row in $State.grid.rows) {
         $collision=$row.row -ne 7 -and $row.row % 8 -notin @(1,6)
-        $foreground=$(if ($collision) {'255,0,0,255'} else {'0,0,0,255'})
-        if (($row.tint -join ',') -cne '255,253,234,64' -or $row.comment -ne ($row.row % 8 -eq 3) -or $row.theme_selected -ne $row.selected -or
+        $foreground=$(if ($collision) {'255,173,173,255'} else {'241,241,241,255'})
+        if (($row.tint -join ',') -cne '91,140,101,64' -or $row.comment -ne ($row.row % 8 -eq 3) -or $row.theme_selected -ne $row.selected -or
             $row.theme_focused -ne $row.background_focused -or $row.theme_state -ne $row.background_state -or ($row.foreground -join ',') -cne $foreground) { throw 'Actual tint RGB/alpha, comment suppression, native selected/focus theme or literal selected/collision foreground differs.' }
     }
     Grid-Font $State 'Tahoma' 11
@@ -3301,10 +3301,10 @@ function Run-GridFrame {
     $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; $plain=Frame-Capture $s 'CFR frame10 runtime Apply false retained after Cancel'
     Frame-Stable $plain $baseline; $plainPixel=Frame-Pixel $plain $sampleRow
-    $expectedPlain=@(255,255,255); $expectedTint=@(255,254,250)
+    $expectedPlain=@(37,37,38); $expectedTint=@(51,63,53)
     $pixelDelta=@(for ($channel=0; $channel -lt 3; $channel++) { $plainPixel[$channel]-$tintPixel[$channel] })
-    if (($plainPixel -join ',') -cne ($expectedPlain -join ',') -or ($tintPixel -join ',') -cne ($expectedTint -join ',') -or ($pixelDelta -join ',') -cne '0,1,5') { throw 'Fresh composition pixels differ from default white RGB255255255 and alpha64 RGB255253234 blended to RGB255254250 with delta0,1,5.' }
-    [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;expected_enabled_rgb=$expectedTint;expected_disabled_rgb=$expectedPlain;disabled_minus_enabled_rgb=$pixelDelta;overlay_rgba=@(255,253,234,64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
+    if (($plainPixel -join ',') -cne ($expectedPlain -join ',') -or ($tintPixel -join ',') -cne ($expectedTint -join ',') -or ($pixelDelta -join ',') -cne '-14,-26,-15') { throw 'Fresh composition pixels differ from default dark RGB373738 and alpha64 RGB91140101 blended to RGB516353 with delta-14,-26,-15.' }
+    [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;expected_enabled_rgb=$expectedTint;expected_disabled_rgb=$expectedPlain;disabled_minus_enabled_rgb=$pixelDelta;overlay_rgba=@(91,140,101,64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
     $s=Frame-Preferences; Click 'gridFrameHighlight'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     if ($s.options.grid_frame_highlight) { throw 'Cancel applied pending frame-highlight checkbox.' }
     $s=Frame-Preferences
@@ -3342,7 +3342,7 @@ function Run-GridFrame {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
-    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory selection/focus, literal committed-row collision foreground and RGB255253234alpha64 over white with exact fresh-composition RGB255254250 versus RGB255255255; Apply/Cancel/OK/reopen/Restore NoYes exact capability-gated scope including all 13 Grid colors; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
+    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory selection/focus, literal committed-row collision foreground and RGB91140101alpha64 over dark with exact fresh-composition RGB516353 versus RGB373738; Apply/Cancel/OK/reopen/Restore NoYes exact capability-gated scope including all 13 Grid colors; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 function Srt-Picker([string] $Action, [string] $Name, [bool] $AllowEmpty = $false) {

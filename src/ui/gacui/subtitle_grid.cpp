@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -251,6 +252,14 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 		auto cps = presentation::ResolveSubtitleGridCpsColors(provider->Cps(row),
 															  static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt()),
 															  static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt()), color(12), row_color, foreground);
+		if (cps.highlighted) {
+			auto linear = [](unsigned char channel) {
+				double const value = channel / 255.0;
+				return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+			};
+			double const luminance = 0.2126 * linear(cps.background.r) + 0.7152 * linear(cps.background.g) + 0.0722 * linear(cps.background.b);
+			cps.text = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? agi::Color(0, 0, 0) : agi::Color(255, 255, 255);
+		}
 		static_cast<Style *>(style)->ApplyColors(native(foreground), native(color(11)), cps);
 	}
 	display_font.bold = row == document.ActiveRow();

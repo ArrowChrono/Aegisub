@@ -11,6 +11,7 @@
 		},
 		"Call Tips" : false,
 		"First Start" : true,
+		"GacUI Grid Colors Initialized" : false,
 		"Hotkey Migrations" : [{"string": "placeholder since empty arrays aren't supported"}],
 		"Language" : "",
 		"Maximized" : false,

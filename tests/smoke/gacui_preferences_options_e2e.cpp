@@ -15,6 +15,8 @@
 #undef GetMessage
 
 #include <filesystem>
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -54,6 +56,96 @@ std::string Canonical(json::UnknownElement const& value) {
 	std::ostringstream stream;
 	agi::JsonWriter::Write(value, stream);
 	return stream.str();
+}
+
+constexpr std::array grid_color_phases{
+	"GridColorFreshDefaults", "GridColorLegacySeed", "GridColorLegacyMigration", "GridColorLegacyReopen",
+	"GridColorExplicitLegacyReopen", "GridColorLegacyResetReopen", "GridColorCustomSeed",
+	"GridColorCustomPreserved", "GridColorCustomReopenAndReset", "GridColorCustomResetReopen"};
+constexpr std::array grid_color_keys{
+	"Standard", "Background/Background", "Selection", "Background/Selection", "Collision", "Background/Inframe",
+	"Background/Comment", "Background/Selected Comment", "Header", "Left Column", "Active Border", "Lines", "CPS Error"};
+using GridPalette = std::array<agi::Color, 13>;
+GridPalette const legacy_grid_palette{
+	agi::Color(0, 0, 0), agi::Color(255, 255, 255), agi::Color(0, 0, 0), agi::Color(206, 255, 231), agi::Color(255, 0, 0),
+	agi::Color(255, 253, 234), agi::Color(216, 222, 245), agi::Color(211, 238, 238), agi::Color(165, 207, 231),
+	agi::Color(196, 236, 201), agi::Color(255, 91, 239), agi::Color(190, 190, 190), agi::Color(255, 0, 0)};
+GridPalette const dark_grid_palette{
+	agi::Color(241, 241, 241), agi::Color(37, 37, 38), agi::Color(241, 241, 241), agi::Color(37, 79, 120), agi::Color(255, 173, 173),
+	agi::Color(91, 140, 101), agi::Color(50, 50, 62), agi::Color(69, 64, 95), agi::Color(45, 45, 48),
+	agi::Color(45, 45, 48), agi::Color(105, 183, 240), agi::Color(67, 67, 70), agi::Color(255, 107, 107)};
+
+void GridPaletteState(GridPalette const& expected, bool defaults, bool initialized) {
+	Require(ReadPreferencesOptions().grid_colors == expected, "Grid palette projection differs from independent RGB literals");
+	for (std::size_t index = 0; index < grid_color_keys.size(); ++index) {
+		auto const *option = OPT_GET(std::string("Colour/Subtitle Grid/") + grid_color_keys[index]);
+		Require(option->GetColor() == expected[index], "Actual grid palette differs from independent RGB literals");
+		Require(option->IsDefault() == defaults, "Grid palette default identity differs from the active host defaults");
+	}
+	Require(OPT_GET("App/GacUI Grid Colors Initialized")->GetBool() == initialized, "Grid palette migration marker differs from its lifecycle");
+}
+
+void ExpectedGridPalette(json::UnknownElement& tree, GridPalette const& palette, bool initialized) {
+	auto& root = static_cast<json::Object&>(tree);
+	auto& grid = static_cast<json::Object&>(static_cast<json::Object&>(root["Colour"])["Subtitle Grid"]);
+	for (std::size_t index = 0; index < grid_color_keys.size(); ++index) {
+		std::string const key = grid_color_keys[index];
+		auto const slash = key.find('/');
+		if (slash == std::string::npos)
+			grid[key] = palette[index].GetRgbFormatted();
+		else
+			static_cast<json::Object&>(grid[key.substr(0, slash)])[key.substr(slash + 1)] = palette[index].GetRgbFormatted();
+	}
+	static_cast<json::Object&>(root["App"])["GacUI Grid Colors Initialized"] = initialized;
+}
+
+void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
+	auto custom = legacy_grid_palette;
+	custom[4] = agi::Color(12, 34, 56);
+	bool const custom_profile = phase.starts_with("GridColorCustom");
+	auto const seed_artifact = artifacts / (custom_profile ? "grid-custom-seed-config.json" : "grid-legacy-seed-config.json");
+	if (phase.ends_with("Seed")) {
+		GridPaletteState(legacy_grid_palette, true, false);
+		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
+		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
+		if (custom_profile)
+			OPT_SET("Colour/Subtitle Grid/Collision")->SetColor(custom[4]);
+		config::opt->Flush();
+		Write(seed_artifact, Read(config));
+	}
+	else if (phase == "GridColorFreshDefaults") {
+		GridPaletteState(dark_grid_palette, true, true);
+		config::opt->Flush();
+		auto const persisted = Canonical(Read(config));
+		InitializeGridColorDefaults();
+		GridPaletteState(dark_grid_palette, true, true);
+		config::opt->Flush();
+		Require(Canonical(Read(config)) == persisted, "Repeated host initialization changed an already initialized profile");
+	}
+	else {
+		bool const explicit_legacy = phase == "GridColorExplicitLegacyReopen";
+		bool const preserved_custom = phase == "GridColorCustomPreserved" || phase == "GridColorCustomReopenAndReset";
+		auto const& expected = explicit_legacy ? legacy_grid_palette : preserved_custom ? custom
+																						: dark_grid_palette;
+		GridPaletteState(expected, !explicit_legacy && !preserved_custom, true);
+		config::opt->Flush();
+		auto expected_tree = Read(seed_artifact);
+		ExpectedGridPalette(expected_tree, expected, true);
+		Require(Canonical(Read(config)) == Canonical(expected_tree), "Palette initialization or restart changed unrelated persisted options");
+		if (phase == "GridColorLegacyReopen") {
+			auto pending = ReadPreferencesOptions();
+			pending.grid_colors = legacy_grid_palette;
+			WritePreferencesOptions(pending);
+			GridPaletteState(legacy_grid_palette, false, true);
+		}
+		else if (explicit_legacy || phase == "GridColorCustomReopenAndReset") {
+			ResetPreferencesOptions();
+			GridPaletteState(dark_grid_palette, true, true);
+			ExpectedGridPalette(expected_tree, dark_grid_palette, true);
+			Require(Canonical(Read(config)) == Canonical(expected_tree), "Restoring dark defaults changed unrelated persisted options");
+		}
+	}
+	Write(artifacts / (phase + "-config.json"), Read(config));
 }
 
 void LiteralState(bool overwrite) {
@@ -137,15 +229,17 @@ void ExpectedAutosave(json::UnknownElement& tree, bool enabled, std::int64_t int
 }
 
 void Phase(fs::path const& artifacts, std::string const& phase) {
-	auto const user = artifacts / "profile/user";
+	auto const profile = artifacts / (phase.starts_with("GridColorCustom") ? "custom-profile" : phase == "GridColorFreshDefaults" ? "fresh-profile"
+																																  : "profile");
+	auto const user = profile / "user";
 	fs::create_directories(user);
-	fs::create_directories(artifacts / "profile/local");
+	fs::create_directories(profile / "local");
 	auto const thread = std::this_thread::get_id();
 	AppRuntime runtime;
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Headless;
 	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(user);
-	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(artifacts / "profile/local");
+	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
 	options.path_overrides.allow_portable_config = false;
 	options.main_queue_hooks.invoke_main = [thread](agi::dispatch::Thunk const& task) {
 		Require(std::this_thread::get_id() == thread, "Unexpected background main dispatch");
@@ -155,13 +249,27 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	options.main_queue_hooks.flush_main_jobs = [] { return std::size_t{0}; };
 	options.initialize_commands = options.initialize_ui_locale = options.register_automation_script_factory = false;
 	options.warm_subtitles_provider_font_cache = options.register_export_filters = options.install_png_handler = false;
+	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
+		options.config_defaults = GridColorDefaultsConfig();
 	std::string error;
 	if (!runtime.Initialize(std::move(options), error))
 		throw std::runtime_error("Headless AppRuntime initialization failed: " + error);
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
 	auto const config = user / "config.json";
+	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
+		InitializeGridColorDefaults();
 
-	if (phase == "dictionary-apply") {
+	if (phase.starts_with("GridColor")) {
+		GridColorPhase(artifacts, config, phase);
+		runtime.Shutdown();
+		json::Object evidence;
+		evidence["status"] = "passed";
+		evidence["phase"] = phase;
+		evidence["gui_created"] = false;
+		Write(artifacts / (phase + "-result.json"), evidence);
+		return;
+	}
+	else if (phase == "dictionary-apply") {
 		Require(ReadPreferencesOptions().dictionary_path == "?user/dictionaries", "Dictionary default differs from independent literal");
 		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
 		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
@@ -559,7 +667,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -583,11 +691,12 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
+			bool const grid_colors = argc == 3 && std::string(argv[2]) == "--grid-colors";
 			bool const automation = argc == 3 && std::string(argv[2]) == "--automation";
 			bool const external_changes = argc == 3 && std::string(argv[2]) == "--external-changes";
 			bool const every_change = argc == 3 && std::string(argv[2]) == "--autosave-every-change";
@@ -596,7 +705,7 @@ int main(int argc, char **argv) {
 			bool const dictionary = argc == 3 && std::string(argv[2]) == "--dictionary";
 			bool const editor_height = argc == 3 && std::string(argv[2]) == "--editor-height";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
+			Require(argc == 2 || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -608,6 +717,27 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
+			if (grid_colors) {
+				json::Array cases;
+				for (auto const *child_phase : grid_color_phases) {
+					phase = child_phase;
+					Child(artifacts, phase);
+					auto const child = Read(artifacts / (phase + "-result.json"));
+					auto const& child_result = static_cast<json::Object const&>(child);
+					Require(static_cast<std::string const&>(child_result.at("status")) == "passed" && static_cast<std::string const&>(child_result.at("phase")) == phase,
+							"Grid color process result is missing or does not identify its successful phase");
+					cases.emplace_back(phase);
+				}
+				json::Object result;
+				result["status"] = "passed";
+				result["scenario"] = "headless-preferences-grid-color-persistence";
+				result["case_ids"] = std::move(cases);
+				result["fresh_processes"] = static_cast<int64_t>(grid_color_phases.size());
+				result["child_timeout_seconds"] = int64_t{30};
+				result["gui_consumer_acceptance"] = false;
+				Write(artifacts / "result.json", result);
+				return 0;
+			}
 			for (auto const *child_phase : dictionary ? std::initializer_list<char const *>{"dictionary-apply", "dictionary-reset", "dictionary-verify"} : editor_height  ? std::initializer_list<char const *>{"editor-height-apply", "editor-height-reset", "editor-height-verify"}
 																																					   : automation       ? std::initializer_list<char const *>{"automation-apply", "automation-reset", "automation-verify"}
 																																					   : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"}

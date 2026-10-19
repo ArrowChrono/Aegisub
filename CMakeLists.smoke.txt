@@ -2304,6 +2304,13 @@ if(TARGET aegisub_gacui_host)
         add_test(NAME gacui_preferences_options_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-options")
+        add_test(NAME gacui_preferences_grid_colors_process_e2e
+            COMMAND gacui-preferences-options-e2e
+                "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-grid-colors" --grid-colors)
+        set_tests_properties(gacui_preferences_grid_colors_process_e2e PROPERTIES
+            TIMEOUT 105 RUN_SERIAL TRUE
+            LABELS "e2e;gacui;preferences;grid-colors;cpu;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_preferences_editor_height_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-editor-height" --editor-height)

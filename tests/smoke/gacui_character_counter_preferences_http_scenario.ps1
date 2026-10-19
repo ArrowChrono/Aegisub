@@ -183,18 +183,22 @@ function CharacterCounter-Pixels($State,[string] $Id,[int] $Limit,[int] $Warning
             if($row.bounds.Count -ne 4 -or $row.bounds[1] -lt [Math]::Max($State.grid.header_bounds[3],$State.grid.viewport_bounds[1]) -or $row.bounds[3] -gt $State.grid.viewport_bounds[3]) {continue}
             $cps=CharacterCounter-Cps $row.row $Decimal $Whitespace $Punctuation
             $alpha=if($cps -gt $Warning) {[Math]::Min(($cps-$Warning+1)/([Math]::Max($Warning,$Error)-$Warning+1),1.0)} else {0.0}
-            $background=if($row.selected) {@(206,255,231)} else {@(255,255,255)}
+            $background=if($row.selected) {@(37,79,120)} else {@(37,37,38)}
             # Every fixture row starts at 1.00, before active row 0's 1.40 end;
             # equal-start collision semantics also include zero-duration rows.
-            $foreground=if($row.row -ne $State.active) {@(255,0,0)} else {@(0,0,0)}
-            $expectedBackground=@(for($channel=0;$channel -lt 3;$channel++) {[int][Math]::Floor($background[$channel]+(@(255,0,0)[$channel]-$background[$channel])*$alpha)})
-            $expectedForeground=@(for($channel=0;$channel -lt 3;$channel++) {[int][Math]::Floor($foreground[$channel]*(1.0-$alpha))})
+            $foreground=if($row.row -ne $State.active) {@(255,173,173)} else {@(241,241,241)}
+            $expectedBackground=@(for($channel=0;$channel -lt 3;$channel++) {[int][Math]::Floor($background[$channel]+(@(255,107,107)[$channel]-$background[$channel])*$alpha)})
+            $expectedForeground=$foreground;$contrast=$null
+            if($alpha -gt 0) {
+                $readable=GridColor-ReadableText $expectedBackground;$expectedForeground=$readable.foreground;$contrast=$readable.contrast
+                if($contrast -lt 4.5) {throw 'Highlighted native CPS glyph does not meet minimum readable foreground contrast.'}
+            }
             $actual=GridColor-Pixel $bitmap $State @(($row.cps_bounds[0]+3),(($row.cps_bounds[1]+$row.cps_bounds[3])/2))
             GridColor-PixelEqual $actual $expectedBackground "row $($row.row) CPS heat background"
             if(($row.foreground -join ',') -cne ((@($foreground)+@(255)) -join ',')) {throw 'Native row foreground differs from independent overlapping fixture intervals/active selection.'}
             if($cps -lt 0) {GridColor-Blank $bitmap $State $row.cps_bounds $background} else {GridColor-Glyph $bitmap $State $row.cps_bounds $expectedForeground "row $($row.row) actual CPS glyph"}
             $patterns[[int]($row.row%8)]=$true
-            $evidence+=@([ordered]@{role='cps';row=$row.row;text=$row.cps_text;cps=$cps;alpha=$alpha;actual_background=$actual;expected_background=$expectedBackground;expected_foreground=$expectedForeground})
+            $evidence+=@([ordered]@{role='cps';row=$row.row;text=$row.cps_text;cps=$cps;alpha=$alpha;actual_background=$actual;expected_background=$expectedBackground;expected_foreground=$expectedForeground;contrast=$contrast})
         }
         if($RequireCorpus) {foreach($pattern in 0..7) {if(!$patterns.ContainsKey([int]$pattern)) {throw "Native paint evidence omitted representative corpus pattern $pattern."}}}
         if($patterns.Count -lt 4) {throw 'Native paint evidence contains fewer than four fully visible corpus patterns.'}

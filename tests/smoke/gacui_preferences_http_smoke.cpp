@@ -1235,9 +1235,7 @@ class Fixture final : public INativeControllerListener {
 			}
 			if (!std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("character-counter-mode.txt") && !std::filesystem::exists("script-resolution-mode.txt") && !(&host == &owner && std::filesystem::exists("fast-jump-mode.txt")) && args.code == VKEY::KEY_F10 && !args.ctrl && !args.alt && !args.shift && !args.osSuper) {
 				args.handled = true;
-				auto const next = captures + 1;
-				CaptureWindow(host, "preferences-" + std::to_string(next) + ".bmp");
-				captures = next;
+				CaptureRenderer(host);
 			}
 		});
 	}
@@ -3038,7 +3036,9 @@ class Fixture final : public INativeControllerListener {
 		std::ifstream("ui-language.txt") >> requested_ui_language;
 		Require(!requested_ui_language.empty(), "Preferences fixture requires an explicit startup language");
 		std::string failure;
+		options.config_defaults = GridColorDefaultsConfig();
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
+		InitializeGridColorDefaults();
 		startup_ui_language = OPT_GET("App/Language")->GetString();
 		backend_locale_saved = GetApplication()->GetLocale();
 		if (std::filesystem::exists("advanced-media-mode.txt") || std::filesystem::exists("advanced-provider-mode.txt"))

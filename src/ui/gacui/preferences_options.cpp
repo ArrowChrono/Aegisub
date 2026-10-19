@@ -2,6 +2,11 @@
 #include "options.h"
 #include "audio_playback_section.h"
 #include "include/aegisub/toolbar.h"
+
+#include <libaegisub/cajun/writer.h>
+
+#include <sstream>
+
 namespace aegisub::gacui {
 namespace {
 constexpr std::array<char const *, 4> audio_color_options{
@@ -46,6 +51,28 @@ constexpr std::array<char const *, 7> media_value_options{
 }
 std::array<char const *, 13> const& GridColorKeys() {
 	return grid_color_options;
+}
+std::string GridColorDefaultsConfig() {
+	std::array<agi::Color, 13> const colors{{{241, 241, 241}, {37, 37, 38}, {241, 241, 241}, {37, 79, 120}, {255, 173, 173}, {91, 140, 101}, {50, 50, 62}, {69, 64, 95}, {45, 45, 48}, {45, 45, 48}, {105, 183, 240}, {67, 67, 70}, {255, 107, 107}}};
+	json::Object defaults;
+	for (std::size_t index = 0; index < colors.size(); ++index)
+		defaults[grid_color_options[index]] = colors[index].GetRgbFormatted();
+	std::ostringstream stream;
+	agi::JsonWriter::Write(defaults, stream);
+	return stream.str();
+}
+void InitializeGridColorDefaults() {
+	auto *initialized = OPT_SET("App/GacUI Grid Colors Initialized");
+	if (initialized->GetBool())
+		return;
+	std::array<agi::Color, 13> const legacy{{{0, 0, 0}, {255, 255, 255}, {0, 0, 0}, {206, 255, 231}, {255, 0, 0}, {255, 253, 234}, {216, 222, 245}, {211, 238, 238}, {165, 207, 231}, {196, 236, 201}, {255, 91, 239}, {190, 190, 190}, {255, 0, 0}}};
+	bool unchanged = true;
+	for (std::size_t index = 0; index < legacy.size(); ++index)
+		unchanged = unchanged && OPT_GET(grid_color_options[index])->GetColor() == legacy[index];
+	if (unchanged)
+		for (auto const *key : grid_color_options)
+			OPT_SET(key)->Reset();
+	initialized->SetBool(true);
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;

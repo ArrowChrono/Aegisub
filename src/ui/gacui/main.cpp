@@ -2,6 +2,7 @@
 #include "runtime_host.h"
 #include "localization.h"
 #include "native_entry.h"
+#include "preferences_options.h"
 #include "subtitle_document.h"
 #include "subtitle_loader.h"
 #include "ui_services.h"
@@ -314,6 +315,7 @@ void GuiMain() {
 
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
+	options.config_defaults = aegisub::gacui::GridColorDefaultsConfig();
 	options.locale_host = aegisub::gacui::BuildGacuiRuntimeLocaleHost();
 	if (profile)
 		options.path_overrides = profile->PathOverrides();
@@ -347,6 +349,7 @@ void GuiMain() {
 	});
 #endif
 	try {
+		aegisub::gacui::InitializeGridColorDefaults();
 		auto files = aegisub::gacui::CreateFileDialogService(*window, activation.GetLifetime());
 		std::string discord_endpoint;
 		if (startup.automation_port)

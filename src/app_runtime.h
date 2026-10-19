@@ -42,6 +42,7 @@ struct AppRuntimeMainQueueHooks {
 struct AppRuntimeInitOptions {
 	RuntimeShellMode shell_mode = RuntimeShellMode::Unknown;
 	RuntimeLocalePolicy locale_policy = RuntimeLocalePolicy::UseConfiguredOrEnglish;
+	std::string config_defaults;
 	RuntimePathOverrides path_overrides;
 	AppRuntimeMainQueueHooks main_queue_hooks;
 	RuntimeLocaleHost locale_host;

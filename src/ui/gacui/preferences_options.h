@@ -110,6 +110,8 @@ struct PreferencesOptions {
 	bool operator==(PreferencesOptions const&) const = default;
 };
 std::array<char const *, 13> const& GridColorKeys();
+std::string GridColorDefaultsConfig();
+void InitializeGridColorDefaults();
 PreferencesOptions ReadPreferencesOptions();
 void ResetPreferencesOptions();
 void WritePreferencesOptions(PreferencesOptions const& options);

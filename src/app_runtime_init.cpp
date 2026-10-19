@@ -34,6 +34,7 @@
 
 #include <istream>
 #include <memory>
+#include <sstream>
 
 void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 	config::path = new agi::Path;
@@ -83,6 +84,11 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 		}
 	}
 #endif
+
+	if (!options.config_defaults.empty()) {
+		std::istringstream frontend_defaults(options.config_defaults);
+		config::opt->ConfigNext(frontend_defaults);
+	}
 
 	config::mru = new agi::MRUManager(config::path->Decode("?user/mru.json"), {reinterpret_cast<char const *>(default_mru), default_mru_size}, config::opt);
 }
