@@ -1,13 +1,13 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
 $workerTimeout=$(if($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralSaveUi -or $LiveDebug){200}elseif($GeneralMru -or $GeneralUndo){120}else{310})
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
 $visualWorkflowCases=@(
     'EntryVisualInitialRealSourceAndOldDictionary',
     'EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession',
@@ -33,6 +33,20 @@ $visualWorkflowCases=@(
     'EntryVisualReopenRetainsMediaAndStartsCleanHistory',
     'EntryVisualContinuedUnicodeEditUndoRedoAndSave',
     'EntryVisualBothProcessesExitWithFinalDiskAndProfileIntact'
+)
+$subtitleProviderWorkflowCases=@(
+    'EntryProviderInitialLibassRealSourceAndCleanHistory',
+    'EntryProviderPreSwitchNativeDragUnicodeHistoryAndTimingDraft',
+    'EntryProviderPendingSelectionPreservesLiveState',
+    'EntryProviderCancelPreservesCompleteDocumentConfigAndPixels',
+    'EntryProviderApplyCsriDrawsCurrentFrameWithoutReplacingSession',
+    'EntryProviderPreSwitchHistorySurvivesRendererReplacement',
+    'EntryProviderPostSwitchDragUnicodeUndoRedo',
+    'EntryProviderSaveAsPreservesCompleteAssAndSavedCheckpoint',
+    'EntryProviderFirstProcessExitsWithProviderAndDocumentIntact',
+    'EntryProviderFreshProcessLoadsActualCsriAndCleanHistory',
+    'EntryProviderRestartContinuedUnicodeUndoRedoAndSave',
+    'EntryProviderBothProcessesExitWithFinalDiskAndProfileIntact'
 )
 function Clear-LiveDebugProfileToken([string]$Directory) {
     # Also called by the supervisor after a hard timeout, before retaining logs.
@@ -76,6 +90,7 @@ if(!$Worker) {
     if($GeneralSaveUi) {$start.ArgumentList.Add('-GeneralSaveUi')}
     if($LiveDebug) {$start.ArgumentList.Add('-LiveDebug')}
     if($VisualWorkflow) {$start.ArgumentList.Add('-VisualWorkflow')}
+    if($SubtitleProviderWorkflow) {$start.ArgumentList.Add('-SubtitleProviderWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -106,6 +121,13 @@ if(!$Worker) {
             ($report.assertions -join "`n") -cne ($visualWorkflowCases -join "`n") -or
             $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
             @($report.launches.process_id | Sort-Object -Unique).Count -ne 2) {throw 'Combined entry report lacks its exact ordered cases and two distinct successful processes.'}
+    }
+    if($SubtitleProviderWorkflow) {
+        if($report.scenario -cne 'real-entry-subtitle-provider-workflow' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($subtitleProviderWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            @($report.launches.process_id | Sort-Object -Unique).Count -ne 2 -or
+            $report.csri_provider -cnotmatch '^CSRI/.+') {throw 'Provider workflow lacks its exact ordered cases, actual CSRI identity or two distinct successful processes.'}
     }
     if($LiveDebug) {
         $expected=@(
@@ -339,10 +361,14 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
+}
+if($SubtitleProviderWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
+    $result.scenario='real-entry-subtitle-provider-workflow'
 }
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
@@ -352,7 +378,7 @@ catch {
     throw
 }
 finally {
-    if($VisualWorkflow -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
+    if(($VisualWorkflow -or $SubtitleProviderWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
     if($session) {$session.Dispose()}
     $cleanupFailure=$null
     if($LiveDebug) {

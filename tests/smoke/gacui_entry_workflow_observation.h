@@ -2,9 +2,14 @@
 #define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 
 #include "../../src/ui/gacui/composited_video_surface.h"
+#include "../../src/ui/gacui/preferences_options.h"
 #include "../../src/ui/gacui/subtitle_document.h"
 #include "../../src/ui/gacui/subtitle_loader.h"
 #include "../../src/ui/gacui/workspace_window.h"
+#include "../../src/ass_dialogue.h"
+#include "../../src/ass_file.h"
+#include "../../src/ass_info.h"
+#include "../../src/ass_style.h"
 
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/charset_conv_win.h>
@@ -43,6 +48,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	bool consumed = false;
 	std::string failure;
 	json::Object document_data;
+	json::Object ass_data;
 	json::Object video_data;
 	CompositedVideoFrameImage frame;
 	std::string frame_filename;
@@ -116,6 +122,21 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		document_data["bookmark"] = std::move(bookmark_data);
 		document_data["draft"] = workspace.Editor().HasDraft();
 		document_data["loading"] = loader.IsLoading();
+		if (auto const *file = document.ReadOnlyFile()) {
+			json::Array events, styles, info, row_ids;
+			for (auto const& line : file->Events) {
+				events.emplace_back(line.GetEntryData());
+				row_ids.emplace_back(line.Id);
+			}
+			for (auto const& style : file->Styles)
+				styles.emplace_back(style.GetEntryData());
+			for (auto const& entry : file->Info)
+				info.emplace_back(entry.GetEntryData());
+			ass_data["events"] = std::move(events);
+			ass_data["styles"] = std::move(styles);
+			ass_data["info"] = std::move(info);
+			ass_data["row_ids"] = std::move(row_ids);
+		}
 
 		auto& video = workspace.Video();
 		auto const& state = video.Snapshot();
@@ -125,12 +146,20 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		video_data["opening"] = state.opening;
 		video_data["path"] = agi::fs::PathToString(state.path);
 		video_data["source_generation"] = static_cast<json::Integer>(state.source_generation);
+		video_data["open_revision"] = static_cast<json::Integer>(state.open_revision);
+		video_data["selected_provider"] = state.selected_provider;
+		video_data["decoder_name"] = state.decoder_name;
+		video_data["timing_revision"] = static_cast<json::Integer>(state.timing_revision);
 		video_data["frame_revision"] = static_cast<json::Integer>(state.frame_revision);
 		video_data["frame_pending"] = state.frame_pending;
 		video_data["requested_frame"] = state.requested_frame;
 		video_data["displayed_frame"] = state.displayed_frame;
 		video_data["subtitles_ready"] = state.subtitles_ready;
 		video_data["subtitles_pending"] = state.subtitles_pending;
+		video_data["subtitle_provider_preference"] = ReadPreferencesOptions().subtitle_provider;
+		video_data["subtitle_provider_name"] = state.subtitles_provider;
+		video_data["subtitle_renderer_revision"] = static_cast<json::Integer>(state.subtitle_renderer_revision);
+		video_data["subtitles_error"] = state.subtitles_error;
 		video_data["renderer_backend"] = surface.renderer_backend;
 		video_data["visible"] = surface.visible;
 		video_data["failed"] = surface.failed;
@@ -203,9 +232,12 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		if (state.loaded && current_frame_drawn) {
 			auto const generation = state.source_generation;
 			auto const frame_revision = state.frame_revision;
+			auto const renderer_revision = state.subtitle_renderer_revision;
+			auto const subtitle_provider = state.subtitles_provider;
 			frame = video.CaptureFrameRgba();
 			auto const after = video.DebugSurfaceSnapshot();
 			if (!video.IsCurrentFrameDrawn() || state.source_generation != generation || state.frame_revision != frame_revision ||
+				state.subtitle_renderer_revision != renderer_revision || state.subtitles_provider != subtitle_provider ||
 				after.upload_revision != surface.upload_revision || after.drawn_revision != surface.drawn_revision ||
 				after.frame_number != surface.frame_number || after.drawn_frame_number != surface.drawn_frame_number)
 				throw std::runtime_error("Video presentation identity changed during workflow frame export");
@@ -240,6 +272,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	if (success) {
 		output << R"(,"document":)";
 		agi::JsonWriter::Write(document_data, output);
+		output << R"(,"ass":)";
+		agi::JsonWriter::Write(ass_data, output);
 		output << R"(,"video":)";
 		agi::JsonWriter::Write(video_data, output);
 	}

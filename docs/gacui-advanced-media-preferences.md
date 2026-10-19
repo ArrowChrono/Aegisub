@@ -154,6 +154,147 @@ pwsh -NoProfile -File tests/smoke/run-gacui-preferences-http-smoke.ps1 `
   -BackendLocale -UiLanguage zh_CN -Port 8998
 ```
 
+### Real-entry provider edit-save-restart workflow
+
+`-SubtitleProviderWorkflow` is a separate real-entry A-to-B scenario, not an
+extension of the twenty-four-case save/recovery chain. The earlier provider
+fixture intentionally discarded its staged editor draft before shutdown; that
+proved independent provider switching and preference persistence, not continued
+editing and saved-document persistence together. This batch closes that
+composition acceptance gap without changing product behavior.
+
+```powershell
+cmake --build build-gacui-preferences-validation --config RelWithDebInfo --target AegisubGac --parallel
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-preferences-validation/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/entry-subtitle-provider-workflow `
+  -SubtitleProviderWorkflow -Port 8999
+```
+
+The existing validation cache has the Automation trial enabled. Leave other
+builds' configuration unchanged. A matching-architecture installed CSRI renderer
+must be present beside the executable in `csri`; absence or runtime fallback is
+a failure, not a passing skip. CTest registers the independent
+`gacui_entry_subtitle_provider_workflow_http_smoke` when CSRI and the trial are
+enabled. The direct runner above does not require enabling the unrelated
+libplacebo smoke option.
+
+Process A opens the multi-event Unicode ASS fixture and generated real 320-by-180,
+25 fps Y4M video. It commits a native Drag and Unicode edit under libass, then
+stages an End-time draft of 0.87 seconds while the committed event and derived
+duration remain 0.99 seconds. Choosing actual CSRI without Apply, then Cancel,
+must preserve complete configuration bytes, unsaved input/destination bytes,
+complete ASS content, stable row IDs, revisions, history, draft and the native
+UTF-16 bookmark. Apply changes only `Subtitle/Provider`; the original native
+window, video source/open generation, decoder, frame and OpenGL backend remain.
+
+The read-only observation reports configured preference separately from the
+successfully installed provider's debug name. Acceptance requires both to equal
+the chosen installed CSRI entry, no subtitle error, a newer renderer/frame/upload
+revision and completion of the current frame's actual draw. Natural-frame RGBA
+exports and native final-composition screenshots accompany those identities.
+The new complete ASS observation is a separate `ass` object; the legacy
+`document` observation schema remains unchanged.
+
+After Apply, the retained timing draft is explicitly committed rather than
+discarded. Undo/Redo traverses all pre-switch transactions under actual CSRI.
+Another native Drag and Unicode edit follow, with their own Undo/Redo and drawn
+pixel checks. Save As verifies every event and style, original Script Info,
+associated video, untouched original input and the saved checkpoint. Five Undos
+and five Redos revisit the original, first Drag, first Unicode, timing, second
+Drag and final saved states without changing disk bytes. Process A exits normally.
+Process B reuses the same isolated profile, opens A's saved ASS with actual CSRI,
+checks identical saved pixels and clean history, then makes another Unicode edit,
+Undo/Redo and Save before normal exit.
+
+| Ordered case | Required evidence |
+| --- | --- |
+| `EntryProviderInitialLibassRealSourceAndCleanHistory` | Actual libass, real video, complete ASS, clean history and visible subtitle pixels |
+| `EntryProviderPreSwitchNativeDragUnicodeHistoryAndTimingDraft` | Existing unsaved Drag/Unicode history and uncommitted timing draft |
+| `EntryProviderPendingSelectionPreservesLiveState` | Installed CSRI selected in the real native catalog without changing the live provider or owner state |
+| `EntryProviderCancelPreservesCompleteDocumentConfigAndPixels` | Cancel preserves exact configuration, document, draft, bookmark, source and drawn pixels |
+| `EntryProviderApplyCsriDrawsCurrentFrameWithoutReplacingSession` | Actual CSRI renders a newly accepted and drawn current frame without replacing video/window/backend |
+| `EntryProviderPreSwitchHistorySurvivesRendererReplacement` | Retained draft commits and the original Drag/Unicode/timing history works under CSRI |
+| `EntryProviderPostSwitchDragUnicodeUndoRedo` | Continued native Drag/Unicode editing, Undo/Redo and exact restored CSRI pixels |
+| `EntryProviderSaveAsPreservesCompleteAssAndSavedCheckpoint` | Complete saved ASS and five-transaction history traversal around the clean checkpoint |
+| `EntryProviderFirstProcessExitsWithProviderAndDocumentIntact` | Normal A exit leaves the applied profile and saved ASS intact |
+| `EntryProviderFreshProcessLoadsActualCsriAndCleanHistory` | New B process, same profile, actual CSRI, identical image, complete ASS and clean history |
+| `EntryProviderRestartContinuedUnicodeUndoRedoAndSave` | Continued B editing, Undo/Redo, unchanged pre-save bytes and successful Save |
+| `EntryProviderBothProcessesExitWithFinalDiskAndProfileIntact` | Both distinct processes exit 0; final profile and complete ASS survive shutdown |
+
+#### Current acceptance and retained evidence
+
+The completed Windows x64 RelWithDebInfo run passed all twelve exact ordered
+cases in 44.401 seconds. Its supervisor completed in 45.396 seconds with exit 0,
+no timeout, two distinct zero-exit entry processes and four normally completed
+UIA requests. Raw requests, fresh observations, complete saved ASS snapshots,
+natural RGBA exports, native screenshots, `result.json` and `supervisor.json`
+are retained in
+`build-gacui/artifacts/entry-subtitle-provider-workflow/gacui-entry-persistence-00376931d9ea4bd4952162507a9bb195-profile Ω space/`.
+All GUI runs use isolated inactive desktops and process-local fake clipboards,
+not global input or the real clipboard.
+
+At the pending/Cancel/Apply boundary, the original source/open generation remains
+1 and the UTF-16 bookmark remains `[65,65)`. The actual provider changes from
+`libass` to `CSRI/pf-xy-vsfilter_textsub`; renderer revision advances 1 to 2,
+accepted frame revision 4 to 5, and upload/drawn revision 90 to 98 at frame 0.
+The complete unsaved document and timing draft remain identical across Apply.
+Process B loads actual CSRI with clean history and redraws the identical saved
+image. Its final continued edit has bookmark `[73,73)` and returns to a clean
+saved checkpoint with Undo retained.
+
+The frozen runtime is `build-gacui/entry-subtitle-provider-evidence/runtime`.
+`binary-identity.json` beside it records only the key entry/fixture/renderer
+identities. The build used the current working tree at parent `8db4fcd93`,
+including pre-existing parallel grid changes. Those changes are retained
+separately in evidence, are not part of this batch's commit, and are not claimed
+as independently accepted by this workflow. The evidence index binds the owned
+source, actual binaries, results and configuration; historical provider runs
+above do not replace this result.
+
+Related current-runtime regressions passed:
+
+- The unchanged twenty-four-case `-VisualWorkflow` chain: 24/24 in 54.558 seconds,
+  two zero-exit entry processes, retained at
+  `build-gacui/artifacts/entry-provider-visual-regression/gacui-entry-persistence-827794c282074c4fa6517e514c30bec2-profile Ω space/`.
+- The standalone live provider chain: 8/8 in 22.500 seconds, normal exit and no
+  supervisor timeout, retained at
+  `build-gacui/artifacts/entry-provider-switch-regression/gacui-preferences-http-4df19575027d418993e0e7d93023ca8c/`.
+- Existing `gacui_preferences_uia_http_smoke` and
+  `gacui_entry_persistence_http_smoke`: CTest 2/2 passed in 122.70 seconds
+  (71.39 and 51.28 seconds respectively). The base entry report contains all
+  31 assertions. JUnit is
+  `build-gacui-preferences-validation/artifacts/entry-provider-related-regression.xml`;
+  raw runs remain under that build's `artifacts/preferences-uia` and
+  `artifacts/entry-persistence` directories.
+- Full C++ `test-aegisub`: 2,899 tests in 289 suites, 2,877 passed, 22 conditional
+  skips, zero failures/errors. The actual XML and complete build/test logs are
+  in `build-dir/artifacts/entry-subtitle-provider-cpp-final`. This does not turn
+  the unit gate's unavailable-runtime skips into CSRI coverage; the GUI workflows
+  above actually loaded the installed renderer.
+- The final trial entry translation unit completed clang-tidy with exit 0;
+  the changed observation header has no owned warnings and no new
+  modernize/performance warnings. Independent read-only review found no
+  blocking correctness or acceptance gaps.
+
+Failed attempts remain failures in the raw evidence. The initial new scenario
+mistook per-character document revision advances for history transaction counts;
+the corrected oracle checks consistent committed revision advances and proves
+one-step Undo/Redo through the complete history. An initial old-chain regression
+exposed the new ASS fields being added to the legacy document JSON contract;
+moving them into the separate `ass` object corrected the observation compatibility
+issue without changing that old scenario or product behavior. Sandboxed desktop
+creation/build failures are retained separately from behavioral runs. No observed
+product failure was suppressed or made passing by retrying an unchanged scene.
+
+This acceptance is one representative local Windows/OpenGL/installed-CSRI
+workflow, not cross-platform, fractional-DPI, detached-host or every-renderer
+coverage. The black-video glyph oracle plus edit/history/restart pixel equality
+is not an independent font-rasterization golden test. Automatic highlighting and
+new visual tools remain out of scope. The independent `File.Replace` Win32 1175
+stability problem remains **reproduced, root cause unknown**; this batch neither
+fixes it nor treats these successful runs as evidence that it cannot recur.
+
 ## Acceptance evidence
 
 The final Advanced Media run passed 35 assertions and exited normally in

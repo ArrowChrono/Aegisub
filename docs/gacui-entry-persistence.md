@@ -51,6 +51,33 @@ route. It does not claim true Discord integration or Visual Tools support; the
 separate `-VisualWorkflow` extension below covers a specific native Drag chain.
 Validation results are retained in the bounded runner report and supervisor record.
 
+## Real-entry subtitle-provider editing workflow
+
+The independent `-SubtitleProviderWorkflow` mode exercises live subtitle-provider
+replacement together with editing, Save As and a second real entry process. It
+does not add branches to the existing twenty-four-case `-VisualWorkflow` mode.
+Both modes reuse the same bounded, isolated real-entry infrastructure.
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-preferences-validation/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/entry-subtitle-provider-workflow `
+  -SubtitleProviderWorkflow -Port 8999
+```
+
+The runtime must contain an actual matching-architecture CSRI renderer in its
+`csri` directory. Missing choices or fallback to libass fail this scenario.
+The trial-only read-only observation separates configured and actually installed
+provider identities, renderer/frame/upload/drawn revisions, and the complete ASS
+event/style/Script Info sequences with stable row IDs. ASS content is exported
+in a separate `ass` object, preserving the legacy `document` observation contract.
+There are no new workspace mutation commands or production behavior changes.
+
+See [advanced media preferences](gacui-advanced-media-preferences.md#real-entry-provider-edit-save-restart-workflow)
+for the twelve-case contract, current evidence and limitations. This workflow
+keeps the OpenGL compositing backend unchanged; it is not another startup-only
+OpenGL/libplacebo preference test.
+
 ## Real-entry visual workflow extension
 
 The `-VisualWorkflow` mode runs

@@ -37,6 +37,23 @@ as a finished feature. The new real-entry/process-restart scenario remains
 distinct from the same-process workspace acceptance below. It changes neither
 vendor code nor the supported tool/highlighter scope.
 
+## Real-entry subtitle-provider workflow across two processes
+
+The independent `-SubtitleProviderWorkflow` chain closes the composition gap
+between live libass/CSRI switching and real editing, saved ASS and cross-process
+continuation. It is distinct from the twenty-four-case save/recovery chain below:
+the subtitle provider changes immediately, while the compositing backend stays
+OpenGL in both processes. Process A retains pre-switch Drag/Unicode history and
+a pending timing draft across Cancel and Apply, then continues editing under
+actual CSRI, saves and exits. Process B consumes both the persisted actual CSRI
+provider and the saved edited document, starts clean history and edits again.
+
+The [advanced-media acceptance record](gacui-advanced-media-preferences.md#real-entry-provider-edit-save-restart-workflow)
+contains the exact twelve ordered cases, raw evidence and regression scope.
+This was an acceptance gap, not a newly established product defect. It neither
+extends automatic highlighting/visual tools nor resolves the separately retained
+`File.Replace` Win32 1175 stability issue with unknown root cause.
+
 ## Real-entry visual workflow across two processes
 
 `gacui_entry_visual_workflow_http_scenario.ps1` extends the existing real-entry
