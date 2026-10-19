@@ -1087,6 +1087,7 @@ class Fixture final : public INativeControllerListener {
 			case 5: return "undoLevels";
 			case 6: return "mruLimit";
 			case 80: return "timeEditOverwrite";
+			case 85: return "editorPreferredHeight";
 			case 86: return "marginSpinStep";
 			case 106: return "characterLimit";
 			case 107: return "cpsWarningThreshold";
@@ -1403,7 +1404,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << ']';
 		auto sentinel_color = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
-		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
+		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"editor_preferred_height":)" << options.editor_preferred_height << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
 			   << R"(,"script_resolution_auto":)" << options.script_resolution_auto << R"(,"script_resolution_width":)" << options.script_resolution_width
 			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_colors[5].r) << ',' << static_cast<int>(options.grid_colors[5].g) << ',' << static_cast<int>(options.grid_colors[5].b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
@@ -2179,6 +2180,14 @@ class Fixture final : public INativeControllerListener {
 			auto *cache = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("spectrumCacheMemorySpinner"));
 			Require(cache, "Actual spectrum cache NumericSpinner unavailable");
 			{
+				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("editorPreferredHeightSpinner"));
+				Require(numeric, "Editor height must expose its actual native NumericSpinner");
+				output << R"("editor_height":{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
+					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"default":)" << numeric->GetDefaultValue()
+					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
+			}
+			{
 				auto *control = preferences->GetControl("marginSpinStep");
 				generated::NumericSpinner *numeric = nullptr;
 				for (auto *parent = control; parent && !numeric; parent = parent->GetParent())
@@ -2756,7 +2765,7 @@ class Fixture final : public INativeControllerListener {
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
 				}
 			}
-			for (auto name : {"toolbarIconSizeUp", "toolbarIconSizeDown", "characterLimitUp", "characterLimitDown", "cpsWarningThresholdUp", "cpsWarningThresholdDown", "cpsErrorThresholdUp", "cpsErrorThresholdDown", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStepUp", "marginSpinStepDown", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "chooseBackupPath", "autosaveInterval", "autosaveUp", "autosaveDown", "chooseAutosavePath", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadInUp", "audioLeadInDown", "audioLeadOutUp", "audioLeadOutDown"}) {
+			for (auto name : {"toolbarIconSizeUp", "toolbarIconSizeDown", "characterLimitUp", "characterLimitDown", "cpsWarningThresholdUp", "cpsWarningThresholdDown", "cpsErrorThresholdUp", "cpsErrorThresholdDown", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStepUp", "marginSpinStepDown", "editorPreferredHeightUp", "editorPreferredHeightDown", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "chooseBackupPath", "autosaveInterval", "autosaveUp", "autosaveDown", "chooseAutosavePath", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadInUp", "audioLeadInDown", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);
 				if (control->GetBoundsComposition()->GetEventuallyVisible()) {
 					output << ',';

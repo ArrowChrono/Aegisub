@@ -242,6 +242,9 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		timecodes_changing = true;
 	});
 	editor->SetEditorHeightRequestCallback([this](vl::vint extra) { layout->SetEditorExtraHeight(extra); });
+	auto update_editor_height = [this](agi::OptionValue const& option) { layout->SetEditorPreferredHeight(option.GetInt()); };
+	update_editor_height(*OPT_GET("Subtitle/Edit Box/Display Height"));
+	connections.emplace_back(OPT_SUB("Subtitle/Edit Box/Display Height", update_editor_height));
 	video->SetStateChangedCallback([this] {
 		auto const& state = video->Snapshot();
 		audio->SetVideoPosition(state.loaded && state.displayed_frame >= 0 ? std::optional<std::int64_t>(state.summary.timecodes.TimeAtFrame(state.displayed_frame)) : std::nullopt);

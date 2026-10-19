@@ -1859,6 +1859,15 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         set_tests_properties(gacui_preferences_http_smoke PROPERTIES
             TIMEOUT 130 RUN_SERIAL TRUE LABELS "smoke;gacui;preferences;automation;process;windows"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        add_test(NAME gacui_editor_height_preferences_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/editor-height-preferences"
+                -EditorHeight -CaptureDialogs -Port 8993)
+        set_tests_properties(gacui_editor_height_preferences_http_smoke PROPERTIES
+            TIMEOUT 130 RUN_SERIAL TRUE LABELS "smoke;gacui;preferences;editor-height;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_preferences_layout_http_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
@@ -2198,6 +2207,13 @@ if(TARGET aegisub_gacui_host)
         add_test(NAME gacui_preferences_options_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-options")
+        add_test(NAME gacui_preferences_editor_height_process_e2e
+            COMMAND gacui-preferences-options-e2e
+                "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-editor-height" --editor-height)
+        set_tests_properties(gacui_preferences_editor_height_process_e2e PROPERTIES
+            TIMEOUT 105 RUN_SERIAL TRUE
+            LABELS "e2e;gacui;preferences;editor-height;cpu;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_preferences_linked_media_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-linked-media" --linked-media)

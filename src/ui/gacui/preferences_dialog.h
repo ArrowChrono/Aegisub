@@ -105,6 +105,7 @@ class PreferencesDialog {
 							FindHistory,
 							FontSize,
 							GridFontSize,
+							EditorPreferredHeight,
 							MarginSpinStep,
 							CharacterLimit,
 							CpsWarningThreshold,

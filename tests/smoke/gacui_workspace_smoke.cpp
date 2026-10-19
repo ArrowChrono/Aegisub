@@ -795,6 +795,12 @@ class WorkspaceSmoke {
 			}
 		}
 		Require(layout != nullptr, "The actual workspace did not instantiate its compiled XML layout");
+		Require(OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == 600 && layout->GetWorkTable()->GetRowOption(0).absolute == 600,
+				"Workspace startup did not consume the already stored height without a new option notification");
+		Pass("WorkspaceConsumesStoredEditorHeightDuringConstruction");
+		OPT_SET("Subtitle/Edit Box/Display Height")->SetInt(-1);
+		queue.Flush();
+		window->ForceCalculateSizeImmediately();
 		auto const editor_mounts = layout->GetEditorMounts();
 		auto const& panel = editor_mounts.panel;
 		auto const& editor = workspace->Editor();
@@ -2715,6 +2721,182 @@ class WorkspaceSmoke {
 		Pass("WorkspaceNativeSplittersResizeIndependentRegions");
 	}
 
+	void PreferredEditorAreaHeight() {
+		auto *height_option = OPT_SET("Subtitle/Edit Box/Display Height");
+		auto *commands_option = OPT_SET("Subtitle/Edit Box/Command Buttons/Commands");
+		auto *commands_enabled = OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled");
+		auto const old_height = height_option->GetInt();
+		auto const old_commands = commands_option->GetListString();
+		auto const old_enabled = commands_enabled->GetBool();
+		auto const old_original = workspace->Editor().GetShowOriginalCheck()->GetSelected();
+		auto const old_size = window->GetClientSize();
+		auto const old_upper = layout->GetWorkTable()->GetRowOption(0).absolute;
+		auto const old_video = workspace->IsVideoVisible(), old_audio = workspace->IsAudioVisible();
+		auto const revision = document.Revision();
+		auto const modified = document.IsModified();
+		auto const undo = document.CanUndo(), redo = document.CanRedo();
+		auto const selected = document.SelectedRows();
+		auto *body = workspace->Editor().GetTextEditor();
+		auto const text = body->GetText();
+		auto const caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
+		std::ofstream evidence("editor-area-height.tsv");
+		evidence << "phase\tpreference\tclient-height\tupper-height\tgrid-height\tbody-height\tcommands-height\tcommands-min-height\tcommands-width\tcommands-cell-height\n";
+		auto settled = [&](char const *phase) {
+			queue.Flush();
+			for (int layout_phase = 0; layout_phase < 2; ++layout_phase) {
+				window->GetBoundsComposition()->ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			}
+			auto geometry = WorkspaceGeometry();
+			auto const upper = layout->GetWorkTable()->GetRowOption(0).absolute;
+			for (int frame = 0; frame < 4; ++frame) {
+				window->ForceCalculateSizeImmediately();
+				Require(WorkspaceGeometry() == geometry && layout->GetWorkTable()->GetRowOption(0).absolute == upper,
+						std::string("Editor height produced a layout feedback loop after settling: ") + phase);
+			}
+			auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
+			auto *commands = workspace->Editor().GetCommandButtonsRow();
+			evidence << phase << '\t' << height_option->GetInt() << '\t' << window->GetClientSize().y << '\t' << upper
+					 << '\t' << geometry[3].Height() << '\t' << body_bounds.Height() << '\t'
+					 << (commands && commands->GetVisible() ? commands->GetCachedBounds().Height() : 0) << '\t'
+					 << (commands ? commands->GetCachedMinSize().y : 0) << '\t' << (commands ? commands->GetCachedBounds().Width() : 0) << '\t'
+					 << (commands ? commands->GetParent()->GetCachedBounds().Height() : 0) << '\n';
+			Require(geometry[3].Height() >= 140 && body_bounds.Height() >= body->GetBoundsComposition()->GetPreferredMinSize().y &&
+						body_bounds.y1 >= geometry[2].y1 && body_bounds.y2 <= geometry[2].y2,
+					"Preferred editor area height squeezed the grid or subtitle body below its minimum");
+			return upper;
+		};
+		commands_enabled->SetBool(false);
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(false);
+		window->SetClientSize(Size(1400, 1040));
+		height_option->SetInt(600);
+		for (auto [video, audio] : std::array{std::pair{false, false}, std::pair{false, true}, std::pair{true, false}, std::pair{true, true}}) {
+			workspace->SetDisplayMode(video, audio);
+			CheckDisplayGeometry(video, audio);
+			Require(settled("preferred-media-mode") == 600 && height_option->GetInt() == 600,
+					"The saved height was not consumed by the whole edit-area/grid divider in every media mode");
+		}
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(true);
+		Require(settled("original-visible") == 600, "Show Original changed a sufficient explicit whole-area preference");
+		height_option->SetInt(640);
+		Require(settled("apply-with-original") == 640, "Applying height while Original was visible did not update the divider");
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(false);
+		Require(settled("original-hidden") == 640, "Hiding Original restored a stale pre-Apply divider height");
+		window->SetClientSize(Size(1400, 720));
+		Require(settled("small-window") < 640 && height_option->GetInt() == 640,
+				"Window shrink failed to reserve Grid space or overwrote the saved height");
+		window->SetClientSize(Size(1400, 1040));
+		Require(settled("restored-window") == 640, "Restoring window space lost the unclamped preferred height");
+		aegisub::gacui::smoke::CaptureWindow(*window, "editor-height-explicit-restored.bmp");
+		auto const original_zoom = workspace->Video().GetZoom();
+		Require(workspace->Video().SetZoom(.5), "Could not request a smaller video viewport with explicit editor height");
+		Capture();
+		auto const zoomed = workspace->Video().DebugSurfaceSnapshot().viewport;
+		Require(zoomed.width == 160 && zoomed.height == 90 && settled("explicit-height-half-zoom") == 640 && height_option->GetInt() == 640,
+				"Video zoom replaced the explicit whole-area height or failed to update rendered viewport size");
+		Require(workspace->Video().SetZoom(original_zoom), "Could not restore video zoom after preferred-height checks");
+		Capture();
+		Require(settled("explicit-height-restored-zoom") == 640, "Restoring video zoom discarded the explicit height");
+		Pass("WorkspaceExplicitEditorHeightSurvivesVideoZoom");
+		Pass("WorkspaceEditorAreaPreferenceSurvivesMediaAndWindowChanges");
+		auto const previous_audio = layout->GetAudioTable()->GetRowOption(0).absolute;
+		auto const previous_video = layout->GetMediaTable()->GetColumnOption(0).absolute;
+		Drag(layout->GetMainSplitter(), 0, 24);
+		Drag(layout->GetAudioSplitter(), 0, 100);
+		Drag(layout->GetVideoSplitter(), 280, 0);
+		auto const dragged_upper = settled("explicit-preference-native-drags");
+		auto const dragged_audio = layout->GetAudioTable()->GetRowOption(0).absolute;
+		auto const dragged_video = layout->GetMediaTable()->GetColumnOption(0).absolute;
+		Require(dragged_upper > 640 && dragged_audio > previous_audio && dragged_video > previous_video && height_option->GetInt() == 640,
+				"An explicit height preference prevented independent native splitter input or persisted a session drag");
+		window->SetClientSize(Size(1100, 720));
+		Require(settled("dragged-tracks-small-window") < dragged_upper &&
+					layout->GetAudioTable()->GetRowOption(0).absolute < dragged_audio &&
+					layout->GetMediaTable()->GetColumnOption(0).absolute < dragged_video,
+				"The smaller native window did not exercise all three splitter clamps");
+		window->SetClientSize(Size(1400, 1040));
+		Require(settled("dragged-tracks-restored-window") == dragged_upper &&
+					layout->GetAudioTable()->GetRowOption(0).absolute == dragged_audio &&
+					layout->GetMediaTable()->GetColumnOption(0).absolute == dragged_video && height_option->GetInt() == 640,
+				"Layout notifications discarded a dragged preferred track while the native window was clamped");
+		height_option->SetInt(640);
+		Drag(layout->GetAudioSplitter(), 0, previous_audio - layout->GetAudioTable()->GetRowOption(0).absolute);
+		Drag(layout->GetVideoSplitter(), previous_video - layout->GetMediaTable()->GetColumnOption(0).absolute, 0);
+		Require(settled("reapply-after-native-drags") == 640, "Reapplying height did not replace the session's native divider override");
+		Pass("WorkspaceExplicitEditorHeightPreservesNativeDividerRequests");
+		commands_option->SetListString({"edit/undo|Undo subtitle editing changes", "edit/redo|Redo subtitle editing changes",
+										"edit/line/copy|Copy selected subtitle lines", "edit/line/paste|Paste copied subtitle lines",
+										"subtitle/insert/before|Insert a subtitle before selection", "subtitle/insert/after|Insert a subtitle after selection",
+										"subtitle/find|Find text in subtitle document", "time/shift|Shift subtitle timing values"});
+		commands_enabled->SetBool(true);
+		height_option->SetInt(-1);
+		settled("commands-wide");
+		auto const wide_commands = workspace->Editor().GetCommandButtonsRow()->GetCachedBounds().Height();
+		window->SetClientSize(Size(1100, 1040));
+		settled("commands-wrapped");
+		Require(workspace->Editor().GetCommandButtonsRow()->GetCachedBounds().Height() > wide_commands,
+				"The representative Commands Bar did not wrap at the narrower editor width");
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(true);
+		auto const expanded = settled("automatic-extra-controls");
+		aegisub::gacui::smoke::CaptureWindow(*window, "editor-height-auto-wrapped.bmp");
+		Drag(layout->GetMainSplitter(), 0, 24);
+		Require(settled("automatic-extra-controls-drag") == expanded + 24 && height_option->GetInt() == -1,
+				"Automatic divider drag counted the visible extra controls twice or persisted the session height");
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(false);
+		auto const without_original = settled("automatic-drag-original-hidden");
+		Require(without_original < expanded + 24, "Hiding Original did not release its automatic height after a native drag");
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(true);
+		Require(settled("automatic-drag-original-restored") == expanded + 24,
+				"Revealing Original lost the automatic native divider request");
+		height_option->SetInt(-1);
+		Require(settled("automatic-extra-controls-reapplied") == expanded, "Reapplying automatic sizing retained the old session override");
+		Pass("WorkspaceAutomaticEditorHeightDragCountsExtraControlsOnce");
+		height_option->SetInt(0);
+		auto const minimum = settled("lower-bound");
+		Require(minimum <= expanded && height_option->GetInt() == 0, "Legal zero height was not clamped without changing its option");
+		height_option->SetInt(2000);
+		Require(settled("upper-bound") > minimum && height_option->GetInt() == 2000,
+				"Legal maximum height did not reserve Grid space while retaining its preference");
+		height_option->SetInt(-1);
+		auto const restored_auto = settled("restore-auto");
+		Require(restored_auto == 480 + 134 + 10 + workspace->Editor().GetCommandButtonsRow()->GetCachedBounds().Height(),
+				"Restore did not use automatic base height plus the current Original and Commands Bar geometry");
+		auto const restored_geometry = WorkspaceGeometry();
+		auto const restored_commands = workspace->Editor().GetCommandButtonsRow()->GetCachedBounds();
+		auto const restored_commands_min = workspace->Editor().GetCommandButtonsRow()->GetCachedMinSize();
+		for (int cycle = 0; cycle < 3; ++cycle) {
+			height_option->SetInt(0);
+			settled("repeat-lower-bound");
+			height_option->SetInt(2000);
+			settled("repeat-upper-bound");
+			height_option->SetInt(-1);
+			Require(settled("repeat-restore-auto") == restored_auto && WorkspaceGeometry() == restored_geometry &&
+						workspace->Editor().GetCommandButtonsRow()->GetCachedBounds() == restored_commands &&
+						workspace->Editor().GetCommandButtonsRow()->GetCachedMinSize() == restored_commands_min,
+					"Repeated preferred-height clamps drifted the automatic workspace or Commands Bar geometry");
+		}
+		aegisub::gacui::smoke::CaptureWindow(*window, "editor-height-auto-restored.bmp");
+		commands_enabled->SetBool(false);
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(false);
+		Require(settled("automatic-controls-hidden") == 480, "Hiding extra controls did not return the automatic base height");
+		Pass("WorkspaceEditorAreaPreferenceCoordinatesOriginalAndWrappedCommands");
+		commands_option->SetListString(old_commands);
+		commands_enabled->SetBool(old_enabled);
+		workspace->Editor().GetShowOriginalCheck()->SetSelected(old_original);
+		height_option->SetInt(old_height);
+		window->SetClientSize(old_size);
+		workspace->SetDisplayMode(old_video, old_audio);
+		settled("restored-options");
+		Drag(layout->GetMainSplitter(), 0, old_upper - layout->GetWorkTable()->GetRowOption(0).absolute);
+		Require(settled("restored-session-divider") == old_upper, "Height acceptance did not restore the existing session divider");
+		Require(document.Revision() == revision && document.IsModified() == modified && document.CanUndo() == undo &&
+					document.CanRedo() == redo && document.SelectedRows() == selected && body->GetText() == text &&
+					body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end,
+				"Height, content visibility or Restore modified document history, text, selection or caret");
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not retain editor area height evidence");
+	}
+
 	void OpenCombinedDocuments() {
 		dialogs->open_path = "workspace.ass";
 		NativeToolbarClick(workspace->Editor().GetButton(EditorAction::Open));
@@ -3832,6 +4014,10 @@ class WorkspaceSmoke {
 						"Retained video FBO dimensions do not match the settled physical display edges");
 				CheckOpaqueComposition();
 			}
+			std::ofstream("workspace-display-mode-tracks.tsv", std::ios::app)
+				<< show_video << '\t' << show_audio << '\t' << layout->GetWorkTable()->GetRowOption(0).absolute << '\t'
+				<< (show_video || show_audio ? main_height : subtitle_only_height) << '\t' << layout->GetMediaTable()->GetColumnOption(0).absolute << '\t'
+				<< video_width << '\t' << layout->GetAudioTable()->GetRowOption(0).absolute << '\t' << audio_height << '\n';
 			Require(layout->GetWorkTable()->GetRowOption(0).absolute == (show_video || show_audio ? main_height : subtitle_only_height) &&
 						(!show_video || layout->GetMediaTable()->GetColumnOption(0).absolute == video_width) &&
 						(!show_audio || layout->GetAudioTable()->GetRowOption(0).absolute == audio_height),
@@ -4142,6 +4328,7 @@ class WorkspaceSmoke {
 			MinimumWindowStatus();
 			MainToolbarInventory();
 			OpenCombinedDocuments();
+			PreferredEditorAreaHeight();
 			MainToolbarRegisteredRoutes();
 			StyleManagerEntryRoutes();
 			VideoPanelControls();
@@ -4224,6 +4411,8 @@ class WorkspaceSmoke {
 		// control it lands on and the live update.
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString("Arial");
 		OPT_SET("Subtitle/Edit Box/Font Size")->SetInt(14);
+		OPT_SET("Subtitle/Edit Box/Display Height")->SetInt(600);
+		config::opt->Flush();
 		aegisub::gacui::VideoSessionSourceFactory video_source = [scenario = choice_scenario](auto const& request, auto *runner, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
 			std::optional<agi::SingleChoiceInteractionRequest> choice;
 			{

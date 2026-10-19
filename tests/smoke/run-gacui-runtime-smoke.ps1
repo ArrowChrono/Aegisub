@@ -364,12 +364,18 @@ try {
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
+        'PASS WorkspaceConsumesStoredEditorHeightDuringConstruction',
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
         'PASS WorkspaceNativeResizePreservesAdjustedSplitterTracks',
         'PASS WorkspaceNativeSplittersResizeIndependentRegions',
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceWxMainToolbarInventoryAndDisabledNativeInput',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceExplicitEditorHeightSurvivesVideoZoom',
+        'PASS WorkspaceEditorAreaPreferenceSurvivesMediaAndWindowChanges',
+        'PASS WorkspaceExplicitEditorHeightPreservesNativeDividerRequests',
+        'PASS WorkspaceAutomaticEditorHeightDragCountsExtraControlsOnce',
+        'PASS WorkspaceEditorAreaPreferenceCoordinatesOriginalAndWrappedCommands',
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
         'PASS WorkspaceNativeSingleChoiceInitialMinimumSurvivesDpiConversion',

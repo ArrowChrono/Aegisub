@@ -99,6 +99,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.screenshot_path = OPT_GET("Path/Screenshot")->GetString();
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
+	result.editor_preferred_height = OPT_GET("Subtitle/Edit Box/Display Height")->GetInt();
 	result.margin_spin_step = OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt();
 	result.fast_jump_step = OPT_GET("Video/Slider/Fast Jump Step")->GetInt();
 	result.script_resolution_auto = OPT_GET("Subtitle/Default Resolution/Auto")->GetBool();
@@ -277,7 +278,7 @@ void ResetPreferencesOptions() {
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
+	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Edit Box/Display Height", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
 		OPT_SET(option)->Reset();
 	for (auto const *option : grid_color_options)
 		OPT_SET(option)->Reset();
@@ -462,6 +463,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Path/Screenshot")->SetString(options.screenshot_path);
 	if (OPT_GET("Subtitle/Edit Box/Font Face")->GetString() != options.font_face)
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString(options.font_face);
+	if (OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() != options.editor_preferred_height)
+		OPT_SET("Subtitle/Edit Box/Display Height")->SetInt(options.editor_preferred_height);
 	if (OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt() != options.margin_spin_step)
 		OPT_SET("Subtitle/Edit Box/Margin Spin Step")->SetInt(options.margin_spin_step);
 	if (OPT_GET("Video/Slider/Fast Jump Step")->GetInt() != options.fast_jump_step)

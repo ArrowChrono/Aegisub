@@ -50,6 +50,7 @@ prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
 prop MruLimit : string = "" {}
 prop UndoLevels : string = "" {}
+prop EditorPreferredHeight : string = "" {}
 prop MarginSpinStep : string = "" {}
 prop FastJumpStep : string = "" {}
 prop ScriptResolutionAuto : bool = true {}
@@ -1586,16 +1587,13 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel085" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Edit box height")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel085" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Edit box height")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue085" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 85 ? self.PreviewValues[85] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <common:NumericSpinner ref.Name="previewValue085" Text-bind="self.EditorPreferredHeight" Minimum="-1" Maximum="2000" DefaultValue="-1" StepValue="1">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.EditorPreferredHeight != previewValue085.Text) { self.EditorPreferredHeight = previewValue085.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" />
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

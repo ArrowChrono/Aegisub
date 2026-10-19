@@ -1550,3 +1550,64 @@ Preferences groups and all 29 real-entry assertions. The reused manual Resample
 workflow passed all six groups; the full C++ suite completed 2866 tests with
 2843 passed, 23 skipped and no failures. All existing timeouts were retained,
 with native captures, complete states and hashes in the focused closure manifest.
+
+## Editor area preferred height
+
+Interface → Edit box height now edits the existing
+`Subtitle/Edit Box/Display Height` option through the XML `NumericSpinner`.
+The value describes the whole upper workspace area above the Subtitle Grid,
+not the subtitle text body's height. `-1` selects automatic sizing; `0..2000`
+requests a logical height subject to the existing editor, media and grid minima.
+The control retains its original preview index so unrelated bindings are not
+renumbered. It uses the current gettext caption, per-page raw/typed draft,
+baseline and single validation result rather than restoring an older form reader.
+
+Apply updates the live workspace and persists the option; Cancel discards only
+the unapplied draft. Confirmed Restore immediately persists the automatic default
+and establishes a clean baseline, so a later Cancel does not undo that reset.
+Incomplete, fractional, overflow and out-of-range raw values remain visible and
+disable acceptance. Applying an unrelated preference does not reissue the height
+option or discard a session divider override.
+
+The layout keeps requested and applied track sizes separate. A small window
+temporarily clamps the requested height while reserving the grid; growing it
+restores the request. Native main/audio/video splitters remain independent and
+their session adjustments do not write the preference. Explicit height includes
+the Original row and wrapped Commands Bar, increasing only when their actual
+minimum requires it; automatic sizing adds and removes their extra height.
+Video zoom may request a new automatic height, but must not replace an explicit
+height. Resize and visibility changes do not rebuild the control tree.
+
+The missing saved-height consumer follows the read-only preview introduced in
+`293d3617e`. The request/applied separation also addresses the clamped-track
+feedback introduced with resizable panes in `e15066a5f`; extra controls must not
+restore the stale pre-change snapshot added in `212eaf0fc`. This is a Gac-only
+integration, not a shared backend or vendor change.
+
+Reproduce the behavior with `gacui_workspace_smoke`,
+`gacui_editor_height_preferences_http_smoke` and
+`gacui_preferences_editor_height_process_e2e`. The native test records
+`editor-area-height.tsv` and actual workspace captures; the HTTP scenario records
+15 named transaction cases, complete configuration diffs and complex-owner
+invariants. The process test separately verifies persistence after restart; it
+does not stand in for native layout behavior. Outputs stay under the selected
+build directory's `artifacts` tree. Acceptance is scoped to the configurations
+actually run, not all platforms, themes or DPI settings.
+
+Final integration acceptance on Windows x64 / RelWithDebInfo passed 15 distinct
+CTest entries with no failures or skips, including the 39-group native Workspace
+suite, the 15-case height transaction, complete Preferences/UIA/layout workflows,
+English/Chinese/fallback locales, both 1.5-scale font matrices, and the English
+and Chinese real-menu UIA workflows in the trial-disabled shipping application.
+The complete `test-aegisub` target ran 2876 tests: 2853 passed, 23 existing skips
+and no failures. All seven changed C++ sources completed independent-database
+clang-tidy without new changed-line modernize/performance findings.
+
+The final native scene also retains three predefined complete lower/upper/auto
+cycles. Each must recover the same full workspace and Commands Bar geometry,
+without replacing the expected snapshot between cycles. The earlier allocation
+change between a Commands row's minimum and allocated height is retained as an
+observation, not relabeled as a repaired vendor defect. The task's JUnit,
+supervisors, TSVs, screenshots and failure diagnostics are under
+`build-dir/artifacts/editor-height-integration` and the selected fixture artifact
+directories; this is not a rerun of every historical GUI suite.

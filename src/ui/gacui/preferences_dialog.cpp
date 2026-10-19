@@ -448,6 +448,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->cpsErrorThreshold);
 	ConfigureNumericSpinner(*layout->mruLimit);
 	ConfigureNumericSpinner(*layout->undoLevels);
+	ConfigureNumericSpinner(*layout->previewValue085);
 	ConfigureNumericSpinner(*layout->marginSpinStep);
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
 	ConfigureNumericSpinner(*layout->scriptResolutionWidthSpinner);
@@ -769,6 +770,10 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue083", layout->previewValue083},
 			{"previewValue084", layout->previewValue084},
 			{"previewValue085", layout->previewValue085},
+			{"editorPreferredHeightSpinner", layout->previewValue085},
+			{"editorPreferredHeight", layout->previewValue085->GetTextEditor()},
+			{"editorPreferredHeightUp", layout->previewValue085->GetIncreaseButton()},
+			{"editorPreferredHeightDown", layout->previewValue085->GetDecreaseButton()},
 			{"marginSpinStep", layout->marginSpinStep->GetTextEditor()},
 			{"fastJumpStep", layout->fastJumpStepSpinner->GetTextEditor()},
 			{"fastJumpUp", layout->fastJumpStepSpinner->GetIncreaseButton()},
@@ -1115,6 +1120,7 @@ void PreferencesDialog::CaptureInterfaceDraft(PreferencesDraft& state) const {
 	options.flags[5] = layout->GetIgnorePunctuation();
 	state.font_size_valid = CaptureInteger(state, DraftPage::Interface, DraftField::FontSize, *layout->fontSize, layout->GetFontSize(), Tr("Font Size"), options.font_size);
 	state.grid_font_size_valid = CaptureInteger(state, DraftPage::Interface, DraftField::GridFontSize, *layout->gridFontSize, layout->GetGridFontSize(), Tr("Font Size (pt)"), options.grid_font_size);
+	CaptureInteger(state, DraftPage::Interface, DraftField::EditorPreferredHeight, *layout->previewValue085, layout->GetEditorPreferredHeight(), Tr("Edit box height"), options.editor_preferred_height);
 	CaptureInteger(state, DraftPage::Interface, DraftField::MarginSpinStep, *layout->marginSpinStep, layout->GetMarginSpinStep(), Tr("Margin spin step"), options.margin_spin_step);
 	CaptureInteger(state, DraftPage::Interface, DraftField::CharacterLimit, *layout->characterLimit, layout->GetCharacterLimit(), Tr("Maximum characters per line"), options.character_limit);
 	CaptureInteger(state, DraftPage::Interface, DraftField::CpsWarningThreshold, *layout->cpsWarningThreshold, layout->GetCpsWarningThreshold(), Tr("Characters Per Second Warning Threshold"), options.cps_warning_threshold);
@@ -1590,6 +1596,7 @@ void PreferencesDialog::Load() {
 	layout->SetFindHistory(itow(baseline.find_history));
 	layout->SetMruLimit(itow(baseline.mru_limit));
 	layout->SetUndoLevels(itow(baseline.undo_levels));
+	layout->SetEditorPreferredHeight(itow(baseline.editor_preferred_height));
 	layout->SetMarginSpinStep(itow(baseline.margin_spin_step));
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
 	layout->SetScriptResolutionAuto(baseline.script_resolution_auto);

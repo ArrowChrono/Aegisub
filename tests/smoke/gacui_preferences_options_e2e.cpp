@@ -161,7 +161,47 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
 	auto const config = user / "config.json";
 
-	if (phase == "automation-apply") {
+	if (phase == "editor-height-apply") {
+		Require(ReadPreferencesOptions().editor_preferred_height == -1, "Editor-height default differs from automatic literal");
+		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
+		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
+		config::opt->Flush();
+		auto baseline = Read(config);
+		Write(artifacts / "baseline-config.json", baseline);
+		for (std::int64_t value : {-1, 0, 2000, 371}) {
+			auto pending = ReadPreferencesOptions();
+			auto persisted = Read(config);
+			auto expected = Read(artifacts / "baseline-config.json");
+			pending.editor_preferred_height = value;
+			Require(Canonical(Read(config)) == Canonical(persisted), "Pending editor height persisted before Apply");
+			WritePreferencesOptions(pending);
+			Require(ReadPreferencesOptions().editor_preferred_height == value && OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == value,
+					"Editor-height Apply differs from the projection and actual existing option");
+			static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(expected)["Subtitle"])["Edit Box"])["Display Height"] = value;
+			Require(Canonical(Read(config)) == Canonical(expected), "Editor-height Apply changed outside its one existing key");
+			LiteralState(true);
+		}
+		Write(artifacts / "applied-config.json", Read(config));
+	}
+	else if (phase == "editor-height-reset") {
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process lost editor-height applied configuration");
+		Require(ReadPreferencesOptions().editor_preferred_height == 371 && OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == 371,
+				"Fresh process lost editor-height option or projection");
+		ResetPreferencesOptions();
+		Require(ReadPreferencesOptions().editor_preferred_height == -1 && OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == -1,
+				"Editor-height Restore did not immediately reset the existing option");
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Editor-height Restore changed unrelated defaults or sentinels");
+		LiteralState(true);
+		Write(artifacts / "restored-config.json", Read(config));
+	}
+	else if (phase == "editor-height-verify") {
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process lost editor-height restored defaults");
+		Require(ReadPreferencesOptions().editor_preferred_height == -1 && OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == -1,
+				"Restored editor-height projection or option differs from automatic literal");
+		LiteralState(true);
+		Write(artifacts / "final-config.json", Read(config));
+	}
+	else if (phase == "automation-apply") {
 		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
 		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
 		config::opt->Flush();
@@ -482,7 +522,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -506,7 +546,7 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
@@ -516,8 +556,9 @@ int main(int argc, char **argv) {
 			bool const every_change = argc == 3 && std::string(argv[2]) == "--autosave-every-change";
 			bool const autosave = argc == 3 && std::string(argv[2]) == "--autosave";
 			bool const backup = argc == 3 && std::string(argv[2]) == "--backup";
+			bool const editor_height = argc == 3 && std::string(argv[2]) == "--editor-height";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
+			Require(argc == 2 || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -529,23 +570,25 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			for (auto const *child_phase : automation ? std::initializer_list<char const *>{"automation-apply", "automation-reset", "automation-verify"} : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"}
-																																					   : every_change       ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"}
-																																					   : autosave           ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
-																																					   : backup             ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
-																																					   : linked             ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
-																																											: std::initializer_list<char const *>{"apply", "reset", "verify"}) {
+			for (auto const *child_phase : editor_height ? std::initializer_list<char const *>{"editor-height-apply", "editor-height-reset", "editor-height-verify"} : automation     ? std::initializer_list<char const *>{"automation-apply", "automation-reset", "automation-verify"}
+																																								   : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"}
+																																								   : every_change     ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"}
+																																								   : autosave         ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
+																																								   : backup           ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
+																																								   : linked           ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
+																																													  : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
 				phase = child_phase;
 				Child(artifacts, phase);
 			}
 			json::Object result;
 			result["status"] = "passed";
-			result["scenario"] = automation ? "headless-preferences-automation-persistence" : external_changes ? "headless-preferences-external-changes-persistence"
-																						  : every_change       ? "headless-preferences-autosave-every-change-persistence"
-																						  : autosave           ? "headless-preferences-autosave-persistence"
-																						  : backup             ? "headless-preferences-backup-persistence"
-																						  : linked             ? "headless-preferences-linked-media-persistence"
-																											   : "headless-preferences-time-input-persistence";
+			result["scenario"] = editor_height ? "headless-preferences-editor-height-persistence" : automation     ? "headless-preferences-automation-persistence"
+																								: external_changes ? "headless-preferences-external-changes-persistence"
+																								: every_change     ? "headless-preferences-autosave-every-change-persistence"
+																								: autosave         ? "headless-preferences-autosave-persistence"
+																								: backup           ? "headless-preferences-backup-persistence"
+																								: linked           ? "headless-preferences-linked-media-persistence"
+																												   : "headless-preferences-time-input-persistence";
 			result["fresh_processes"] = int64_t{3};
 			result["child_timeout_seconds"] = int64_t{30};
 			result["gui_consumer_acceptance"] = false;
