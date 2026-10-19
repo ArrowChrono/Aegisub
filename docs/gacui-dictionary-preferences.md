@@ -46,8 +46,27 @@ It also guards metadata drafts while modal Preferences disables/re-enables an
 owner with a live spell checker, and checks each spell-checker Cancel bookmark
 before explicitly repositioning the native caret. See
 [workflow acceptance](gacui-workflow-acceptance.md) for exact cases, the
-GacUI-specific enabled-state defect and retained evidence. This same-process
-workspace chain does not replace the separate restart tests above.
+GacUI-specific enabled-state defect introduced in `1f481f5e44` and retained
+evidence. That same-process workspace batch is recorded in `c0e1ea1cc`; it does
+not replace the separate restart tests above.
+
+`run-gacui-entry-persistence-http-smoke.ps1 -VisualWorkflow` adds a different
+acceptance boundary: two actual `AegisubGac` processes reuse one isolated profile
+across Preferences, native Drag, Save As and continued Unicode editing. In
+process A, Apply preserves the old native spell-check window and pending
+replacement; Ignore must still visit `typo` and the second `wrng` at independent
+UTF-16 positions. After normal exit, process B opens the saved ASS and a fresh
+session must skip `wrng` and select `typo` from the persisted literal Unicode
+directory, without changing the clean document/history/source. Cancel preserves
+the selection before the same process reopens the ASS and continues editing.
+This is a new composition scenario, not a new Hunspell reload-policy fix or a
+claim that an existing engine reloads automatically. The final strengthened run
+passed its exact eleven cases in 42.150 seconds with two distinct zero-exit
+processes; see [real-entry persistence](gacui-entry-persistence.md) for retained
+failed attempts, reproduction, build gates and the distinct offscreen-frame/native-capture
+evidence boundaries. The existing validation build's optional libplacebo smoke
+gate remains OFF, so this scene is invoked directly rather than counted as a
+registered CTest pass.
 
 `gacui_preferences_dictionary_process_e2e` exercises the actual headless runtime
 and option projection in fresh processes. It checks immediate persistence,

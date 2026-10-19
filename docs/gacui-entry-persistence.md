@@ -46,9 +46,137 @@ a copied executable. The portable case verifies that an existing staged
 selection and portable configuration; it is not a launch against a real user's
 profile.
 
-The E2E drives the actual AegisubGac main window and its process-specific HTTP
-route. It does not claim true Discord integration or Visual Tools support.
+The base E2E drives the actual AegisubGac main window and its process-specific HTTP
+route. It does not claim true Discord integration or Visual Tools support; the
+separate `-VisualWorkflow` extension below covers a specific native Drag chain.
 Validation results are retained in the bounded runner report and supervisor record.
+
+## Real-entry visual workflow extension
+
+The `-VisualWorkflow` mode runs
+`tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1` against the actual
+`AegisubGac` executable, not a preferences/workspace fixture. It addresses the
+real-entry restart acceptance gap left by the same-workspace batch in
+`c0e1ea1cc`; it does not establish a new product defect or change the earlier
+enabled-state defect history in `1f481f5e44`.
+
+Process A opens a multi-event ASS and real generated video, starts an old-directory
+spell checker, applies dictionary/editor-height/renderer preferences, cancels a
+later draft and proves continued old-engine traversal. A native Drag commits one
+transaction; Undo/Redo, Save As and the saved checkpoint preserve the expected
+ASS and video. Process A exits normally. Process B reuses the same isolated
+profile, opens the saved ASS, consumes libplacebo at construction time and the
+new dictionary in a fresh spell-check session, then reopens the ASS, continues
+Unicode editing and performs Undo/Redo and ordinary Save before normal exit.
+The exact eleven ordered assertions and their limits are recorded in
+[workflow acceptance](gacui-workflow-acceptance.md).
+
+Run from the repository root against an existing trial-enabled build with
+Hunspell and the required renderers available:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-entry-trial/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui-entry-trial/artifacts/entry-visual-workflow `
+  -Port 8995 -VisualWorkflow
+```
+
+CTest registers `gacui_entry_visual_workflow_http_smoke` only when
+`AegisubGac`, `BUILD_TESTING` and `AEGISUB_GACUI_AUTOMATION_TRIAL` are enabled,
+with both `WITH_HUNSPELL` and the optional `AEGISUB_GACUI_LIBPLACEBO_SMOKE`
+gate enabled. The existing validation build keeps
+`AEGISUB_GACUI_LIBPLACEBO_SMOKE=OFF`; the new scene is therefore invoked directly
+with the runner without changing that build's options, not reported as a
+registered CTest pass. The mode retains the 300-second worker budget,
+310-second supervisor budget and 325-second registered CTest timeout. Five-second
+fresh-observation and twenty-second asynchronous wait limits remain subordinate
+to the worker's non-resetting total deadline.
+
+### Observation and image evidence
+
+A separate trial-only read-only workflow observer uses existing document and
+video getters. Its requests are restricted to the process's actual main window
+and report document revisions/history/bookmarks, current source generation,
+renderer, actual-drawn frame/revision and display-host geometry. The scenario
+matches each response sequence with its request and validates the process,
+window ID and owned HWND; it also obtains a fresh HTTP Controls tree, rather than
+accepting a stale file as evidence that the UI still responds. The observer does
+not provide a document mutation route or substitute fixture state for native UI
+actions. The original final-composition capture path remains separate.
+
+The natural 320 × 180 RGBA export is an offscreen frame capture associated with
+the actual-drawn source/frame/revision, whose identity is checked again after
+export. Comparing those bytes verifies expected subtitle-image changes and
+restoration within each renderer; it is not direct pixel proof of the presented
+native video host, nor a cross-renderer byte-equality assertion. Existing native
+final-composition BMP captures separately retain process/window identity, DPI
+and physical client dimensions for inspection. Neither observer changes vendor
+code or establishes coverage of physical multi-monitor DPI or other drivers.
+
+Each isolated run below the selected artifacts root retains `result.json`,
+the supervisor record and logs, ordered case evidence, `observation-*.json`,
+`native-drag-oracle.json`, `applied-config.json`, input/saved ASS snapshots and
+the isolated profile. Its `profile/artifacts/workflow-frame-*.rgba` files retain
+the natural frame exports; the native capture requests/results and BMP files
+remain separate artifacts. Generated local paths are runtime evidence, not
+versioned scenario configuration.
+
+### Extension validation record
+
+The final strengthened Windows x64 `RelWithDebInfo` direct run passed all eleven
+exact ordered cases in 42.150 seconds, with an empty failures array and two
+distinct `AegisubGac` processes exiting with code 0. Evidence is retained in
+`build-gacui-preferences-validation/artifacts/entry-visual-workflow-final/gacui-entry-persistence-01569c0898064f4986f91943319ccb4b-profile Ω space`.
+Configuration bytes remain exact after Apply through both exits, source
+generation is pinned within each process and saved ASS bytes are checked through
+the saved checkpoint and final exit. This is not a CTest registration pass and
+does not reuse the earlier base-entry/workspace results as its evidence.
+
+Two final confirmations were planned. The first failed the newly added harness
+assumption that a blank popup caption uniquely identifies its native window.
+After using the capture request's exact Controls window ID to HWND mapping and
+checking the target again, the second passed. These are one failed and one
+passed final attempt, not two repeat passes. Earlier integration attempts retain
+four harness failures (DPI coordinate round-trip expectations, premature popup
+geometry, a rejected Return input token and an unfocused keyboard command) plus
+one complete 31.986-second pass under
+`build-gacui-preferences-validation/artifacts/entry-visual-workflow`.
+All failed runs remain evidence; no product defect was confirmed in this batch.
+
+The retained native captures inspected for this run are
+`EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint`,
+`EntryVisualFreshProcessConsumesNewRendererAndSavedSource`,
+`EntryVisualContinuedUnicodeEditUndoRedoAndSave`, `old-session-after-apply`,
+`fresh-session-new-dictionary` and `renderer-popup`. Inspection confirmed
+the intended placement before/after restart, the continued ` Ω😀` suffix in the
+native video and text/grid, old-session `wrng` versus fresh-session `typo` with
+English selected, and the two ordered OpenGL/libplacebo popup rows. This is
+visual inspection, not a strict cross-renderer pixel-equality test.
+`verified-summary.json` binds the final run to the same executable and
+profile, stable per-process source generations and OpenGL-only process A versus
+libplacebo-only process B observations; the two-request UIA helper also exits 0.
+
+The current trial-off `AegisubGac` and `gacui-workspace-smoke` build completed
+with exit 0. The fresh `gacui_workspace_smoke` CTest passed 1/1 in 33.725 seconds,
+with all 52 exact ordered PASS markers, no SKIP markers and worker exit 0.
+Its verification record is
+`build-gacui/entry-visual-workflow-trial-off-workspace.verified.json`; the complete
+case output is retained in
+`build-gacui/artifacts/gacui-workspace-fee1882d4b9f4ada9eb497eba69fe800/workspace-result.txt`.
+Related current-source regressions passed 4/4 through CTest in 83.68 seconds:
+`gacui_entry_persistence_http_smoke`, `gacui_spell_checker_http_smoke`,
+`gacui_dictionary_preferences_http_smoke` and
+`gacui_preferences_dictionary_process_e2e`. Their complete output and JUnit
+report are retained as `entry-visual-related-regressions.log` and
+`entry-visual-related-regressions.xml` in the validation build directory.
+The fresh base-entry report contains 31 unique assertions and its 13 expected
+CLI rejection records; those records are not failed test cases.
+The current full C++ gate records 2,889 discovered cases, 2,867 passed, 22 skipped
+and zero failures in
+`build-dir/artifacts/entry-visual-workflow-cpp-final`. This gate is separate from
+the historical base-entry C++ result below. Normal shutdown/restart is in scope;
+crash recovery, failed/cancelled Save As, external conflicts, detached-host
+restart, additional visual tools and automatic ASS highlighting are not.
 
 ## Validation boundaries
 
@@ -89,7 +217,7 @@ coordinates. It requires bitmap dimensions to match the owned HWND's physical
 client size, then uses that HWND's actual DPI and the vendor's integer
 `native * 96 / dpi` conversion to compare logical bounds. A nonzero capture API
 return or nonblack color count alone is not accepted as window identity proof.
-## Recorded validation
+## Recorded base-entry validation
 
 The Windows RelWithDebInfo validation uses the actual `AegisubGac` entry,
 not the preferences fixture as a substitute for the main executable.
@@ -122,7 +250,7 @@ ctest --test-dir build-gacui-entry-trial -C RelWithDebInfo `
 Failed runs and bounded CDB diagnostics remain artifacts rather than passing
 results. No pre-change counterfactual run was performed, and compilation or old
 artifacts are not used as substitutes for the completed behavior runs. Neither
-real Discord activity nor Visual Tools is part of this change.
+real Discord activity nor Visual Tools is part of that base-entry change.
 ## Startup observer race found during the regression rerun
 
 The first follow-up real-entry CTest passed twenty-six assertions but failed

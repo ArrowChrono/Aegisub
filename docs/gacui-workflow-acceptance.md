@@ -6,24 +6,73 @@ This inventory follows the editor-height, ASS style-projection, dictionary,
 video-provider and first visual-tools integrations. It describes observable
 workflow boundaries, not an option-completion percentage or a new migration plan.
 Independent module tests do not establish that their operations compose in one
-workspace.
+workspace. The same-workspace batch is recorded in `c0e1ea1cc`; the real-entry
+extension below addresses a different process-lifecycle acceptance gap, not a
+new confirmed product defect.
 
 | Boundary | Classification | Evidence or remaining work |
 | --- | --- | --- |
 | Height, dictionary-path and renderer drafts across Apply, Cancel, reopen and fixture-process restart | Existing acceptance | `run-gacui-preferences-http-smoke.ps1 -VideoRenderer` includes the `VideoRendererCrossPage*` cases. Runtime renderer selection remains construction-time; Apply does not replace an existing surface. |
 | Applied Preferences followed by native visual drag, one Undo/Redo, detached Preferences, detached close/reopen and actual video-source reopen | Existing acceptance | The four `WorkspaceAppliedPreferences*` lifecycle cases in `gacui_workspace_smoke` run in the same workspace after `WorkspaceCombinedPreferencesApplyPreservesDraftAndPersistsEditableKeys`. |
 | Persist that visual result, traverse its saved checkpoint, reopen the ASS, continue Unicode editing and save | Existing acceptance from `2ebfc39b8` | The three persistence cases below extend that same workspace, rather than substituting a separate ordinary-save scene. |
-| Consume real dictionaries across the combined workspace Apply/visual/save/reopen/continued-edit chain | Acceptance gap closed by this batch | The three dictionary cases below use the real toolbar command, unchanged repository Hunspell dictionaries and independent UTF-16 word positions in the same workspace/profile. They do not substitute configuration writes or separate fixture passes for consumption. |
+| Consume real dictionaries across the combined workspace Apply/visual/save/reopen/continued-edit chain | Existing acceptance from `c0e1ea1cc` | The three dictionary cases below use the real toolbar command, unchanged repository Hunspell dictionaries and independent UTF-16 word positions in the same workspace/profile. They do not substitute configuration writes or separate fixture passes for consumption. |
 | Preserve metadata drafts when Preferences changes the enabled state of an owner with a live spell checker | Product defect found and fixed by the combined scene | The owner enabled-state callback introduced by `1f481f5e44` reloaded pending metadata from the document. It now refreshes readiness without replacing control values. This is a GacUI integration defect, not a shared Hunspell reload-policy defect. |
 | Automatic ASS syntax highlighting in ordinary editing | Missing product capability, not just missing acceptance | `ApplyAssSyntaxStyle` is an explicit-palette adapter. EditorWindow has no ordinary-edit caller; palette/theme policy, option binding and publication triggers remain consumer work. See [ASS style projection](gacui-ass-style-projection.md). |
-| Full first-batch visual workflow through the real application entry and process restart | Remaining acceptance boundary | The workspace fixture covers native controls and real media/rendering, not entry argument/profile startup. [Real-entry persistence](gacui-entry-persistence.md) has a separate scope and is not proof of this whole visual chain. |
+| Preferences, real dictionary consumption, native Drag, saved ASS and continued Unicode editing through the real entry and process restart | Acceptance gap closed for the specified chain | `run-gacui-entry-persistence-http-smoke.ps1 -VisualWorkflow` passed its exact eleven cases in two actual `AegisubGac` processes using one isolated profile. It is not a claim that every first-batch tool or detached-host combination has been exercised across restart. |
 | Physical multi-monitor DPI, other GPU/driver combinations, other platforms and build capabilities | Unverified configurations | Simulated fractional-DPI tests and one Windows renderer configuration do not establish those environments. |
 | Rotation, scaling, vector clip, measurement, motion tracking and text-label drawing | Outside first-batch scope | See [Visual Tools scope](gacui-visual-tools.md). The separate Skia visual-tools implementation remains outside current maintenance; this does not exclude the supported GacUI Drag/rectangular-Clip tools. |
 
 Automatic highlighting still needs a separately scoped product consumer design
 and implementation, not an enabled Preferences field or a test palette presented
-as a finished feature. Real-entry/process-restart composition remains distinct
-from the same-process workspace acceptance below.
+as a finished feature. The new real-entry/process-restart scenario remains
+distinct from the same-process workspace acceptance below. It changes neither
+vendor code nor the supported tool/highlighter scope.
+
+## Real-entry visual workflow across two processes
+
+`gacui_entry_visual_workflow_http_scenario.ps1` extends the existing real-entry
+runner rather than the workspace fixture. Process A and process B use the same
+caller-owned isolated profile and saved ASS, but must have distinct process IDs
+and both exit normally. The runner requires the following exact ordered case IDs,
+an explicitly empty failures array and the successful two-launch record; a case
+count alone is insufficient.
+
+| Case ID | Required behavior |
+| --- | --- |
+| `EntryVisualInitialRealSourceAndOldDictionary` | Open the repository-derived ASS and generated 320 × 180 video through native file pickers. A real old-directory spell-check session selects `wrng` at UTF-16 `[43,47)` without changing the pristine document/history/source. |
+| `EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession` | Apply the literal `?user/combined visual dictionaries/字典` path, editor height 180 and restart-required libplacebo renderer preference. Only those three configuration values change; a subsequent unapplied path/height draft and Cancel preserve the applied bytes, live spell-check window and pending Unicode replacement. The current surface remains OpenGL. |
+| `EntryVisualOldSessionStillRejectsSecondWordAfterApply` | Native Ignore traverses `typo` at `[48,52)` and the second `wrng` at `[53,57)` with the same old-engine window. Cancel retains the final native/document bookmark. |
+| `EntryVisualNativeDragCommitsOneUndoRedoWithDrawnPixels` | Invoke Drag through the real toolbar, deliver native pointer input inside the measured display/ancestor/native-client bounds and require the owned capture. The resulting ASS position is computed independently from the delivered logical coordinates. One Undo restores the initial text/image and clean history; one Redo restores the committed result. |
+| `EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint` | Save As compares the complete event/style sequence and original Script Info, retains the actual associated video, rejects unexpected attachments/media references and preserves the input bytes. One Undo crosses the saved checkpoint; one Redo returns clean without changing saved bytes and restores the committed image. |
+| `EntryVisualFirstProcessExitsWithPersistedProfileAndDocument` | Process A exits normally with the applied configuration bytes unchanged. |
+| `EntryVisualFreshProcessConsumesNewRendererAndSavedSource` | Process B opens the saved ASS from the same profile, loads its associated video and actually draws frame 0 using libplacebo. Its full body and disk bytes match the saved result and its document/history/draft state is clean. |
+| `EntryVisualFreshDictionaryUsesPersistedDirectoryAndUtf16Bookmark` | A new real spell-check session skips `wrng` and selects `typo` using the persisted directory; its native/document UTF-16 bookmark accounts for the serialized visual prefix and non-BMP text. Cancel preserves that bookmark. |
+| `EntryVisualReopenRetainsMediaAndStartsCleanHistory` | Reopening the saved ASS advances the document revision, resets the bookmark/history and retains the current process's associated-video source generation. |
+| `EntryVisualContinuedUnicodeEditUndoRedoAndSave` | Append ` Ω😀` through native body input, require the independent collapsed UTF-16 bookmark and changed subtitle image, then Undo/Redo and ordinary Save. The final complete ASS content matches the independent fixture-derived oracle. |
+| `EntryVisualBothProcessesExitWithFinalDiskAndProfileIntact` | Process B exits normally; the complete applied configuration bytes, final ASS bytes and untouched original input survive. |
+
+Every asynchronous video checkpoint requires the expected current process,
+source generation, actual display host, renderer and drawn frame identity, not
+only `loaded` or an empty pending flag. The natural-resolution RGBA exports are
+offscreen frame captures linked to that actual-drawn identity before and after
+export; their byte comparisons prove expected subtitle-image changes/restoration,
+not a direct readback of the presented native video host. Separate existing
+native final-composition BMP captures retain window identity, DPI and client
+dimensions for visual inspection. See [real-entry persistence](gacui-entry-persistence.md)
+for the observation boundary, build gates, reproduction and retained artifacts.
+
+The final strengthened Windows x64 `RelWithDebInfo` run passed all eleven cases
+in 42.150 seconds with two distinct zero-exit entry processes. It was invoked
+directly because the existing validation build's optional libplacebo smoke gate
+remains OFF. Of two planned final confirmations, the first failed a new harness
+assumption about blank popup captions; the second passed after native window
+identity mapping was corrected. This is one final pass, not two repeat passes.
+The retained failures and the earlier integration pass are detailed in
+[real-entry persistence](gacui-entry-persistence.md). The current full C++ gate
+has 2,889 discovered cases, 2,867 passed,
+22 explicitly skipped and zero failures; its discovery/result reconciliation is
+retained in `build-dir/artifacts/entry-visual-workflow-cpp-final`. That independent
+gate is not a substitute for the two-process behavioral run.
 
 ## Real dictionary consumers and modal drafts
 
@@ -114,9 +163,10 @@ consumer markers must explicitly say `SKIP ... Hunspell unavailable`; the
 remaining 49 still run. That reporting branch is not a claimed no-Hunspell
 runtime validation.
 
-The current Windows x64 `RelWithDebInfo` run, based on `2ebfc39b8`, completed
+The Windows x64 `RelWithDebInfo` same-workspace run recorded in `c0e1ea1cc`,
+based on `2ebfc39b8`, completed
 all 52 workspace cases with Hunspell enabled and the originally constructed
-OpenGL renderer. Related current-source regressions also passed:
+OpenGL renderer. Related regressions for that source also passed:
 `gacui_spell_checker_http_smoke`,
 `gacui_dictionary_preferences_http_smoke`,
 `gacui_preferences_dictionary_process_e2e`, and all 16 cases from
@@ -145,7 +195,9 @@ path. Captures include old/new dictionary sessions as well as `visual-saved`,
 `continued-edit-saved`. Paths and process details in these generated artifacts
 are local evidence, not versioned configuration.
 
-This batch validates the successful ASS persistence path. It does not add
-combined Save As cancellation, write-failure, external-conflict or
-cross-process visual recovery acceptance. Separate editor failure tests remain
-relevant but are not promoted to passes for those combinations.
+The same-workspace batch validates the successful ASS persistence path. The
+new real-entry scenario extends that path across normal process shutdown and
+restart, but neither scene adds combined Save As cancellation, write-failure,
+external-conflict, crash recovery or detached-host restart acceptance. Separate
+editor failure tests remain relevant but are not promoted to passes for those
+combinations.

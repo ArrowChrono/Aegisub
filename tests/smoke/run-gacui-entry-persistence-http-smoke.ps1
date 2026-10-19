@@ -1,13 +1,26 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
 $workerTimeout=$(if($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralSaveUi -or $LiveDebug){200}elseif($GeneralMru -or $GeneralUndo){120}else{310})
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$visualWorkflowCases=@(
+    'EntryVisualInitialRealSourceAndOldDictionary',
+    'EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession',
+    'EntryVisualOldSessionStillRejectsSecondWordAfterApply',
+    'EntryVisualNativeDragCommitsOneUndoRedoWithDrawnPixels',
+    'EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint',
+    'EntryVisualFirstProcessExitsWithPersistedProfileAndDocument',
+    'EntryVisualFreshProcessConsumesNewRendererAndSavedSource',
+    'EntryVisualFreshDictionaryUsesPersistedDirectoryAndUtf16Bookmark',
+    'EntryVisualReopenRetainsMediaAndStartsCleanHistory',
+    'EntryVisualContinuedUnicodeEditUndoRedoAndSave',
+    'EntryVisualBothProcessesExitWithFinalDiskAndProfileIntact'
+)
 function Clear-LiveDebugProfileToken([string]$Directory) {
     # Also called by the supervisor after a hard timeout, before retaining logs.
     $user=Join-Path $Directory 'profile/user'
@@ -49,6 +62,7 @@ if(!$Worker) {
     if($GeneralUndo) {$start.ArgumentList.Add('-GeneralUndo')}
     if($GeneralSaveUi) {$start.ArgumentList.Add('-GeneralSaveUi')}
     if($LiveDebug) {$start.ArgumentList.Add('-LiveDebug')}
+    if($VisualWorkflow) {$start.ArgumentList.Add('-VisualWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -74,6 +88,12 @@ if(!$Worker) {
     if($timedOut -or $exit -ne 0) {throw 'Real entry persistence E2E failed; inspect retained result.json and logs.'}
     $report=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
     if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne 2 -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks two completed real entry launches.'}
+    if($VisualWorkflow) {
+        if($report.scenario -cne 'real-entry-visual-workflow' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($visualWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            @($report.launches.process_id | Sort-Object -Unique).Count -ne 2) {throw 'Combined entry report lacks its exact ordered cases and two distinct successful processes.'}
+    }
     if($LiveDebug) {
         $expected=@(
             'EntryLiveDebugPortBoundariesAndInvalidPartitionsPreserveForeignOptions',
@@ -270,6 +290,11 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
+if($VisualWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
+    $result.scenario='real-entry-visual-workflow'
+}
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
     $failureException=$_.Exception
@@ -278,6 +303,7 @@ catch {
     throw
 }
 finally {
+    if($VisualWorkflow -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
     if($session) {$session.Dispose()}
     $cleanupFailure=$null
     if($LiveDebug) {

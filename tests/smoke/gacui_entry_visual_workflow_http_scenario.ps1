@@ -1,0 +1,302 @@
+$script:workflowSequence=0
+$script:visualGeneration=$null
+$script:visualAppliedBytes=$null
+function Entry-Preferences {
+    Entry-Key 'Alt+O'
+    return Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
+}
+function Visual-Observe([string]$Id) {
+    $tree=Entry-Tree;$main=Entry-Window $tree
+    $script:workflowSequence++
+    $directory=Join-Path $outputPath 'profile/artifacts'
+    $temporary=Join-Path $directory 'workflow.request.tmp';$request=Join-Path $directory 'workflow.request'
+    if(Test-Path -LiteralPath $request) {throw 'Previous workflow request was not consumed.'}
+    [IO.File]::WriteAllText($temporary,"$workflowSequence $($main.windowId)")
+    [IO.File]::Move($temporary,$request)
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Check-Process
+        $tree=Entry-Tree
+        $path=Join-Path $directory 'workflow.result'
+        if(Test-Path -LiteralPath $path) {
+            $sample=[IO.File]::ReadAllText($path) | ConvertFrom-Json
+            if($sample.sequence -eq $workflowSequence) {
+                $sample | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath ("observation-$workflowSequence-$Id.json")) -Encoding utf8NoBOM
+                if(!$sample.success -or $sample.error -or $sample.window_id -cne $main.windowId -or
+                    $sample.process_id -ne $session.Process.Id -or $sample.hwnd -ne $session.ValidateEntryWindow($main.windowId)) {throw 'Fresh workflow observation failed its sequence/process/native-main identity contract.'}
+                if($null -ne $script:visualAppliedBytes -and (Visual-ConfigBytes) -cne $script:visualAppliedBytes) {throw 'Combined workflow changed the complete applied configuration bytes.'}
+                return [pscustomobject]@{state=$sample;tree=(Entry-Tree)}
+            }
+        }
+        Start-Sleep -Milliseconds 40
+    } while($deadline.Elapsed.TotalSeconds -lt 5)
+    throw 'Fresh workflow observation exceeded five seconds.'
+}
+function Visual-Wait([string]$Id,[scriptblock]$Predicate) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $sample=Visual-Observe $Id
+        if($sample.state.video.failed) {throw 'Actual video presentation failed.'}
+        if(& $Predicate $sample.state $sample.tree) {return $sample}
+    } while($deadline.Elapsed.TotalSeconds -lt 20)
+    throw ("Asynchronous workflow did not settle within twenty seconds: "+$Id)
+}
+function Visual-Drawn($State,[string]$Backend) {
+    $v=$State.video
+    if(!$v.loaded -or $v.opening -or !$v.current_frame_drawn -or $v.frame_pending -or !$v.subtitles_ready -or $v.subtitles_pending -or $v.visual_pending) {return $false}
+    if($null -ne $script:visualGeneration -and $v.source_generation -ne $script:visualGeneration) {throw 'Combined workflow silently replaced the current process video source.'}
+    if($v.renderer_backend -cne $Backend -or $v.path -cne $script:visualVideo -or $v.displayed_frame -ne 0 -or
+        $v.frame_number -ne 0 -or $v.drawn_frame_number -ne 0 -or $v.upload_revision -ne $v.drawn_revision -or
+        !$v.host.visible -or !$v.host.display_host_matches -or $v.host.process_id -ne $session.Process.Id -or
+        $v.host.window_id -cne $State.window_id -or $v.host.hwnd -ne $State.hwnd -or
+        $v.frame_width -ne 320 -or $v.frame_height -ne 180) {throw 'Actual source/renderer/drawn frame/host differs from the independent workflow oracle.'}
+    if([IO.File]::ReadAllBytes((Join-Path $outputPath ('profile/artifacts/'+$v.filename))).Length -ne 320*180*4) {throw 'Natural frame has the wrong byte count.'}
+    return $true
+}
+function Visual-Pixels($State) {return [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath ('profile/artifacts/'+$State.video.filename))))}
+function Visual-Body($Tree,[string]$Expected) {
+    $main=Entry-Window $Tree
+    $matches=@(Entry-Nodes $main | Where-Object {$_.node.elementDocument -and
+        @($_.ancestors | Where-Object {$_.control -ceq 'MultilineTextBox'}).Count -and
+        (Entry-NodeText $_.node) -ceq $Expected -and (Entry-Visible $_.node $main)})
+    if($matches.Count -ne 1) {throw 'Actual native multiline body is not unique or differs from expected full ASS text.'}
+    return $matches[0]
+}
+function Visual-Bookmark($Sample,[string]$Body,[int]$Start,[int]$End) {
+    $native=Visual-Body $Sample.tree $Body
+    if($native.node.element -cnotmatch '^Document:Selection\(0,(\d+)\)-\(0,(\d+)\)') {throw 'Native body lacks its UTF-16 selection descriptor.'}
+    $positions=@([int]$Matches[1],[int]$Matches[2]) | Sort-Object
+    $b=$Sample.state.document.bookmark
+    if($positions[0] -ne $Start -or $positions[1] -ne $End -or $b.selection_start -ne $Start -or $b.selection_end -ne $End -or $b.insertion_point -ne $End) {throw "Independent UTF-16 bookmark differs: expected [$Start,$End)."}
+}
+function Visual-Pristine($State,$Baseline) {
+    $d=$State.document;$b=$Baseline.document
+    if($d.revision -ne $b.revision -or $d.committed_revision -ne $b.committed_revision -or $d.modified -or $d.can_undo -or $d.can_redo -or $d.draft -or
+        $d.active_row -ne 0 -or ($d.selected_rows -join ',') -cne '0' -or $State.video.source_generation -ne $Baseline.video.source_generation) {throw 'Preferences or spell traversal changed pristine document/history/selection/source.'}
+}
+function Visual-Word([string]$Word,[string]$Body,[int]$Start,[int]$End) {
+    $null=Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Spell Checker'}).Count -eq 1}
+    $null=Entry-FormReadback 'Misspelled word:' $Word -Kind 'DocumentViewer' -Title 'Spell Checker'
+    $s=Visual-Observe 'word'
+    Visual-Bookmark $s $Body $Start $End
+    return $s
+}
+function Visual-CloseSpell([string]$Body,[int]$Start,[int]$End) {
+    Entry-Click 'Cancel' 'Spell Checker'
+    $null=Entry-Wait {param($t) !@($t.SubWindows | Where-Object {$_.title -ceq 'Spell Checker'}).Count}
+    $s=Visual-Observe 'spell-cancel';Visual-Bookmark $s $Body $Start $End
+    return $s
+}
+function Visual-ConfigBytes {return [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json')))}
+function Visual-ConfigValues {
+    $c=Entry-Config
+    if($c.Path.Dictionary -cne $script:visualNextPath -or $c.Video.Renderer.Backend -cne 'libplacebo' -or $c.Subtitle.'Edit Box'.'Display Height' -ne 180) {throw 'Applied dictionary/renderer/editor-height preferences were not retained.'}
+}
+function Visual-AdvancedVideo {
+    Entry-Page 'Advanced'
+    $w=Entry-Window (Entry-Tree) 'Preferences';$root=Entry-Caption $w 'Advanced' 'TreeView'
+    Entry-ClickTarget $root
+    $null=Entry-Request 'IO' $w.windowId '!KeyPress:End'
+    $tree=Entry-Wait {param($t) @(Entry-Nodes (Entry-Window $t 'Preferences') | Where-Object {(Entry-NodeText $_.node) -ceq 'Video renderer (restart required)'}).Count -eq 1}
+    $w=Entry-Window $tree 'Preferences';$root=Entry-Caption $w 'Advanced' 'TreeView'
+    $children=@(Entry-Nodes $w | Where-Object {(Entry-NodeText $_.node) -ceq 'Video' -and @($_.ancestors | Where-Object {$_.control -ceq 'TreeView'}).Count -and $_.node.bounds.x1 -gt $root.node.bounds.x1 -and $_.node.bounds.y1 -gt $root.node.bounds.y1})
+    if($children.Count -ne 1) {throw 'Advanced Video must be the unique indented child after Advanced.'}
+}
+function Visual-Tool([string]$Name,[int]$Mode) {
+    $s=Visual-Observe ('tool-'+$Mode);$w=Entry-Window $s.tree
+    $null=Invoke-IsolatedDesktopUia -Handle $s.state.hwnd -Title $w.title -Desktop $s.state.desktop_name -Artifact ("tool-$phase-$Mode") -Action Invoke -Name $Name
+    return Visual-Wait ('tool-'+$Mode) {param($state,$tree) $state.video.visual_mode -eq $Mode -and (Visual-Drawn $state 'opengl')}
+}
+function Visual-Point($Video,[double]$X,[double]$Y) {
+    $v=$Video.viewport;$b=$Video.display_bounds
+    $point=@([int][Math]::Round($b.x1+($v.x+$X*$v.width/320)*$Video.logical_width/$Video.width),[int][Math]::Round($b.y1+($Video.height-$v.y-$v.height+$Y*$v.height/180)*$Video.logical_height/$Video.height))
+    foreach($bounds in @($Video.display_bounds,$Video.ancestor_clip_bounds,$Video.clip_bounds,$Video.native_client_bounds)) {
+        if($point[0] -lt $bounds.x1 -or $point[0] -ge $bounds.x2 -or $point[1] -lt $bounds.y1 -or $point[1] -ge $bounds.y2) {throw 'Native drag point falls outside actual display/ancestor/native-client clipping.'}
+    }
+    return $point
+}
+function Visual-File([string]$Path,[string]$Body,[string]$Id) {
+    $bytes=[IO.File]::ReadAllBytes($Path)
+    $raw=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xfeff);$lines=$raw -split '\r?\n'
+    $events=@($lines | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    $expected=@($script:visualOriginalEvents);$expected[0]='Dialogue: 0,0:00:00.00,0:00:00.99,Default,,0,0,0,,'+$Body
+    $styles=@($lines | Where-Object {$_ -match '^Style:'})
+    if(($events -join "`n") -cne ($expected -join "`n") -or ($styles -join "`n") -cne ($script:visualOriginalStyles -join "`n")) {throw 'Complete saved ASS event/style sequence differs from independent fixture oracle.'}
+    $sections=@{};$section=''
+    foreach($line in $lines) {
+        if($line -match '^\[(.+)\]$') {$section=$Matches[1];continue}
+        if($line -and !$line.StartsWith(';') -and $section -eq 'Script Info') {$sections[$line.Split(':',2)[0]]=$line.Split(':',2)[1].Trim()}
+    }
+    foreach($line in $script:visualInfo) {if($sections[$line.Split(':',2)[0]] -cne $line.Split(':',2)[1].Trim()) {throw 'Save changed original Script Info.'}}
+    $video=@($lines | Where-Object {$_ -match '^Video File: '})
+    if($video.Count -ne 1 -or [IO.Path]::GetFullPath($video[0].Substring(12),[IO.Path]::GetDirectoryName($Path)) -cne $script:visualVideo) {throw 'Saved subtitle does not retain the actual associated video.'}
+    if(@($lines | Where-Object {$_ -match '^\[(Fonts|Graphics|Aegisub Extradata)\]$|^(Audio File|Timecodes File|Secondary Subtitles File): .+'}).Count) {throw 'Save introduced unexpected attachments/data/media references.'}
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:visualInput)) -cne $script:visualInputBytes) {throw 'Save As or continued save changed the original input bytes.'}
+    [IO.File]::WriteAllBytes((Join-Path $outputPath ($Id+'.ass')),$bytes)
+    return [Convert]::ToBase64String($bytes)
+}
+function Entry-Scenario {
+    $script:visualNextPath='?user/combined visual dictionaries/字典'
+    $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=1}};Discord=@{Enabled=$false};Path=@{Dictionary='?user/dictionaries';Last=@{Subtitles=$outputPath;Video=$outputPath}};Tool=@{'Spell Checker'=@{Language='en_US';'Skip Comments'=$true;'Skip Uppercase'=$true}};Subtitle=@{'Edit Box'=@{'Display Height'=160};Grid=@{'Hide Overrides'=0}};Video=@{Renderer=@{Backend='opengl'};'Default Zoom'=7;'Script Resolution Mismatch'=0;'Open Audio'=$false}}
+    $config | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+    [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'),'{"Default":{"app/options":["Alt-O"],"subtitle/spellcheck":["Alt-K"],"subtitle/open":["Ctrl-O"],"subtitle/save":["Ctrl-S"],"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]}}')
+    foreach($pair in @(@('spell-checker-dictionaries','dictionaries'),@('spell-checker-dictionaries-next','combined visual dictionaries/字典'))) {
+        $dest=Join-Path $outputPath ('profile/user/'+$pair[1]);$null=New-Item -ItemType Directory -Path $dest -Force
+        foreach($file in Get-ChildItem (Join-Path $repo ('tests/smoke/fixtures/gacui/'+$pair[0])) -File) {Copy-Item -LiteralPath $file.FullName -Destination $dest}
+    }
+    $template=[IO.File]::ReadAllText((Join-Path $repo 'tests/smoke/fixtures/gacui/entry-visual-workflow.ass.in'))
+    $script:visualOriginalEvents=@($template -split '\r?\n' | Where-Object {$_ -match '^(Dialogue|Comment):'})
+    $script:visualOriginalStyles=@($template -split '\r?\n' | Where-Object {$_ -match '^Style:'})
+    $script:visualInfo=@(($template -split '\[V4\+ Styles\]')[0] -split '\r?\n' | Where-Object {$_ -match '^[^\[;][^:]*:'})
+    $body='{\an7\pos(30,35)\fs40}MMMM\N{\fs12}😀 café wrng typo wrng'
+    $script:visualInput=Join-Path $outputPath 'input.ass';$target=Join-Path $outputPath 'combined-visual.ass'
+    [IO.File]::WriteAllText($visualInput,$template);$script:visualInputBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($visualInput))
+    $script:visualVideo=Join-Path $outputPath 'source.y4m'
+    $stream=[IO.File]::Create($visualVideo)
+    try {
+        $header=[Text.Encoding]::ASCII.GetBytes("YUV4MPEG2 W320 H180 F25:1 Ip A1:1 C420jpeg`n");$stream.Write($header)
+        $frame=[byte[]]::new(320*180*3/2);[Array]::Fill[byte]($frame,128);[Array]::Fill[byte]($frame,16,0,320*180)
+        $marker=[Text.Encoding]::ASCII.GetBytes("FRAME`n")
+        for($i=0;$i -lt 75;$i++) {$stream.Write($marker);$stream.Write($frame)}
+    } finally {$stream.Dispose()}
+    $null=Entry-Start 'first';Entry-Picker $visualInput;$null=Entry-Body $body;Entry-Picker $visualVideo -Video
+    $initial=Visual-Wait 'initial' {param($s,$t) !$s.document.loading -and (Visual-Drawn $s 'opengl')}
+    $script:visualGeneration=$initial.state.video.source_generation
+    $null=Entry-Preferences;Entry-Click 'OK' 'Preferences';$null=Entry-Wait {param($t) !@($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count}
+    Entry-ClickTarget (Visual-Body (Entry-Tree) $body);Entry-Key 'Ctrl+Home';Entry-Key 'Alt+K'
+    $first=Visual-Word 'wrng' $body 43 47;Visual-Pristine $first.state $initial.state
+    $oldWindow=(Entry-Window $first.tree 'Spell Checker').windowId
+    Entry-TypeTarget (Entry-Field 'Replace with:' 'Spell Checker') 'pending Ω😀'
+    $initialPixels=Visual-Pixels $initial.state
+    Entry-Evidence 'EntryVisualInitialRealSourceAndOldDictionary' $first.tree -Image
+    $beforeBytes=Visual-ConfigBytes;$beforeConfig=Entry-Config
+    $null=Entry-Preferences;Entry-Page 'Interface';Entry-Form 'Dictionaries path' $visualNextPath;Entry-Form 'Edit box height' '180'
+    Visual-AdvancedVideo
+    Entry-ClickTarget (Entry-Field 'Video renderer (restart required)' -Kind 'ComboBox')
+    $popupGeometry=@{previous=''}
+    $popup=Entry-Wait {
+        param($t)
+        $rows=@(foreach($p in $t.Popups) {Entry-Nodes $p | Where-Object {(Entry-NodeText $_.node) -cin @('OpenGL','libplacebo')}})
+        if($rows.Count -ne 2) {return $false}
+        $rows=@($rows | Sort-Object {$_.node.bounds.y1})
+        if((Entry-NodeText $rows[0].node) -cne 'OpenGL' -or (Entry-NodeText $rows[1].node) -cne 'libplacebo' -or
+            $rows[0].window.windowId -cne $rows[1].window.windowId -or $rows[0].node.bounds.y2 -gt $rows[1].node.bounds.y1 -or
+            !(Entry-Visible $rows[0].node $rows[0].window) -or !(Entry-Visible $rows[1].node $rows[1].window)) {return $false}
+        $geometry=@($rows | ForEach-Object {@{window=$_.window.windowId;bounds=$_.window.bounds;row=$_.node.bounds}}) | ConvertTo-Json -Depth 5 -Compress
+        $stable=$geometry -ceq $popupGeometry.previous;$popupGeometry.previous=$geometry
+        return $stable
+    }
+    $choice=@(foreach($p in $popup.Popups) {Entry-Nodes $p | Where-Object {(Entry-NodeText $_.node) -ceq 'libplacebo'}})[0]
+    Entry-CaptureImage 'renderer-popup' $popup -NativeWindow $choice.window
+    $current=@(foreach($p in (Entry-Tree).Popups) {Entry-Nodes $p | Where-Object {(Entry-NodeText $_.node) -ceq 'libplacebo'}})
+    if($current.Count -ne 1 -or $current[0].window.windowId -cne $choice.window.windowId -or ($current[0].node.bounds | ConvertTo-Json -Compress) -cne ($choice.node.bounds | ConvertTo-Json -Compress)) {throw 'Renderer popup identity/target changed after native client validation.'}
+    Entry-ClickTarget $choice
+    $null=Entry-Wait {param($t) !$t.Popups.Count}
+    $null=Entry-FormReadback 'Video renderer (restart required)' 'libplacebo' -Kind 'ComboBox'
+    if((Visual-ConfigBytes) -cne $beforeBytes) {throw 'Preferences draft wrote configuration before Apply.'}
+    Entry-Click 'Apply' 'Preferences'
+    $null=Entry-Wait {param($t) (Entry-Config).Path.Dictionary -ceq $visualNextPath}
+    Visual-ConfigValues
+    $beforeConfig.Path.Dictionary=$visualNextPath;$beforeConfig.Video.Renderer.Backend='libplacebo';$beforeConfig.Subtitle.'Edit Box'.'Display Height'=180
+    if(((Entry-Config) | ConvertTo-Json -Depth 100 -Compress) -cne ($beforeConfig | ConvertTo-Json -Depth 100 -Compress)) {throw 'Apply changed configuration outside the three expected keys.'}
+    $appliedBytes=Visual-ConfigBytes
+    $script:visualAppliedBytes=$appliedBytes
+    [IO.File]::WriteAllBytes((Join-Path $outputPath 'applied-config.json'),[Convert]::FromBase64String($appliedBytes))
+    Entry-Page 'Interface';Entry-Form 'Dictionaries path' '?user/discarded Ω';Entry-Form 'Edit box height' '190'
+    if((Visual-ConfigBytes) -cne $appliedBytes) {throw 'Subsequent draft overwrote the applied baseline.'}
+    $null=Entry-ClosePreferences
+    if((Visual-ConfigBytes) -cne $appliedBytes) {throw 'Cancel changed applied configuration bytes.'}
+    $same=Visual-Word 'wrng' $body 43 47;Visual-Pristine $same.state $initial.state
+    $null=Entry-FormReadback 'Replace with:' 'pending Ω😀' -Title 'Spell Checker'
+    if((Entry-Window $same.tree 'Spell Checker').windowId -cne $oldWindow -or !(Visual-Drawn $same.state 'opengl')) {throw 'Apply replaced the live spell checker or renderer.'}
+    Entry-Evidence 'EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession' $same.tree -Image
+    Entry-Click 'Ignore' 'Spell Checker';$next=Visual-Word 'typo' $body 48 52;Visual-Pristine $next.state $initial.state
+    Entry-Click 'Ignore' 'Spell Checker';$old=Visual-Word 'wrng' $body 53 57;Visual-Pristine $old.state $initial.state
+    if((Entry-Window $old.tree 'Spell Checker').windowId -cne $oldWindow) {throw 'Old-session traversal replaced its native window.'}
+    Entry-CaptureImage 'old-session-after-apply' $old.tree 'Spell Checker'
+    $closed=Visual-CloseSpell $body 53 57;Visual-Pristine $closed.state $initial.state
+    Entry-Evidence 'EntryVisualOldSessionStillRejectsSecondWordAfterApply' $closed.tree
+    $drag=Visual-Tool 'Drag subtitles' 1;$v=$drag.state.video
+    $start=Visual-Point $v 30 35;$end=Visual-Point $v 54 47
+    $dpi=$session.OwnedWindowDpi($drag.state.hwnd)
+    $deliveredStart=@($start | ForEach-Object {[Math]::Truncate([Math]::Truncate($_*$dpi/96)*96/$dpi)})
+    $deliveredEnd=@($end | ForEach-Object {[Math]::Truncate([Math]::Truncate($_*$dpi/96)*96/$dpi)})
+    $x=30+($deliveredEnd[0]-$deliveredStart[0])*$v.width/$v.logical_width*320/$v.viewport.width
+    $y=35+($deliveredEnd[1]-$deliveredStart[1])*$v.height/$v.logical_height*180/$v.viewport.height
+    $position=([Math]::Round($x,3).ToString('0.###',[Globalization.CultureInfo]::InvariantCulture))+','+([Math]::Round($y,3).ToString('0.###',[Globalization.CultureInfo]::InvariantCulture))
+    $edited='{\an7\fs40\pos('+$position+')}MMMM\N{\fs12}😀 café wrng typo wrng'
+    [ordered]@{dpi=$dpi;requested_start=$start;requested_end=$end;delivered_start=$deliveredStart;delivered_end=$deliveredEnd;expected_body=$edited;surface=$v} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $outputPath 'native-drag-oracle.json') -Encoding utf8NoBOM
+    $id=$drag.state.window_id
+    $null=Entry-Request 'IO' $id ("!MouseMove:"+($start -join ','));$null=Entry-Request 'IO' $id ("!LeftDown:"+($start -join ','))
+    $null=Entry-Request 'IO' $id ("!MouseMove:"+($end -join ','))
+    $preview=Visual-Wait 'drag-preview' {param($s,$t) $s.capturing}
+    Visual-Pristine $preview.state $initial.state
+    if($preview.state.capture_hwnd -ne $preview.state.hwnd) {throw 'Visual drag captured a foreign native window.'}
+    $null=Entry-Request 'IO' $id ("!LeftUp:"+($end -join ','))
+    $committed=Visual-Wait 'drag-final' {param($s,$t) !$s.capturing -and $s.document.modified -and $s.document.can_undo -and (Visual-Drawn $s 'opengl')}
+    $null=Visual-Body $committed.tree $edited
+    $editedPixels=Visual-Pixels $committed.state
+    if($editedPixels -ceq $initialPixels -or $committed.state.document.can_redo -or $committed.state.document.draft) {throw 'Visual gesture did not commit an independently changed subtitle image and one history entry.'}
+    Entry-Key 'Ctrl+Z';$undo=Visual-Wait 'drag-undo' {param($s,$t) !$s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    $null=Visual-Body $undo.tree $body
+    if((Visual-Pixels $undo.state) -cne $initialPixels) {throw 'One Undo did not restore initial subtitle pixels.'}
+    Entry-Key 'Ctrl+Y';$redo=Visual-Wait 'drag-redo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    $null=Visual-Body $redo.tree $edited
+    if((Visual-Pixels $redo.state) -cne $editedPixels) {throw 'One Redo did not restore committed subtitle pixels.'}
+    $null=Visual-Tool 'None' 0
+    Entry-Evidence 'EntryVisualNativeDragCommitsOneUndoRedoWithDrawnPixels' $redo.tree -Image
+    Entry-Picker $target -SaveAs
+    $saved=Visual-Wait 'save-as' {param($s,$t) !$s.document.modified -and $s.document.path -ceq $target -and (Visual-Drawn $s 'opengl')}
+    $disk=Visual-File $target $edited 'saved-visual'
+    Entry-Key 'Ctrl+Z';$checkpoint=Visual-Wait 'checkpoint-undo' {param($s,$t) $s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    $null=Visual-Body $checkpoint.tree $body
+    Entry-Key 'Ctrl+Y';$saved=Visual-Wait 'checkpoint-redo' {param($s,$t) !$s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    if((Visual-File $target $edited 'saved-checkpoint') -cne $disk -or (Visual-Pixels $saved.state) -cne $editedPixels) {throw 'Checkpoint Undo/Redo changed saved bytes or failed to restore the visual result.'}
+    Entry-Evidence 'EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint' $saved.tree -Image
+    Visual-ConfigValues;Entry-Stop
+    if((Visual-ConfigBytes) -cne $appliedBytes) {throw 'Process A shutdown changed applied configuration bytes.'}
+    Entry-Evidence 'EntryVisualFirstProcessExitsWithPersistedProfileAndDocument' $saved.tree
+    $script:visualGeneration=$null
+    $null=Entry-Start 'second';Visual-ConfigValues;Entry-Picker $target
+    $fresh=Visual-Wait 'fresh-process' {param($s,$t) !$s.document.loading -and $s.document.path -ceq $target -and (Visual-Drawn $s 'libplacebo')}
+    $script:visualGeneration=$fresh.state.video.source_generation
+    $null=Visual-Body $fresh.tree $edited
+    if($fresh.state.document.modified -or $fresh.state.document.can_undo -or $fresh.state.document.can_redo -or $fresh.state.document.draft) {throw 'Fresh process did not start a clean document history.'}
+    if((Visual-File $target $edited 'fresh-process-disk') -cne $disk) {throw 'Restart changed saved subtitle bytes.'}
+    Entry-Evidence 'EntryVisualFreshProcessConsumesNewRendererAndSavedSource' $fresh.tree -Image
+    Entry-ClickTarget (Visual-Body $fresh.tree $edited);Entry-Key 'Ctrl+Home';Entry-Key 'Alt+K'
+    $prefix=$edited.IndexOf('MMMM',[StringComparison]::Ordinal);$wordStart=$prefix+26
+    $new=Visual-Word 'typo' $edited $wordStart ($wordStart+4);Visual-Pristine $new.state $fresh.state
+    Entry-CaptureImage 'fresh-session-new-dictionary' $new.tree 'Spell Checker'
+    $null=Visual-CloseSpell $edited $wordStart ($wordStart+4)
+    Entry-Evidence 'EntryVisualFreshDictionaryUsesPersistedDirectoryAndUtf16Bookmark' $new.tree -Image
+    Entry-Picker $target
+    $reopen=Visual-Wait 'reopen' {param($s,$t) !$s.document.loading -and $s.document.revision -gt $fresh.state.document.revision -and (Visual-Drawn $s 'libplacebo')}
+    Visual-Bookmark $reopen $edited 0 0
+    if($reopen.state.video.source_generation -ne $fresh.state.video.source_generation -or $reopen.state.document.modified -or $reopen.state.document.can_undo -or $reopen.state.document.can_redo) {throw 'Reopen reloaded the retained video or failed to reset history.'}
+    $baselineB=Visual-Pixels $reopen.state
+    Entry-Evidence 'EntryVisualReopenRetainsMediaAndStartsCleanHistory' $reopen.tree -Image
+    Entry-ClickTarget (Visual-Body $reopen.tree $edited);Entry-Key 'Ctrl+End'
+    $null=Entry-Request 'IO' $reopen.state.window_id '!Type: Ω😀'
+    $continued=$edited+' Ω😀'
+    $live=Visual-Wait 'continued-edit' {param($s,$t) $s.document.modified -and $s.document.can_undo -and (Visual-Drawn $s 'libplacebo')}
+    Visual-Bookmark $live $continued ($prefix+39) ($prefix+39)
+    $continuedPixels=Visual-Pixels $live.state
+    if($continuedPixels -ceq $baselineB) {throw 'Continued Unicode edit did not change real subtitle pixels.'}
+    Entry-Key 'Ctrl+Z';$undo=Visual-Wait 'continued-undo' {param($s,$t) !$s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'libplacebo')}
+    $null=Visual-Body $undo.tree $edited
+    if((Visual-Pixels $undo.state) -cne $baselineB) {throw 'Continued Undo did not restore reopened pixels.'}
+    Entry-Key 'Ctrl+Y';$redo=Visual-Wait 'continued-redo' {param($s,$t) $s.document.modified -and !$s.document.can_redo -and (Visual-Drawn $s 'libplacebo')}
+    Visual-Bookmark $redo $continued ($prefix+39) ($prefix+39)
+    if((Visual-Pixels $redo.state) -cne $continuedPixels) {throw 'Continued Redo changed expected pixels.'}
+    Entry-Key 'Ctrl+S';$final=Visual-Wait 'continued-save' {param($s,$t) !$s.document.modified -and (Visual-Drawn $s 'libplacebo')}
+    Visual-Bookmark $final $continued ($prefix+39) ($prefix+39)
+    $finalDisk=Visual-File $target $continued 'continued-saved'
+    Entry-Evidence 'EntryVisualContinuedUnicodeEditUndoRedoAndSave' $final.tree -Image
+    Visual-ConfigValues;Entry-Stop
+    if((Visual-File $target $continued 'final-disk') -cne $finalDisk) {throw 'Normal process B exit changed saved ASS.'}
+    Visual-ConfigValues
+    if((Visual-ConfigBytes) -cne $appliedBytes) {throw 'Process B shutdown changed applied configuration bytes.'}
+    $result.uia_client=Stop-IsolatedDesktopUia
+    Entry-Evidence 'EntryVisualBothProcessesExitWithFinalDiskAndProfileIntact' $final.tree
+}

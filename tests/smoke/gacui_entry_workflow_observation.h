@@ -1,0 +1,257 @@
+#ifndef AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
+#define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
+
+#include "../../src/ui/gacui/composited_video_surface.h"
+#include "../../src/ui/gacui/subtitle_document.h"
+#include "../../src/ui/gacui/subtitle_loader.h"
+#include "../../src/ui/gacui/workspace_window.h"
+
+#include <libaegisub/cajun/writer.h>
+#include <libaegisub/charset_conv_win.h>
+#include <libaegisub/fs.h>
+
+#include <GacUI.Windows.h>
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace aegisub::gacui::smoke {
+
+inline void ProcessWorkflowRequest(agi::fs::path const& directory,
+								   vl::presentation::controls::GuiWindow& main_window, WorkspaceWindow& workspace,
+								   SubtitleDocument const& document, SubtitleLoader const& loader,
+								   std::string (*describe_exception)(std::exception_ptr const&)) {
+	using namespace vl::presentation;
+	auto request_path = directory / agi::fs::PathFromString("workflow.request");
+	if (!std::filesystem::exists(request_path))
+		return;
+	std::uint64_t sequence = 0;
+	std::uint64_t window_id = 0;
+	std::uintptr_t hwnd_value = 0;
+	std::uintptr_t capture_hwnd = 0;
+	std::string desktop_name;
+	bool success = false;
+	bool consumed = false;
+	std::string failure;
+	json::Object document_data;
+	json::Object video_data;
+	CompositedVideoFrameImage frame;
+	std::string frame_filename;
+	try {
+		std::array<char, 129> bytes{};
+		std::streamsize length = 0;
+		{
+			std::ifstream request(request_path, std::ios::binary);
+			if (!request)
+				throw std::runtime_error("Could not read the workflow observation request");
+			request.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+			if (request.bad())
+				throw std::runtime_error("Could not read the workflow observation request");
+			length = request.gcount();
+		}
+		if (!std::filesystem::remove(request_path))
+			throw std::runtime_error("Could not consume the workflow observation request");
+		consumed = true;
+		std::istringstream request(std::string(bytes.data(), static_cast<std::size_t>(length)));
+		std::string sequence_text;
+		std::string window_text;
+		std::string extra;
+		auto positive_integer = [](std::string const& text, std::uint64_t& value) {
+			auto const result = std::from_chars(text.data(), text.data() + text.size(), value);
+			return result.ec == std::errc{} && result.ptr == text.data() + text.size() && value > 0;
+		};
+		bool const parsed = static_cast<bool>(request >> sequence_text >> window_text) && !(request >> extra);
+		bool const valid_sequence = positive_integer(sequence_text, sequence);
+		bool const valid_window = positive_integer(window_text, window_id);
+		if (length > 128 || !parsed || !valid_sequence || !valid_window)
+			throw std::runtime_error("Workflow observation requires a positive sequence and main native window identifier");
+		auto *native = main_window.GetNativeWindow();
+		if (!native || reinterpret_cast<std::uintptr_t>(native) != window_id || !main_window.GetVisible())
+			throw std::runtime_error("The requested window is not the visible main window");
+		auto *form = windows::GetWindowsForm(native);
+		if (!form)
+			throw std::runtime_error("The main window has no native Windows form");
+		auto hwnd = form->GetWindowHandle();
+		hwnd_value = reinterpret_cast<std::uintptr_t>(hwnd);
+		DWORD process_id = 0;
+		auto thread_id = GetWindowThreadProcessId(hwnd, &process_id);
+		if (process_id != GetCurrentProcessId() || thread_id != GetCurrentThreadId() || !IsWindowVisible(hwnd))
+			throw std::runtime_error("The main window is not owned by the current visible UI thread");
+		auto desktop = GetThreadDesktop(GetCurrentThreadId());
+		DWORD desktop_bytes = 0;
+		GetUserObjectInformationW(desktop, UOI_NAME, nullptr, 0, &desktop_bytes);
+		if (!desktop_bytes || desktop_bytes % sizeof(wchar_t))
+			throw std::runtime_error("Could not query the workflow observation desktop name size");
+		std::wstring desktop_text(desktop_bytes / sizeof(wchar_t), L'\0');
+		if (!GetUserObjectInformationW(desktop, UOI_NAME, desktop_text.data(), desktop_bytes, &desktop_bytes))
+			throw std::runtime_error("Could not read the workflow observation desktop name");
+		desktop_name = agi::charset::ConvertW(std::wstring(desktop_text.c_str()));
+		capture_hwnd = reinterpret_cast<std::uintptr_t>(GetCapture());
+
+		document_data["path"] = agi::fs::PathToString(document.Path());
+		document_data["revision"] = static_cast<json::Integer>(document.Revision());
+		document_data["committed_revision"] = static_cast<json::Integer>(document.CommittedRevision());
+		document_data["modified"] = document.IsModified();
+		document_data["can_undo"] = document.CanUndo();
+		document_data["can_redo"] = document.CanRedo();
+		document_data["active_row"] = document.ActiveRow();
+		json::Array selected_rows;
+		for (auto row : document.SelectedRows())
+			selected_rows.emplace_back(row);
+		document_data["selected_rows"] = std::move(selected_rows);
+		auto const bookmark = document.TextSelection();
+		json::Object bookmark_data;
+		bookmark_data["insertion_point"] = bookmark.insertion_point;
+		bookmark_data["selection_start"] = bookmark.selection_start;
+		bookmark_data["selection_end"] = bookmark.selection_end;
+		document_data["bookmark"] = std::move(bookmark_data);
+		document_data["draft"] = workspace.Editor().HasDraft();
+		document_data["loading"] = loader.IsLoading();
+
+		auto& video = workspace.Video();
+		auto const& state = video.Snapshot();
+		auto const surface = video.DebugSurfaceSnapshot();
+		bool const current_frame_drawn = video.IsCurrentFrameDrawn();
+		video_data["loaded"] = state.loaded;
+		video_data["opening"] = state.opening;
+		video_data["path"] = agi::fs::PathToString(state.path);
+		video_data["source_generation"] = static_cast<json::Integer>(state.source_generation);
+		video_data["frame_revision"] = static_cast<json::Integer>(state.frame_revision);
+		video_data["frame_pending"] = state.frame_pending;
+		video_data["requested_frame"] = state.requested_frame;
+		video_data["displayed_frame"] = state.displayed_frame;
+		video_data["subtitles_ready"] = state.subtitles_ready;
+		video_data["subtitles_pending"] = state.subtitles_pending;
+		video_data["renderer_backend"] = surface.renderer_backend;
+		video_data["visible"] = surface.visible;
+		video_data["failed"] = surface.failed;
+		video_data["current_frame_drawn"] = current_frame_drawn;
+		video_data["visual_pending"] = video.DebugVisualInteractionPending();
+		video_data["visual_mode"] = static_cast<int>(video.GetVisualTool());
+		video_data["frame_number"] = surface.frame_number;
+		video_data["upload_revision"] = static_cast<json::Integer>(surface.upload_revision);
+		video_data["drawn_revision"] = static_cast<json::Integer>(surface.drawn_revision);
+		video_data["drawn_frame_number"] = surface.drawn_frame_number;
+		video_data["width"] = surface.width;
+		video_data["height"] = surface.height;
+		video_data["logical_width"] = surface.logical_width;
+		video_data["logical_height"] = surface.logical_height;
+		json::Object viewport;
+		viewport["x"] = surface.viewport.x;
+		viewport["y"] = surface.viewport.y;
+		viewport["width"] = surface.viewport.width;
+		viewport["height"] = surface.viewport.height;
+		video_data["viewport"] = std::move(viewport);
+		auto bounds_data = [](Rect const& bounds) {
+			json::Object result;
+			result["x1"] = static_cast<json::Integer>(bounds.x1);
+			result["y1"] = static_cast<json::Integer>(bounds.y1);
+			result["x2"] = static_cast<json::Integer>(bounds.x2);
+			result["y2"] = static_cast<json::Integer>(bounds.y2);
+			return result;
+		};
+		auto *display = video.GetDisplayComposition();
+		auto clip = display->GetGlobalBounds();
+		video_data["display_bounds"] = bounds_data(clip);
+		for (auto *ancestor = display->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+			auto const bounds = ancestor->GetGlobalBounds();
+			clip.x1 = std::max(clip.x1, bounds.x1);
+			clip.y1 = std::max(clip.y1, bounds.y1);
+			clip.x2 = std::min(clip.x2, bounds.x2);
+			clip.y2 = std::min(clip.y2, bounds.y2);
+		}
+		video_data["ancestor_clip_bounds"] = bounds_data(clip);
+		auto& host = video.GetWindow();
+		auto *host_native = host.GetNativeWindow();
+		auto *host_form = host_native ? windows::GetWindowsForm(host_native) : nullptr;
+		if (!host_form)
+			throw std::runtime_error("The video host has no native Windows form");
+		auto host_hwnd = host_form->GetWindowHandle();
+		DWORD host_process_id = 0;
+		auto host_thread_id = GetWindowThreadProcessId(host_hwnd, &host_process_id);
+		RECT client{};
+		if (!GetClientRect(host_hwnd, &client))
+			throw std::runtime_error("Could not read the video host client bounds");
+		video_data["native_client_device_bounds"] = bounds_data(Rect(client.left, client.top, client.right, client.bottom));
+		auto const logical_client = host_native->Convert(host_native->GetClientSize());
+		video_data["native_client_bounds"] = bounds_data(Rect(0, 0, logical_client.x, logical_client.y));
+		clip.x1 = std::max(clip.x1, vl::vint{0});
+		clip.y1 = std::max(clip.y1, vl::vint{0});
+		clip.x2 = std::min(clip.x2, logical_client.x);
+		clip.y2 = std::min(clip.y2, logical_client.y);
+		video_data["clip_bounds"] = bounds_data(clip);
+		auto *display_host = display->GetRelatedControlHost();
+		json::Object host_data;
+		host_data["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(host_native));
+		host_data["hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(host_hwnd));
+		host_data["process_id"] = static_cast<json::Integer>(host_process_id);
+		host_data["thread_id"] = static_cast<json::Integer>(host_thread_id);
+		host_data["visible"] = host.GetVisible() && IsWindowVisible(host_hwnd);
+		host_data["display_host_window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(display_host ? display_host->GetNativeWindow() : nullptr));
+		host_data["display_host_matches"] = display_host == &host;
+		video_data["host"] = std::move(host_data);
+
+		if (state.loaded && current_frame_drawn) {
+			auto const generation = state.source_generation;
+			auto const frame_revision = state.frame_revision;
+			frame = video.CaptureFrameRgba();
+			auto const after = video.DebugSurfaceSnapshot();
+			if (!video.IsCurrentFrameDrawn() || state.source_generation != generation || state.frame_revision != frame_revision ||
+				after.upload_revision != surface.upload_revision || after.drawn_revision != surface.drawn_revision ||
+				after.frame_number != surface.frame_number || after.drawn_frame_number != surface.drawn_frame_number)
+				throw std::runtime_error("Video presentation identity changed during workflow frame export");
+			frame_filename = "workflow-frame-" + std::to_string(sequence) + ".rgba";
+			video_data["filename"] = frame_filename;
+			video_data["frame_width"] = frame.width;
+			video_data["frame_height"] = frame.height;
+		}
+		success = true;
+	}
+	catch (...) {
+		if (!consumed)
+			throw;
+		failure = describe_exception(std::current_exception());
+	}
+	if (success && !frame_filename.empty()) {
+		std::ofstream output(directory / agi::fs::PathFromString(frame_filename), std::ios::binary | std::ios::trunc);
+		output.write(reinterpret_cast<char const *>(frame.rgba.data()), static_cast<std::streamsize>(frame.rgba.size()));
+		output.close();
+		if (!output)
+			throw std::runtime_error("Could not write the workflow observation frame");
+	}
+	auto temporary = directory / agi::fs::PathFromString("workflow.result.tmp");
+	std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+	output << R"({"sequence":)" << sequence << R"(,"window_id":")" << window_id
+		   << R"(","process_id":)" << GetCurrentProcessId() << R"(,"hwnd":)" << hwnd_value
+		   << R"(,"desktop_name":)";
+	agi::JsonWriter::Write(desktop_name, output);
+	output << R"(,"capturing":)" << (capture_hwnd ? "true" : "false") << R"(,"capture_hwnd":)" << capture_hwnd
+		   << R"(,"success":)" << (success ? "true" : "false") << R"(,"error":)";
+	agi::JsonWriter::Write(failure, output);
+	if (success) {
+		output << R"(,"document":)";
+		agi::JsonWriter::Write(document_data, output);
+		output << R"(,"video":)";
+		agi::JsonWriter::Write(video_data, output);
+	}
+	output << "}\n";
+	output.close();
+	if (!output)
+		throw std::runtime_error("Could not write the workflow observation result");
+	auto result_path = directory / agi::fs::PathFromString("workflow.result");
+	if (!MoveFileExW(temporary.c_str(), result_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+		throw std::runtime_error("Could not publish the workflow observation result");
+}
+
+}
+
+#endif

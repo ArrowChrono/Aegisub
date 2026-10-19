@@ -2397,6 +2397,18 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         TIMEOUT 325 RUN_SERIAL TRUE
         LABELS "smoke;gacui;preferences;persistence;process;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    if(WITH_HUNSPELL AND AEGISUB_GACUI_LIBPLACEBO_SMOKE)
+        add_test(NAME gacui_entry_visual_workflow_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+                -Executable $<TARGET_FILE:AegisubGac>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-visual-workflow"
+                -Port 8995 -VisualWorkflow)
+        set_tests_properties(gacui_entry_visual_workflow_http_smoke PROPERTIES
+            TIMEOUT 325 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;preferences;persistence;visual;dictionary;libplacebo;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
 endif()
 
 if(TARGET aegisub_gacui_host AND WITH_TRANSLATION)

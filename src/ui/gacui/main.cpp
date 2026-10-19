@@ -13,6 +13,7 @@
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 #include "ui_timer.h"
 #include "gacui_window_capture.h"
+#include "gacui_entry_workflow_observation.h"
 #include <charconv>
 #include <cstdint>
 #include <fstream>
@@ -371,6 +372,7 @@ void GuiMain() {
 						auto release_capture = agi::make_scope_exit([&] { capture_busy = false; });
 						try {
 							ProcessCaptureRequest(directory);
+							aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException);
 						}
 						catch (...) {
 							http_failed = true;

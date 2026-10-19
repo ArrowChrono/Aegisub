@@ -236,11 +236,11 @@ function Entry-ResolutionConfiguration($Stored) {
     $resolution=$Stored.Subtitle.'Default Resolution'
     if($resolution.Auto -isnot [bool] -or $resolution.Auto -ne $false -or $resolution.Width -isnot [long] -or $resolution.Width -ne 1920 -or $resolution.Height -isnot [long] -or $resolution.Height -ne 1080 -or $Stored.Video.'Script Resolution Mismatch' -isnot [long] -or $Stored.Video.'Script Resolution Mismatch' -ne 0) {throw 'Script Resolution did not persist exact manual 1920x1080 and Never settings.'}
 }
-function Entry-CaptureImage([string]$Id,$Tree,[string]$Title='') {
+function Entry-CaptureImage([string]$Id,$Tree,[string]$Title='',$NativeWindow=$null) {
     if($Id -cnotmatch '^[A-Za-z][A-Za-z0-9-]+$') {throw 'Capture artifact identifier is not safe.'}
-    $window=Entry-Window $Tree $Title
+    $window=if($null -eq $NativeWindow) {Entry-Window $Tree $Title} else {$NativeWindow}
     $owned=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle) | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Text -ceq $window.title})
-    if($owned.Count -ne 1) {throw 'Capture must identify exactly one actual owned HWND by native window title.'}
+    if(!$owned.Count -or ($null -eq $NativeWindow -and $owned.Count -ne 1)) {throw 'Capture must identify the actual owned HWND by native window title.'}
     $captureDirectory=Join-Path $outputPath 'profile/artifacts'
     $requestPath=Join-Path $captureDirectory 'capture.request'
     $temporaryPath=Join-Path $captureDirectory 'capture.request.tmp'
@@ -280,6 +280,8 @@ function Entry-CaptureImage([string]$Id,$Tree,[string]$Title='') {
         throw 'Actual native final-composition capture failed; inspect the retained capture error.'
     }
     $expectedFilename='capture-'+$expectedSequence+'.bmp'
+    $owned=@($owned | Where-Object {$_.Handle -eq $metadata.hwnd})
+    if($owned.Count -ne 1) {throw 'Capture window identity is absent from the current process native inventory.'}
     if($metadata.window_id -isnot [string] -or $metadata.window_id -cne [string]$window.windowId -or $metadata.process_id -ne $session.Process.Id -or $metadata.hwnd -ne $owned[0].Handle -or $metadata.filename -cne $expectedFilename -or $metadata.error_file -cne '') {throw 'Native capture sequence/window/PID/HWND/filename identity does not match the requested owned window.'}
     $null=$session.ValidateOwnedWindow([long]$metadata.hwnd)
     $source=Join-Path $captureDirectory $expectedFilename
@@ -356,8 +358,8 @@ function Entry-Stop {
     if($exit -ne 0) {throw 'Normal real-entry close returned a nonzero exit code.'}
     $session.Dispose();$script:session=$null;$script:base=$null
 }
-function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs) {
-    if($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} else {Entry-Key 'Ctrl+O'}
+function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video) {
+    if($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
     do {
         Check-Process

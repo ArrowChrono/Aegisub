@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Entry visual and dictionaries Ω
+PlayResX: 320
+PlayResY: 180
+LayoutResX: 320
+LayoutResY: 180
+YCbCr Matrix: TV.601
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Note,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.99,Default,,0,0,0,,{\an7\pos(30,35)\fs40}MMMM\N{\fs12}😀 café wrng typo wrng
+Dialogue: 1,0:00:01.00,0:00:02.80,Default,Other,12,23,34,fx,{\an7\pos(30,110)\fs36\c&H00FF00&}WWW
+Comment: 2,0:00:02.00,0:00:02.80,Note,Note,1,2,3,banner,Preserve comment, punctuation Ω and {\i1}tags
