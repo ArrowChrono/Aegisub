@@ -109,6 +109,89 @@ function VideoRenderer-Pixels([string] $Id, [string] $Actual) {
     VideoRenderer-Case $Id $s
     return $s
 }
+function VideoRenderer-CrossPageOwner($State, $Baseline) {
+    Assert-UiaOwner $State $Baseline
+    if ($State.video_renderer.actual -cne $Baseline.video_renderer.actual -or $State.video_renderer.failed -or $State.video.pending -or !$State.video.drawn -or
+        $State.video.source_generation -ne $Baseline.video.source_generation -or $State.video.frame -ne $Baseline.video.frame -or $State.video.frame_revision -ne $Baseline.video.frame_revision -or
+        $State.video_renderer.frame -ne $Baseline.video.frame -or $State.video_renderer.drawn_revision -ne $State.video_renderer.upload_revision -or $State.video_renderer.upload_revision -lt $Baseline.video_renderer.upload_revision) { throw 'Combined Preferences changed constructed renderer/source/frame identity, regressed its content revision or failed to present the current frame.' }
+}
+function VideoRenderer-CrossPage {
+    $draft = VideoRenderer-Stage
+    $before = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $beforeBytes = Uia-StoreBytes
+    $nextDictionary = '?user/cross-batch dictionaries/字典'
+    $s = VideoRenderer-Page
+    $generation = $s.generation
+    $applied = $s.applied
+    $null = VideoRenderer-Select 1
+    $s = Select-Page 1
+    $dictionary = @($s.previews | Where-Object name -CEQ 'previewValue084')
+    if (!$s.dictionary_available -or $dictionary.Count -ne 1 -or !$dictionary[0].enabled) { throw 'Combined Preferences workflow requires an actual editable dictionary path.' }
+    Text 'previewValue084' $nextDictionary
+    Text 'editorPreferredHeight' '-'
+    $s = Wait-State { param($s) !$s.fields.editor_height.valid -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled }
+    $null = VideoRenderer-Page
+    Click 'apply'
+    $s = Wait-State { param($s) $s.open -and !$s.fields.apply_enabled -and !$s.fields.accept_enabled }
+    Assert-UiaOwner $s $draft
+    if ($s.generation -ne $generation -or $s.applied -ne $applied -or (Uia-StoreBytes) -cne $beforeBytes) { throw 'Invalid height on another page partially applied dictionary/renderer or replaced the dialog transaction.' }
+    VideoRenderer-Case 'VideoRendererCrossPageInvalidHeightBlocksWholeApply' $s
+    $null = Select-Page 1
+    Text 'editorPreferredHeight' '371'
+    $null = Select-Page 0
+    $s = VideoRenderer-Page
+    if ($s.fields.video_renderer.index -ne 1) { throw 'Page navigation lost the pending renderer selection.' }
+    $s = Select-Page 1
+    $dictionary = @($s.previews | Where-Object name -CEQ 'previewValue084')
+    if ($dictionary.Count -ne 1 -or $dictionary[0].value -cne $nextDictionary -or $s.fields.editor_height.text -cne '371' -or !$s.fields.editor_height.valid -or !$s.fields.apply_enabled -or !$s.fields.accept_enabled -or $s.options.editor_preferred_height -ne -1 -or $s.generation -ne $generation -or $s.applied -ne $applied -or (Uia-StoreBytes) -cne $beforeBytes) { throw 'Cross-page draft navigation lost input or persisted before Apply.' }
+    Assert-UiaOwner $s $draft
+    VideoRenderer-Case 'VideoRendererCrossPageDraftSurvivesNavigationWithoutPersisting' $s
+    $null = VideoRenderer-Page
+    $null = Invoke-PreferencesUia 'Invoke' 'Apply'
+    $s = Wait-State { param($s) !$s.fields.apply_enabled -and $s.options.editor_preferred_height -eq 371 -and !$s.video.pending -and $s.video.drawn -and $s.video_renderer.drawn_revision -eq $s.video_renderer.upload_revision }
+    $after = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $diff = Preferences-ConfigDiff $before $after
+    $diff = @($diff | Sort-Object path)
+    $expected = @('/Path/Dictionary', '/Subtitle/Edit Box/Display Height', '/Video/Renderer/Backend')
+    if (($diff.path -join ',') -cne ($expected -join ',') -or $diff[0].after_value -cne $nextDictionary -or $diff[1].after_value -ne 371 -or $diff[2].after_value -cne 'libplacebo' -or $s.applied -ne ($applied + 1) -or $s.generation -ne $generation) { throw 'One Apply must persist exactly the three combined options in the original transaction.' }
+    Assert-UiaOwner $s $draft
+    VideoRenderer-Configured $s 'libplacebo'
+    if ($s.owner_enabled -or $s.video_renderer.actual -cne 'opengl' -or $s.video_renderer.failed -or $s.video.source_generation -ne $draft.video.source_generation -or $s.video.frame -ne $draft.video.frame -or $s.video.frame_revision -ne $draft.video.frame_revision) { throw 'Combined Apply changed modality, constructed renderer, source or presented frame identity.' }
+    $result.combined_config_changes = $diff
+    VideoRenderer-Case 'VideoRendererCrossPageApplyPersistsExactlyThreeOptions' $s
+    $appliedState = $s
+    $afterBytes = Uia-StoreBytes
+    $null = Select-Page 1
+    Text 'previewValue084' '?user/discarded dictionaries'
+    Text 'editorPreferredHeight' '512'
+    $null = VideoRenderer-Page; $null = VideoRenderer-Select 0
+    $null = Invoke-PreferencesUia 'Invoke' 'Cancel'
+    $s = Wait-State { param($s) !$s.open -and $s.owner_enabled -and !$s.video.pending -and $s.video.drawn -and $s.video_renderer.drawn_revision -eq $s.video_renderer.upload_revision }
+    VideoRenderer-CrossPageOwner $s $appliedState
+    VideoRenderer-Configured $s 'libplacebo'
+    if ((Uia-StoreBytes) -cne $afterBytes -or $s.options.editor_preferred_height -ne 371 -or $s.applied -ne ($applied + 1)) { throw 'Cancel rolled back the applied baseline or persisted the replacement three-option draft.' }
+    VideoRenderer-Case 'VideoRendererCrossPageCancelKeepsAppliedBaseline' $s
+    $null = VideoRenderer-Page
+    $s = Select-Page 1
+    $dictionary = @($s.previews | Where-Object name -CEQ 'previewValue084')
+    if ($dictionary.Count -ne 1 -or $dictionary[0].value -cne $nextDictionary -or $s.fields.editor_height.text -cne '371' -or $s.fields.apply_enabled -or $s.generation -ne ($generation + 1)) { throw 'Reopen failed to load the applied dictionary/height as a clean new baseline.' }
+    $s = VideoRenderer-Page
+    if ($s.fields.video_renderer.index -ne 1 -or $s.fields.apply_enabled -or (Uia-StoreBytes) -cne $afterBytes) { throw 'Reopen lost the applied renderer or changed persisted bytes.' }
+    $s = Wait-State { param($s) $s.open -and !$s.video.pending -and $s.video.drawn -and $s.video_renderer.drawn_revision -eq $s.video_renderer.upload_revision }
+    VideoRenderer-CrossPageOwner $s $appliedState
+    VideoRenderer-Case 'VideoRendererCrossPageReopenLoadsCleanBaseline' $s
+    Click 'cancel'; $null = Wait-State { param($s) !$s.open -and $s.owner_enabled }
+    $null = VideoRenderer-Restart 'combined-options'
+    $s = VideoRenderer-Load -Video
+    if ($s.options.editor_preferred_height -ne 371 -or $s.draft -or $s.modified -or $s.can_undo -or $s.can_redo) { throw 'Combined restart lost applied height or inherited the previous process owner draft/history.' }
+    $s = VideoRenderer-Page
+    if ($s.fields.video_renderer.index -ne 1 -or $s.fields.apply_enabled) { throw 'Combined restart did not load the saved renderer as a clean baseline.' }
+    $s = Select-Page 1
+    $dictionary = @($s.previews | Where-Object name -CEQ 'previewValue084')
+    if ($dictionary.Count -ne 1 -or $dictionary[0].value -cne $nextDictionary -or $s.fields.editor_height.text -cne '371' -or $s.fields.apply_enabled) { throw 'Combined restart did not load the saved dictionary/height baseline.' }
+    Click 'cancel'; $null = Wait-State { param($s) !$s.open -and $s.owner_enabled }
+    $null = VideoRenderer-Pixels 'VideoRendererCrossPageRestartLoadsCombinedOptionsAndPixels' 'libplacebo'
+}
 function Run-VideoRenderer {
     $result.screenshots = @(); $result.processes = @(); $script:videoRendererCases = @(); $script:uiaSequence = 0
     $script:videoRendererEvents = @(Get-Content 'tests/smoke/fixtures/gacui/preferences.ass.in' | Where-Object { $_ -match '^(Dialogue|Comment):' })
@@ -198,7 +281,8 @@ function Run-VideoRenderer {
     Click 'cancel'; $null = Wait-State { param($s) !$s.open }
     $null = VideoRenderer-Restart 'restored'; $null = VideoRenderer-Load -Video
     $null = VideoRenderer-Pixels 'VideoRendererRestoredOpenGLRestartRendersSubtitlePixels' 'opengl'
+    VideoRenderer-CrossPage
     VideoRenderer-Finish
-    $result.case_ids = @($script:videoRendererCases); $result.case_count = $script:videoRendererCases.Count; $result.expected_case_count = 10
+    $result.case_ids = @($script:videoRendererCases); $result.case_count = $script:videoRendererCases.Count; $result.expected_case_count = 16
     $result.status = 'passed'; $result.normal_exit = $true
 }
