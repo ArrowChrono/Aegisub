@@ -3,6 +3,11 @@
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_info.h"
+#include "ass_style.h"
+#include "ass_attachment.h"
+#include "vector2d.h"
+#include "visual_tool_render_snapshot.h"
 #include "ui/gacui/attachment_manager_dialog.h"
 #include "ui/gacui/automation_session.h"
 #include "ui/gacui/align_to_video_dialog.h"
@@ -34,6 +39,8 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/json.h>
+#include <libaegisub/cajun/writer.h>
 #include <libaegisub/scope_exit.h>
 
 #include <d2d1_1.h>
@@ -57,6 +64,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -2941,6 +2949,423 @@ class WorkspaceSmoke {
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
 	}
 
+	void AppliedPreferencesVisualLifecycle() {
+		auto& editor = workspace->Editor();
+		auto& video = workspace->Video();
+		auto const panel = layout->GetVideoPanelView();
+		auto *const body = editor.GetTextEditor();
+		auto *const workspace_identity = workspace.get();
+		auto const owner_handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto const source_generation = video.Snapshot().source_generation;
+		auto const backend = video.DebugSurfaceSnapshot().renderer_backend;
+		Require(backend == "opengl" && !document.CanUndo() && !document.CanRedo() && !document.IsModified(),
+				"Combined Preferences workflow requires the original constructed OpenGL surface and fresh document history");
+		auto const old_height = OPT_GET("Subtitle/Edit Box/Display Height")->GetInt();
+		auto const old_dictionary = OPT_GET("Path/Dictionary")->GetString();
+		auto const old_renderer = OPT_GET("Video/Renderer/Backend")->GetString();
+		auto const old_tag_mode = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+		OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(0);
+		config::opt->Flush();
+		auto const old_detached_x = OPT_GET("Video/Detached/Last/X")->GetInt();
+		auto const old_detached_y = OPT_GET("Video/Detached/Last/Y")->GetInt();
+		auto const old_detached_maximized = OPT_GET("Video/Detached/Maximized")->GetBool();
+		auto read_config = [] {
+			std::ifstream input("profile/user/config.json", std::ios::binary);
+			Require(static_cast<bool>(input), "Cannot read the combined workflow configuration");
+			return agi::json_util::parse(input);
+		};
+		auto canonical = [](json::UnknownElement const& value) {
+			std::ostringstream output;
+			agi::JsonWriter::Write(value, output);
+			return output.str();
+		};
+		auto const config_before = canonical(read_config());
+		auto expected_config = read_config();
+		auto& expected_root = static_cast<json::Object&>(expected_config);
+		static_cast<json::Object&>(static_cast<json::Object&>(expected_root.at("Subtitle")).at("Edit Box")).at("Display Height") = 640;
+		static_cast<json::Object&>(static_cast<json::Object&>(expected_root.at("Video")).at("Renderer")).at("Backend") = "libplacebo";
+		bool dictionary_available = false;
+		std::string exact_applied_config, unrelated_config;
+		auto require_config = [&] {
+			Require(OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == 640 &&
+						OPT_GET("Path/Dictionary")->GetString() == (dictionary_available ? "?user/combined visual dictionaries/字典" : old_dictionary) &&
+						OPT_GET("Video/Renderer/Backend")->GetString() == "libplacebo",
+					"Combined workflow lost the three applied runtime preferences");
+			auto actual = read_config();
+			static_cast<json::Object&>(static_cast<json::Object&>(actual).at("Video")).erase("Detached");
+			Require(canonical(actual) == unrelated_config, "Visual/history/host operations changed applied or unrelated persisted preferences");
+		};
+		auto events = [&] {
+			std::vector<std::string> result;
+			for (auto const& line : document.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		auto metadata = [&] {
+			std::vector<std::string> result;
+			for (auto const& info : document.ReadOnlyFile()->Info)
+				result.push_back(info.GetEntryData());
+			for (auto const& style : document.ReadOnlyFile()->Styles)
+				result.push_back(style.GetEntryData());
+			Require(document.ReadOnlyFile()->Attachments.empty(), "Combined visual workflow introduced an attachment");
+			return result;
+		};
+		auto const original_events = events();
+		auto const original_metadata = metadata();
+		auto const original_revision = document.Revision();
+		auto const original_committed = document.CommittedRevision();
+		auto const original_path = document.Path();
+		auto const selected = document.SelectedRows();
+		auto click = [](GuiWindow& host, GuiControl *control) {
+			host.ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(host);
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			auto const client = host.GetClientSize();
+			Require(control->GetVisuallyEnabled() && bounds.Width() > 0 && bounds.Height() > 0 &&
+						bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
+					"Combined workflow native input addressed a disabled, empty or out-of-client control");
+			aegisub::gacui::smoke::OwnedKeyIo input(host);
+			input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+			auto handle = windows::GetWindowsForm(host.GetNativeWindow())->GetWindowHandle();
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Combined input did not finish its native close transaction");
+		};
+		auto type = [&](GuiWindow& host, GuiControl *control, vl::WString const& value) {
+			click(host, control);
+			aegisub::gacui::smoke::OwnedKeyIo input(host);
+			input.Run(L"!KeyPress:Ctrl+A");
+			input.Run(value.Length() ? vl::WString(L"!Type:") + value : L"!KeyPress:Backspace");
+		};
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the combined owner body");
+		io->Run(L"!KeyPress:Ctrl+Home");
+		for (int i = 0; i < 3; ++i)
+			io->Run(L"!KeyPress:Shift+Right");
+		auto const caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
+		auto const bookmark = document.TextSelection();
+		auto const original_start = editor.GetStartEditor()->GetText(), original_end = editor.GetEndEditor()->GetText();
+		auto const original_actor = editor.GetActorEditor()->GetText(), original_layer = editor.GetLayerEditor()->GetText();
+		type(*window, editor.GetStartEditor(), L"0:00:00.10");
+		type(*window, editor.GetEndEditor(), L"0:00:00.80");
+		type(*window, editor.GetActorEditor(), L"Pending combined actor Ω😀");
+		type(*window, editor.GetLayerEditor(), L"-");
+		Require(editor.HasDraft() && !editor.CanVisualEditInput(), "Native combined owner inputs did not create a protected draft");
+		auto require_owner = [&] {
+			Require(workspace.get() == workspace_identity && &workspace->Video() == &video &&
+						windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle() == owner_handle && document.Path() == original_path &&
+						document.ActiveRow() == 0 && document.SelectedRows() == selected && metadata() == original_metadata,
+					"Combined workflow replaced its workspace/native owner, document path, rows or unrelated ASS metadata");
+			auto const current = document.TextSelection();
+			Require(current.insertion_point == bookmark.insertion_point && current.selection_start == bookmark.selection_start && current.selection_end == bookmark.selection_end &&
+						body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end,
+					"Combined workflow changed the document bookmark or actual native body caret/selection");
+		};
+		auto open_preferences = [&] {
+			for (auto const& [command, button] : editor.GetMainToolbarButtons())
+				if (command == "app/options")
+					NativeToolbarClick(button);
+			auto *dialog = editor.GetPreferencesDialog();
+			Require(dialog && dialog->IsOpen() && !window->GetEnabled(), "Native app/options did not open one modal Preferences owner");
+			return dialog;
+		};
+		auto *preferences = open_preferences();
+		auto& preferences_host = *preferences->GetWindow();
+		auto const preference_generation = preferences->ShowGeneration();
+		auto page = [&](int index) {
+			auto *tree = preferences->GetPageTree();
+			Require(preferences_host.GetGraphicsHost()->SetFocus(tree->GetFocusableComposition()), "Cannot focus the real Preferences page tree");
+			aegisub::gacui::smoke::OwnedKeyIo input(preferences_host);
+			input.Run(L"!KeyPress:Home");
+			for (int i = 0; i < index; ++i)
+				input.Run(L"!KeyPress:Down");
+			Require(preferences->SelectedPage() == index, "Native Preferences navigation selected the wrong stable page tag");
+		};
+		auto expose = [&](char const *name, char const *page_id) {
+			auto *control = preferences->GetControl(name);
+			auto *scroll = dynamic_cast<GuiScrollContainer *>(preferences->GetControl(std::string("page:") + page_id));
+			Require(scroll, "Combined Preferences page lacks its real scroll container");
+			auto const deadline = Clock::now() + std::chrono::seconds(5);
+			for (;;) {
+				preferences_host.ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(preferences_host);
+				auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+				auto const viewport = scroll->GetContainerComposition()->GetParent()->GetGlobalBounds();
+				if (bounds.x1 >= viewport.x1 && bounds.x2 <= viewport.x2 && bounds.y1 >= viewport.y1 && bounds.y2 <= viewport.y2)
+					return control;
+				Require(Clock::now() < deadline, "Native scrolling did not expose the combined Preferences field");
+				aegisub::gacui::smoke::OwnedKeyIo input(preferences_host);
+				input.Run(vl::WString(L"!MouseMove:") + vl::itow((viewport.x1 + viewport.x2) / 2) + L"," + vl::itow((viewport.y1 + viewport.y2) / 2));
+				input.Run(bounds.y2 > viewport.y2 ? L"!MouseWheelDown:3" : L"!MouseWheelUp:3");
+			}
+		};
+		page(6);
+		dictionary_available = preferences->GetControl("dictionaryPath")->GetEnabled();
+#ifdef WITH_HUNSPELL
+		constexpr bool expected_dictionary_available = true;
+#else
+		constexpr bool expected_dictionary_available = false;
+#endif
+		Require(dictionary_available == expected_dictionary_available, "Dictionary editing capability differs from the independent build configuration");
+		if (dictionary_available) {
+			type(preferences_host, expose("dictionaryPath", "interface"), L"?user/combined visual dictionaries/字典");
+			static_cast<json::Object&>(expected_root.at("Path")).at("Dictionary") = "?user/combined visual dictionaries/字典";
+		}
+		else
+			Require(preferences->GetControl("dictionaryPath")->GetText() == ToGac(old_dictionary), "Unavailable dictionary editing lost its baseline value");
+		exact_applied_config = canonical(expected_config);
+		static_cast<json::Object&>(expected_root.at("Video")).erase("Detached");
+		unrelated_config = canonical(expected_config);
+		{
+			std::ofstream capability("combined-preferences-capabilities.txt");
+			capability << "dictionary_editable=" << dictionary_available << "\nexpected_config_changes=" << (dictionary_available ? 3 : 2) << '\n';
+			Require(static_cast<bool>(capability), "Cannot retain combined Preferences capability evidence");
+		}
+		type(preferences_host, expose("editorPreferredHeight", "interface"), L"640");
+		page(14);
+		auto *choice = dynamic_cast<GuiComboBoxListControl *>(expose("videoRenderer", "advancedVideo"));
+		Require(choice, "Combined Preferences lacks the native renderer choice");
+		click(preferences_host, choice);
+		{
+			aegisub::gacui::smoke::OwnedKeyIo input(preferences_host);
+			input.Run(L"!KeyPress:Home");
+			input.Run(L"!KeyPress:Down");
+			input.Run(L"!KeyPress:Enter");
+		}
+		Require(choice->GetSelectedIndex() == 1 && canonical(read_config()) == config_before && preferences->GetControl("apply")->GetEnabled(),
+				"Combined native page edits did not remain one unpersisted valid draft");
+		click(preferences_host, preferences->GetControl("apply"));
+		Require(preferences->ShowGeneration() == preference_generation && !preferences->GetControl("apply")->GetEnabled() && canonical(read_config()) == exact_applied_config,
+				"One combined Apply did not persist exactly the capability-supported literal options in the original dialog transaction");
+		require_config();
+		require_owner();
+		Require(events() == original_events && document.Revision() == original_revision && document.CommittedRevision() == original_committed &&
+					!document.CanUndo() && !document.CanRedo() && !document.IsModified() && editor.HasDraft() &&
+					editor.GetStartEditor()->GetText() == L"0:00:00.10" && editor.GetEndEditor()->GetText() == L"0:00:00.80" &&
+					editor.GetActorEditor()->GetText() == L"Pending combined actor Ω😀" && editor.GetLayerEditor()->GetText() == L"-" &&
+					body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end,
+				"Combined Apply committed, discarded or canonicalized the owner draft, text, history or native caret");
+		aegisub::gacui::smoke::CaptureWindow(preferences_host, "combined-preferences-applied.bmp");
+		click(preferences_host, preferences->GetControl("cancel"));
+		Require(!preferences->IsOpen() && window->GetEnabled() && canonical(read_config()) == exact_applied_config, "Cancel after combined Apply changed its baseline or modality");
+		NativeToolbarClick(panel.visual_tools[1]);
+		Require(!panel.visual_move->GetEnabled() && !editor.CanVisualEditInput() && events() == original_events &&
+					editor.GetStartEditor()->GetText() == L"0:00:00.10" && editor.GetEndEditor()->GetText() == L"0:00:00.80" &&
+					editor.GetActorEditor()->GetText() == L"Pending combined actor Ω😀" && editor.GetLayerEditor()->GetText() == L"-",
+				"Preferences Cancel or visual mode selection consumed the protected owner draft");
+		type(*window, editor.GetStartEditor(), original_start);
+		type(*window, editor.GetEndEditor(), original_end);
+		type(*window, editor.GetActorEditor(), original_actor);
+		type(*window, editor.GetLayerEditor(), original_layer);
+		Require(!editor.HasDraft() && editor.CanVisualEditInput() && events() == original_events && document.Revision() == original_revision,
+				"Explicit native restoration of owner inputs changed the document or left visual editing blocked");
+		NativeToolbarClick(panel.visual_tools[0]);
+		std::ofstream trace("combined-preferences-visual.tsv");
+		trace << "phase\trevision\tcommitted\tsource\tframe_revision\tframe\tbackend\tlogical_width\tlogical_height\tupload\tdrawn\n";
+		auto rendered = [&](char const *phase, std::optional<std::uint64_t> accepted_before = {}, bool preview = false) {
+			auto const deadline = Clock::now() + std::chrono::seconds(10);
+			for (;;) {
+				queue.Flush();
+				window->ForceCalculateSizeImmediately();
+				video.GetWindow().ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(video.GetWindow());
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+				aegisub::gacui::smoke::CaptureWindow(video.GetWindow(), std::string("combined-") + phase + ".bmp");
+				auto const state = video.DebugSurfaceSnapshot();
+				auto const area = video.GetDisplayComposition()->GetCachedClientArea();
+				if ((!accepted_before || video.DebugAcceptedFrameCount() > *accepted_before) && !video.Snapshot().frame_pending && video.Snapshot().subtitles_ready && !video.Snapshot().subtitles_pending && (preview || !video.DebugVisualInteractionPending()) &&
+					video.IsCurrentFrameDrawn() && state.visible && state.drawn_frame_number == 0 && state.drawn_revision == state.upload_revision &&
+					state.logical_width == area.Width() && state.logical_height == area.Height()) {
+					std::ostringstream diagnostic;
+					diagnostic << "Combined workflow renderer failure at " << phase << ": expected=" << backend << " actual=" << state.renderer_backend << " failed=" << state.failed;
+					for (auto const& error : errors)
+						diagnostic << " | " << error;
+					Require(state.renderer_backend == backend && !state.failed && errors.empty(), diagnostic.str());
+					trace << phase << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t' << video.Snapshot().source_generation << '\t'
+						  << video.Snapshot().frame_revision << '\t' << state.drawn_frame_number << '\t' << state.renderer_backend << '\t' << state.logical_width << '\t'
+						  << state.logical_height << '\t' << state.upload_revision << '\t' << state.drawn_revision << '\n'
+						  << std::flush;
+					auto image = video.CaptureFrameRgba();
+					Require(image.width == 320 && image.height == 180 && image.rgba.size() == 320 * 180 * 4, "Combined workflow captured incorrect natural source geometry");
+					std::ofstream raw(std::string("combined-") + phase + ".rgba", std::ios::binary);
+					raw.write(reinterpret_cast<char const *>(image.rgba.data()), static_cast<std::streamsize>(image.rgba.size()));
+					Require(static_cast<bool>(raw) && static_cast<bool>(trace), "Cannot retain combined native rendering evidence");
+					return image.rgba;
+				}
+				Require(Clock::now() < deadline, "Combined workflow did not present the current frame in its actual allocated native host");
+			}
+		};
+		auto const before_pixels = rendered("applied-owner");
+		Require(layout->GetWorkTable()->GetRowOption(0).absolute == 640 && video.Snapshot().source_generation == source_generation, "Applied height did not reach the actual workspace track or replaced the source");
+		Pass("WorkspaceCombinedPreferencesApplyPreservesDraftAndPersistsEditableKeys");
+		NativeToolbarClick(panel.visual_tools[1]);
+		rendered("drag-ready");
+		Point delivered;
+		auto *receiver = video.GetDisplayComposition()->GetEventReceiver();
+		auto observed = receiver->mouseMove.AttachLambda([&](auto *, GuiMouseEventArgs& args) { delivered = Point(args.x, args.y); });
+		auto disconnect = agi::make_scope_exit([&] { receiver->mouseMove.Detach(observed); });
+		auto point_at = [&](double x, double y) {
+			auto const state = video.DebugSurfaceSnapshot();
+			auto const bounds = video.GetDisplayComposition()->GetGlobalBounds();
+			return Point(bounds.x1 + static_cast<vl::vint>(std::lround((state.viewport.x + x * state.viewport.width / 320) * state.logical_width / state.width)),
+						 bounds.y1 + static_cast<vl::vint>(std::lround((state.height - state.viewport.y - state.viewport.height + y * state.viewport.height / 180) * state.logical_height / state.height)));
+		};
+		auto mouse = [&](wchar_t const *action, Point point) { io->Run(vl::WString(action) + vl::itow(point.x) + L"," + vl::itow(point.y)); };
+		mouse(L"!MouseMove:", point_at(30, 35));
+		rendered("drawn-drag-handle");
+		auto const drag_surface = video.DebugSurfaceSnapshot();
+		Require(drag_surface.drawn_visual_tool_snapshot && drag_surface.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(delivered.x), static_cast<float>(delivered.y))), "Combined drag input did not address an actually drawn position handle");
+		auto const start = delivered;
+		mouse(L"!LeftDown:", point_at(30, 35));
+		Require(window->GetNativeWindow()->IsCapturing() && video.DebugVisualInteractionPending(), "Combined visual pointer press did not acquire a live captured interaction");
+		auto const preview_before = video.DebugAcceptedFrameCount();
+		mouse(L"!MouseMove:", point_at(54, 47));
+		auto const end = delivered;
+		Require(rendered("drag-preview", preview_before, true) != before_pixels && window->GetNativeWindow()->IsCapturing(), "Live captured visual preview failed to move actual subtitle pixels");
+		Require(document.Revision() == original_revision && events() == original_events && !document.CanUndo(), "Live visual preview committed before pointer release");
+		mouse(L"!LeftUp:", point_at(54, 47));
+		Require(!window->GetNativeWindow()->IsCapturing() && document.Revision() == original_revision + 1 && document.CommittedRevision() == original_committed + 1 && document.CanUndo() && !document.CanRedo(), "One visual pointer gesture did not commit exactly one history transaction and release capture");
+		auto const edited_text = document.ActiveText();
+		std::string const prefix = R"({\an7\fs40\pos()";
+		Require(edited_text.starts_with(prefix) && edited_text.ends_with(")}MMMM"), "Visual drag changed non-target ASS text or lost canonical override ordering");
+		std::istringstream coordinates(edited_text.substr(prefix.size(), edited_text.size() - prefix.size() - 6));
+		double x = 0, y = 0;
+		char comma = 0;
+		coordinates >> x >> comma >> y;
+		double const dx = static_cast<double>(end.x - start.x) * 320 * drag_surface.width / (drag_surface.viewport.width * drag_surface.logical_width);
+		double const dy = static_cast<double>(end.y - start.y) * 180 * drag_surface.height / (drag_surface.viewport.height * drag_surface.logical_height);
+		Require(coordinates && coordinates.peek() == std::char_traits<char>::eof() && comma == ',' && x == std::round((30 + dx) * 1000) / 1000 && y == std::round((35 + dy) * 1000) / 1000,
+				"Visual drag ASS position does not match the independently observed native pointer delta at ASS serialization precision");
+		auto expected_events = original_events;
+		expected_events[0].replace(expected_events[0].size() - std::string_view(InitialText).size(), std::string_view(InitialText).size(), edited_text);
+		auto require_projection = [&](std::string const& expected) {
+			Require(FromGac(body->GetText()) == expected, "Combined visual history did not refresh the actual edit-box body");
+			auto *row = editor.GetGrid()->GetArranger()->GetVisibleStyle(0);
+			Require(row, "Combined visual row is not actually realized");
+			std::vector<GuiGraphicsComposition *> nodes{row};
+			bool found = false;
+			while (!nodes.empty()) {
+				auto *node = nodes.back();
+				nodes.pop_back();
+				if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>())
+					found = found || FromGac(label->GetText()) == expected;
+				for (auto *child : node->Children())
+					nodes.push_back(child);
+			}
+			Require(found, "Combined visual history did not refresh the realized grid text");
+		};
+		Require(events() == expected_events, "Visual drag changed non-target ASS rows or fields");
+		require_projection(edited_text);
+		require_owner();
+		require_config();
+		NativeToolbarClick(panel.visual_tools[0]);
+		auto const edited_pixels = rendered("drag-committed");
+		Require(edited_pixels != before_pixels && LitPixels(edited_pixels) > 100, "Visual drag did not move actual rendered subtitle glyphs");
+		auto accepted_before = video.DebugAcceptedFrameCount();
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		Require(events() == original_events && document.Revision() == original_revision + 2 && document.CommittedRevision() == original_committed + 2 && !document.CanUndo() && document.CanRedo() && !document.IsModified(), "One native Undo did not restore the entire visual gesture and original history checkpoint");
+		require_owner();
+		require_config();
+		require_projection(InitialText);
+		Require(rendered("single-undo", accepted_before) == before_pixels, "One native Undo failed to restore the original drawn subtitle pixels");
+		accepted_before = video.DebugAcceptedFrameCount();
+		NativeEditorMenuClick("Edit", EditorAction::Redo);
+		Require(events() == expected_events && document.Revision() == original_revision + 3 && document.CommittedRevision() == original_committed + 3 && document.CanUndo() && !document.CanRedo() && document.IsModified(), "One native Redo did not restore the complete visual transaction");
+		require_owner();
+		require_config();
+		require_projection(edited_text);
+		Require(rendered("single-redo", accepted_before) == edited_pixels, "One native Redo failed to restore the complete edited subtitle image");
+		Pass("WorkspaceAppliedPreferencesVisualDragCommitsOneUndoRedo");
+		auto const history_revision = document.Revision(), history_committed = document.CommittedRevision();
+		auto detach = [&] {
+			auto *menu = workspace->MediaCommands().GetMenuButton(false);
+			click(*window, menu);
+			auto *popup = menu->GetToolstripSubMenu();
+			click(*popup, workspace->MediaCommands().GetMenuItem("video/detach"));
+			Require(!menu->GetSubMenuOpening() && workspace->IsVideoDetached(), "Native video/detach did not finish its popup transaction");
+		};
+		auto require_history = [&] {
+			require_owner();
+			require_config();
+			require_projection(edited_text);
+			Require(events() == expected_events && document.Revision() == history_revision && document.CommittedRevision() == history_committed && document.CanUndo() && !document.CanRedo() && document.IsModified(), "Host or source lifecycle changed visual text, history or modified checkpoint");
+		};
+		detach();
+		auto *const detached = workspace->GetDetachedVideoWindow();
+		auto const detached_handle = windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle();
+		{
+			std::ofstream ownership("combined-host-ownership.tsv");
+			ownership << "main\tdetached\tgw_owner\tget_parent\tgui_parent_matches\tmain_enabled\tdetached_enabled\n"
+					  << owner_handle << '\t' << detached_handle << '\t' << GetWindow(detached_handle, GW_OWNER) << '\t' << GetParent(detached_handle) << '\t'
+					  << (detached->GetNativeWindow()->GetParent() == window->GetNativeWindow()) << '\t' << window->GetEnabled() << '\t' << detached->GetEnabled() << '\n';
+			Require(static_cast<bool>(ownership), "Cannot retain detached native ownership diagnostics");
+		}
+		Require(&video.GetWindow() == detached && detached->GetNativeWindow()->GetParent() == window->GetNativeWindow() &&
+					GetWindow(detached_handle, GW_OWNER) == owner_handle && window->GetEnabled(),
+				"Detached visual host lost its actual GUI parent/native owner");
+		Require(rendered("detached") == edited_pixels && video.Snapshot().source_generation == source_generation, "Detaching replaced the source or lost the edited pixels");
+		require_history();
+		Require(open_preferences() == preferences && preferences->ShowGeneration() == preference_generation + 1 && !detached->GetEnabled(), "Reopening Preferences from a detached workspace replaced its owner or failed to disable both hosts");
+		page(6);
+		Require(preferences->GetControl("dictionaryPath")->GetText() == ToGac(dictionary_available ? "?user/combined visual dictionaries/字典" : old_dictionary) && preferences->GetControl("editorPreferredHeight")->GetText() == L"640", "Detached Preferences reopen lost the applied Interface baseline");
+		page(14);
+		Require(choice->GetSelectedIndex() == 1 && !preferences->GetControl("apply")->GetEnabled(), "Detached Preferences reopen lost the clean applied renderer baseline");
+		click(preferences_host, preferences->GetControl("cancel"));
+		Require(!preferences->IsOpen() && window->GetEnabled() && detached->GetEnabled(), "Detached Preferences Cancel failed to restore both owner hosts");
+		require_history();
+		Require(rendered("detached-preferences-reopen") == edited_pixels, "Preferences reopen discarded detached edited glyph pixels");
+		Pass("WorkspaceAppliedPreferencesDetachedDialogReopenPreservesOwnerAndConfig");
+		SendMessageW(detached_handle, WM_CLOSE, 0, 0);
+		Require(!workspace->IsVideoDetached() && &video.GetWindow() == window.get() && !detached->GetOpening() && IsWindow(detached_handle), "Native detached close did not reattach while retaining the owned window");
+		Require(rendered("reattached") == edited_pixels && video.Snapshot().source_generation == source_generation, "Reattaching replaced the source or the latest visual image");
+		detach();
+		Require(workspace->GetDetachedVideoWindow() == detached && windows::GetWindowsForm(detached->GetNativeWindow())->GetWindowHandle() == detached_handle, "Detached reopen created a second host instead of reusing its owned native window");
+		require_history();
+		Require(rendered("detached-reopened") == edited_pixels && video.Snapshot().source_generation == source_generation, "Detached reopen republished an obsolete visual source/image");
+		SendMessageW(detached_handle, WM_CLOSE, 0, 0);
+		require_history();
+		Pass("WorkspaceAppliedPreferencesDetachCloseReopenKeepsSourceAndHistory");
+		Click(VideoAction::Close);
+		Require(!video.Snapshot().loaded && !workspace->IsVideoVisible(), "Combined source close retained its loaded video host");
+		require_history();
+		dialogs->open_path = "workspace.y4m";
+		Click(VideoAction::Open);
+		queue.Until([&] { return video.Snapshot().loaded && video.Snapshot().subtitles_ready && !video.Snapshot().subtitles_pending; });
+		auto const accepted = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(accepted, 0);
+		Require(video.Snapshot().source_generation > source_generation && video.Snapshot().selected_provider == "YUV4MPEG", "Actual source reopen did not create a new source generation through the real provider");
+		require_history();
+		Require(rendered("source-reopened") == edited_pixels, "Actual source reopen restored stale pre-edit subtitles or changed the startup renderer");
+		Pass("WorkspaceAppliedPreferencesVideoSourceReopenRetainsVisualEditAndConfig");
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		Require(events() == original_events && !document.IsModified() && !document.CanUndo(), "Combined scenario cleanup did not undo its one visual transaction");
+		Click(VideoAction::Close);
+		Require(!video.Snapshot().loaded && !workspace->IsVideoVisible(), "Combined cleanup did not close its unassociated video before reopening subtitles");
+		OPT_SET("Subtitle/Edit Box/Display Height")->SetInt(old_height);
+		OPT_SET("Path/Dictionary")->SetString(old_dictionary);
+		OPT_SET("Video/Renderer/Backend")->SetString(old_renderer);
+		OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(old_tag_mode);
+		OPT_SET("Video/Detached/Last/X")->SetInt(old_detached_x);
+		OPT_SET("Video/Detached/Last/Y")->SetInt(old_detached_y);
+		OPT_SET("Video/Detached/Maximized")->SetBool(old_detached_maximized);
+		config::opt->Flush();
+		dialogs->open_path = "workspace.ass";
+		NativeToolbarClick(editor.GetButton(EditorAction::Open));
+		queue.Until([&] { return !loader.IsLoading(); });
+		Require(events() == original_events && !document.CanUndo() && !document.CanRedo(), "Explicit document reopen did not reset the fixture history for following independent scenarios");
+		dialogs->open_path = "workspace.y4m";
+		Click(VideoAction::Open);
+		queue.Until([&] { return video.Snapshot().loaded && video.Snapshot().subtitles_ready && !video.Snapshot().subtitles_pending; });
+		auto const restored_accepted = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(restored_accepted, 0);
+		Require(rendered("fixture-restored") == before_pixels, "Combined cleanup did not restore the original rendered subtitles before accepting the next scenario baseline");
+		initial_pixels = Capture();
+		initial_surface = video.DebugSurfaceSnapshot();
+	}
+
 	void RequireVisualRail(GuiWindow& owner, std::size_t mode, std::string const& stage) {
 		owner.ForceCalculateSizeImmediately();
 		aegisub::gacui::smoke::FlushOwnedWindowTasks(owner);
@@ -4613,6 +5038,7 @@ class WorkspaceSmoke {
 			MinimumWindowStatus();
 			MainToolbarInventory();
 			OpenCombinedDocuments();
+			AppliedPreferencesVisualLifecycle();
 			PreferredEditorAreaHeight();
 			MainToolbarRegisteredRoutes();
 			StyleManagerEntryRoutes();

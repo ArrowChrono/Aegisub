@@ -1067,6 +1067,7 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     )
     target_compile_features(gacui-workspace-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-workspace-smoke PRIVATE /W4 /utf-8)
+    target_compile_definitions(gacui-workspace-smoke PRIVATE $<$<BOOL:${WITH_HUNSPELL}>:WITH_HUNSPELL>)
     target_link_libraries(gacui-workspace-smoke PRIVATE aegisub_gacui_video_surface)
     aegisub_stage_libass_runtime(gacui-workspace-smoke)
     add_executable(gacui-media-commands-smoke WIN32 EXCLUDE_FROM_ALL
