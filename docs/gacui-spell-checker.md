@@ -1,5 +1,9 @@
 # GacUI spell checker port
 
+The [dictionary directory Preferences](gacui-dictionary-preferences.md) apply to
+new sessions. Applying a new path does not rebuild an already-open spell checker
+or replace its pending word, replacement or native selection.
+
 The production `subtitle/spellcheck` command opens the XML-defined modeless dialog after committing a valid editor draft. A repeated command raises the existing instance. The resource uses `ez:Layout`, generated observable `HasWord`, `CanAdd` and `CanRemove` properties, and the SDK selectable `DocumentViewer` for the read-only original word. Completion and backend errors use the existing GacUI notification sink and SDK predefined message dialog.
 
 The dialog reuses `SpellCheckerFactory`, the unchanged Hunspell implementation, and the same ASS `TokenizeDialogueBody`/`SplitWords` pipeline as wx. Dictionary selection and skip settings use the existing options. Readable English display names come from the existing ICU locale metadata, while the original dictionary codes remain the indexed values and persisted preference. Unknown/bogus locale metadata falls back to the code. ICU/CLDR descriptions are not a promise of byte-identical wording to every wxLocale metadata release; the known `en_US` label/code pair is independently checked by the scenario. Ignore-all and replace-all are exact-word, per-dialog maps. Dictionary additions/removals use the existing custom dictionary persistence. Cancellation closes the session without reverting already accepted replacements.

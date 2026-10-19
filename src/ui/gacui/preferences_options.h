@@ -52,6 +52,7 @@ struct PreferencesOptions {
 	bool backup_enabled = true;
 	std::string backup_path;
 	std::string screenshot_path;
+	std::string dictionary_path;
 	std::string font_face;
 	std::int64_t font_size = 10;
 	std::int64_t editor_preferred_height = -1;

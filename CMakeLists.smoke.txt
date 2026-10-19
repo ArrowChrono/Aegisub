@@ -1681,6 +1681,16 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         set_tests_properties(gacui_spell_checker_http_smoke PROPERTIES
             TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;spell-checker;automation;process;windows"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        if(WITH_HUNSPELL)
+            add_test(NAME gacui_dictionary_preferences_http_smoke
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-spell-checker-http-smoke.ps1"
+                    -Executable $<TARGET_FILE:gacui-spell-checker-http-smoke>
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8897 -DictionaryPreferences -CaptureDialogs)
+            set_tests_properties(gacui_dictionary_preferences_http_smoke PROPERTIES
+                TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;preferences;dictionary;automation;process;windows"
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        endif()
     endif()
 endif()
 
@@ -1842,6 +1852,7 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     target_compile_features(gacui-preferences-http-smoke PRIVATE cxx_std_20)
     target_include_directories(gacui-preferences-http-smoke PRIVATE "${PROJECT_BINARY_DIR}/src")
     target_compile_options(gacui-preferences-http-smoke PRIVATE /W4 /utf-8)
+    target_compile_definitions(gacui-preferences-http-smoke PRIVATE $<$<BOOL:${WITH_HUNSPELL}>:WITH_HUNSPELL>)
     target_link_libraries(gacui-preferences-http-smoke PRIVATE aegisub_gacui_host aegisub_gacui_video_surface aegisub_core_features)
     target_link_libraries(gacui-preferences-http-smoke PRIVATE aegisub_gacui_grid_row_layout)
     if(TARGET gacui-discord-ipc-peer)
@@ -2217,6 +2228,15 @@ if(TARGET aegisub_gacui_host)
         add_test(NAME gacui_preferences_linked_media_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-linked-media" --linked-media)
+        if(WITH_HUNSPELL)
+            add_test(NAME gacui_preferences_dictionary_process_e2e
+                COMMAND gacui-preferences-options-e2e
+                    "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-dictionary" --dictionary)
+            set_tests_properties(gacui_preferences_dictionary_process_e2e PROPERTIES
+                TIMEOUT 105 RUN_SERIAL TRUE
+                LABELS "e2e;gacui;preferences;dictionary;cpu;process;windows"
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        endif()
         set_tests_properties(gacui_preferences_linked_media_process_e2e PROPERTIES
             TIMEOUT 105 RUN_SERIAL TRUE
             LABELS "e2e;gacui;preferences;linked-media;cpu;process;windows"

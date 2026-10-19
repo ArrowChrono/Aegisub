@@ -4,13 +4,14 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [switch] $CaptureDialogs,
+    [switch] $DictionaryPreferences,
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
     [switch] $Worker,
     [string] $RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Transport = 'http'
-$Scenario = 'spell-checker'
+$Scenario = $(if ($DictionaryPreferences) { 'spell-checker-dictionary-preferences' } else { 'spell-checker' })
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -34,6 +35,7 @@ if (!$Worker) {
         $start.ArgumentList.Add($argument)
     }
     if ($CaptureDialogs) { $start.ArgumentList.Add('-CaptureDialogs') }
+    if ($DictionaryPreferences) { $start.ArgumentList.Add('-DictionaryPreferences') }
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
@@ -83,6 +85,11 @@ Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker.ass.in' -Destination (Join-Path $outputPath 'input.ass')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker-terminal.ass.in' -Destination (Join-Path $outputPath 'terminal.ass')
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker-dictionaries' -Destination (Join-Path $outputPath 'dictionaries') -Recurse
+if ($DictionaryPreferences) {
+    New-Item -ItemType Directory -Path (Join-Path $outputPath 'profile/user/dictionaries next') -Force | Out-Null
+    Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker-dictionary-preferences.ass.in' -Destination (Join-Path $outputPath 'input.ass')
+    Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker-dictionaries-next' -Destination (Join-Path $outputPath 'profile/user/dictionaries next/字典') -Recurse
+}
 [IO.File]::WriteAllText((Join-Path $outputPath 'transport.txt'), "http $Port")
 $session = $null
 $handler = [Net.Http.HttpClientHandler]::new()
@@ -245,9 +252,13 @@ function Same-Events($Actual, $Expected) {
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     $initial = Wait-State { param($s) !$s.open -and $s.geometry_ready }
-    $events = @(Get-Content -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker.ass.in' | Where-Object { $_ -match '^(Dialogue|Comment):' })
+    $events = @(Get-Content -LiteralPath (Join-Path $outputPath 'input.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     Same-Events $initial.events $events
     if ($initial.can_undo -or $initial.modified) { throw 'Initial document unexpectedly has history.' }
+    if ($DictionaryPreferences) {
+        . (Join-Path $repo 'tests/smoke/gacui_dictionary_preferences_http_scenario.ps1')
+        Test-DictionaryPreferences
+    } else {
     Click 'open'
     $s = Word 'wrng' 0
     if (($s.caret -join ',') -cne '17,13,17' -or !$s.fields.skipComments -or !$s.fields.skipUppercase -or !$s.fields.addEnabled) {
@@ -399,6 +410,7 @@ try {
     Same-Events $s.events $events
     if ($s.modified -or $s.can_undo -or $s.can_redo -or $s.draft) { throw 'Dictionary-session cancellation changed the pristine document or history.' }
     $result.assertions += 'Actual new native language popup selects the realized British row; real Hunspell skips British-known typo and reaches wrng on row 2 with exact UTF-16 bookmark and pristine full ASS/history'
+    }
     Click 'finish'
     $exit = $session.WaitForExit(5000)
     if ($exit -ne 0) { throw 'Fixture exited unsuccessfully.' }

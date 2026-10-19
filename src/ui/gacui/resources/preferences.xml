@@ -37,6 +37,8 @@ prop CpsWarningThreshold : string = "" {}
 prop CpsErrorThreshold : string = "" {}
 prop ShowDecimalCps : bool = false {}
 prop FontFace : string = "" {}
+prop DictionaryPath : string = "" {}
+prop DictionaryAvailable : bool = false {}
 prop FontSize : string = "" {}
 prop GridFontFace : string = "" {}
 prop GridFontSize : string = "" {}
@@ -1573,14 +1575,15 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel084" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Dictionaries path")'>
+                                        <Label ref.Name="previewLabel084" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Dictionaries path")' Enabled-bind="self.DictionaryAvailable">
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
+                                            <Label Text-bind='self.Localize("After Apply, new spell-checking sessions use this directory. An already open spell checker keeps its current dictionary and position.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue084" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 84 ? self.PreviewValues[84] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue084" Enabled-bind="self.DictionaryAvailable" Text-bind="self.DictionaryPath">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.DictionaryPath != previewValue084.Text) { self.DictionaryPath = previewValue084.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>

@@ -1551,6 +1551,14 @@ workflow passed all six groups; the full C++ suite completed 2866 tests with
 2843 passed, 23 skipped and no failures. All existing timeouts were retained,
 with native captures, complete states and hashes in the focused closure manifest.
 
+## Dictionary directory
+
+Interface → Dictionaries path uses the current per-page draft, Apply/Cancel
+baseline and existing `Path/Dictionary` persistence. It is editable with
+Hunspell, and new spell-checking sessions use the applied directory without
+rebuilding an already-open session. See the [dictionary directory contract and
+process/native checks](gacui-dictionary-preferences.md).
+
 ## Editor area preferred height
 
 Interface → Edit box height now edits the existing

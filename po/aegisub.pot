@@ -9016,6 +9016,10 @@ msgstr ""
 msgid "Dictionaries path"
 msgstr ""
 
+#: ../src/ui/gacui/resources/preferences.xml
+msgid "After Apply, new spell-checking sessions use this directory. An already open spell checker keeps its current dictionary and position."
+msgstr ""
+
 #: ../src/preferences.cpp:796 ../src/ui/gacui/resources/preferences.xml:211
 msgid "Edit box height"
 msgstr ""

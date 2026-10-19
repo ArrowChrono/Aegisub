@@ -1093,10 +1093,12 @@ function Select-Page([int] $Page) {
     return $state
 }
 function Check-Readonly($State) {
+    if ($State.dictionary_available -isnot [bool]) { throw 'The independent Hunspell capability must be an actual boolean.' }
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video') | ForEach-Object { Expected-PreferencesCaption $_ }
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'backupPath' -or $State.fields.backupEnabled) -and ($_ -notin @('autosaveIntervalSpinner','autosavePath') -or $State.fields.autosaveEnabled) })
     $editable += 'editorPreferredHeight'
+    if ($State.dictionary_available) { $editable += 'previewValue084' }
     $editable += 'showToolbar','saveUiState','toolbarIconSize','undoLevels','mruLimit','marginSpinStep','translationSkipWhitespace','fastJumpStepSpinner','videoSliderKeyframes','scriptResolutionAuto','scriptResolutionMismatch'
     $editable += 'characterLimit','cpsWarningThreshold','cpsErrorThreshold','showDecimalCps'
     $editable += 144..156 | ForEach-Object {"previewValue$_"}

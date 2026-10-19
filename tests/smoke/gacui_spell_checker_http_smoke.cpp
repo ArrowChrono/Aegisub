@@ -7,6 +7,7 @@
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/spell_checker_dialog.h"
+#include "ui/gacui/preferences_dialog.h"
 #include "ui/gacui/ui_services.h"
 #include "options.h"
 
@@ -182,6 +183,10 @@ class Fixture final : public INativeControllerListener {
 		Require(error.empty(), error.c_str());
 		auto *dialog = editor->GetSpellCheckerDialog();
 		bool open = dialog && dialog->GetWindow()->GetOpening();
+		auto *preferences = editor->GetPreferencesDialog();
+		bool preferences_open = preferences && preferences->IsOpen();
+		if (preferences_open)
+			preferences->GetWindow()->ForceCalculateSizeImmediately();
 		auto& dialogs = SpellCheckerDialogsPlugin::instance->dialogs;
 		bool message = dialogs.message && dialogs.message->GetOpening();
 		bool geometry = true;
@@ -195,6 +200,14 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"message_text":)" << Json(dialogs.message_model ? Narrow(dialogs.message_model->GetText()) : "")
 			<< R"(,"message_icon":)" << (dialogs.message_model ? static_cast<int>(dialogs.message_model->GetIcon()) : -1)
 			<< R"(,"message_vm_result":)" << (dialogs.message_model && dialogs.message_model->GetResult() ? static_cast<int>(dialogs.message_model->GetResult()->GetButton()) : -1)
+			<< R"(,"preferences_open":)" << (preferences_open ? "true" : "false")
+			<< R"(,"dictionary_path":)" << Json(OPT_GET("Path/Dictionary")->GetString())
+			<< R"(,"preferences_generation":)" << (preferences ? preferences->ShowGeneration() : 0)
+			<< R"(,"preferences_accept_enabled":)" << (preferences_open && preferences->GetControl("accept")->GetEnabled() ? "true" : "false")
+			<< R"(,"preferences_page":)" << (preferences_open ? preferences->SelectedPage() : -1)
+			<< R"(,"dictionary_draft":)" << Json(preferences_open ? Narrow(preferences->GetControl("previewValue084")->GetText()) : "")
+			<< R"(,"dictionary_enabled":)" << (preferences_open && preferences->GetControl("previewValue084")->GetEnabled() ? "true" : "false")
+			<< R"(,"preferences_apply_enabled":)" << (preferences_open && preferences->GetControl("apply")->GetEnabled() ? "true" : "false")
 			<< R"(,"action_sequence":)" << action_sequence << R"(,"generation":)" << generations << R"(,"captureDone":)" << captures
 			<< R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false")
 			<< R"(,"revision":)" << document.Revision() << R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false")
@@ -262,6 +275,13 @@ class Fixture final : public INativeControllerListener {
 			Require(ok, "SDK notification did not expose OK control");
 			emit("message_ok", *dialogs.message, ok->GetBoundsComposition());
 		}
+		else if (preferences_open) {
+			emit("preferencesPages", *preferences->GetWindow(), preferences->GetPageTree()->GetBoundsComposition());
+			for (auto name : {"apply", "cancel", "restore"})
+				emit((std::string("preferences_") + name).c_str(), *preferences->GetWindow(), preferences->GetControl(name)->GetBoundsComposition());
+			if (preferences->SelectedPage() == 6)
+				emit("dictionaryPath", *preferences->GetWindow(), preferences->GetControl("previewValue084")->GetBoundsComposition());
+		}
 		else {
 			if (open) {
 				for (auto name : {"original", "replacement", "suggestions", "language", "skipComments", "skipUppercase", "replace", "replaceAll", "ignore", "ignoreAll", "add", "remove", "cancel", "help"})
@@ -323,10 +343,12 @@ class Fixture final : public INativeControllerListener {
 		std::string f;
 		Require(runtime.Initialize(std::move(options), f), f.c_str());
 		document.Load("input.ass");
-		OPT_SET("Path/Dictionary")->SetString(agi::fs::PathToString(std::filesystem::current_path() / "dictionaries"));
+		if (!std::filesystem::exists("dictionary-restart.txt"))
+			OPT_SET("Path/Dictionary")->SetString(agi::fs::PathToString(std::filesystem::current_path() / "dictionaries"));
 		OPT_SET("Tool/Spell Checker/Language")->SetString("en_US");
 		OPT_SET("Tool/Spell Checker/Skip Comments")->SetBool(true);
 		OPT_SET("Tool/Spell Checker/Skip Uppercase")->SetBool(true);
+		config::opt->Flush();
 		document.SelectMouse(0);
 		document.SetTextSelection({.insertion_point = 0, .selection_start = 0, .selection_end = 0});
 		baseline = Events();
@@ -335,7 +357,7 @@ class Fixture final : public INativeControllerListener {
 		editor = std::make_unique<EditorWindow>(owner, document, loader, nullptr, CreateInteractionSink(owner, owner_activation.GetLifetime()), [this](auto const& e) { error = FailureText(e); }, nullptr, std::shared_ptr<RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"gacui/edit/discard":["Ctrl-Shift-D"]},"Subtitle Edit Box":{"gacui/edit/discard":["Ctrl-Shift-D"]}})"));
 		editor->GetTextEditor()->SetCaret(TextPos(0, 0), TextPos(0, 0));
 		int x = 10;
-		for (auto name : {"open", "external", "undo", "redo", "reload", "reloadTerminal", "finish"}) {
+		for (auto name : {"open", "external", "undo", "redo", "reload", "reloadTerminal", "preferences", "finish"}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
 			button->SetText(Wide(name));
 			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 810), Size(100, 32)));
@@ -345,6 +367,13 @@ class Fixture final : public INativeControllerListener {
 		}
 		commands["open"]->Clicked.AttachLambda([this](auto *, auto&) { bool fresh = !editor->GetSpellCheckerDialog() || !editor->GetSpellCheckerDialog()->IsOpen(); editor->ExecuteCommand("subtitle/spellcheck"); Opened(fresh); });
 
+		commands["preferences"]->Clicked.AttachLambda([this](auto *, auto&) {
+			bool fresh = !editor->GetPreferencesDialog();
+			editor->ExecuteCommand("app/options");
+			Require(editor->GetPreferencesDialog() && editor->GetPreferencesDialog()->IsOpen(), "Production Preferences command failed");
+			if (fresh)
+				CaptureKey(*editor->GetPreferencesDialog()->GetWindow());
+		});
 		commands["external"]->Clicked.AttachLambda([this](auto *, auto&) { document.SelectMouse(2); document.ApplyMetadata({.actor=std::string("Changed Actor")}); });
 		commands["undo"]->Clicked.AttachLambda([this](auto *, auto&) { editor->Undo(); });
 		commands["redo"]->Clicked.AttachLambda([this](auto *, auto&) { editor->Redo(); });

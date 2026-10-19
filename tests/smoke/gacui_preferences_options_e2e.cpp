@@ -161,7 +161,44 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
 	auto const config = user / "config.json";
 
-	if (phase == "editor-height-apply") {
+	if (phase == "dictionary-apply") {
+		Require(ReadPreferencesOptions().dictionary_path == "?user/dictionaries", "Dictionary default differs from independent literal");
+		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
+		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
+		config::opt->Flush();
+		Write(artifacts / "baseline-config.json", Read(config));
+		for (std::string const value : {"", "fixtures/dictionaries/字典", "?user/dictionaries next/字典", "?user/dictionaries-next"}) {
+			auto pending = ReadPreferencesOptions();
+			auto expected = Read(artifacts / "baseline-config.json");
+			pending.dictionary_path = value;
+			WritePreferencesOptions(pending);
+			Require(ReadPreferencesOptions().dictionary_path == value && OPT_GET("Path/Dictionary")->GetString() == value,
+					"Dictionary Apply differs from projection and actual option");
+			static_cast<json::Object&>(static_cast<json::Object&>(expected)["Path"])["Dictionary"] = value;
+			Require(Canonical(Read(config)) == Canonical(expected), "Dictionary Apply changed outside its one existing key");
+			LiteralState(true);
+		}
+		Write(artifacts / "applied-config.json", Read(config));
+	}
+	else if (phase == "dictionary-reset") {
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process lost applied dictionary configuration");
+		Require(ReadPreferencesOptions().dictionary_path == "?user/dictionaries-next" && OPT_GET("Path/Dictionary")->GetString() == "?user/dictionaries-next",
+				"Fresh process lost dictionary projection or option");
+		ResetPreferencesOptions();
+		Require(ReadPreferencesOptions().dictionary_path == "?user/dictionaries" && OPT_GET("Path/Dictionary")->GetString() == "?user/dictionaries",
+				"Dictionary Restore did not immediately reset existing option");
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Dictionary Restore changed unrelated defaults or sentinels");
+		LiteralState(true);
+		Write(artifacts / "restored-config.json", Read(config));
+	}
+	else if (phase == "dictionary-verify") {
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process lost dictionary restored defaults");
+		Require(ReadPreferencesOptions().dictionary_path == "?user/dictionaries" && OPT_GET("Path/Dictionary")->GetString() == "?user/dictionaries",
+				"Restored dictionary projection or option differs from default literal");
+		LiteralState(true);
+		Write(artifacts / "final-config.json", Read(config));
+	}
+	else if (phase == "editor-height-apply") {
 		Require(ReadPreferencesOptions().editor_preferred_height == -1, "Editor-height default differs from automatic literal");
 		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
 		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
@@ -522,7 +559,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -546,7 +583,7 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
@@ -556,9 +593,10 @@ int main(int argc, char **argv) {
 			bool const every_change = argc == 3 && std::string(argv[2]) == "--autosave-every-change";
 			bool const autosave = argc == 3 && std::string(argv[2]) == "--autosave";
 			bool const backup = argc == 3 && std::string(argv[2]) == "--backup";
+			bool const dictionary = argc == 3 && std::string(argv[2]) == "--dictionary";
 			bool const editor_height = argc == 3 && std::string(argv[2]) == "--editor-height";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
+			Require(argc == 2 || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -570,25 +608,27 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			for (auto const *child_phase : editor_height ? std::initializer_list<char const *>{"editor-height-apply", "editor-height-reset", "editor-height-verify"} : automation     ? std::initializer_list<char const *>{"automation-apply", "automation-reset", "automation-verify"}
-																																								   : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"}
-																																								   : every_change     ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"}
-																																								   : autosave         ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
-																																								   : backup           ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
-																																								   : linked           ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
-																																													  : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
+			for (auto const *child_phase : dictionary ? std::initializer_list<char const *>{"dictionary-apply", "dictionary-reset", "dictionary-verify"} : editor_height  ? std::initializer_list<char const *>{"editor-height-apply", "editor-height-reset", "editor-height-verify"}
+																																					   : automation       ? std::initializer_list<char const *>{"automation-apply", "automation-reset", "automation-verify"}
+																																					   : external_changes ? std::initializer_list<char const *>{"external-changes-apply", "external-changes-reset", "external-changes-verify"}
+																																					   : every_change     ? std::initializer_list<char const *>{"every-change-apply", "every-change-reset", "every-change-verify"}
+																																					   : autosave         ? std::initializer_list<char const *>{"autosave-apply", "autosave-reset", "autosave-verify"}
+																																					   : backup           ? std::initializer_list<char const *>{"backup-apply", "backup-reset", "backup-verify"}
+																																					   : linked           ? std::initializer_list<char const *>{"linked-apply", "linked-reset", "linked-verify"}
+																																										  : std::initializer_list<char const *>{"apply", "reset", "verify"}) {
 				phase = child_phase;
 				Child(artifacts, phase);
 			}
 			json::Object result;
 			result["status"] = "passed";
-			result["scenario"] = editor_height ? "headless-preferences-editor-height-persistence" : automation     ? "headless-preferences-automation-persistence"
-																								: external_changes ? "headless-preferences-external-changes-persistence"
-																								: every_change     ? "headless-preferences-autosave-every-change-persistence"
-																								: autosave         ? "headless-preferences-autosave-persistence"
-																								: backup           ? "headless-preferences-backup-persistence"
-																								: linked           ? "headless-preferences-linked-media-persistence"
-																												   : "headless-preferences-time-input-persistence";
+			result["scenario"] = dictionary ? "headless-preferences-dictionary-persistence" : editor_height  ? "headless-preferences-editor-height-persistence"
+																						  : automation       ? "headless-preferences-automation-persistence"
+																						  : external_changes ? "headless-preferences-external-changes-persistence"
+																						  : every_change     ? "headless-preferences-autosave-every-change-persistence"
+																						  : autosave         ? "headless-preferences-autosave-persistence"
+																						  : backup           ? "headless-preferences-backup-persistence"
+																						  : linked           ? "headless-preferences-linked-media-persistence"
+																											 : "headless-preferences-time-input-persistence";
 			result["fresh_processes"] = int64_t{3};
 			result["child_timeout_seconds"] = int64_t{30};
 			result["gui_consumer_acceptance"] = false;

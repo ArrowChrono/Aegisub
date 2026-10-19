@@ -8851,6 +8851,10 @@ msgstr "使用 DirectWrite 绘制带样式的编辑框（实验性）"
 msgid "Dictionaries path"
 msgstr "字典文件路径"
 
+#: ../src/ui/gacui/resources/preferences.xml
+msgid "After Apply, new spell-checking sessions use this directory. An already open spell checker keeps its current dictionary and position."
+msgstr "应用后，新打开的拼写检查会话将使用此目录。已打开的拼写检查会保持当前字典和检查位置。"
+
 #: ../src/preferences.cpp:796 ../src/ui/gacui/resources/preferences.xml:211
 msgid "Edit box height"
 msgstr "编辑框高度"

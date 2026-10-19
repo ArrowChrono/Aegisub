@@ -97,6 +97,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.backup_enabled = OPT_GET("App/Auto/Backup")->GetBool();
 	result.backup_path = OPT_GET("Path/Auto/Backup")->GetString();
 	result.screenshot_path = OPT_GET("Path/Screenshot")->GetString();
+	result.dictionary_path = OPT_GET("Path/Dictionary")->GetString();
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
 	result.editor_preferred_height = OPT_GET("Subtitle/Edit Box/Display Height")->GetInt();
@@ -274,6 +275,9 @@ void ResetPreferencesOptions() {
 	OPT_SET("App/Auto/Backup")->Reset();
 	OPT_SET("Path/Auto/Backup")->Reset();
 	OPT_SET("Path/Screenshot")->Reset();
+#ifdef WITH_HUNSPELL
+	OPT_SET("Path/Dictionary")->Reset();
+#endif
 	OPT_SET("Tool/Translation Assistant/Skip Whitespace")->Reset();
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
@@ -461,6 +465,10 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Path/Auto/Backup")->SetString(options.backup_path);
 	if (OPT_GET("Path/Screenshot")->GetString() != options.screenshot_path)
 		OPT_SET("Path/Screenshot")->SetString(options.screenshot_path);
+#ifdef WITH_HUNSPELL
+	if (OPT_GET("Path/Dictionary")->GetString() != options.dictionary_path)
+		OPT_SET("Path/Dictionary")->SetString(options.dictionary_path);
+#endif
 	if (OPT_GET("Subtitle/Edit Box/Font Face")->GetString() != options.font_face)
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString(options.font_face);
 	if (OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() != options.editor_preferred_height)

@@ -769,6 +769,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue082", layout->previewValue082},
 			{"previewValue083", layout->previewValue083},
 			{"previewValue084", layout->previewValue084},
+			{"dictionaryPath", layout->previewValue084},
 			{"previewValue085", layout->previewValue085},
 			{"editorPreferredHeightSpinner", layout->previewValue085},
 			{"editorPreferredHeight", layout->previewValue085->GetTextEditor()},
@@ -1109,6 +1110,8 @@ void PreferencesDialog::CaptureInterfaceDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto& options = state.options;
 	options.font_face = Narrow(layout->GetFontFace());
+	if (layout->GetDictionaryAvailable())
+		options.dictionary_path = Narrow(layout->GetDictionaryPath());
 	options.grid_font_face = Narrow(layout->GetGridFontFace());
 	options.grid_override_replacement = Narrow(layout->GetGridOverrideReplacement());
 	options.grid_focus_on_click = layout->GetGridFocusOnClick();
@@ -1580,6 +1583,12 @@ void PreferencesDialog::Load() {
 	layout->SetBackupPath(Wide(baseline.backup_path));
 	layout->SetScreenshotPath(Wide(baseline.screenshot_path));
 	layout->SetFontFace(Wide(baseline.font_face));
+#ifdef WITH_HUNSPELL
+	layout->SetDictionaryAvailable(true);
+#else
+	layout->SetDictionaryAvailable(false);
+#endif
+	layout->SetDictionaryPath(Wide(baseline.dictionary_path));
 	layout->SetFontSize(itow(baseline.font_size));
 	layout->SetGridFontFace(Wide(baseline.grid_font_face));
 	layout->SetGridFontSize(itow(baseline.grid_font_size));

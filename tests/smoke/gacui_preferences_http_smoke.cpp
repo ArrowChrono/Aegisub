@@ -1304,6 +1304,12 @@ class Fixture final : public INativeControllerListener {
 #else
 			false
 #endif
+			   << R"(,"dictionary_available":)" <<
+#ifdef WITH_HUNSPELL
+			true
+#else
+			false
+#endif
 			   << R"(,"accelerated_fft":)" <<
 #if defined(WITH_PFFFT) || defined(WITH_FFTW3)
 			true
