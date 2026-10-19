@@ -358,9 +358,11 @@ function Entry-Stop {
     if($exit -ne 0) {throw 'Normal real-entry close returned a nonzero exit code.'}
     $session.Dispose();$script:session=$null;$script:base=$null
 }
-function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video) {
+$script:entryOverwriteSequence=0
+function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video,[switch]$ConfirmOverwrite) {
+    if($ConfirmOverwrite -and (!$VisualWorkflow -or !$SaveAs -or $Cancel -or !$Path)) {throw 'Owned overwrite confirmation requires the visual workflow and an accepted Save As target.'}
     $editedCancel=$Cancel -and $Path
-    if($editedCancel) {$main=Entry-Window (Entry-Tree);$mainHandle=$session.ValidateEntryWindow($main.windowId)}
+    if($editedCancel -or $ConfirmOverwrite) {$main=Entry-Window (Entry-Tree);$mainHandle=$session.ValidateEntryWindow($main.windowId)}
     if($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
     do {
@@ -380,8 +382,8 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
         $tops | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath 'unexpected-picker.json') -Encoding utf8NoBOM
         throw 'A unique real file picker on the owned desktop was not observed.'
     }
-    if($editedCancel) {
-        if($shell.owner.Handle -ne $mainHandle) {throw 'Cancelled filename edit must belong to the original main window.'}
+    if($editedCancel -or $ConfirmOverwrite) {
+        if($shell.owner.Handle -ne $mainHandle) {throw 'Observed filename edit must belong to the original main window.'}
         $originalName=[AttachmentShellInput]::ReadPath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle)
     }
     if(!$Cancel -or $Path) {[AttachmentShellInput]::TypePath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle,$Path)}
@@ -390,6 +392,83 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
         if($actualName -cne $Path -or $actualName -ceq $originalName) {throw 'Cancel requires a changed, fully read-back native filename.'}
         $proof=[ordered]@{process_id=$session.Process.Id;window_id=$main.windowId;dialog=$shell.dialog;owner_before=$shell.owner;edit_handle=$shell.edit.Handle;cancel_button=$shell.button;original_filename=$originalName;requested_filename=$Path;actual_filename=$actualName;dialog_closed=$false}
         $proof | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath ($phase+'-edited-cancel-picker.json')) -Encoding utf8NoBOM
+    }
+    if($ConfirmOverwrite) {
+        $actualName=[AttachmentShellInput]::ReadPath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle)
+        if($actualName -cne $Path) {throw 'Overwrite requires the complete accepted filename to match native readback.'}
+        $script:entryOverwriteSequence++
+        $artifact=$phase+'-overwrite-picker-'+$script:entryOverwriteSequence
+        $proofPath=Join-Path $outputPath ($artifact+'.json')
+        $desktop=[AttachmentShellInput]::DesktopName($session.OwnedDesktopHandle)
+        $proof=[ordered]@{sequence=$script:entryOverwriteSequence;process_id=$session.Process.Id;window_id=$main.windowId;desktop_name=$desktop;dialog=$shell.dialog;owner_before=$shell.owner;edit_handle=$shell.edit.Handle;save_button=$shell.button;original_filename=$originalName;requested_filename=$Path;actual_filename=$actualName;prompt=$null;prompt_uia=$null;confirmation_action=$null;dialog_closed=$false;prompt_closed=$false}
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        $observePrompt={
+            $windows=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+            $chooser=@($windows | Where-Object {$_.Handle -eq $shell.dialog.Handle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Owner -eq $mainHandle -and $_.Visible})
+            $owner=@($windows | Where-Object {$_.Handle -eq $mainHandle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible -and !$_.Enabled})
+            if($chooser.Count -ne 1 -or $owner.Count -ne 1) {throw 'The original Save chooser/main owner chain disappeared before overwrite confirmation.'}
+            $prompts=@($windows | Where-Object {$_.Owner -eq $shell.dialog.Handle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible -and $_.Enabled})
+            if($prompts.Count -gt 1) {throw 'The Save chooser owns multiple enabled native prompts.'}
+            if($prompts.Count -eq 1 -and !$chooser[0].Enabled) {return $prompts[0]}
+            return $null
+        }
+        [AttachmentShellInput]::PostClick($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.button.Handle,$shell.button.Id)
+        $deadline.Restart();$prompt=$null
+        do {
+            Check-Process
+            $prompt=& $observePrompt
+            if($prompt) {break}
+            Start-Sleep -Milliseconds 40
+        } while($deadline.Elapsed.TotalSeconds -lt 5)
+        if(!$prompt) {throw 'The owned Save chooser did not expose overwrite confirmation within five seconds.'}
+        $proof.prompt=$prompt
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        $read=Invoke-IsolatedDesktopUia -Handle $prompt.Handle -Title $prompt.Text -Desktop $desktop -Artifact ($artifact+'-prompt') -Action Read
+        $proof.prompt_uia=$read.observation
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        $yes=@($read.observation.Descendants | Where-Object {$_.AutomationId -ceq 'CommandButton_6' -and $_.ControlType -ceq 'ControlType.Button' -and $_.Enabled -and !$_.Offscreen -and $_.NativeWindowHandle})
+        $no=@($read.observation.Descendants | Where-Object {$_.AutomationId -ceq 'CommandButton_7' -and $_.ControlType -ceq 'ControlType.Button' -and $_.Enabled -and !$_.Offscreen -and $_.NativeWindowHandle})
+        $filename=[IO.Path]::GetFileName($Path)
+        $body=@($read.observation.Descendants | Where-Object {$_.ControlType -ceq 'ControlType.Text' -and !$_.Offscreen -and $_.Name.IndexOf($filename,[StringComparison]::Ordinal) -ge 0})
+        if($yes.Count -ne 1 -or $no.Count -ne 1 -or $yes[0].NativeWindowHandle -eq $no[0].NativeWindowHandle -or $body.Count -ne 1) {throw 'Native overwrite confirmation lacks unique semantic Yes/No button HWNDs and the exact target filename body.'}
+        $children=@([AttachmentShellInput]::Children($prompt.Handle))
+        $nativeChoices=@{}
+        foreach($semantic in @($yes[0],$no[0])) {
+            $button=@($children | Where-Object {$_.Handle -eq $semantic.NativeWindowHandle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'Button' -and $_.Visible -and $_.Enabled})
+            if($button.Count -ne 1) {throw 'The semantic overwrite button is not a unique enabled native child of its prompt.'}
+            $sink=@($children | Where-Object {$_.Handle -eq $button[0].Parent -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'CtrlNotifySink'})
+            if($sink.Count -ne 1) {throw 'The semantic overwrite button lost its direct native notification-sink parent.'}
+            $directUi=@($children | Where-Object {$_.Handle -eq $sink[0].Parent -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'DirectUIHWND' -and $_.Parent -eq $prompt.Handle})
+            if($directUi.Count -ne 1) {throw 'The semantic overwrite button lost its direct native prompt ancestry.'}
+            $nativeChoices[$semantic.AutomationId]=[ordered]@{semantic=$semantic;button=$button[0];sink=$sink[0];direct_ui=$directUi[0]}
+        }
+        $current=& $observePrompt
+        if(!$current -or $current.Handle -ne $prompt.Handle -or $current.Text -cne $prompt.Text) {throw 'The owned overwrite confirmation changed before acceptance.'}
+        $proof.native_choices=$nativeChoices
+        $confirm=$nativeChoices['CommandButton_6'].button
+        $proof.confirmation_action=[ordered]@{action='PostClick';semantic_id='CommandButton_6';button_handle=$confirm.Handle;native_control_id=$confirm.Id;queued=$false;completed=$false}
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        [AttachmentShellInput]::PostClick($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$prompt.Handle,$shell.dialog.Handle,$confirm.Handle,$confirm.Id)
+        $proof.confirmation_action.queued=$true
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        $deadline.Restart()
+        do {
+            Check-Process
+            $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+            $proof.dialog_closed=!@($tops | Where-Object {$_.Handle -eq $shell.dialog.Handle}).Count
+            $proof.prompt_closed=!@($tops | Where-Object {$_.Handle -eq $prompt.Handle}).Count
+            if($proof.dialog_closed -and $proof.prompt_closed) {
+                $owners=@($tops | Where-Object {$_.Handle -eq $mainHandle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible})
+                if($owners.Count -ne 1) {throw 'The original main window disappeared after accepted overwrite.'}
+                $proof.owner_after=$owners[0]
+                $proof.confirmation_action.completed=$true
+                $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+                return
+            }
+            Start-Sleep -Milliseconds 40
+        } while($deadline.Elapsed.TotalSeconds -lt 5)
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        throw 'Accepted overwrite did not destroy both its native prompt and Save chooser within five seconds.'
     }
     [AttachmentShellInput]::Click($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.button.Handle,$shell.button.Id)
     $deadline.Restart()

@@ -141,6 +141,70 @@ function Visual-NoSave([string]$Target) {
     if((Test-Path -LiteralPath $Target) -or (Test-Path -LiteralPath $script:visualCancelledPath)) {throw 'Cancel or continued editing created a Save As destination before acceptance.'}
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:visualInput)) -cne $script:visualInputBytes) {throw 'Cancel or continued editing changed the original input bytes.'}
 }
+function Visual-SaveError($Before) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew();$errorDialog=$null;$children=@()
+    do {
+        Check-Process
+        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+        $dialogs=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible})
+        if($dialogs.Count -eq 1 -and $dialogs[0].Enabled -and $dialogs[0].Owner -eq $Before.hwnd -and $dialogs[0].Text -ceq 'AegisubGac') {
+            $children=@([AttachmentShellInput]::Children($dialogs[0].Handle))
+            $buttons=@($children | Where-Object {$_.Class -ceq 'Button' -and $_.ProcessId -eq $session.Process.Id -and $_.Parent -eq $dialogs[0].Handle -and $_.Visible -and $_.Enabled})
+            if($buttons.Count -eq 1) {$errorDialog=$dialogs[0];break}
+        }
+        Start-Sleep -Milliseconds 40
+    } while($deadline.Elapsed.TotalSeconds -lt 5)
+    $proof=[ordered]@{process_id=$session.Process.Id;main_hwnd=$Before.hwnd;expected_win32_code=32;windows=$tops;children=$children;dialog=$errorDialog;dialog_closed=$false}
+    $proofPath=Join-Path $outputPath 'save-failure-native.json'
+    $proof | ConvertTo-Json -Depth 6 | Set-Content $proofPath -Encoding utf8NoBOM
+    if(!$errorDialog) {throw 'Accepted Save As did not produce one application-owned error dialog within five seconds.'}
+    $read=Invoke-IsolatedDesktopUia -Handle $errorDialog.Handle -Title $errorDialog.Text -Desktop $Before.desktop_name -Artifact 'save-failure-message' -Action Read
+    $proof.uia=$read.observation
+    $proof | ConvertTo-Json -Depth 6 | Set-Content $proofPath -Encoding utf8NoBOM
+    $messages=@($read.observation.Descendants | Where-Object {$_.ControlType -ceq 'ControlType.Text' -and !$_.Offscreen -and ![string]::IsNullOrWhiteSpace($_.Name)})
+    $acknowledge=@($read.observation.Descendants | Where-Object {$_.ControlType -ceq 'ControlType.Button' -and $_.Enabled -and !$_.Offscreen -and $_.NativeWindowHandle -eq $buttons[0].Handle})
+    if($messages.Count -ne 1 -or $acknowledge.Count -ne 1) {throw 'Application save error lacks one visible semantic message and its unique native acknowledgement button.'}
+    $proof.message=$messages[0].Name
+    $proof | ConvertTo-Json -Depth 6 | Set-Content $proofPath -Encoding utf8NoBOM
+    [AttachmentShellInput]::Click($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$errorDialog.Handle,$Before.hwnd,$buttons[0].Handle,$buttons[0].Id)
+    $deadline.Restart()
+    do {
+        Check-Process
+        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+        $owners=@($tops | Where-Object {$_.Handle -eq $Before.hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled})
+        if($owners.Count -eq 1 -and !@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible}).Count) {
+            $proof.owner_after=$owners[0];$proof.dialog_closed=$true
+            $proof | ConvertTo-Json -Depth 6 | Set-Content $proofPath -Encoding utf8NoBOM
+            return $proof
+        }
+        Start-Sleep -Milliseconds 40
+    } while($deadline.Elapsed.TotalSeconds -lt 5)
+    throw 'Save error dismissal did not restore the same enabled native owner within five seconds.'
+}
+function Visual-FailedDestination([string]$Target,[string]$Sentinel) {
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($Target)) -cne $Sentinel -or
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:visualInput)) -cne $script:visualInputBytes -or
+        (Test-Path -LiteralPath $script:visualCancelledPath)) {throw 'Failed save or continued editing changed the original, blocked destination or cancelled candidate.'}
+    if(@(Get-ChildItem -LiteralPath $outputPath -File -Filter '.aegisub-gac-save-*').Count) {throw 'Document Save As left an abandoned staging file after failure.'}
+}
+function Visual-SaveFailureLog($NativeError) {
+    $logs=@(Get-ChildItem -LiteralPath (Join-Path $outputPath 'profile/user/log') -File -Filter '*.ndjson')
+    if($logs.Count -ne 1) {throw 'Process A must have exactly one isolated runtime log before process B starts.'}
+    $records=@(Get-Content -LiteralPath $logs[0].FullName | ForEach-Object {$_ | ConvertFrom-Json})
+    $errors=@();$stages=@()
+    for($i=0;$i -lt $records.Count;$i++) {
+        $r=$records[$i]
+        if($r.section -ceq 'filesystem') {$errors+=@{index=$i;record=$r}}
+        if($r.section -ceq 'agi/io/save/file' -and [IO.Path]::GetDirectoryName($r.message) -ceq $outputPath -and
+            [IO.Path]::GetFileName($r.message) -cmatch '^\.aegisub-gac-save-[0-9a-f]{8}\.ass$') {$stages+=@{index=$i;record=$r}}
+    }
+    if($errors.Count -ne 1 -or $stages.Count -ne 2 -or $stages[0].index -ge $errors[0].index -or $errors[0].index -ge $stages[1].index -or
+        $errors[0].record.func -cne 'agi::fs::Rename' -or
+        $errors[0].record.message -cnotmatch "^Unknown error when calling 'detail::Rename\(from, to, ec\)': system:32: (.+)$") {throw 'Runtime log does not prove one real sharing-violation Rename failure between the failed and successful document staging writes.'}
+    if($Matches[1].TrimEnd() -cne $NativeError.message.TrimEnd()) {throw 'Native application error differs from the actual filesystem sharing-violation message.'}
+    [ordered]@{expected_win32_code=32;native_error=$NativeError;runtime_log=[IO.Path]::GetRelativePath($outputPath,$logs[0].FullName);staging_writes=$stages;failure=$errors[0]} |
+        ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath 'save-failure-proof.json') -Encoding utf8NoBOM
+}
 function Entry-Scenario {
     $script:visualNextPath='?user/combined visual dictionaries/字典'
     $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=1}};Discord=@{Enabled=$false};Path=@{Dictionary='?user/dictionaries';Last=@{Subtitles=$outputPath;Video=$outputPath}};Tool=@{'Spell Checker'=@{Language='en_US';'Skip Comments'=$true;'Skip Uppercase'=$true}};Subtitle=@{'Edit Box'=@{'Display Height'=160};Grid=@{'Hide Overrides'=0}};Video=@{Renderer=@{Backend='opengl'};'Default Zoom'=7;'Script Resolution Mismatch'=0;'Open Audio'=$false}}
@@ -283,24 +347,64 @@ function Entry-Scenario {
     if((Visual-Pixels $retryRedo.state) -cne $savedPixels) {throw 'Post-cancel Redo did not restore the complete Unicode edit.'}
     Visual-NoSave $target
     Entry-Evidence 'EntryVisualCancelledSaveAsContinuedUnicodeUndoRedo' $retryRedo.tree -Image
-    Entry-Picker $target -SaveAs
+    $postCancelBody=$savedBody;$postCancelPixels=$savedPixels
+    [IO.File]::WriteAllText($target,'Original destination sentinel Ω😀',[Text.UTF8Encoding]::new($false))
+    $sentinel=[Convert]::ToBase64String([IO.File]::ReadAllBytes($target))
+    $lock=[IO.File]::Open($target,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    try {
+        Entry-Picker $target -SaveAs -ConfirmOverwrite
+        $nativeError=Visual-SaveError $retryRedo.state
+        $failed=Visual-Wait 'save-failed' {param($s,$t) !$t.SubWindows.Count -and !$t.Popups.Count -and (Visual-Drawn $s 'opengl')}
+        Visual-Bookmark $failed $postCancelBody ($prefix+39) ($prefix+39)
+        if(($failed.state.document | ConvertTo-Json -Depth 8 -Compress) -cne ($retryRedo.state.document | ConvertTo-Json -Depth 8 -Compress) -or
+            $failed.state.window_id -cne $retryRedo.state.window_id -or $failed.state.hwnd -ne $retryRedo.state.hwnd -or
+            $failed.state.capturing -or $failed.state.video.visual_mode -ne 0 -or
+            (Visual-Pixels $failed.state) -cne $postCancelPixels) {throw 'Failed Save As changed the committed unsaved document, bookmark, history, owner or drawn content.'}
+        Visual-FailedDestination $target $sentinel
+        Entry-Evidence 'EntryVisualSaveAsWriteFailurePreservesUnsavedStateAndDestination' $failed.tree -Image
+        Entry-ClickTarget (Visual-Body $failed.tree $postCancelBody);Entry-Key 'Ctrl+End'
+        $null=Entry-Request 'IO' $failed.state.window_id '!Type: 界😀'
+        $savedBody=$postCancelBody+' 界😀'
+        $afterFailure=Visual-Wait 'failure-continued-edit' {param($s,$t) $s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+        Visual-Bookmark $afterFailure $savedBody ($prefix+43) ($prefix+43)
+        $savedPixels=Visual-Pixels $afterFailure.state
+        if($savedPixels -ceq $postCancelPixels -or $afterFailure.state.document.path -cne $visualInput -or $afterFailure.state.document.draft) {throw 'Post-failure Unicode edit did not change actual content in the original unsaved document.'}
+        Visual-FailedDestination $target $sentinel
+        Entry-Key 'Ctrl+Z';$failureUndo=Visual-Wait 'failure-continued-undo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+        Visual-Bookmark $failureUndo $postCancelBody ($prefix+39) ($prefix+39)
+        if((Visual-Pixels $failureUndo.state) -cne $postCancelPixels) {throw 'Post-failure Undo did not restore the exact failed-save content and pixels.'}
+        Visual-FailedDestination $target $sentinel
+        Entry-Key 'Ctrl+Y';$failureRedo=Visual-Wait 'failure-continued-redo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+        Visual-Bookmark $failureRedo $savedBody ($prefix+43) ($prefix+43)
+        if((Visual-Pixels $failureRedo.state) -cne $savedPixels) {throw 'Post-failure Redo did not restore the complete Unicode edit and pixels.'}
+        Visual-FailedDestination $target $sentinel
+        Entry-Evidence 'EntryVisualFailedSaveAsContinuedUnicodeUndoRedo' $failureRedo.tree -Image
+    } finally {$lock.Dispose()}
+    Entry-Picker $target -SaveAs -ConfirmOverwrite
     $saved=Visual-Wait 'save-as' {param($s,$t) !$s.document.modified -and $s.document.path -ceq $target -and (Visual-Drawn $s 'opengl')}
-    Visual-Bookmark $saved $savedBody ($prefix+39) ($prefix+39)
+    Visual-Bookmark $saved $savedBody ($prefix+43) ($prefix+43)
     $disk=Visual-File $target $savedBody 'saved-visual'
+    Entry-Key 'Ctrl+Z';$postCancel=Visual-Wait 'checkpoint-failure-undo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $postCancel $postCancelBody ($prefix+39) ($prefix+39)
+    if((Visual-File $target $savedBody 'saved-checkpoint-failure-undo') -cne $disk -or (Visual-Pixels $postCancel.state) -cne $postCancelPixels) {throw 'First Undo across the retry checkpoint did not restore failed-save content without changing disk.'}
     Entry-Key 'Ctrl+Z';$checkpoint=Visual-Wait 'checkpoint-undo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
     Visual-Bookmark $checkpoint $edited ($prefix+35) ($prefix+35)
     if((Visual-File $target $savedBody 'saved-checkpoint-undo') -cne $disk -or (Visual-Pixels $checkpoint.state) -cne $editedPixels) {throw 'Undo across the retried save checkpoint changed disk or did not restore the visual result.'}
     Entry-Key 'Ctrl+Z';$original=Visual-Wait 'checkpoint-visual-undo' {param($s,$t) $s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
     $null=Visual-Body $original.tree $body
-    if((Visual-File $target $savedBody 'saved-checkpoint-visual-undo') -cne $disk -or (Visual-Pixels $original.state) -cne $initialPixels) {throw 'Second Undo did not exhaust history at original visual content without changing saved bytes.'}
+    if((Visual-File $target $savedBody 'saved-checkpoint-visual-undo') -cne $disk -or (Visual-Pixels $original.state) -cne $initialPixels) {throw 'Third Undo did not exhaust history at original visual content without changing saved bytes.'}
     Entry-Key 'Ctrl+Y';$visualRedo=Visual-Wait 'checkpoint-visual-redo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
     $null=Visual-Body $visualRedo.tree $edited
     if((Visual-File $target $savedBody 'saved-checkpoint-visual-redo') -cne $disk -or (Visual-Pixels $visualRedo.state) -cne $editedPixels) {throw 'First Redo did not restore the unsaved visual intermediate without changing saved bytes.'}
+    Entry-Key 'Ctrl+Y';$postCancel=Visual-Wait 'checkpoint-failure-redo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $postCancel $postCancelBody ($prefix+39) ($prefix+39)
+    if((Visual-File $target $savedBody 'saved-checkpoint-failure-redo') -cne $disk -or (Visual-Pixels $postCancel.state) -cne $postCancelPixels) {throw 'Second Redo did not restore failed-save content without changing saved bytes.'}
     Entry-Key 'Ctrl+Y';$saved=Visual-Wait 'checkpoint-redo' {param($s,$t) !$s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
-    Visual-Bookmark $saved $savedBody ($prefix+39) ($prefix+39)
+    Visual-Bookmark $saved $savedBody ($prefix+43) ($prefix+43)
     if((Visual-File $target $savedBody 'saved-checkpoint') -cne $disk -or (Visual-Pixels $saved.state) -cne $savedPixels) {throw 'Checkpoint Undo/Redo changed saved bytes or failed to restore the complete retried save.'}
     Entry-Evidence 'EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint' $saved.tree -Image
     Visual-ConfigValues;Entry-Stop
+    Visual-SaveFailureLog $nativeError
     if((Visual-ConfigBytes) -cne $appliedBytes) {throw 'Process A shutdown changed applied configuration bytes.'}
     Entry-Evidence 'EntryVisualFirstProcessExitsWithPersistedProfileAndDocument' $saved.tree
     $script:visualGeneration=$null
@@ -309,7 +413,7 @@ function Entry-Scenario {
     $script:visualGeneration=$fresh.state.video.source_generation
     $null=Visual-Body $fresh.tree $savedBody
     if($fresh.state.document.modified -or $fresh.state.document.can_undo -or $fresh.state.document.can_redo -or $fresh.state.document.draft) {throw 'Fresh process did not start a clean document history.'}
-    if((Visual-File $target $savedBody 'fresh-process-disk') -cne $disk) {throw 'Restart changed saved subtitle bytes or lost the post-cancel edit.'}
+    if((Visual-File $target $savedBody 'fresh-process-disk') -cne $disk) {throw 'Restart changed saved subtitle bytes or lost the post-cancel/post-failure edits.'}
     Entry-Evidence 'EntryVisualFreshProcessConsumesNewRendererAndSavedSource' $fresh.tree -Image
     Entry-ClickTarget (Visual-Body $fresh.tree $savedBody);Entry-Key 'Ctrl+Home';Entry-Key 'Alt+K'
     $wordStart=$prefix+26
@@ -327,17 +431,17 @@ function Entry-Scenario {
     $null=Entry-Request 'IO' $reopen.state.window_id '!Type: Ω😀'
     $continued=$savedBody+' Ω😀'
     $live=Visual-Wait 'continued-edit' {param($s,$t) $s.document.modified -and $s.document.can_undo -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $live $continued ($prefix+43) ($prefix+43)
+    Visual-Bookmark $live $continued ($prefix+47) ($prefix+47)
     $continuedPixels=Visual-Pixels $live.state
     if($continuedPixels -ceq $baselineB) {throw 'Continued Unicode edit did not change real subtitle pixels.'}
     Entry-Key 'Ctrl+Z';$undo=Visual-Wait 'continued-undo' {param($s,$t) !$s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'libplacebo')}
     $null=Visual-Body $undo.tree $savedBody
     if((Visual-Pixels $undo.state) -cne $baselineB) {throw 'Continued Undo did not restore reopened pixels.'}
     Entry-Key 'Ctrl+Y';$redo=Visual-Wait 'continued-redo' {param($s,$t) $s.document.modified -and !$s.document.can_redo -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $redo $continued ($prefix+43) ($prefix+43)
+    Visual-Bookmark $redo $continued ($prefix+47) ($prefix+47)
     if((Visual-Pixels $redo.state) -cne $continuedPixels) {throw 'Continued Redo changed expected pixels.'}
     Entry-Key 'Ctrl+S';$final=Visual-Wait 'continued-save' {param($s,$t) !$s.document.modified -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $final $continued ($prefix+43) ($prefix+43)
+    Visual-Bookmark $final $continued ($prefix+47) ($prefix+47)
     $finalDisk=Visual-File $target $continued 'continued-saved'
     Entry-Evidence 'EntryVisualContinuedUnicodeEditUndoRedoAndSave' $final.tree -Image
     Visual-ConfigValues;Entry-Stop

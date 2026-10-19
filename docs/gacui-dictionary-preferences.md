@@ -59,17 +59,32 @@ UTF-16 positions. After normal exit, process B opens the saved ASS and a fresh
 session must skip `wrng` and select `typo` from the persisted literal Unicode
 directory, without changing the clean document/history/source. Cancel preserves
 the selection before the same process reopens the ASS and continues editing.
-The current cancellation/retry follow-up also changes the native Save As
+The cancellation/retry batch in `d0a91339a` also changes the native Save As
 filename, cancels without changing the unsaved visual state, appends ` Ж😀` and
 checks Undo/Redo before retrying Save As. Process B must retain that text and the
 same applied dictionary/renderer preferences before adding its ` Ω😀` suffix.
+The current fifteen-case follow-up retains that sequence and adds an accepted
+Save As whose final destination replacement is genuinely blocked by a handle
+without delete sharing. After the owned application error, process A appends
+` 界😀`, checks Undo/Redo, releases the handle and retries the same destination.
+Process B must retain both ` Ж😀 界😀` edits and the persisted dictionary/renderer
+before its own ` Ω😀` edit. The required evidence ties one real Rename sharing
+violation to the native error and failed/successful staging writes. The final
+fifteen-case run passed that contract in 41.386 seconds with two distinct
+zero-exit entry processes. This validates the replacement-sharing-violation
+boundary, not every write failure or an uncommitted-draft Apply failure matrix.
 This is composition acceptance, not a new Hunspell reload-policy fix or a claim
 that an existing engine reloads automatically. The initial batch in `2471fe711`
-passed eleven cases in 42.150 seconds. The first current follow-up run passed
+passed eleven cases in 42.150 seconds. The first `d0a91339a` follow-up run passed
 thirteen exact ordered cases in 40.876 seconds with two distinct zero-exit
 processes. After the review-driven readback change, the final thirteen-case run
 passed in 39.787 seconds; the real-entry baseline and native runtime/editor/workspace
-regressions also passed. See
+regressions also passed. Before the final fifteen-case pass, the first
+harness failure preceded the writer, while two later failures came from a
+guessed error-button ID despite a real owned error dialog and unchanged sentinel;
+a fourth counted a nonclient title-bar button as another acknowledgement.
+All four are retained, not classified as product defects. Independent current
+native and HTTP regressions passed and supplement the combined chain. See
 [real-entry persistence](gacui-entry-persistence.md) for the prior batch's retained
 failed attempts, reproduction, build gates and the distinct offscreen-frame/native-capture
 evidence boundaries. The existing validation build's optional libplacebo smoke

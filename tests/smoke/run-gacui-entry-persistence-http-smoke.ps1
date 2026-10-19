@@ -15,6 +15,8 @@ $visualWorkflowCases=@(
     'EntryVisualNativeDragCommitsOneUndoRedoWithDrawnPixels',
     'EntryVisualSaveAsEditedCandidateCancelPreservesUnsavedState',
     'EntryVisualCancelledSaveAsContinuedUnicodeUndoRedo',
+    'EntryVisualSaveAsWriteFailurePreservesUnsavedStateAndDestination',
+    'EntryVisualFailedSaveAsContinuedUnicodeUndoRedo',
     'EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint',
     'EntryVisualFirstProcessExitsWithPersistedProfileAndDocument',
     'EntryVisualFreshProcessConsumesNewRendererAndSavedSource',
@@ -194,6 +196,26 @@ $checkedEnumeration=@"
 "@
 $shellSource=$shellSource.Replace($enumeration,$checkedEnumeration.TrimEnd())
 $startupObserver=@'
+    [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessageW(IntPtr window,uint message,UIntPtr w,IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool GetUserObjectInformationW(IntPtr handle,int index,[Out] char[] value,uint length,out uint needed);
+    public static string DesktopName(IntPtr desktop) {
+        uint needed;
+        bool queried=GetUserObjectInformationW(desktop,2,null,0,out needed);
+        int error=Marshal.GetLastWin32Error();
+        if((!queried && error!=122) || needed==0 || needed%2!=0 || needed>65536)
+            throw new InvalidOperationException("Could not size the owned desktop name: "+error);
+        var value=new char[checked((int)(needed/2))];
+        if(!GetUserObjectInformationW(desktop,2,value,needed,out needed))
+            throw new InvalidOperationException("Could not read the owned desktop name: "+Marshal.GetLastWin32Error());
+        int end=Array.IndexOf(value,'\0');
+        if(end<=0) throw new InvalidOperationException("Owned desktop name is empty or unterminated");
+        return new string(value,0,end);
+    }
+    public static void PostClick(IntPtr desktop,uint pid,long dialog,long owner,long button,int id) {
+        Validate(desktop,pid,dialog,owner,button,"Button",id);
+        if(!PostMessageW(new IntPtr(button),0xF5,UIntPtr.Zero,IntPtr.Zero))
+            throw new InvalidOperationException("Could not queue the owned native button click: "+Marshal.GetLastWin32Error());
+    }
     public static string ReadPath(IntPtr desktop,uint pid,long dialog,long owner,long edit) {
         Validate(desktop,pid,dialog,owner,edit,"Edit",-1);
         const int capacity=32768;

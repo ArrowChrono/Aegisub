@@ -57,23 +57,27 @@ The `-VisualWorkflow` mode runs
 `tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1` against the actual
 `AegisubGac` executable, not a preferences/workspace fixture. It addresses the
 real-entry restart acceptance gap left by the same-workspace batch in
-`c0e1ea1cc`. The initial eleven-case extension is recorded in `2471fe711`; the
-current test-only follow-up adds edited-filename Save As cancellation and retry.
-Neither establishes a new product defect or changes the earlier enabled-state
-defect history in `1f481f5e44`.
+`c0e1ea1cc`. The initial eleven-case extension is recorded in `2471fe711` and
+the thirteen-case edited-filename cancellation/retry extension in `d0a91339a`.
+The current test-only follow-up adds a real Save As replacement failure,
+continued editing and retry of the same target. It does not establish a new
+product defect or change the earlier enabled-state defect history in `1f481f5e44`.
 
 Process A opens a multi-event ASS and real generated video, starts an old-directory
 spell checker, applies dictionary/editor-height/renderer preferences, cancels a
 later draft and proves continued old-engine traversal. A native Drag commits one
 transaction. After its Undo/Redo, the scene edits the native Save As filename
 and cancels, continues Unicode editing, and checks another Undo/Redo while the
-visual result remains unsaved. A retried Save As persists both edits; two
-Undos and two Redos traverse the saved checkpoint without changing disk bytes.
+visual result remains unsaved. The next Save As accepts native overwrite but
+fails when replacing a destination held without delete sharing. After the real
+error, continued editing and Undo/Redo, releasing that handle permits retry of
+the same target. Three Undos and three Redos traverse the saved checkpoint
+without changing disk bytes or introducing a failed-save transaction.
 Process A exits normally. Process B reuses the same isolated
 profile, opens the saved ASS, consumes libplacebo at construction time and the
 new dictionary in a fresh spell-check session, then reopens the ASS, continues
 Unicode editing and performs Undo/Redo and ordinary Save before normal exit.
-The exact thirteen ordered assertions and their limits are recorded in
+The exact fifteen ordered assertions and their limits are recorded in
 [workflow acceptance](gacui-workflow-acceptance.md).
 
 ### Edited-filename cancellation and retry
@@ -97,19 +101,76 @@ cancelled candidate and retry destination must remain absent, and the original
 ASS bytes must remain untouched.
 
 Native typing appends ` Ж😀`; one Undo restores the still-dirty visual result,
-not a clean checkpoint, and one Redo restores the edit. Retrying Save As saves
-that complete body. The subsequent two-Undo/two-Redo traversal verifies both
-the original visual content and the intermediate visual-only edit as well as
-the clean saved result, retaining the prior visual/history coverage. Process B
-must reopen the post-cancel text and still consume the persisted renderer and
-dictionary, then append its existing ` Ω😀` suffix. Independent UTF-16 end
-bookmarks relative to the serialized `MMMM` prefix are `prefix + 35` before
-cancellation, `prefix + 39` after process A's edit and `prefix + 43` after
-process B's edit. The cancelled candidate remains absent through final exit.
+not a clean checkpoint, and one Redo restores the edit. The original
+thirteen-case batch then saved that body and traversed two history entries.
+The current scenario retains those checks and inserts the failure/recovery
+boundary below before a successful save. The cancelled candidate must remain
+absent through final exit.
 
-This closes the combined edited-filename cancellation path only. It does not
-exercise overwrite confirmation/cancellation, a real write failure, an external
-conflict or crash recovery, and it does not change product C++.
+The cancellation batch closed only the edited-filename cancellation path, not
+overwrite confirmation/cancellation or a real write failure. Its historical
+results are not used as evidence that the new failure boundary passed.
+
+### Real destination-replacement failure and same-target retry
+
+After the post-cancel edit, the scenario creates `combined-visual.ass` in the
+same artifacts directory with known sentinel bytes and opens it using
+`FileAccess.Read` plus `FileShare.ReadWrite`, deliberately excluding delete
+sharing. This permits reading and staging the ASS while making the final
+Windows destination replacement fail. It does not simulate failure in a fake
+writer, force picker cancellation or delete the destination to avoid recovery.
+
+The actual Save As picker reads back the complete target path and presents its
+own overwrite confirmation. UIA supplies the semantic Yes/No button identities
+and target filename; native child HWND/ancestry and owner checks bind those
+identities to the owned prompt. The harness queues the native Yes-button click,
+then requires both prompt and chooser destruction. Only then may it accept the
+application-owned `AegisubGac` error dialog as writer-failure evidence. Read-only
+UIA must expose one visible message and one enabled acknowledgement button;
+that button's HWND must match the unique visible, enabled native Button directly
+owned by the error dialog, excluding nonclient title-bar buttons. Dismissal uses
+its observed native control ID, not a guessed ID or localized caption, and must restore the same visible, enabled main
+owner within the bounded error wait.
+
+After the error, the complete observed document JSON must match its pre-save
+state: original path, revisions, dirty/history flags and UTF-16 bookmark. The
+baseline here contains committed edits and no pending editor draft. This does
+not change the existing contract that accepting Save may apply a valid draft
+before I/O; a subsequent write failure must not undo that application. The
+source generation, renderer, applied configuration bytes and drawn subtitle
+image remain protected. Sentinel destination bytes and original input bytes
+must be unchanged; the earlier cancelled candidate stays absent. The document
+writer's `.aegisub-gac-save-*.ass` staging files must be cleaned up. These are
+ordinary document Save As temporaries, not export artifacts governed by an
+export-retention policy.
+
+While the destination handle is still held, native typing appends ` 界😀`.
+One Undo restores the failed-save body/image and one Redo restores the complete
+edit, with destination/input bytes and staging cleanup rechecked at each step.
+The handle is then released, and the same target is chosen again with native
+overwrite confirmation. Three Undos and three Redos after successful Save As
+must traverse the post-cancel body, visual-only body and original body, then
+return to the clean fully edited checkpoint without changing saved bytes. This
+retains the earlier history coverage and rejects a spurious failed-save history
+transaction.
+
+Process A's final log is required to show exactly one filesystem error from
+`agi::fs::Rename` with `system:32`, ordered between exactly two document staging
+writes: failed replacement first and successful retry second. The error's
+message must match the observed native error text; `save-failure-proof.json`
+records their association. A generic error dialog, locked-file setup or absent
+temporary file alone does not establish the failure stage.
+
+Process B must reopen the saved ` Ж😀 界😀` content, consume the persisted
+libplacebo renderer and new dictionary, and preserve those edits before appending
+` Ω😀`. Independent UTF-16 end bookmarks relative to the serialized `MMMM`
+prefix are `prefix + 35` at cancellation, `prefix + 39` after the post-cancel
+edit, `prefix + 43` after the post-failure edit/retry and `prefix + 47` after
+process B's edit. This is a specific sharing-violation replacement/retry
+scenario with committed unsaved document text, not coverage of overwrite
+cancellation, write/flush failures before replacement, other filesystem errors,
+I/O failure after applying an uncommitted editor draft, external conflicts or
+crash recovery.
 
 ### Reproduction
 
@@ -163,9 +224,104 @@ the natural frame exports; the native capture requests/results and BMP files
 remain separate artifacts. Generated local paths are runtime evidence, not
 versioned scenario configuration.
 
-### Current cancellation/retry validation record
+### Current write-failure/retry validation record
 
-The first current Windows x64 `RelWithDebInfo` direct run passed all thirteen
+The final fifth Windows x64 `RelWithDebInfo` direct attempt passed all fifteen
+exact ordered cases in 41.386 seconds. `result.json` records an explicitly empty
+failures array, normal exit and two distinct `AegisubGac` processes with exit 0;
+the five-request UIA helper also exited normally with code 0. Evidence is retained
+in
+`build-gacui-preferences-validation/artifacts/entry-save-failure-final/gacui-entry-persistence-c75b33f3f7ef4b5ab4a6b1f4a3436b64-profile Ω space`.
+The existing optional libplacebo smoke gate remains OFF, so this is a direct
+runner pass, not a registered CTest pass.
+
+`save-failure-proof.json` records the unique `agi::fs::Rename` `system:32` error
+at log index 112 between document staging writes 111 and 137. Its message
+exactly matches the owned native application error. Both
+`first-overwrite-picker-1.json` and `first-overwrite-picker-2.json` name the same
+`combined-visual.ass` destination, record queued/completed native confirmation
+and show both prompt and chooser closed. The passing assertions additionally
+verify sentinel preservation, document staging cleanup, unchanged failure-state
+document/history/bookmark/source/configuration, continued editing, same-target
+retry and the three-Undo/three-Redo saved checkpoint.
+
+Four native captures were inspected: after failure, `input.ass*` remains dirty
+with ` Ж😀`; post-failure editing remains dirty with ` Ж😀 界😀`; process B
+reopens clean `combined-visual.ass` with the complete saved text; its final save
+is clean and contains ` Ж😀 界😀 Ω😀`. These are inspected native compositions,
+supplementing the actual-drawn-identity-linked offscreen RGBA comparisons, not
+a strict cross-renderer pixel-equality test.
+
+The run's `verified-summary.json` binds base source `d0a91339a`, the current
+executable hash matching both launch records, the shared isolated profile and
+four key script hashes to the exact fifteen-case list. It also records unchanged
+complete applied configuration bytes, failure-stage and same-target-retry proof,
+the four inspected native captures and both independent regression groups.
+
+The preceding four failed attempts remain retained. The first stopped after
+six ordered cases in 29.656 seconds because the harness
+used UIA Invoke on a Windows button, which called SendInput on an inactive
+desktop. The native overwrite was not accepted and the document writer was not
+entered, so this is neither the expected replacement failure nor a product
+defect. The failed run is retained in
+`build-gacui-preferences-validation/artifacts/entry-save-failure/gacui-entry-persistence-a1924c7b6ae1430eab76c96214f128ed-profile Ω space`.
+The harness now uses semantic observation plus owned native-button dispatch for
+that confirmation.
+
+The second attempt failed in 32.539 seconds after native overwrite was accepted
+and both chooser and overwrite prompt were destroyed. The application-owned
+error dialog existed, the original main owner was disabled and the sentinel
+destination remained unchanged. Its retained directory is
+`build-gacui-preferences-validation/artifacts/entry-save-failure-native/gacui-entry-persistence-54c0d64b7302444c9f83f7049b72a01d-profile Ω space`.
+The third attempt failed in 32.731 seconds and retained all native error-dialog
+children in
+`build-gacui-preferences-validation/artifacts/entry-save-failure-semantic/gacui-entry-persistence-547bdf44a7df4936a3bd083f98732ad2-profile Ω space`.
+That evidence establishes the shared second/third-attempt harness root cause:
+the helper required acknowledgement-button ID 1, but the unique actual button
+had ID 2. The sharing-violation message was present in the native Static control;
+missing Static text was not the cause. Neither attempt dismissed the error and
+completed the subsequent workflow or final log flush, so neither establishes
+the required complete failure-stage/retry proof.
+
+The fourth attempt failed in 28.477 seconds after correctly identifying the
+native acknowledgement button: its semantic query also counted the nonclient
+title-bar Close button, whose native HWND was zero. That run remains in
+`build-gacui-preferences-validation/artifacts/entry-save-failure-owned/gacui-entry-persistence-63b99bb0bd874859a27d605f3f9841a9-profile Ω space`.
+The observer now maps the semantic acknowledgement specifically to the already
+verified native direct-child HWND and clicks its actual ID; it does not count
+the title-bar control as another acknowledgement. All four attempts remain
+failures, not product defects or passes. The fifth attempt completed the unchanged
+unique-owned-error and final `agi::fs::Rename` `system:32` requirements and the
+remaining recovery workflow. Corrections addressed the newly added test helpers,
+not product behavior; this is one final pass after four failed harness revisions,
+not five repeat passes or proof of every possible save-failure path.
+
+Independent current-source Windows `RelWithDebInfo` native regressions passed
+4/4 through CTest in 48.384 seconds with the existing trial-off configuration:
+
+| Target | Exact ordered cases |
+| --- | ---: |
+| `gacui_runtime_smoke` | 17 |
+| `gacui_editor_smoke` | 33 |
+| `gacui_workspace_smoke` | 52 |
+| `gacui_document_ops_smoke` | 14 |
+
+All 116 cases matched their ordered contracts; each supervisor recorded
+`STATUS passed`, worker exit 0 and no timeout. The verified inventory and
+per-suite artifacts are recorded in
+`build-gacui/entry-save-failure-native-regression.verified.json`.
+The separate HTTP regressions also passed 2/2: `gacui_preferences_uia_http_smoke`
+in 76.72 seconds and `gacui_entry_persistence_http_smoke` in 60.93 seconds,
+137.67 seconds total. Their log and JUnit report are
+`build-gacui-preferences-validation/entry-save-failure-http-regression.log` and
+`build-gacui-preferences-validation/entry-save-failure-http-regression.junit.xml`.
+These regression passes supplement rather than replace the combined fifteen-case run.
+No product C++ or vendor code has changed, and no new full C++ gate result is
+claimed.
+
+### Prior cancellation/retry batch: `d0a91339a`
+
+That batch's first Windows x64 `RelWithDebInfo` direct run passed all thirteen
 exact ordered cases in 40.876 seconds, with an empty failures array and two
 distinct zero-exit `AegisubGac` processes. Its artifacts are retained in
 `build-gacui-preferences-validation/artifacts/entry-cancel-retry/gacui-entry-persistence-ee0d7c5c07744118ba38f6e2d37c58ea-profile Ω space`.
@@ -196,7 +352,7 @@ native filename/owner evidence, shared profile, binary and key script hashes.
 These two runs exercised different helper revisions, not repeated attempts to
 obtain a pass for an unchanged version. No runtime failure occurred in this batch.
 
-Current-source related regressions passed through CTest:
+Related regressions for that batch passed through CTest:
 
 - `gacui_runtime_smoke`: all 17 ordered cases, including native Save cancellation
   and overwrite rejection/cancellation/confirmation.
@@ -213,8 +369,8 @@ Current-source related regressions passed through CTest:
   `entry-cancel-retry-baseline.log` and `entry-cancel-retry-baseline.xml`.
 
 The actual entry and affected smoke targets were rebuilt with their existing
-configurations. This batch changes tests and documentation, not product C++ or
-vendor code; it has no new full C++ gate result.
+configurations. That batch changed tests and documentation, not product C++ or
+vendor code; it had no new full C++ gate result.
 
 ### Prior initial real-entry batch: `2471fe711`
 
@@ -270,11 +426,11 @@ That batch's full C++ gate records 2,889 discovered cases, 2,867 passed, 22 skip
 and zero failures in
 `build-dir/artifacts/entry-visual-workflow-cpp-final`. This gate is separate from
 the historical base-entry C++ result below and is not a fresh run for the
-cancellation/retry follow-up. The eleven-case batch covered normal
-shutdown/restart but not Save As cancellation; the new thirteen-case scope above
-adds only edited-filename cancellation and retry. Write failures, external
-conflicts, detached-host restart, additional visual tools and automatic ASS
-highlighting remain outside that scope.
+later follow-ups. The eleven-case batch covered normal shutdown/restart but not
+Save As cancellation; the thirteen-case batch added edited-filename cancellation
+and retry. Neither historical result validates the current fifteen-case
+replacement-failure scenario. External conflicts, detached-host restart,
+additional visual tools and automatic ASS highlighting remain outside its scope.
 
 ## Validation boundaries
 

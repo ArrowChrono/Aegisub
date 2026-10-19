@@ -53,6 +53,8 @@ public static class IsolatedDesktopUia {
         public string ControlType;
         public string AutomationId;
         public bool Enabled;
+        public long NativeWindowHandle;
+        public bool Offscreen;
     }
     public sealed class Observation {
         public long NativeWindowHandle;
@@ -376,7 +378,7 @@ public static class IsolatedDesktopUia {
                 foreach (AutomationElement element in elements) {
                     AutomationElement.AutomationElementInformation item = element.Current;
                     if (item.ControlType == ControlType.Button) ++buttons;
-                    descendants.Add(new ElementObservation { Name=item.Name, ControlType=item.ControlType.ProgrammaticName, AutomationId=item.AutomationId, Enabled=item.IsEnabled });
+                    descendants.Add(new ElementObservation { Name=item.Name, ControlType=item.ControlType.ProgrammaticName, AutomationId=item.AutomationId, Enabled=item.IsEnabled, NativeWindowHandle=item.NativeWindowHandle, Offscreen=item.IsOffscreen });
                 }
                 object pattern;
                 bool hasWindowPattern = root.TryGetCurrentPattern(WindowPattern.Pattern, out pattern);
