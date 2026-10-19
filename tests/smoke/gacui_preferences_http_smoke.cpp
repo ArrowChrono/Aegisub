@@ -1764,6 +1764,8 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"width":)" << video_state.width << R"(,"height":)" << video_state.height
 			   << R"(,"source_generation":)" << video_state.source_generation << R"(,"frame_revision":)" << video_state.frame_revision
 			   << R"(,"subtitles_ready":)" << video_state.subtitles_ready << R"(,"subtitles_pending":)" << video_state.subtitles_pending
+			   << R"(,"subtitles_provider":)" << Json(video_state.subtitles_provider) << R"(,"subtitle_renderer_revision":)" << video_state.subtitle_renderer_revision
+			   << R"(,"subtitles_error":)" << Json(video_state.subtitles_error)
 			   << R"(,"last_open_status":)" << static_cast<int>(video_state.last_open.status) << R"(,"last_open_error":)" << Json(video_state.last_open.error) << R"(,"last_open_warning":)" << Json(video_state.last_open.warning)
 			   << R"(,"provider":)" << Json(video_state.selected_provider) << R"(,"frames":)" << video_state.frame_count << R"(,"timecodes":)" << Json(video_state.timecodes_file.filename().string())
 			   << R"(,"vfr":)" << video_state.summary.timecodes.IsVFR() << R"(,"phase":)" << static_cast<int>(workspace->Playback().Snapshot().phase)
@@ -2139,6 +2141,20 @@ class Fixture final : public INativeControllerListener {
 				Require(items, "Renderer choices must use the actual native text list");
 				output << R"("video_renderer":{"index":)" << renderer->GetSelectedIndex() << R"(,"text":)" << Json(Narrow(renderer->GetText()))
 					   << R"(,"enabled":)" << renderer->GetEnabled() << R"(,"subtitle_enabled":)" << preferences->GetControl("subtitleProvider")->GetEnabled() << R"(,"items":[)";
+				for (vint i = 0; i < items->GetItems().Count(); ++i) {
+					if (i)
+						output << ',';
+					output << Json(Narrow(items->GetItems()[i]->GetText()));
+				}
+				output << "]},";
+			}
+			{
+				auto *provider = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("subtitleProvider"));
+				Require(provider && provider->GetRelatedControlHost() == preferences->GetWindow(), "Subtitle provider must expose its hosted native combo box");
+				auto *items = dynamic_cast<GuiTextList *>(provider->GetContainedListControl());
+				Require(items, "Subtitle provider choices must use the actual native text list");
+				output << R"("subtitle_provider":{"index":)" << provider->GetSelectedIndex() << R"(,"text":)" << Json(Narrow(provider->GetText()))
+					   << R"(,"enabled":)" << provider->GetEnabled() << R"(,"items":[)";
 				for (vint i = 0; i < items->GetItems().Count(); ++i) {
 					if (i)
 						output << ',';

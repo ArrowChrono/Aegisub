@@ -14562,8 +14562,8 @@ msgid "Unavailable as a selector: GacUI parent-composited video directly uses Op
 msgstr "不可作为选择器使用：GacUI 父级组合视频直接使用 OpenGL 渲染器，不使用 wx 渲染后端选项。"
 
 #: ../src/ui/gacui/resources/preferences.xml:540
-msgid "Unavailable as a selector: GacUI subtitle overlays require the libass premultiplied-overlay contract. Other subtitle providers are not wired to this lifetime."
-msgstr "不可作为选择器使用：GacUI 字幕叠加要求 libass 预乘叠加契约，其他字幕提供器未接入此生命周期。"
+msgid "Apply refreshes subtitle previews with the selected provider."
+msgstr "应用设置会使用所选提供器刷新字幕预览。"
 
 #: ../src/ui/gacui/resources/preferences.xml:546
 msgid "Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx compatibility setting is preserved."

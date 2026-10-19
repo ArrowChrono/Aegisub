@@ -37,6 +37,8 @@ param(
     [switch] $AudioDisplay,
     [switch] $AudioBackend,
     [switch] $VideoRenderer,
+    [switch] $SubtitleProvider,
+    [switch] $SubtitleProviderFallback,
     [switch] $BackendLocale,
     [ValidateSet('en_US', 'zh_CN', 'zz_ZZ')] [string] $UiLanguage = 'en_US',
     [ValidateSet(1, 1.5)] [double] $UiFontScale = 1,
@@ -61,13 +63,14 @@ if ($AudioSecondsNative -and !$AudioSeconds) { throw 'AudioSecondsNative require
 if ($AudioOverlayNative -and !$AudioOverlayFont) { throw 'AudioOverlayNative requires AudioOverlayFont.' }
 if ($CommandsBarLegacy -and !$CommandsBar) { throw 'CommandsBarLegacy requires CommandsBar.' }
 if ($DiscordLifecycle -and !$Discord) { throw 'DiscordLifecycle requires Discord.' }
+if ($SubtitleProviderFallback -and !$SubtitleProvider) { throw 'SubtitleProviderFallback requires SubtitleProvider.' }
 if ($NotificationOwner -and !$Backup) { throw 'NotificationOwner requires Backup and runs only its focused notification lifecycle subset.' }
 if ($UiaWorkflow -and $UiLanguage -cne 'en_US') { throw 'The existing real-menu UIA workflow requires its explicit English label contract.' }
 if ($UiFontScale -ne 1 -and !$LayoutMatrix) { throw 'A UI font override is allowed only in the owned layout matrix fixture.' }
 $Transport = 'http'
 
-$Scenario = $(if ($UiaWorkflow) {'preferences-uia-workflow'} elseif ($LayoutMatrix) {'preferences-layout'} elseif ($NotificationOwner) {'notification-owner-lifecycle'} elseif ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($EditorHeight) {'preferences-editor-height'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioSeconds) {$(if($AudioSecondsNative){'audio-seconds-native'}else{'audio-seconds-skia'})} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($BackendLocale) {'backend-locale-preferences-workflow'} elseif ($VideoRenderer) {'video-renderer-preferences-workflow'} elseif ($AudioBackend) {'audio-backend-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($Toolbar) {'toolbar-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$UiaWorkflow.IsPresent + [int]$LayoutMatrix.IsPresent + [int]$BackendLocale.IsPresent + [int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$GridColor.IsPresent + [int]$CharacterCounter.IsPresent + [int]$EditorHeight.IsPresent + [int]$MarginSpin.IsPresent + [int]$TranslationPreferences.IsPresent + [int]$VideoSliderKeyframes.IsPresent + [int]$FastJump.IsPresent + [int]$ScriptResolution.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$Toolbar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioOverlayFont.IsPresent + [int]$AudioSeconds.IsPresent + [int]$AudioDisplay.IsPresent + [int]$VideoRenderer.IsPresent + [int]$AudioBackend.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($UiaWorkflow) {'preferences-uia-workflow'} elseif ($LayoutMatrix) {'preferences-layout'} elseif ($NotificationOwner) {'notification-owner-lifecycle'} elseif ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($EditorHeight) {'preferences-editor-height'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioSeconds) {$(if($AudioSecondsNative){'audio-seconds-native'}else{'audio-seconds-skia'})} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($BackendLocale) {'backend-locale-preferences-workflow'} elseif ($SubtitleProviderFallback) {'subtitle-provider-fallback-workflow'} elseif ($SubtitleProvider) {'subtitle-provider-preferences-workflow'} elseif ($VideoRenderer) {'video-renderer-preferences-workflow'} elseif ($AudioBackend) {'audio-backend-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($Toolbar) {'toolbar-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$UiaWorkflow.IsPresent + [int]$LayoutMatrix.IsPresent + [int]$BackendLocale.IsPresent + [int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$GridColor.IsPresent + [int]$CharacterCounter.IsPresent + [int]$EditorHeight.IsPresent + [int]$MarginSpin.IsPresent + [int]$TranslationPreferences.IsPresent + [int]$VideoSliderKeyframes.IsPresent + [int]$FastJump.IsPresent + [int]$ScriptResolution.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$Toolbar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioOverlayFont.IsPresent + [int]$AudioSeconds.IsPresent + [int]$AudioDisplay.IsPresent + [int]$SubtitleProvider.IsPresent + [int]$VideoRenderer.IsPresent + [int]$AudioBackend.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 . (Join-Path $repo 'tests/smoke/gacui_preferences_http_support.ps1')
@@ -123,6 +126,8 @@ if (!$Worker) {
     if ($CommandsBarLegacy) { $start.ArgumentList.Add('-CommandsBarLegacy') }
     if ($AudioDisplay) { $start.ArgumentList.Add('-AudioDisplay') }
     if ($VideoRenderer) { $start.ArgumentList.Add('-VideoRenderer') }
+    if ($SubtitleProvider) { $start.ArgumentList.Add('-SubtitleProvider') }
+    if ($SubtitleProviderFallback) { $start.ArgumentList.Add('-SubtitleProviderFallback') }
     if ($AudioBackend) { $start.ArgumentList.Add('-AudioBackend') }
     if ($BackendLocale) { $start.ArgumentList.Add('-BackendLocale') }
     if ($AudioOverlayFont) { $start.ArgumentList.Add('-AudioOverlayFont') }
@@ -147,7 +152,7 @@ if (!$Worker) {
 
     foreach ($pair in @(@('APPDATA', 'profile/AppData/Roaming'), @('LOCALAPPDATA', 'profile/AppData/Local'),
             @('USERPROFILE', 'profile'), @('TEMP', 'temp'), @('TMP', 'temp'))) {
-        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
+        if (($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) -and $pair[0] -in @('USERPROFILE','APPDATA','LOCALAPPDATA')) { continue }
         $start.Environment[$pair[0]] = Join-Path $RunDirectory $pair[1]
     }
     $process = [Diagnostics.Process]::new()
@@ -161,7 +166,7 @@ if (!$Worker) {
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {320000} elseif ($AudioColorsUnlisted) {120000} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
+        if (!$process.WaitForExit($(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {320000} elseif ($AudioColorsUnlisted) {120000} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200000} elseif ($Backup) {180000} else {120000}))) {
             $timedOut = $true
             $process.Kill($true)
             if (!$process.WaitForExit(3000)) { throw 'Timed-out automation process tree did not terminate.' }
@@ -180,7 +185,7 @@ if (!$Worker) {
         [ordered]@{
             status = $(if (!$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
             transport = $Transport; scenario = $Scenario; worker_exit_code = $exitCode; timed_out = $timedOut
-            timeout_seconds = $(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {320} elseif ($AudioColorsUnlisted) {120} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
+            timeout_seconds = $(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {320} elseif ($AudioColorsUnlisted) {120} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {200} elseif ($Backup) {180} else {120}); request_timeout_seconds = 5
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_inactive_desktop = $true; global_input = $false; real_clipboard = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -207,6 +212,31 @@ if (!$Worker) {
         foreach ($capture in $parsed.screenshots) {
             foreach ($file in @($capture.image, $capture.raw, $capture.subtitles, $capture.state)) {
                 if (!(Test-Path -LiteralPath (Join-Path $RunDirectory $file) -PathType Leaf)) { throw 'Renderer workflow omitted a native screenshot, actual frame pixels or their observation.' }
+            }
+        }
+    }
+    if ($SubtitleProvider -and !$timedOut -and $exitCode -eq 0) {
+        $parsed = [IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
+        $supervisor = [IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
+        $expected = @('SubtitleProviderChoicesAndLibassPixels', 'SubtitleProviderPendingCancelPreservesOwnerAndDisk', 'SubtitleProviderApplyCsriReplacesRendererAndDrawsPixels', 'SubtitleProviderCsriSeekClearsExpiredGlyphs', 'SubtitleProviderReturnLibassDrawsSamePixels', 'SubtitleProviderSavedCsriRestartsAndDrawsPixels', 'SubtitleProviderRestoreNoPreservesPendingChoice', 'SubtitleProviderRestoreYesLoadsDefaultAndDrawsPixels')
+        $providers = @('libass', $parsed.csri_provider, $parsed.csri_provider, 'libass', $parsed.csri_provider, $parsed.default_provider_actual)
+        $expectedProcesses = 1; $expectedCaptures = 6; $expectedFrames = '45,45,0,45,45,45'
+        if ($SubtitleProviderFallback) {
+            $expected = @('SubtitleProviderFallbackRetainsUnknownChoiceAndDrawsLibass', 'SubtitleProviderFallbackUnrelatedApplyPreservesUnknownChoice', 'SubtitleProviderFallbackExplicitLibassRepairsSavedChoiceAndDraws')
+            $providers = @('libass', 'libass'); $expectedProcesses = 0; $expectedCaptures = 2; $expectedFrames = '45,45'
+            if ($parsed.unavailable_provider -cne 'CSRI/vsfilter_textsub' -or $parsed.observed_csri_count -ne 0) { throw 'Fallback acceptance requires the known unavailable preference and an actually empty CSRI runtime inventory.' }
+        }
+        if ($parsed.status -cne 'passed' -or $parsed.normal_exit -isnot [bool] -or !$parsed.normal_exit -or
+            $parsed.case_count -ne $expected.Count -or $parsed.expected_case_count -ne $expected.Count -or
+            ($parsed.case_ids -join ',') -cne ($expected -join ',') -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or
+            (!$SubtitleProviderFallback -and $parsed.csri_provider -cnotmatch '^CSRI/.+') -or $parsed.processes.Count -ne $expectedProcesses -or
+            @($parsed.processes | Where-Object { !$_.normal_exit -or $_.previous_pid -eq $_.next_pid }).Count -ne 0 -or
+            $parsed.screenshots.Count -ne $expectedCaptures -or ($parsed.screenshots.provider -join ',') -cne ($providers -join ',') -or
+            ($parsed.screenshots.frame -join ',') -cne $expectedFrames -or
+            $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 200 -or $supervisor.request_timeout_seconds -ne 5) { throw 'Subtitle provider acceptance requires every exact planned case, normal process lifecycle, actual provider/frame captures and unchanged 200/5-second deadlines.' }
+        foreach ($capture in $parsed.screenshots) {
+            foreach ($file in @($capture.image, $capture.raw, $capture.subtitles, $capture.state)) {
+                if (!(Test-Path -LiteralPath (Join-Path $RunDirectory $file) -PathType Leaf)) { throw 'Subtitle provider workflow omitted native screenshot, actual frame pixels or matching state evidence.' }
             }
         }
     }
@@ -532,13 +562,13 @@ foreach ($method in @('    public WindowInfo[] Windows() {', '    public void Re
     if ([regex]::Matches($desktopCode, [regex]::Escape($method)).Count -ne 1) { throw 'Owned Preferences native membership guard entry point is ambiguous or missing.' }
     $desktopCode = $desktopCode.Replace($method, $method + "`n        ValidatePreferencesMembership();")
 }
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
     $captureMethod='    public int Capture(string path) {'
     if ([regex]::Matches($desktopCode,[regex]::Escape($captureMethod)).Count -ne 1) { throw 'Owned native window capture entry point is missing or ambiguous.' }
     $desktopCode=$desktopCode.Replace($captureMethod,"    public int CaptureOwnedWindow(string path, long handle) { return CaptureWindow(path, new IntPtr(handle)); }`n"+$captureMethod)
 }
 Add-Type -TypeDefinition $desktopCode
-if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
+if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {
     $shellSource = Get-Content -LiteralPath 'tests/smoke/run-gacui-attachment-manager-shell-smoke.ps1' -Raw
     $shellDefinitions = [regex]::Matches($shellSource, "(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
     $shellCode = @($shellDefinitions | Where-Object { $_.Groups['code'].Value.Contains('public static class AttachmentShellInput') })
@@ -551,7 +581,7 @@ if ($Backup -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt
         Invoke-Expression $shellFunction
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'backup-mode.txt'), 'real backup error notifications')
-    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
+    if ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) { [IO.File]::WriteAllText((Join-Path $outputPath 'autosave-mode.txt'), 'real UiTimer autosave') }
     if ($Srt) { [IO.File]::WriteAllText((Join-Path $outputPath 'srt-mode.txt'), 'real SRT open save workflow') }
     if ($DefaultStyles) { [IO.File]::WriteAllText((Join-Path $outputPath 'default-styles-mode.txt'), 'real catalogs and consumer workflow') }
     if ($Hotkeys) { [IO.File]::WriteAllText((Join-Path $outputPath 'hotkeys-mode.txt'), 'real shortcuts preferences workflow') }
@@ -685,7 +715,7 @@ function Read-SharedText([string] $Path) {
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 function Check-Process {
-    if ($watch.Elapsed.TotalSeconds -ge $(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {300} elseif ($AudioColorsUnlisted) {110} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
+    if ($watch.Elapsed.TotalSeconds -ge $(if ($LayoutMatrix -and $UiFontScale -eq 1.5) {300} elseif ($AudioColorsUnlisted) {110} elseif ($Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {190} elseif ($Backup) {170} else {110})) { throw 'Automation worker exceeded its bounded scenario deadline.' }
     $failure = Join-Path $outputPath 'fixture-result.txt'
     if (Test-Path -LiteralPath $failure) {
         $failureText = Read-SharedText $failure
@@ -986,7 +1016,7 @@ function Without-LiveOptions([string] $Raw) {
     return $config | ConvertTo-Json -Depth 100 -Compress
 }
 function Open-Preferences {
-    if ($CommandsBar) {
+    if ($CommandsBar -or $SubtitleProvider) {
         $before = Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready -and $s.preferences_entry.toolbar_enabled -and $s.preferences_entry.toolbar_visually_enabled}
         $keySequence = $before.owner_key_sequence
         $entryBefore = $before.preferences_entry.toolbar_before
@@ -997,8 +1027,8 @@ function Open-Preferences {
         $entryBefore = $before.preferences_entry.toolbar_before
         $entryClicked = $before.preferences_entry.toolbar_clicked
     }
-    Click $(if ($CharacterCounter -or $VideoSliderKeyframes -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {'preferencesToolbar'} else {'open'})
-    if ($CommandsBar) {
+    Click $(if ($CharacterCounter -or $VideoSliderKeyframes -or $Autosave -or $AutosaveEveryChange -or $ExternalChanges -or $Srt -or $DefaultStyles -or $Hotkeys -or $CommandsBar -or $Toolbar -or $AudioPlayback -or $AudioOverlayFont -or $AudioSeconds -or $AudioDisplay -or $VideoRenderer -or $SubtitleProvider -or $AudioBackend -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or $AdvancedMedia -or $AdvancedProvider -or $Discord) {'preferencesToolbar'} else {'open'})
+    if ($CommandsBar -or $SubtitleProvider) {
         Key 'body' 'SHIFT'
         $completed = Wait-State {param($s) $s.owner_key_sequence -gt $keySequence -and $s.owner_last_chord -ceq ''}
         $completed | ConvertTo-Json -Depth 40 | Set-Content (Join-Path $outputPath ('preferences-open-completion-'+$script:requestNumber+'.json')) -Encoding utf8NoBOM
@@ -1127,6 +1157,7 @@ function Check-Readonly($State) {
     if ($State.options.advanced_provider.lsmas_available) { $editable += 'lsmasAudioDownmix','lsmasThreads' }
     if ($State.options.advanced_provider.scene_available) { $editable += 'sceneChangeBackend' }
     $editable += 'audioCacheType','audioCachePath','videoRenderer','videoCacheMemory'
+    if ($State.fields.subtitle_provider.enabled) { $editable += 'subtitleProvider' }
     if ($State.discord_available) { $editable += 'discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey' }
     $editable += 'commandButtonsEnabled','previewValue166'
     $editable += 'debugListenPortSpinner','debugRequireToken'
@@ -3886,6 +3917,7 @@ if($BackendLocale) {
 . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_preferences_layout_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_video_renderer_preferences_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_subtitle_provider_preferences_http_scenario.ps1')
 if ($LayoutMatrix) { [IO.File]::WriteAllText((Join-Path $outputPath 'layout-matrix-mode.txt'),'actual active-page layout geometry') }
 try {
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
@@ -3919,6 +3951,7 @@ try {
     if ($AudioSeconds) { Run-AudioSeconds; return }
     if ($AudioOverlayFont) { Run-AudioOverlayFont; return }
     if ($VideoRenderer) { Run-VideoRenderer; return }
+    if ($SubtitleProvider) { Run-SubtitleProvider; return }
     if ($AudioBackend) { Run-AudioBackend; return }
     if ($AudioDisplay) { Run-AudioDisplay; return }
     if ($AudioPlayback) { Run-AudioPlayback; return }
@@ -4339,7 +4372,7 @@ try {
     $finalEvents = @(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object { $_ -match '^(Dialogue|Comment):' })
     if (($finalEvents -join "`n") -cne ($events -join "`n")) { throw 'Final complete ASS events differ from source literals.' }
     $result.status = 'passed'; $result.normal_exit = $true
-} catch { $result.error = $_.Exception.ToString(); throw }
+} catch { $result.error = $_.Exception.ToString(); $result.script_stack = $_.ScriptStackTrace; throw }
 finally {
     try {
         if($script:isolatedUiaClient) {$result.uia_client=Stop-IsolatedDesktopUia -Abort:($result.status -cne 'passed')}

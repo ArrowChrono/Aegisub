@@ -6,6 +6,7 @@
 #include "async_video_provider.h"
 #include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
+#include "options.h"
 #include "ui_dispatch.h"
 #include "video_provider_manager.h"
 #include "video_session_ops.h"
@@ -133,6 +134,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	struct RendererOperation {
 		AsyncVideoProvider *provider = nullptr;
 		std::uint64_t generation = 0;
+		std::uint64_t revision = 0;
+		std::string preferred_provider;
 		std::shared_ptr<AssFile> subtitles;
 		std::stop_source cancellation;
 	};
@@ -201,6 +204,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	VideoSubtitleUpdateOptions latest_subtitle_options;
 	bool subtitles_enabled = false;
 	bool renderer_installed = false;
+	std::string renderer_preference;
+	std::uint64_t next_renderer_revision = 0;
+	agi::signal::Connection subtitle_provider_connection;
 	std::shared_ptr<const TransientFontSet> renderer_fonts;
 	std::shared_ptr<RendererOperation> current_renderer;
 
@@ -224,6 +230,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 																	  request.preferred_provider.value_or(""), runner, std::move(choices));
 			};
 		}
+		if (config::opt)
+			subtitle_provider_connection = OPT_SUB("Subtitle/Provider", &Impl::OnSubtitleProviderChanged, this);
 	}
 
 	void StartWorker() {
@@ -557,23 +565,16 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 	void RunRenderer(std::shared_ptr<RendererOperation> const& operation) {
 		std::string error;
+		std::string selected_provider;
 		bool installed = false;
 		try {
-			// This host deliberately uses the overlay-capable libass path. A
-			// compatibility renderer selected as fallback would change the
-			// preview contract and must not masquerade as a successful setup.
-			auto catalog = SubtitlesProviderFactory::GetCatalog("libass");
-			auto available = std::ranges::find_if(catalog.providers, [](auto const& descriptor) {
-				return descriptor.name == "libass";
-			});
-			if (available == catalog.providers.end() || !available->available)
-				throw std::runtime_error(available == catalog.providers.end() ? _("libass is not registered") : available->unavailable_reason);
 			SubtitleRenderEnvironment environment;
-			environment.preferred_provider = "libass";
+			environment.preferred_provider = operation->preferred_provider;
 			environment.transient_fonts = operation->subtitles->GetTransientFonts();
 			auto renderer = SubtitlesProviderFactory::GetProvider(environment);
-			if (!renderer || renderer->GetDebugName() != "libass" || renderer->GetRenderMode() != SubtitleRenderMode::PremultipliedOverlay)
-				throw std::runtime_error(_("The libass overlay renderer is unavailable"));
+			if (!renderer)
+				throw std::runtime_error(_("No subtitles provider is available"));
+			selected_provider = renderer->GetDebugName();
 			// Resolve fonts and validate the snapshot here, not during a UI
 			// callback or inside the first video presentation.
 			renderer->LoadSubtitles(operation->subtitles.get());
@@ -597,10 +598,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (operation->cancellation.stop_requested())
 			return;
 		if (!installed && error.empty())
-			error = _("libass failed to initialize");
+			error = _("The subtitles provider failed to initialize");
 		if (!error.empty())
 			operation->provider->ReplaceSubtitlesProvider(nullptr);
-		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, error = std::move(error)] {
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation, error = std::move(error), selected_provider = std::move(selected_provider)] {
 			auto owner = weak.lock();
 			if (!owner || owner->shut_down || owner->current_renderer != operation || owner->accepted_generation != operation->generation)
 				return;
@@ -608,6 +609,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			owner->renderer_installed = error.empty();
 			owner->snapshot.subtitles_pending = false;
 			owner->snapshot.subtitles_ready = error.empty();
+			owner->snapshot.subtitles_provider = error.empty() ? selected_provider : "";
+			owner->snapshot.subtitle_renderer_revision = operation->revision;
 			owner->snapshot.subtitles_error = error.empty() ? "" : FormatTr("Subtitle preview unavailable: {}", error);
 			// Edits may have arrived during font discovery. Load only the
 			// newest owned snapshot and supersede any pre-installation packet.
@@ -619,7 +622,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				if (!owner->subtitle_sync_required) {
 					if (owner->snapshot.desired_playback_frame >= 0)
 						owner->QueuePlaybackFrame();
-					else
+					else if (owner->snapshot.displayed_frame < 0)
 						owner->RequestFrame(owner->snapshot.requested_frame);
 				}
 				owner->Notify();
@@ -631,7 +634,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (!provider || !subtitles_enabled)
 			return;
 		auto fonts = subtitles->GetTransientFonts();
-		if (renderer_fonts == fonts && (renderer_installed || current_renderer || !snapshot.subtitles_error.empty())) {
+		auto preference = config::GetStringOptionOrDefault("Subtitle/Provider", "libass");
+		if (preference.empty())
+			preference = "libass";
+		if (renderer_fonts == fonts && renderer_preference == preference && (renderer_installed || current_renderer || !snapshot.subtitles_error.empty())) {
 			snapshot.subtitles_ready = renderer_installed;
 			return;
 		}
@@ -640,18 +646,30 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		auto operation = std::make_shared<RendererOperation>();
 		operation->provider = provider.get();
 		operation->generation = accepted_generation;
+		operation->revision = ++next_renderer_revision;
+		operation->preferred_provider = preference;
 		operation->subtitles = std::make_shared<AssFile>(*subtitles);
 		current_renderer = operation;
 		renderer_fonts = std::move(fonts);
+		renderer_preference = std::move(preference);
 		renderer_installed = false;
 		snapshot.subtitles_pending = true;
 		snapshot.subtitles_ready = false;
+		snapshot.subtitles_provider.clear();
 		snapshot.subtitles_error.clear();
 		{
 			std::scoped_lock lock(work_mutex);
 			pending_renderer = std::move(operation);
 		}
 		work_changed.notify_one();
+	}
+
+	void OnSubtitleProviderChanged() {
+		agi::ui::VerifyAccess();
+		if (shut_down)
+			return;
+		PrepareRenderer();
+		Notify();
 	}
 
 	void ReplaceSubtitleMirror(AssFile const *document) {
@@ -1020,9 +1038,11 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		current_renderer.reset();
 		renderer_installed = false;
 		renderer_fonts.reset();
+		renderer_preference.clear();
 		snapshot.subtitles_pending = false;
 		snapshot.subtitles_ready = false;
 		snapshot.subtitles_error.clear();
+		snapshot.subtitles_provider.clear();
 		if (!provider)
 			return;
 		provider->CancelPendingFrameRequests();
@@ -1294,6 +1314,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (shut_down)
 			return;
 		shut_down = true;
+		subtitle_provider_connection.Disconnect();
 		Close();
 		snapshot = {};
 		// Keep the lifetime object itself stable until the worker is joined.

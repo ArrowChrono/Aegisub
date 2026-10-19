@@ -10,7 +10,7 @@ $script:backendLocaleEnglish=@(
     'Unavailable in this Windows GacUI target: OSS is not a registered audio player. The saved platform-specific device setting is preserved.',
     'Video renderer (restart required)',
     'Used on the next application start. Apply does not replace the current renderer.',
-    'Unavailable as a selector: GacUI subtitle overlays require the libass premultiplied-overlay contract. Other subtitle providers are not wired to this lifetime.',
+    'Apply refreshes subtitle previews with the selected provider.',
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx compatibility setting is preserved.',
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx runtime-library setting is preserved.',
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx memory-limit setting is preserved.'
@@ -26,7 +26,7 @@ $script:backendLocaleChinese=@(
     '此 Windows GacUI 目标中不可用：OSS 不是已注册的音频播放器。保留已保存的平台专用设备设置。',
     '视频渲染器（需要重启）',
     '下次启动应用时生效。应用设置不会替换当前渲染器。',
-    '不可作为选择器使用：GacUI 字幕叠加要求 libass 预乘叠加契约，其他字幕提供器未接入此生命周期。',
+    '应用设置会使用所选提供器刷新字幕预览。',
     '此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 兼容性设置。',
     '此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 运行库设置。',
     '此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 内存限制设置。'
@@ -41,6 +41,8 @@ function BackendLocale-Invariants($s) {
     if(!$s.open -or !$s.layout_ready -or $s.layout.generation -ne $script:backendLocaleGeneration -or $s.layout.selected_page -ne $script:backendLocalePage -or $s.backend_locale.pending_mru -cne $script:backendLocalePending -or $s.fields.apply_enabled -ne $script:backendLocaleApply -or
         $s.fields.audio_skia.enabled -ne $script:backendLocaleCapability -or $s.fields.audio_skia.selected -ne $script:backendLocaleSelected) {throw 'SDK locale change lost the same Preferences instance, selected page, pending MRU draft or capability-bound checkbox state.'}
     Assert-UiaOwner $s $script:backendLocaleOwner
+    if (!$s.fields.subtitle_provider.enabled -or
+        (ConvertTo-Json -InputObject $s.fields.subtitle_provider -Depth 4 -Compress) -cne $script:backendLocaleSubtitleProvider) { throw 'SDK locale change altered the available subtitle provider selector, native choice inventory or pending selection.' }
     if((Srt-Snapshot $s) -cne $script:backendLocaleDocument -or (ConvertTo-Json -InputObject $s.options -Depth 40 -Compress) -cne $script:backendLocaleOptions -or $s.backend_locale.committed_mru -ne $script:backendLocaleCommitted -or
         [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))) -cne $script:backendLocaleConfig) {throw 'SDK locale change altered owner history, committed options or exact config bytes.'}
 }
@@ -122,6 +124,8 @@ function Run-BackendLocale {
     $null=BackendLocale-Uia 'Select' $script:backendLocaleLabels.general
     $null=BackendLocale-Uia 'SetValue' '' '15' $script:backendLocaleLabels.files_label
     $s=Wait-State {param($s) $s.backend_locale.pending_mru -ceq '15' -and $s.fields.apply_enabled}
+    if (!$s.fields.subtitle_provider.enabled -or @($s.fields.subtitle_provider.items | Where-Object { $_ -ceq 'libass' }).Count -ne 1) { throw 'Locale scenario requires an enabled subtitle provider selector with its actual libass choice.' }
+    $script:backendLocaleSubtitleProvider=ConvertTo-Json -InputObject $s.fields.subtitle_provider -Depth 4 -Compress
     $script:backendLocaleGeneration=$s.layout.generation;$script:backendLocaleCapability=$initial.spectrum_cache_available;$script:backendLocaleSelected=[bool]$initial.options.audio_skia_enabled
     $script:backendLocalePending='15';$script:backendLocaleApply=$true;$script:backendLocalePage=3
     $null=BackendLocale-Uia 'SelectRootTreeItem' $script:backendLocaleLabels.audio

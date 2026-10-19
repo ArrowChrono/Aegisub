@@ -45,7 +45,7 @@ The following matrix records the actual Gac creation/lifetime paths.
 | `preview200` PortAudio device | Its source/define are added to wx `Aegisub`, not `aegisub_gacui_host`; Gac links the shared XAudio2 player | Remains disabled; no device enumeration or output is claimed |
 | `preview201` OSS device | Not a Gac registered player; platform-specific wx backend | Remains disabled; Windows configuration values are not OSS runtime evidence |
 | `preview205` video renderer | `VideoWindow` captures the backend option when constructing `CompositedVideoSurface`; its primary renderer is OpenGL or compiled libplacebo, with an independent OpenGL subtitle overlay | Enabled by the [renderer integration](gacui-video-renderer-preferences.md); Apply persists without replacing the current surface, restart required |
-| `preview206` subtitle provider | `VideoSession::RunRenderer` explicitly selects and verifies libass with `PremultipliedOverlay`, with visible unavailable/error state | Remains disabled; CSRI build support does not satisfy this Gac overlay contract |
+| `subtitleProvider` subtitle provider (formerly `preview206`) | `VideoSession` subscribes to `Subtitle/Provider`; the factory catalog exposes libass and discovered CSRI renderers. libass emits a premultiplied overlay, while CSRI emits a baked BGRA frame | Enabled; Apply asynchronously replaces the subtitle renderer and redraws without restarting the application or reopening media. Actual activated provider is observed separately from the stored preference |
 | `preview208..210` AVS old-version / runtime / memory | Consumed by `AviSynthWrapper` only on the unregistered AVS provider path | Remain disabled; existing values preserved |
 
 Relevant source boundaries: `src/ui/gacui/audio_window.cpp`,
@@ -55,6 +55,16 @@ Relevant source boundaries: `src/ui/gacui/audio_window.cpp`,
 `src/audio_player.cpp`, and the provider/player sections of `CMakeLists.txt`.
 The disabled controls now explain these concrete boundaries rather than
 claiming only that their editing UI is missing.
+
+The subtitle-provider setting follows the shared factory fallback policy when a
+stored provider or runtime is unavailable; fallback does not rewrite that
+preference or prove that the requested provider activated. CSRI discovery needs
+an actual app-local `csri` plugin, not merely the `WITH_CSRI` build option. This
+live setting is independent of the startup-only video-renderer and audio-display
+settings. The new `-SubtitleProvider` workflow and its runtime prerequisite are
+documented in [advanced media reproduction](gacui-advanced-media-preferences.md#live-subtitle-provider-workflow).
+The isolated workflow now passes all eight cases with actual CSRI pixels; historical
+backend/locale results in this document do not establish its acceptance.
 
 No ASS editor syntax coloring/completion/IME or Visual Tools work is included.
 No shared media/backend implementation is changed.

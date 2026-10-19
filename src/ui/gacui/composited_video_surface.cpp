@@ -567,6 +567,8 @@ class CompositedVideoSurface::Impl final {
 		});
 		if (capture_error)
 			std::rethrow_exception(capture_error);
+		for (std::size_t alpha = 3; alpha < image.rgba.size(); alpha += 4)
+			image.rgba[alpha] = 255;
 		for (int y = 0; y < frame_height / 2; ++y) {
 			auto first = image.rgba.begin() + static_cast<ptrdiff_t>(pitch * y);
 			auto last = image.rgba.begin() + static_cast<ptrdiff_t>(pitch * (frame_height - 1 - y));

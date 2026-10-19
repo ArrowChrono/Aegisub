@@ -58,6 +58,51 @@ The hidden, fixed-size WGL window owns a context only.
   with in-range texture coordinates. Refresh those guards when a dirty overlay
   update reaches an edge; do not add a full CPU staging image to repair padding.
 
+### Opaque frame-capture boundary
+
+`CompositedVideoSurface::CaptureFrameRgba` returns an opaque video image, not an
+isolated subtitle layer. CSRI's `CSRI_F_BGR_` format leaves the fourth byte as
+padding: a renderer may write zero there while drawing valid RGB subtitle
+pixels. The shared GL base pass copies that byte into the capture framebuffer.
+Normal parent presentation already uses `D2D1_ALPHA_MODE_IGNORE`, but the frame
+capture added by `2c5c34ca92` read `GL_RGBA` without enforcing the same opaque
+output contract. Live CSRI selection exposed that mismatch; it is not a failure
+to load or draw the CSRI provider.
+
+The capture return boundary now sets alpha to 255 in the RGBA buffer already
+read back for export. It preserves composed RGB and does not alter the CSRI
+implementation, premultiplied subtitle overlay data, normal draw path, or add a
+per-frame CPU copy. A raw video-window snapshot still decodes the subtitle-free
+source separately; normalizing alpha does not remove baked CSRI subtitles.
+
+The failing bounded run is retained at
+`build-gacui/artifacts/subtitle-provider/gacui-preferences-http-7754e35500ed48fb96d08e8f59d53308/`.
+Its `result.json` records `CSRI/pf-xy-vsfilter_textsub` and the failure
+`Subtitle provider composition must remain opaque.` The 317-by-239
+`video-subtitles-2.rgba` contains 9,036 alpha-zero pixels and 66,727 alpha-255
+pixels; the libass `video-subtitles-1.rgba` and both raw captures contain 75,763
+alpha-255 pixels each. This pre-fix failure remains preserved.
+
+The post-fix run at
+`build-gacui/artifacts/subtitle-provider/gacui-preferences-http-a05c30a8ea6e461e9e7d5314dca490bd/`
+reports all eight expected provider-switching cases passed, normal exit, worker
+exit code 0, and no timeout in `result.json` and `supervisor.json`. Its 12 raw and
+subtitled buffers contain 909,156 pixels with alpha 255 throughout. The retained
+native final-composition screenshots and pixel comparisons cover libass, live
+`CSRI/pf-xy-vsfilter_textsub`, CSRI seek before the dialogues, the libass round
+trip, saved-CSRI restart, and Restore. The scenarios still require both actual
+renderer identity and completed-frame presentation; opaque bytes alone are not
+the acceptance criterion.
+
+The verified binaries are the frozen RelWithDebInfo x64 runtime at
+`build-gacui/subtitle-provider-evidence/runtime`, identified by
+`build-gacui/subtitle-provider-evidence/binary-identity.json` and copied from the
+`build-gacui-preferences-validation` build with HTTP scenario support enabled. Parallel edits
+continued elsewhere in the workspace, so this evidence does not validate every
+current worktree change. Reproduction and remaining scope are recorded in the
+[subtitle-provider workflow](gacui-advanced-media-preferences.md#live-subtitle-provider-workflow),
+including its separate missing-plugin and Chinese-locale runs.
+
 ## Current compatibility boundary
 
 The implemented adapter requires a native Windows GacUI host, Direct2D 1.1,
@@ -137,12 +182,12 @@ A provider's uninterruptible native call can still delay shutdown. Source
 replacement, close, and destruction suppress old frame and open completions.
 The surface remains a UI-thread frame consumer and the parent owns presentation.
 
-The workspace binds committed document snapshots to the existing libass overlay
-renderer. Apply/Undo/Redo updates the preview, an unapplied draft does not change
+The workspace binds committed document snapshots to the configured subtitle
+renderer: libass overlays or CSRI baked BGRA frames. Apply/Undo/Redo updates the preview, an unapplied draft does not change
 it, and active-line selection seeks through the shared frame/time mapping.
 Renderer/font initialization runs on the session worker; completed frames still
 reach GL only on the UI thread. New document content invalidates queued old
-overlay packets, and video replacement uses the latest owned subtitle snapshot.
+render packets, and video replacement uses the latest owned subtitle snapshot.
 Clearing subtitles is an empty snapshot, not a new independent rendering path.
 
 The workspace also has exact-millisecond Start/End fields and selected-row frame

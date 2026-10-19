@@ -354,6 +354,13 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 			}
 		}
 	});
+	if (config::opt)
+		activation.AddConnection(OPT_SUB("Subtitle/Provider", [this] {
+			renderer.reset();
+			preview_image->SetImage(nullptr);
+			preview_failure_notified = false;
+			QueuePreview();
+		}));
 	window->GetBoundsComposition()->ForceCalculateSizeImmediately();
 	static_cast<StyleWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());
 }
@@ -584,32 +591,27 @@ void StyleEditorDialog::UpdatePreview() {
 	RefreshColorSwatches();
 	if (!ReadControls())
 		return;
-	if (!renderer) {
-		try {
-			renderer = SubtitlesProviderFactory::GetProvider({.transient_fonts = preview_file->GetTransientFonts(), .preferred_provider = "libass"});
+	auto report_failure = [this](std::string const& message) {
+		renderer.reset();
+		preview_image->SetImage(nullptr);
+		if (preview_failure_notified)
+			return;
+		preview_failure_notified = true;
+		auto sink = notifications;
+		sink->ShowError(_("Subtitle preview"), message);
+	};
+	try {
+		if (!renderer) {
+			auto preferred = OPT_GET("Subtitle/Provider")->GetString();
+			if (preferred.empty())
+				preferred = "libass";
+			renderer = SubtitlesProviderFactory::GetProvider({.transient_fonts = preview_file->GetTransientFonts(), .preferred_provider = preferred});
 			if (!renderer)
 				throw std::runtime_error(_("No ASS preview renderer available"));
 			renderer->OnActivated();
-			preview_failure_notified = false;
 		}
-		catch (...) {
-			renderer.reset();
-			if (!preview_failure_notified) {
-				preview_failure_notified = true;
-				auto weak = activation.GetLifetime();
-				auto sink = notifications;
-				sink->ShowError(_("No subtitles provider"),
-								_("Could not get any subtitles provider for the preview box. Make sure that you have a provider installed."));
-				if (weak.expired())
-					return;
-				if (!open || closing || !window->GetOpening())
-					return;
-			}
-		}
-	}
-	try {
 		auto& style = preview_file->Styles.front();
-		if (renderer && style.font != work.font)
+		if (style.font != work.font)
 			renderer->Reinitialize();
 		style = work;
 		style.name = "Default";
@@ -637,14 +639,8 @@ void StyleEditorDialog::UpdatePreview() {
 			frame.data[i + 2] = background.r;
 			frame.data[i + 3] = 255;
 		}
-		if (renderer) {
-			try {
-				renderer->LoadSubtitles(preview_file.get());
-				renderer->DrawSubtitles(frame, 0.1);
-			}
-			catch (...) {
-			}
-		}
+		renderer->LoadSubtitles(preview_file.get());
+		renderer->DrawSubtitles(frame, 0.1);
 		BITMAPFILEHEADER header{};
 		BITMAPINFOHEADER info{};
 		header.bfType = 0x4d42;
@@ -662,7 +658,14 @@ void StyleEditorDialog::UpdatePreview() {
 		std::memcpy(bitmap.data() + header.bfOffBits, frame.data.data(), frame.data.size());
 		preview_image->SetImage(GetCurrentController()->ImageService()->CreateImageFromMemory(bitmap.data(), static_cast<vl::vint>(bitmap.size())));
 	}
-	catch (...) {
+	catch (agi::Exception const& error) {
+		report_failure(error.GetMessage());
+	}
+	catch (std::exception const& error) {
+		report_failure(error.what());
+	}
+	catch (std::string const& error) {
+		report_failure(error);
 	}
 }
 void StyleEditorDialog::PickColor(int slot) {

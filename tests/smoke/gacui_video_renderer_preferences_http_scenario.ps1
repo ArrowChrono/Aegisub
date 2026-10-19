@@ -21,7 +21,7 @@ function VideoRenderer-Configured($State, [string] $Expected) {
 function VideoRenderer-Page {
     $null = AdvancedMedia-Page 'advancedVideo'
     $s = Ensure-Target 'videoRenderer'
-    if (!$s.fields.video_renderer.enabled -or $s.fields.video_renderer.subtitle_enabled -or ($s.fields.video_renderer.items -join ',') -cne 'OpenGL,libplacebo') { throw 'Renderer workflow requires both actual choices and the unchanged disabled subtitle provider.' }
+    if (!$s.fields.video_renderer.enabled -or !$s.fields.video_renderer.subtitle_enabled -or ($s.fields.video_renderer.items -join ',') -cne 'OpenGL,libplacebo') { throw 'Renderer workflow requires both actual choices and the available subtitle provider selector.' }
     $session.SelectPreferences()
     $script:uiaPreferences = $session.Windows()[0]
     $script:uiaDesktop = $session.OwnedFixtureDesktopName

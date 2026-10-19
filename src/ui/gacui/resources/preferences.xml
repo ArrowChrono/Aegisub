@@ -137,6 +137,7 @@ prop AudioProviderIndex : int = -1 {}
 prop AudioPlayerIndex : int = -1 {}
 prop VideoProviderIndex : int = -1 {}
 prop VideoRendererIndex : int = -1 {}
+prop SubtitleProviderIndex : int = -1 {}
 prop AudioBufferAvailable : bool = false {}
 prop AudioBufferLatency : string = "" {}
 prop AudioBufferLength : string = "" {}
@@ -3556,14 +3557,18 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel206" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Subtitles provider")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Unavailable as a selector: GacUI subtitle overlays require the libass premultiplied-overlay contract. Other subtitle providers are not wired to this lifetime.")' />
+                                            <Label Text-bind='self.Localize("Apply refreshes subtitle previews with the selected provider.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue206" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 204 ? self.PreviewValues[203] : self.Localize(&quot;Unavailable&quot;)">
+                                        <ComboBox ref.Name="subtitleProvider" SelectedIndex-bind="self.SubtitleProviderIndex">
+                                          <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.SubtitleProviderIndex != subtitleProvider.SelectedIndex) { self.SubtitleProviderIndex = subtitleProvider.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

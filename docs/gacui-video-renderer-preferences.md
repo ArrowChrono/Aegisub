@@ -6,8 +6,9 @@ Advanced Video selects the existing `Video/Renderer/Backend` preference using
 an XML combo box, with stable identifiers `opengl` and `libplacebo`. OpenGL is
 always listed; libplacebo is listed only when compiled into this Gac target.
 Labels and help use the current gettext boundary; renderer brand names are not
-translated. Subtitle-provider selection remains disabled: the Gac video session
-requires the libass premultiplied-overlay contract, not arbitrary CSRI output.
+translated. The separate `Subtitle/Provider` selector is live on Apply and uses
+the real libass/CSRI factory catalog. It changes subtitle rendering, not this
+startup-only video-renderer selection.
 
 The selector participates in the current page-owned Preferences draft. Opening
 or applying unrelated settings preserves an unknown stored renderer verbatim.
@@ -22,10 +23,19 @@ that is not renderer replacement.
 
 `VideoWindow` copies the backend when constructing its surface. The primary
 renderer is created lazily on the first valid BGRA frame; the independent
-OpenGL overlay remains responsible for premultiplied subtitles. An unknown ID,
+OpenGL overlay handles libass premultiplied subtitles. CSRI instead arrives as a
+baked BGRA display frame, and its presentation hides the previous overlay.
+An unknown video-renderer ID,
 uncompiled implementation or unavailable runtime fails explicitly, without
 silently selecting a different renderer. A failed GL surface is terminal, not
 a same-surface retry boundary. The configured option is not a live subscription.
+
+Unlike this no-fallback video-renderer contract, subtitle-provider selection
+retains the shared factory fallback policy if a stored preference or plugin is
+unavailable. The session exposes the actual activated subtitle provider
+separately from the saved preference. Raw video-window capture still decodes a
+subtitle-free source frame; omitting the overlay from a CSRI display texture
+cannot remove its baked subtitles.
 
 Both implementations share the existing parent-composition, natural-resolution
 raw/subtitle capture and foreign-current-context restoration contracts. Renderer
@@ -67,6 +77,11 @@ without replacing the renderer or media. The native scenario additionally
 verifies natural 32-by-16 captures, fixed pixel samples, unchanged preview and subsequent presentation, invalid inputs, terminal
 failure and foreign WGL-context restoration. The retirement subprocess requires
 both exact markers and exit code 86; an arbitrary crash is not a pass.
+
+Live subtitle-provider switching has a separate `-SubtitleProvider` scenario;
+see its [reproduction command, results and CSRI runtime prerequisite](gacui-advanced-media-preferences.md#live-subtitle-provider-workflow).
+Its eight isolated cases pass with the frozen validation runtime. The video-renderer
+acceptance below does not imply acceptance of libass/CSRI switching.
 
 Acceptance is recorded from the current binaries under
 `build-dir/artifacts/video-provider-contracts-integration/`, not inferred from

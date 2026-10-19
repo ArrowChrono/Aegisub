@@ -2,7 +2,9 @@
 
 The dialog's controls and nesting are defined by `src/ui/gacui/resources/style_editor.xml`.
 `StyleEditorDialog` owns an editable `AssStyle` copy, the transient preview ASS file,
-and a libass renderer. No native font dialog or document mutation is used for preview.
+and the configured subtitle renderer (libass or a discovered CSRI provider).
+Applying `Subtitle/Provider` recreates an open preview's renderer without mutating
+the document. No native font dialog is used for preview.
 
 ## Control parity
 

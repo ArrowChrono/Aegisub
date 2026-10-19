@@ -17,6 +17,7 @@
 #include "options.h"
 #include "audio_provider_factory.h"
 #include "include/aegisub/audio_player.h"
+#include "include/aegisub/subtitles_provider.h"
 #include "video_provider_manager.h"
 #include "video_property_update.h"
 #include "include/aegisub/toolbar.h"
@@ -315,7 +316,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(audioBufferLength)
 	EXPOSE(videoProvider)
 	EXPOSE(previewValue205)
-	EXPOSE(previewValue206)
+	EXPOSE(subtitleProvider)
 	EXPOSE(videoCacheMemory)
 	EXPOSE(previewValue208)
 	EXPOSE(previewValue209)
@@ -636,7 +637,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"audioPlayer", layout->audioPlayer},
 			{"videoProvider", layout->videoProvider},
 			{"videoRenderer", layout->previewValue205},
-			{"subtitleProvider", layout->previewValue206},
+			{"subtitleProvider", layout->subtitleProvider},
 			{"audioBufferLatency", layout->audioBufferLatency->GetTextEditor()},
 			{"audioBufferLength", layout->audioBufferLength->GetTextEditor()},
 			{"audioBufferLatencyUp", layout->audioBufferLatency->GetIncreaseButton()},
@@ -898,7 +899,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue200", layout->previewValue200},
 			{"previewValue201", layout->previewValue201},
 			{"previewValue205", layout->previewValue205},
-			{"previewValue206", layout->previewValue206},
+			{"previewValue206", layout->subtitleProvider},
 			{"previewValue208", layout->previewValue208},
 			{"previewValue209", layout->previewValue209},
 			{"previewValue210", layout->previewValue210},
@@ -1196,6 +1197,7 @@ void PreferencesDialog::CaptureAdvancedVideoDraft(PreferencesDraft& state) const
 	auto& options = state.options;
 	options.video_provider = ReadProviderChoice(layout->GetVideoProviderIndex(), video_provider_choices, baseline.video_provider);
 	options.video_renderer = ReadProviderChoice(layout->GetVideoRendererIndex(), video_renderer_choices, baseline.video_renderer);
+	options.subtitle_provider = ReadProviderChoice(layout->GetSubtitleProviderIndex(), subtitle_provider_choices, baseline.subtitle_provider);
 	options.ffms_log_level = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->GetFFMSLogIndex(), ffms_log_choices, baseline.ffms_log_level) : baseline.ffms_log_level;
 	options.ffms_unsafe_seeking = layout->GetFFMSAvailable() ? layout->GetFFMSUnsafeSeeking() : baseline.ffms_unsafe_seeking;
 	options.scenechange_backend = layout->GetSceneChangeAvailable() ? ReadProviderChoice(layout->GetSceneChangeBackendIndex(), scenechange_backend_choices, baseline.scenechange_backend) : baseline.scenechange_backend;
@@ -1637,6 +1639,7 @@ void PreferencesDialog::Load() {
 	for (auto const& name : AudioPlayerFactory::GetClasses())
 		audio_player_choices.emplace_back(name, name);
 	video_provider_choices = VideoProviderFactory::GetChoices();
+	subtitle_provider_choices = provider_catalog::VisibleProviderChoices(SubtitlesProviderFactory::GetCatalog());
 	video_renderer_choices = {{"OpenGL", "opengl"}};
 #ifdef WITH_LIBPLACEBO
 	video_renderer_choices.emplace_back("libplacebo", "libplacebo");
@@ -1645,10 +1648,12 @@ void PreferencesDialog::Load() {
 	LoadProviderChoices(layout->audioPlayer, audio_player_choices, baseline.audio_player);
 	LoadProviderChoices(layout->videoProvider, video_provider_choices, baseline.video_provider);
 	LoadProviderChoices(layout->previewValue205, video_renderer_choices, baseline.video_renderer);
+	LoadProviderChoices(layout->subtitleProvider, subtitle_provider_choices, baseline.subtitle_provider);
 	layout->SetAudioProviderIndex(layout->audioProvider->GetSelectedIndex());
 	layout->SetAudioPlayerIndex(layout->audioPlayer->GetSelectedIndex());
 	layout->SetVideoProviderIndex(layout->videoProvider->GetSelectedIndex());
 	layout->SetVideoRendererIndex(layout->previewValue205->GetSelectedIndex());
+	layout->SetSubtitleProviderIndex(layout->subtitleProvider->GetSelectedIndex());
 #if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
 	layout->SetAudioBufferAvailable(true);
 #else

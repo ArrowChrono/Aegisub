@@ -84,6 +84,8 @@ struct VideoSessionSnapshot {
 	std::uint64_t subtitle_incremental_row_count = 0;
 	bool subtitles_pending = false;
 	bool subtitles_ready = false;
+	std::string subtitles_provider;
+	std::uint64_t subtitle_renderer_revision = 0;
 	std::string subtitles_error;
 	video_session_ops::OpenedVideoSummary summary;
 	media_open::MediaOpenResult last_open;
