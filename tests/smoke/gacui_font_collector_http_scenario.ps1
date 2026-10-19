@@ -12,9 +12,38 @@ function Collector-Run {
     $before = Wait-State { param($s) $s.collector_open -and !$s.running }
     $run = $before.busy_run_count + 1
     Resample-Click 'start'
-    $state = Wait-State { param($s) $s.collector_open -and $s.busy_run_count -eq $run -and !$s.running -and $s.busy_verified -and $s.log -match 'Search complete\.' }
-    if (!$state.controls.start.enabled -or !$state.controls.close.enabled -or $state.controls.mode3.enabled) { throw 'Completed collector did not restore wx controls or incorrectly enabled deferred ZIP.' }
-    return $state
+    $state = Wait-State { param($s) $s.busy_run_count -eq $run }
+    $nextProbe = 0
+    $probes = 0
+    while ($true) {
+        Check-Process
+        Collector-Pristine $state $before.revision
+        if (!$state.collector_open -or $state.collector_pending -or $state.generation -ne $before.generation -or
+            $state.busy_run_count -ne $run -or !$state.busy_verified -or $state.owner_enabled) {
+            throw 'Active collector changed its modal owner, generation or collection run.'
+        }
+        if ($state.running) {
+            foreach ($name in @('mode0','mode1','mode2','mode3','matcher0','matcher1','destination','browse','start','close')) {
+                if ($state.controls.$name.enabled) { throw "Busy collector enabled $name before completion." }
+            }
+        } elseif ($state.log -notmatch 'Search complete\.' -or !$state.controls.start.enabled -or
+            !$state.controls.close.enabled -or $state.controls.mode3.enabled) {
+            throw 'Completed collector did not report completion, restore wx controls or keep deferred ZIP disabled.'
+        }
+        if ($watch.ElapsedMilliseconds -ge $nextProbe -or !$state.running) {
+            $id = Resample-WindowId $state.targets.start
+            if ($id -cne [string]$before.targets.start.window_id) { throw 'Live Controls response changed the collector native host.' }
+            Check-Process
+            $probes++
+            [ordered]@{ run = $run; generation = $state.generation; running = $state.running;
+                scene_elapsed_ms = $watch.ElapsedMilliseconds; controls_request = $script:requestNumber; probes = $probes } |
+                ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $outputPath "collector-wait-$run.jsonl") -Encoding utf8NoBOM
+            $nextProbe = $watch.ElapsedMilliseconds + 1000
+        }
+        if (!$state.running) { return $state }
+        Start-Sleep -Milliseconds 100
+        $state = Wait-State { param($s) $true }
+    }
 }
 function Collector-VerifyFiles($State, [string] $Folder) {
     $paths = @([regex]::Matches($State.log, "Found font: '[^']+' at '([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)

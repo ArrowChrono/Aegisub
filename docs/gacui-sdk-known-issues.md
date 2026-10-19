@@ -202,9 +202,11 @@ Chinese and fallback localization, large fonts, style/progress/paste/export/font
 consumers, and ordinary non-trial shipping UIA. The complete C++ suite reported
 2,853 passes and 23 configured skips out of 2,876 tests, with no failures. The
 font consumer required its fixture to calculate the actual host layout before
-publishing cached geometry; its two post-change ordinary runs passed. Two earlier
-libass-run five-second waits remain unexplained observations, not a claimed
-backend repair; their failed evidence and subsequent comparisons are retained.
+publishing cached geometry; its two post-change ordinary runs passed. One earlier
+round-four libass five-second wait remains an unexplained observation, not a
+claimed backend repair. Inspection of the other failed result identified a
+geometry mismatch, not a second timeout. The failed evidence and subsequent
+comparisons are retained.
 
 Clang-tidy completed for the changed smoke sources and generated Windows source
 with no parse errors or new modernize/performance diagnostics in changed code;
@@ -215,6 +217,38 @@ output timestamp on a no-op preparation.
 No all-DPI, multi-monitor, non-Windows or UI Automation shutdown acceptance is
 implied. A future SDK upgrade must review the conversion and retire or revise
 the guarded adaptation only with equivalent minimum-size and lifetime evidence.
+
+## Font Collector smoke-test deadline (not an SDK defect)
+
+The Gac Font Collector scenario introduced by
+`bce4f57c97c6c3796cf3808b439941ce7564cf56` applied the generic five-second
+UI-state wait to completion of the entire asynchronous font collection job.
+There is no corresponding five-second job-completion contract. The first
+libass run constructs a fresh full system-font catalog before publishing its
+backend diagnostic; the eager catalog was introduced by
+`4c7f007999d1f4cb3a1b88997c308154a9608ec1`. An empty log during this stage does
+not establish that the UI or worker is stuck.
+
+The collector-specific completion loop now uses the existing scene-wide
+75-second deadline without restarting it. Job activation still has the original
+five-second state wait, and each live Controls request retains the original
+five-second response limit. Pending observations require the same modal owner,
+window generation, run counter, disabled busy controls and pristine document.
+Periodic real Controls responses verify the exact native host and geometry;
+completion still requires the final log and restored controls. No backend,
+application lifetime or SDK implementation was changed.
+
+A controlled first-catalog latency replay failed the old five-second wait while
+the worker continued enumerating fonts. With the corrected scenario, the same
+replay completed all five collection runs and normal shutdown. Round four's
+first busy observation to completion spanned 17.8 seconds, with 17 successful
+live Controls probes (maximum response about 124 ms). A diagnostic copy with a
+shorter ten-second scene budget failed at that total deadline while round four
+was still running, confirming that job waits do not reset the scene budget.
+These are controlled checks, not natural reproductions of the original slow
+operation. Its particular slow system call remains unknown; no backend
+performance repair is claimed. Ordinary HTTP regression retains real font
+resolution, copied-byte hashes, close/reopen, owner and document checks.
 
 ## Retired composited probe generated overlay
 
