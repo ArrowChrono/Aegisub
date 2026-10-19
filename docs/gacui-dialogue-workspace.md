@@ -13,6 +13,10 @@ commands, text transactions and media lifetimes, not a parallel XML view model.
 
 ## Live subtitle body
 
+The explicit-palette [ASS syntax projection adapter](gacui-ass-style-projection.md)
+is available for controlled plain-text consumers. It is not wired into ordinary
+body editing or the syntax Preferences.
+
 - Body changes write to the shared document and video subtitle snapshot without
   Apply/Discard. The native controls retain their text/caret during the callback;
   no per-keystroke reload or UTF-8/UTF-16 round trip resets native input.

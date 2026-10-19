@@ -340,6 +340,7 @@ try {
         'PASS ModelSsaRequiresExplicitAssSaveAs',
         'PASS ModelFontOverridePreservesMultiRowUnicodeRangeAndHistory',
         'PASS ModelColorOverrideWritesColorAlphaAndCaret',
+        'PASS AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges',
         'PASS EditorApplyRefreshesRealizedCellsWithoutJumpingViewport',
         'PASS EditorControlsApplyUndoRedoSaveFullUnicodeText',
         'PASS EditorMultilineShortcutsRestoreReverseUtf16Bookmark',
@@ -360,6 +361,7 @@ try {
         'PASS EditorShowOriginalRowEditsAndRestoresTheInitialText',
         'PASS EditorNextLineButtonCommitsDraftAndAdvances',
         'PASS EditorEnterInBodyCreatesAndAdvances',
+        'PASS AssSyntaxProjectionPreservesDocumentAndRendersColors',
         'PASS EditorColorButtonAppliesThroughThePicker',
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'

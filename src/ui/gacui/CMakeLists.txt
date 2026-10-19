@@ -41,6 +41,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_loader.cpp
     subtitle_grid.cpp
     editor_window.cpp
+    ass_syntax_style.cpp
     color_picker_dialog.cpp
     font_picker_dialog.cpp
     font_family_input.cpp

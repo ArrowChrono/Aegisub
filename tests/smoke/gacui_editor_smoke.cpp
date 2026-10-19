@@ -5,6 +5,7 @@
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "font_family_catalog_cache.h"
+#include "ui/gacui/ass_syntax_style.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
 #include "ui/gacui/runtime_host.h"
@@ -25,6 +26,7 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -1685,6 +1687,183 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("ModelColorOverrideWritesColorAlphaAndCaret");
 	}
 
+	static aegisub::gacui::AssSyntaxPalette SyntaxPalette() {
+		aegisub::gacui::AssSyntaxPalette palette;
+		palette.fill(Color(30, 30, 30));
+		palette[agi::ass::SyntaxStyle::OVERRIDE] = Color(140, 60, 20);
+		palette[agi::ass::SyntaxStyle::PUNCTUATION] = Color(128, 0, 128);
+		palette[agi::ass::SyntaxStyle::TAG] = Color(0, 64, 220);
+		palette[agi::ass::SyntaxStyle::PARAMETER] = Color(0, 120, 40);
+		palette[agi::ass::SyntaxStyle::LINE_BREAK] = Color(170, 0, 0);
+		palette[agi::ass::SyntaxStyle::DRAWING_CMD] = Color(200, 60, 0);
+		palette[agi::ass::SyntaxStyle::DRAWING_X] = Color(20, 100, 180);
+		palette[agi::ass::SyntaxStyle::DRAWING_Y] = Color(120, 40, 150);
+		palette[agi::ass::SyntaxStyle::DRAWING_ENDPOINT_X] = Color(40, 100, 170);
+		palette[agi::ass::SyntaxStyle::DRAWING_ENDPOINT_Y] = Color(130, 90, 10);
+		palette[agi::ass::SyntaxStyle::ERROR] = Color(220, 0, 0);
+		return palette;
+	}
+
+	void AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges() {
+		{
+			auto host = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+			host->SetClientSize(Size(900, 480));
+			auto *isolated = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
+			Require(host->AddChild(isolated), "Could not mount the native syntax/history editor");
+			isolated->GetBoundsComposition()->SetAlignmentToParent(Margin(8, 8, 8, 8));
+			host->ShowDeactivated();
+			host->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*host);
+			isolated->SetEditMode(GuiDocumentEditMode::Editable);
+			isolated->LoadTextAndClearUndoRedo(L"seed");
+			isolated->SetCaret(TextPos(0, 0), TextPos(0, 4));
+			auto const source = ToGac("你😀é{\\b1}A\\N{\\p1}m 0 0\r\nl 40 20 m 0 0 l 40 20{\\p0}尾\r\n");
+			isolated->SetSelectionText(source);
+			isolated->SetCaret(TextPos(2, 0), TextPos(2, 0));
+			isolated->SetSelectionText(L"!");
+			Require(isolated->Undo() && isolated->GetText() == source && isolated->CanUndo() && isolated->CanRedo(),
+					"The syntax fixture did not create independent native undo and redo entries");
+			isolated->SetCaret(TextPos(1, 3), TextPos(0, 1));
+			auto const begin = isolated->GetCaretBegin();
+			auto const end = isolated->GetCaretEnd();
+			int text_changes = 0;
+			int history_changes = 0;
+			auto text_event = isolated->TextChanged.AttachLambda([&](auto *, auto&) { ++text_changes; });
+			auto history_event = isolated->UndoRedoChanged.AttachLambda([&](auto *, auto&) { ++history_changes; });
+			auto detach_events = agi::make_scope_exit([&] { isolated->TextChanged.Detach(text_event); isolated->UndoRedoChanged.Detach(history_event); });
+			auto palette = SyntaxPalette();
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			Require(isolated->GetText() == source && isolated->GetCaretBegin() == begin && isolated->GetCaretEnd() == end,
+					"Syntax projection changed Unicode text, paragraph breaks or reverse selection");
+			Require(text_changes == 0 && history_changes == 0,
+					"Syntax projection published a native text or history transaction");
+			auto require_color = [&](TextPos first, TextPos last, Color expected) {
+				auto style = isolated->GetDocument()->SummarizeStyle(first, last);
+				Require(style && style->color && style->color.Value() == expected,
+						"Syntax projection mapped an ASS token to the wrong UTF-16 range");
+			};
+			require_color(TextPos(0, 0), TextPos(0, 4), Color(30, 30, 30));
+			require_color(TextPos(0, 4), TextPos(0, 5), Color(140, 60, 20));
+			require_color(TextPos(0, 6), TextPos(0, 7), Color(0, 64, 220));
+			require_color(TextPos(0, 7), TextPos(0, 8), Color(0, 120, 40));
+			require_color(TextPos(0, 10), TextPos(0, 12), Color(170, 0, 0));
+			require_color(TextPos(1, 0), TextPos(1, 1), Color(220, 0, 0));
+			require_color(TextPos(1, 8), TextPos(1, 9), Color(200, 60, 0));
+			require_color(TextPos(1, 14), TextPos(1, 15), Color(200, 60, 0));
+			require_color(TextPos(1, 16), TextPos(1, 18), Color(20, 100, 180));
+			require_color(TextPos(1, 19), TextPos(1, 21), Color(120, 40, 150));
+			require_color(TextPos(1, 26), TextPos(1, 27), Color(30, 30, 30));
+			Require(isolated->Redo() && isolated->GetText() == source + L"!" && !isolated->CanRedo(),
+					"Syntax projection replaced or discarded the pre-existing native redo entry");
+			Require(isolated->Undo() && isolated->GetText() == source && isolated->Undo() && isolated->GetText() == L"seed" && !isolated->CanUndo(),
+					"Syntax projection inserted a hidden native undo step or corrupted the original edit");
+			Require(isolated->Redo() && isolated->GetText() == source && isolated->Redo() && isolated->GetText() == source + L"!" && !isolated->CanRedo(),
+					"Native redo did not replay the original text transactions after syntax projection");
+			isolated->LoadTextAndClearUndoRedo(L"{\\p1}m 0 0 b 10 20 30 40 50 60{\\p0}");
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			require_color(TextPos(0, 13), TextPos(0, 15), Color(20, 100, 180));
+			require_color(TextPos(0, 16), TextPos(0, 18), Color(120, 40, 150));
+			require_color(TextPos(0, 19), TextPos(0, 21), Color(20, 100, 180));
+			require_color(TextPos(0, 22), TextPos(0, 24), Color(120, 40, 150));
+			require_color(TextPos(0, 25), TextPos(0, 27), Color(40, 100, 170));
+			require_color(TextPos(0, 28), TextPos(0, 30), Color(130, 90, 10));
+			isolated->LoadTextAndClearUndoRedo(L"");
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			Require(isolated->GetText() == L"" && !isolated->CanUndo() && !isolated->CanRedo() && isolated->GetCaretBegin() == TextPos(0, 0),
+					"Syntax projection changed empty text or created history");
+			isolated->LoadTextAndClearUndoRedo(source);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			aegisub::gacui::smoke::CaptureWindow(*host, "ass-syntax-native-lifecycle.bmp");
+		}
+		Pass("AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges");
+	}
+
+	std::vector<std::size_t> CapturedBodyColorMask(char const *path, Rect const& bounds, Color expected) {
+		auto const first = window->GetNativeWindow()->Convert(bounds.LeftTop());
+		auto const last = window->GetNativeWindow()->Convert(bounds.RightBottom());
+		std::ifstream image(path, std::ios::binary);
+		BITMAPFILEHEADER file{};
+		BITMAPINFOHEADER info{};
+		image.read(reinterpret_cast<char *>(&file), sizeof(file));
+		image.read(reinterpret_cast<char *>(&info), sizeof(info));
+		Require(image && file.bfType == 0x4D42 && info.biBitCount == 32 && info.biCompression == BI_RGB &&
+					first.x.value >= 0 && first.y.value >= 0 && last.x.value <= info.biWidth && last.y.value <= -info.biHeight &&
+					last.x.value > first.x.value && last.y.value > first.y.value,
+				"Syntax pixel oracle requires the complete body in a top-down BGRA capture");
+		std::vector<std::size_t> mask;
+		std::vector<unsigned char> row(static_cast<std::size_t>(last.x.value - first.x.value) * 4);
+		for (auto y = first.y.value; y < last.y.value; ++y) {
+			auto const row_start = static_cast<std::size_t>(y) * static_cast<std::size_t>(info.biWidth);
+			image.seekg(static_cast<std::streamoff>(file.bfOffBits + (row_start + static_cast<std::size_t>(first.x.value)) * 4));
+			image.read(reinterpret_cast<char *>(row.data()), static_cast<std::streamsize>(row.size()));
+			Require(static_cast<bool>(image), "Syntax capture ended before the native body pixels");
+			for (std::size_t x = 0; x < row.size() / 4; ++x) {
+				auto const at = x * 4;
+				if (std::abs(static_cast<int>(row[at + 2]) - expected.r) <= 2 &&
+					std::abs(static_cast<int>(row[at + 1]) - expected.g) <= 2 &&
+					std::abs(static_cast<int>(row[at]) - expected.b) <= 2)
+					mask.push_back(row_start + static_cast<std::size_t>(first.x.value) + x);
+			}
+		}
+		return mask;
+	}
+
+	void AssSyntaxProjectionPreservesDocumentAndRendersColors() {
+		OpenUnicodeOverrideFixture();
+		auto *body = editor->GetTextEditor();
+		auto const original = ui_document.ActiveText();
+		body->SetCaret(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		body->SetSelectionText(ToGac("你😀é{\\b1}A\\N{\\p1}m 0 0 l 40 20{\\p0}尾"));
+		auto const text = body->GetText();
+		auto const row = ui_document.ActiveRow();
+		auto const revision = ui_document.Revision();
+		auto const committed = ui_document.CommittedRevision();
+		body->SetCaret(TextPos(0, 4), TextPos(0, 1));
+		auto const bookmark = ui_document.TextSelection();
+		auto palette = SyntaxPalette();
+		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-plain.bmp");
+		auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
+		auto const tag_bounds = body->GetCaretBounds(TextPos(0, 6), true);
+		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette);
+		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-colors.bmp");
+		palette[agi::ass::SyntaxStyle::TAG] = Color(210, 0, 130);
+		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette);
+		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-recolored.bmp");
+		auto const plain_blue = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(0, 64, 220));
+		auto const plain_magenta = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(210, 0, 130));
+		auto const styled_blue = CapturedBodyColorMask("ass-syntax-colors.bmp", body_bounds, Color(0, 64, 220));
+		auto const styled_magenta = CapturedBodyColorMask("ass-syntax-colors.bmp", body_bounds, Color(210, 0, 130));
+		auto const recolored_blue = CapturedBodyColorMask("ass-syntax-recolored.bmp", body_bounds, Color(0, 64, 220));
+		auto const recolored_magenta = CapturedBodyColorMask("ass-syntax-recolored.bmp", body_bounds, Color(210, 0, 130));
+		std::ofstream("ass-syntax-pixels.tsv") << "phase\tblue-glyph-pixels\tmagenta-glyph-pixels\n"
+											   << "plain\t" << plain_blue.size() << '\t' << plain_magenta.size() << '\n'
+											   << "styled\t" << styled_blue.size() << '\t' << styled_magenta.size() << '\n'
+											   << "recolored\t" << recolored_blue.size() << '\t' << recolored_magenta.size() << '\n';
+		Require(plain_blue.empty() && plain_magenta.empty(), "Plain body unexpectedly contains syntax palette glyph colors");
+		Require(styled_blue.size() >= 4 && styled_magenta.empty(),
+				"ASS tag glyphs did not acquire the configured blue in native final pixels");
+		Require(recolored_blue.empty() && recolored_magenta == styled_blue,
+				"ASS tag glyph pixels did not change from blue to magenta at the same native positions");
+		Require(body->GetBoundsComposition()->GetGlobalBounds() == body_bounds && body->GetCaretBounds(TextPos(0, 6), true) == tag_bounds,
+				"Syntax color-only updates changed the body or ASS glyph geometry");
+		Require(body->GetText() == text && ui_document.ActiveText() == FromGac(text) && ui_document.ActiveRow() == row &&
+					ui_document.Revision() == revision && ui_document.CommittedRevision() == committed && ui_document.IsModified(),
+				"Syntax-only recoloring changed document content, active row, revision or dirty state");
+		RequireBookmark(ui_document, bookmark);
+		Require(body->GetCaretBegin() == TextPos(0, 4) && body->GetCaretEnd() == TextPos(0, 1),
+				"Syntax-only recoloring changed the native reverse selection");
+		Require(!body->CanUndo() && !body->CanRedo(), "Syntax-only recoloring created body-local history");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == original && !ui_document.CanUndo() && !ui_document.IsModified(),
+				"Syntax-only recoloring changed the document undo transaction or saved checkpoint");
+		Click(EditorAction::Redo);
+		Require(ui_document.ActiveText() == FromGac(text) && !ui_document.CanRedo() && ui_document.IsModified(),
+				"Syntax-only recoloring changed the document redo transaction");
+		Click(EditorAction::Undo);
+		Pass("AssSyntaxProjectionPreservesDocumentAndRendersColors");
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -1704,6 +1883,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
+				AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges();
 				EditorRefreshesRealizedCells();
 				EditorControlsRoundTrip();
 				EditorMultilineReverseBookmark();
@@ -1717,6 +1897,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorShowOriginalRowEditsAndRestoresTheInitialText();
 				EditorNextLineButtonCommitsDraftAndAdvances();
 				EditorEnterInBodyCreatesAndAdvances();
+				AssSyntaxProjectionPreservesDocumentAndRendersColors();
 				EditorColorButtonAppliesThroughThePicker();
 				if (picker_pending)
 					return;
