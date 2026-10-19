@@ -200,8 +200,10 @@ class MainQueue {
 class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
 	public:
 	agi::fs::path open_path;
+	agi::fs::path save_path;
 	std::deque<agi::InteractionResult> decisions;
 	int open_requests = 0;
+	int save_requests = 0;
 	int discard_requests = 0;
 
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const& request) override {
@@ -212,8 +214,12 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override {
 		throw std::runtime_error("Unexpected workspace multi-open dialog");
 	}
-	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override {
-		throw std::runtime_error("Unexpected workspace save dialog");
+	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const& request) override {
+		Require(!save_path.empty() && request.prompt_overwrite && request.default_extension == "ass", "Unexpected workspace save dialog or invalid ASS overwrite contract");
+		++save_requests;
+		auto destination = std::move(save_path);
+		save_path.clear();
+		return destination;
 	}
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override {
 		throw std::runtime_error("Unexpected workspace directory dialog");
@@ -3329,7 +3335,7 @@ class WorkspaceSmoke {
 		Click(VideoAction::Close);
 		Require(!video.Snapshot().loaded && !workspace->IsVideoVisible(), "Combined source close retained its loaded video host");
 		require_history();
-		dialogs->open_path = "workspace.y4m";
+		dialogs->open_path = std::filesystem::absolute("workspace.y4m");
 		Click(VideoAction::Open);
 		queue.Until([&] { return video.Snapshot().loaded && video.Snapshot().subtitles_ready && !video.Snapshot().subtitles_pending; });
 		auto const accepted = video.DebugAcceptedFrameCount();
@@ -3339,8 +3345,126 @@ class WorkspaceSmoke {
 		require_history();
 		Require(rendered("source-reopened") == edited_pixels, "Actual source reopen restored stale pre-edit subtitles or changed the startup renderer");
 		Pass("WorkspaceAppliedPreferencesVideoSourceReopenRetainsVisualEditAndConfig");
+		auto read_bytes = [](agi::fs::path const& path) {
+			std::ifstream input(path, std::ios::binary);
+			Require(static_cast<bool>(input), "Cannot read combined persistence evidence");
+			std::ostringstream contents;
+			contents << input.rdbuf();
+			Require(!input.bad(), "Combined persistence evidence could not be read completely");
+			return contents.str();
+		};
+		auto const source_bytes = read_bytes(original_path);
+		auto const saved_path = std::filesystem::absolute("combined-visual.ass");
+		auto const save_source = video.Snapshot().source_generation;
+		auto const save_revision = document.Revision(), save_committed = document.CommittedRevision();
+		auto const save_requests = dialogs->save_requests;
+		auto const discard_requests = dialogs->discard_requests;
+		dialogs->save_path = saved_path;
+		NativeEditorMenuClick("File", EditorAction::SaveAs);
+		Require(dialogs->save_path.empty() && dialogs->save_requests == save_requests + 1 && document.Path() == saved_path &&
+					!document.IsModified() && document.CanUndo() && !document.CanRedo() && document.Revision() == save_revision + 1 && document.CommittedRevision() == save_committed,
+				"Native combined Save As did not preserve the visual transaction and publish exactly one clean saved checkpoint");
+		auto require_saved_owner = [&](std::string const& text) {
+			Require(workspace.get() == workspace_identity && &workspace->Video() == &video &&
+						windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle() == owner_handle && document.Path() == saved_path &&
+						document.ActiveRow() == 0 && document.SelectedRows() == selected && metadata() == original_metadata &&
+						body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end &&
+						document.TextSelection().insertion_point == bookmark.insertion_point && document.TextSelection().selection_start == bookmark.selection_start &&
+						document.TextSelection().selection_end == bookmark.selection_end && video.Snapshot().source_generation == save_source,
+					"Combined Save As or saved-checkpoint history changed owner, metadata, rows, caret, bookmark or source");
+			require_projection(text);
+			require_config();
+		};
+		auto require_disk = [&](std::vector<std::string> const& expected) {
+			SubtitleDocument persisted;
+			persisted.Load(saved_path);
+			std::vector<std::string> disk_events, disk_metadata;
+			for (auto const& line : persisted.ReadOnlyFile()->Events)
+				disk_events.push_back(line.GetEntryData());
+			for (auto const& info : persisted.ReadOnlyFile()->Info)
+				disk_metadata.push_back(info.GetEntryData());
+			for (auto const& style : persisted.ReadOnlyFile()->Styles)
+				disk_metadata.push_back(style.GetEntryData());
+			Require(disk_events == expected && disk_metadata == original_metadata && persisted.ReadOnlyFile()->Attachments.empty(),
+					"Independent ASS reload lost complete visual events or unrelated script metadata/styles/attachments");
+			auto const media = persisted.GetMediaFileReferences();
+			Require(!media.video.empty() && std::filesystem::equivalent(media.video, video.Snapshot().path) && media.audio.empty() &&
+						persisted.GetTimelineFileReferences().timecodes.empty() && persisted.GetTimelineFileReferences().keyframes.empty(),
+					"Combined ASS save did not retain exactly the owned video association");
+			Require(read_bytes(original_path) == source_bytes, "Combined Save As or continued editing changed the original input file");
+		};
+		require_saved_owner(edited_text);
+		require_disk(expected_events);
+		auto const saved_bytes = read_bytes(saved_path);
+		Require(rendered("visual-saved") == edited_pixels, "Saving visual edits changed their actual subtitle image");
 		NativeEditorMenuClick("Edit", EditorAction::Undo);
-		Require(events() == original_events && !document.IsModified() && !document.CanUndo(), "Combined scenario cleanup did not undo its one visual transaction");
+		Require(events() == original_events && document.IsModified() && !document.CanUndo() && document.CanRedo() &&
+					document.Revision() == save_revision + 2 && document.CommittedRevision() == save_committed + 1,
+				"One Undo after visual Save As did not cross the saved checkpoint without creating extra history");
+		require_saved_owner(InitialText);
+		Require(rendered("saved-checkpoint-undo") == before_pixels && read_bytes(saved_path) == saved_bytes, "Saved-checkpoint Undo changed disk or failed to restore original glyphs");
+		NativeEditorMenuClick("Edit", EditorAction::Redo);
+		Require(events() == expected_events && !document.IsModified() && document.CanUndo() && !document.CanRedo() &&
+					document.Revision() == save_revision + 3 && document.CommittedRevision() == save_committed + 2,
+				"One Redo after visual Save As did not return to its exact clean saved checkpoint");
+		require_saved_owner(edited_text);
+		Require(rendered("saved-checkpoint-redo") == edited_pixels && read_bytes(saved_path) == saved_bytes, "Saved-checkpoint Redo changed disk or failed to restore saved glyphs");
+		Pass("WorkspaceAppliedPreferencesVisualSaveAsPreservesSourceAndCheckpoint");
+		auto const *previous_file = document.ReadOnlyFile();
+		dialogs->open_path = saved_path;
+		NativeToolbarClick(editor.GetButton(EditorAction::Open));
+		queue.Until([&] { return !loader.IsLoading(); });
+		Require(document.ReadOnlyFile() != previous_file && document.Path() == saved_path && events() == expected_events && metadata() == original_metadata &&
+					!document.IsModified() && !document.CanUndo() && !document.CanRedo() && document.ActiveRow() == 0 && document.SelectedRows() == selected &&
+					document.TextSelection().insertion_point == 0 && document.TextSelection().selection_start == 0 && document.TextSelection().selection_end == 0 &&
+					body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0),
+				"Native saved-ASS reopen failed to replace the document, restore complete content or reset the previous history/bookmark");
+		require_projection(edited_text);
+		require_config();
+		Require(rendered("saved-document-reopened") == edited_pixels && video.Snapshot().source_generation == save_source && dialogs->discard_requests == discard_requests,
+				"Saved-ASS reopen prompted for discard, replaced the existing associated video or restored obsolete glyphs");
+		require_disk(expected_events);
+		Pass("WorkspaceAppliedPreferencesSavedVisualReopenRestoresContentAndPixels");
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the reopened visual subtitle body");
+		io->Run(L"!KeyPress:Ctrl+End");
+		auto require_end_caret = [&](std::string const& text) {
+			auto const end = ToGac(text).Length();
+			auto const& selection = document.TextSelection();
+			Require(body->GetCaretBegin() == TextPos(0, end) && body->GetCaretEnd() == TextPos(0, end) &&
+						selection.insertion_point == end && selection.selection_start == end && selection.selection_end == end,
+					"Continued visual editing failed to retain its collapsed UTF-16 end caret and document bookmark");
+		};
+		require_end_caret(edited_text);
+		io->Run(L"!Type: Ω😀");
+		auto const continued_text = edited_text + " Ω😀";
+		auto continued_events = expected_events;
+		continued_events[0] += " Ω😀";
+		Require(events() == continued_events && document.IsModified() && document.CanUndo() && !document.CanRedo(), "Reopened visual subtitle did not accept one live Unicode typing transaction");
+		require_projection(continued_text);
+		require_end_caret(continued_text);
+		auto const continued_pixels = rendered("reopened-live-edit");
+		Require(continued_pixels != edited_pixels && read_bytes(saved_path) == saved_bytes, "Continued live Unicode editing changed disk implicitly or failed to update subtitle glyphs");
+		NativeEditorMenuClick("Edit", EditorAction::Undo);
+		Require(events() == expected_events && !document.IsModified() && !document.CanUndo() && document.CanRedo(), "One Undo after document reopen did not restore the saved visual text and clean checkpoint");
+		require_projection(edited_text);
+		require_end_caret(edited_text);
+		Require(rendered("reopened-live-undo") == edited_pixels, "Reopened-body Undo did not restore the saved visual image");
+		NativeEditorMenuClick("Edit", EditorAction::Redo);
+		Require(events() == continued_events && document.IsModified() && document.CanUndo() && !document.CanRedo(), "One Redo after document reopen did not restore the complete live Unicode edit");
+		require_projection(continued_text);
+		require_end_caret(continued_text);
+		Require(rendered("reopened-live-redo") == continued_pixels, "Reopened-body Redo did not restore the complete continued subtitle image");
+		auto const continued_revision = document.Revision(), continued_committed = document.CommittedRevision();
+		NativeToolbarClick(editor.GetButton(EditorAction::Save));
+		Require(document.Path() == saved_path && events() == continued_events && !document.IsModified() && document.CanUndo() && !document.CanRedo() &&
+					document.Revision() == continued_revision + 1 && document.CommittedRevision() == continued_committed && dialogs->save_requests == save_requests + 1 &&
+					dialogs->discard_requests == discard_requests && metadata() == original_metadata && video.Snapshot().source_generation == save_source,
+				"Normal Save after reopened visual editing changed the owner/source, requested another dialog or failed to publish the existing transaction's saved checkpoint");
+		require_end_caret(continued_text);
+		require_disk(continued_events);
+		require_config();
+		Require(rendered("continued-edit-saved") == continued_pixels, "Saving the continued Unicode edit changed its current subtitle image");
+		Pass("WorkspaceAppliedPreferencesReopenedVisualEditUndoRedoAndSave");
 		Click(VideoAction::Close);
 		Require(!video.Snapshot().loaded && !workspace->IsVideoVisible(), "Combined cleanup did not close its unassociated video before reopening subtitles");
 		OPT_SET("Subtitle/Edit Box/Display Height")->SetInt(old_height);
